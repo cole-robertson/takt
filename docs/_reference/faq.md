@@ -7,6 +7,10 @@ description: Common questions about Windows, Docker, Nomad, security, and archit
 
 # Frequently Asked Questions
 
+## Why the name?
+
+*Takt* is German for beat, measure, or cycle (from Latin *tactus*, touch), and in lean manufacturing **takt time** is the pace a line must run at to meet demand. See the full etymology in [Why it is called Takt]({{ '/why-takt/#why-it-is-called-takt' | relative_url }}).
+
 ## Why not just use HashiCorp Nomad?
 
 Nomad is great for server clusters, but it is a heavy fit for a personal or small-team fleet of laptops and workstations:

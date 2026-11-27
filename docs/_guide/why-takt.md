@@ -46,4 +46,12 @@ Takt is one scheduler across all your machines that fixes Stage 1 and Stage 2 to
 
 ## Why it is called Takt
 
-In lean manufacturing, **takt time** is the pace a production line is designed to run at so work flows without pileups or idle stations. Takt pairs that with **jidoka** (stop the line the instant a defect appears, via cross-machine fail-fast) and **andon** (every station's real capacity, reservations, and wasted machine-hours visible in one `takt status` call).
+*Takt* is German. In everyday speech it means the beat and the bar (measure) in music: *im Takt* means in time, and a conductor's baton is a *Taktstock*. In engineering it also means a cycle or stroke, as in *Viertaktmotor* (four-stroke engine). By a happy coincidence, it also means tact (*Taktgefühl*, *taktvoll*).
+
+The word comes from Latin *tactus*, meaning "touch" (from *tangere*, to touch). In Renaissance music theory and performance, the *tactus* was the steady downward and upward motion of the hand by which a director marked the beat and kept polyphonic voices together.
+
+In manufacturing, **takt time** is how often a finished unit must leave the line to meet demand: available working time divided by units demanded (480 minutes and 240 units gives a takt of 2 minutes). It is not cycle time: cycle time is how long a step takes, while takt is how often a unit must finish. The term *Taktzeit* was used in the German aircraft industry in the 1930s, where airframes moved between stations at a fixed beat, and Toyota later made it central to the Toyota Production System alongside just-in-time, *jidoka* (a machine stops itself when a defect appears), and *andon* (the cord and display that halt the line and make problems visible). "Takt time" in English is a hybrid loan translation of German *Taktzeit* (*Takt* plus *time*); Japanese borrowed it as タクトタイム (*takuto taimu*).
+
+Takt applies the same idea to a fleet of development machines. Your coding agents' jobs are the demand; your machines are the capacity. Takt keeps builds and tests flowing at the pace the fleet can sustain, with no idle station and no wasted work nobody needs. Cross-machine fail-fast is the *andon* cord.
+
+Sources: [DWDS: Takt](https://www.dwds.de/wb/Takt), [Lean Enterprise Institute: Takt Time](https://www.lean.org/lexicon-terms/takt-time/), [Lean Enterprise Institute: Jidoka](https://www.lean.org/lexicon-terms/jidoka/), [Lean Enterprise Institute: Andon](https://www.lean.org/lexicon-terms/andon/).
