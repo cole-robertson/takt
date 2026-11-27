@@ -60,6 +60,8 @@ takt submit --priority ship --cores 8 --mem 8G --group ci-a1b2c3 --fail-fast -- 
 takt submit --priority ship --cores 8 --mem 8G --group ci-a1b2c3 --fail-fast -- bin/rails test:system
 ```
 
-## The cost of uncoordinated agents
+## From raw agents to a scheduled fleet
 
-On one five-machine fleet running ten coding agents over nine days (370 CI runs, 101 machine-hours), **51% of all machine-hours went to runs that failed** (27% real failures sinking batches, 13% flakes, 11% infrastructure timeouts and drops). Almost none of the delay was a lack of hardware. It was poor placement, priority inversion, load-average admission races, and zero cross-machine cancellation. [Read why Takt exists](/why-takt/).
+1. **No queue (the default):** Claude Code, Codex, and friends launch builds and tests wherever they sit. Parallel runs exhaust RAM, the OOM killer takes out a test run or agent session, and your other machines sit idle.
+2. **A local queue:** A per-machine lock or memory guard stops OOM kills, but leaves head-of-line blocking, priority inversion, poor placement, duplicate runs, and polling. On one five-machine fleet with a queue (370 CI runs, 101 machine-hours over nine days), **51% of all machine-hours still went to runs that failed**.
+3. **Takt:** One scheduler across all your machines that fixes both. [Read why Takt exists](/why-takt/).

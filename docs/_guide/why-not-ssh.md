@@ -7,7 +7,7 @@ description: Eight things a coding agent with SSH cannot do on its own across mu
 
 # Why Not Just SSH?
 
-One agent with SSH can run a command on another machine. Ten agents with SSH cannot coordinate across five machines without tripping over each other.
+By itself, a coding agent only runs commands on the machine its terminal sits on, thrashing RAM while other machines sit idle. Adding SSH lets an agent reach another host, and adding a local lock script stops OOM kills, but ten agents racing over SSH still lack one shared scheduler.
 
 ## Eight things SSH and an agent cannot do alone
 
