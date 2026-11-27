@@ -18,8 +18,8 @@ curl -fsSL https://takt.now/install | sh
 Add reachable SSH machines:
 
 ```sh
-takt add --name mac-mini carmines-mac-mini.local
-takt add --name zenbook --deny-features browser zenbook.local
+takt add --name mac-mini mac-mini.local
+takt add --name laptop --deny-features browser laptop.local
 takt machines
 ```
 

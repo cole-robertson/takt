@@ -26,7 +26,7 @@ hero:
     height: 220
 features:
   - title: Place by fit, never degrade silently
-    details: Machines probe their own OS, cores, live MemAvailable, Linux PSI, GPUs, and features. Slow laptops can deny browser tests so clean commits never time out on the wrong box.
+    details: Machines probe their own OS, cores, live MemAvailable, Linux PSI, GPUs, and features. Slow hosts can deny browser tests so clean commits never time out on the wrong box.
   - title: Priorities, nomination, and cheap preemption
     details: Four strict classes (ship, check, explore, idle). Higher classes nominate a machine atomically and freeze lower-class jobs with cgroup.freeze and memory.reclaim instead of killing work.
   - title: Stop waste across machines
@@ -45,11 +45,11 @@ features:
 curl -fsSL https://takt.now/install | sh
 ```
 
-Then add any machine you can reach over SSH:
+Add any machine you can reach over SSH:
 
 ```sh
-takt add --name mac-mini carmines-mac-mini.local
-takt add --name zenbook --deny-features browser zenbook.local
+takt add --name mac-mini mac-mini.local
+takt add --name laptop --deny-features browser laptop.local
 takt machines
 ```
 
@@ -60,8 +60,6 @@ takt submit --priority ship --cores 8 --mem 8G --group ci-a1b2c3 --fail-fast -- 
 takt submit --priority ship --cores 8 --mem 8G --group ci-a1b2c3 --fail-fast -- bin/rails test:system
 ```
 
-## Why we built it
+## The cost of uncoordinated agents
 
-Over nine days of running ten coding agents across four machines (a 24-core Linux workstation, a Mac mini, a MacBook Air, and a Linux laptop), our landing queue spent **101.4 machine-hours** across 370 CI runs. **52.1 machine-hours (51.4%) were wasted** on runs that failed: 27.3% real failures sinking batches, 12.7% flaky tests, and 11.5% infrastructure failures (22 browser timeouts on slow laptops, 10 SSH drops, crashed Chrome sessions). Median queued-to-landed was 20m21s; the slowest tenth took 1h11m41s.
-
-Almost none of that delay was a lack of hardware. It was ten agents racing over SSH with no shared view of reservations, priorities, or failures. [Read the full story and numbers](/why-takt/).
+On one five-machine fleet running ten coding agents over nine days (370 CI runs, 101 machine-hours), **51% of all machine-hours went to runs that failed** (27% real failures sinking batches, 13% flakes, 11% infrastructure timeouts and drops). Almost none of the delay was a lack of hardware. It was poor placement, priority inversion, load-average admission races, and zero cross-machine cancellation. [Read why Takt exists](/why-takt/).

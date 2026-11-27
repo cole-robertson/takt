@@ -28,17 +28,17 @@ The installer downloads the static binary to `~/.local/bin/takt` and runs `takt 
 Copy `~/.ssh/takt_ed25519.pub` into `~/.ssh/authorized_keys` on each machine you want to use, then add it with `takt add`:
 
 ```sh
-takt add --name mac-mini carmines-mac-mini.local
-takt add --name zenbook --deny-features browser zenbook.local
+takt add --name mac-mini mac-mini.local
+takt add --name laptop --deny-features browser laptop.local
 ```
 
 `takt add` detects the remote OS and architecture, copies the matching static `takt` binary to `~/.local/bin/takt` over SSH, runs `takt worker probe`, and registers the host:
 
 ```text
-Deploying takt-darwin-arm64 (darwin/arm64) to carmines-mac-mini.local...
+Deploying takt-darwin-arm64 (darwin/arm64) to mac-mini.local...
 Added mac-mini (darwin/arm64, 10 cores, 16384 MB RAM, 5907 MB avail, features: darwin,arm64,xcode,ios-simulator,go,ruby,node)
-Deploying takt-linux-amd64 (linux/amd64) to zenbook.local...
-Added zenbook (linux/amd64, 24 cores, 31180 MB RAM, 17530 MB avail, features: linux,amd64,go,node,ruby,kvm)
+Deploying takt-linux-amd64 (linux/amd64) to laptop.local...
+Added laptop (linux/amd64, 24 cores, 31180 MB RAM, 17530 MB avail, features: linux,amd64,go,node,ruby,kvm)
 ```
 
 Verify your fleet:
