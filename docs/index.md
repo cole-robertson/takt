@@ -1,12 +1,14 @@
 ---
 layout: home
 title: Takt
-description: "Takt is a single-binary job scheduler for coding agents across multiple machines over SSH."
+seo:
+  title: The agent-native job scheduler for your software factory
+description: "The agent-native job scheduler for your software factory. Your coding agents hand it builds and tests; it runs them on the right machine of yours, at the right time, and tells them when they're done."
 permalink: /
 hero:
   name: Takt
-  text: The job scheduler for coding agents across your machines
-  tagline: One static Go binary, SSH only, SQLite state. Agents hand it builds and tests; Takt runs them on the fastest fitting machine, enforces native memory limits, cancels doomed siblings, and pushes results back.
+  text: The agent-native job scheduler for your software factory
+  tagline: Your coding agents hand it builds and tests; it runs them on the right machine of yours, at the right time, and tells them when they're done.
   actions:
     - theme: brand
       text: Install and Quick Start

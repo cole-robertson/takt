@@ -1,5 +1,5 @@
 title: Takt
-description: "Takt is a single-binary job scheduler for coding agents across multiple machines over SSH."
+description: "The agent-native job scheduler for your software factory. Your coding agents hand it builds and tests; it runs them on the right machine of yours, at the right time, and tells them when they're done."
 url: https://takt.now
 lang: en-US
 timezone: Europe/Berlin

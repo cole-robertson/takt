@@ -1,8 +1,8 @@
 # Takt
 
-The software factory floor for your coding agents. One static Go binary, SSH only, SQLite state.
+The agent-native job scheduler for your software factory. Your coding agents hand it builds and tests; it runs them on the right machine of yours, at the right time, and tells them when they're done.
 
-Agents hand Takt builds, test suites, and benchmarks; Takt runs them on the fastest fitting machine, enforces native memory and CPU limits, cancels doomed siblings across machines, deduplicates identical runs, and pushes results back.
+One static Go binary, SSH only, SQLite state: Takt enforces native memory and CPU limits, cancels doomed siblings across machines, deduplicates identical runs, and pushes results back.
 
 - Documentation: [takt.now](https://takt.now) (source in `docs/`)
 - Design: [DESIGN.md](DESIGN.md)
