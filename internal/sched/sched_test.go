@@ -1,0 +1,164 @@
+package sched
+
+import (
+	"testing"
+	"time"
+
+	"takt.now/takt/internal/model"
+	"takt.now/takt/internal/store"
+)
+
+func TestPlacementPrefersFastestFittingMachine(t *testing.T) {
+	now := time.Now()
+	machines := []model.Machine{
+		{Name: "slow-laptop", OS: "darwin", Cores: 8, MemTotalMB: 16384, MemAvailMB: 10000, Online: true, Features: []string{"darwin", "ruby"}},
+		{Name: "chalk", OS: "linux", Cores: 24, MemTotalMB: 65536, MemAvailMB: 40000, Online: true, Features: []string{"linux", "ruby"}},
+	}
+	history := map[string]model.HistoryStats{
+		store.HistoryKey("rails-system", "slow-laptop"): {Kind: "rails-system", Machine: "slow-laptop", Samples: 5, P50Sec: 600, P80Sec: 720},
+		store.HistoryKey("rails-system", "chalk"):       {Kind: "rails-system", Machine: "chalk", Samples: 5, P50Sec: 180, P80Sec: 210},
+	}
+	job := model.Job{
+		ID: "j1", Kind: "rails-system", Priority: model.PriorityCheck, State: model.StateQueued,
+		Needs: model.Needs{Cores: 4, MemMB: 4096, Features: []string{"ruby"}}, CreatedAt: now,
+	}
+
+	actions := Plan(Snapshot{Now: now, Machines: machines, Queued: []model.Job{job}, History: history})
+	if len(actions) != 1 || actions[0].Kind != ActionStart || actions[0].Machine != "chalk" {
+		t.Fatalf("expected start on chalk, got %+v", actions)
+	}
+}
+
+func TestMachineSideConstraintsAndCooldown(t *testing.T) {
+	now := time.Now()
+	machines := []model.Machine{
+		{
+			Name: "mba", OS: "darwin", Cores: 8, MemTotalMB: 16384, MemAvailMB: 10000, Online: true,
+			Features:    []string{"browser", "ruby"},
+			Constraints: model.Constraints{DenyFeatures: []string{"browser"}},
+		},
+		{
+			Name: "cooled", OS: "linux", Cores: 16, MemTotalMB: 32768, MemAvailMB: 20000, Online: true,
+			Features:      []string{"browser", "ruby"},
+			CooldownUntil: now.Add(time.Minute),
+		},
+	}
+	job := model.Job{
+		ID: "j1", Kind: "browser-test", Priority: model.PriorityCheck, State: model.StateQueued,
+		Needs: model.Needs{Cores: 2, MemMB: 2048, Features: []string{"browser"}}, CreatedAt: now,
+	}
+
+	actions := Plan(Snapshot{Now: now, Machines: machines, Queued: []model.Job{job}})
+	if len(actions) != 0 {
+		t.Fatalf("expected no placement (denied + cooldown), got %+v", actions)
+	}
+}
+
+func TestMemAvailableFloorAndLearnedPeakRAM(t *testing.T) {
+	now := time.Now()
+	machines := []model.Machine{
+		{Name: "tight", OS: "linux", Cores: 16, MemTotalMB: 32768, MemAvailMB: 5000, MemPSI: 1.0, Online: true},
+		{Name: "roomy", OS: "linux", Cores: 16, MemTotalMB: 32768, MemAvailMB: 20000, MemPSI: 1.0, Online: true},
+	}
+	// Agent under-declared 1024 MB, but history recorded 4096 MB peak RAM.
+	history := map[string]model.HistoryStats{
+		store.HistoryKey("rails-unit", "tight"): {Kind: "rails-unit", Machine: "tight", Samples: 3, P50Sec: 60, PeakMemMB: 4096},
+	}
+	job := model.Job{
+		ID: "j1", Kind: "rails-unit", Priority: model.PriorityCheck, State: model.StateQueued,
+		Needs: model.Needs{Cores: 2, MemMB: 1024}, CreatedAt: now,
+	}
+	// tight has 5000 MB avail < 4096 + 2048 headroom, so roomy must be chosen.
+	actions := Plan(Snapshot{Now: now, Machines: machines, Queued: []model.Job{job}, History: history})
+	if len(actions) != 1 || actions[0].Machine != "roomy" {
+		t.Fatalf("expected placement on roomy due to MemAvailable floor + learned peak RAM, got %+v", actions)
+	}
+}
+
+func TestPreemptionLeastWorkLostAndNomination(t *testing.T) {
+	now := time.Now()
+	machines := []model.Machine{
+		{Name: "chalk", OS: "linux", Cores: 8, MemTotalMB: 32768, MemAvailMB: 16000, Online: true},
+	}
+	running := []model.Job{
+		{ID: "old-check", Machine: "chalk", Priority: model.PriorityCheck, State: model.StateRunning, Preemptible: true, Needs: model.Needs{Cores: 4, MemMB: 4096}, StartedAt: now.Add(-8 * time.Minute)},
+		{ID: "new-check", Machine: "chalk", Priority: model.PriorityCheck, State: model.StateRunning, Preemptible: true, Needs: model.Needs{Cores: 4, MemMB: 4096}, StartedAt: now.Add(-30 * time.Second)},
+	}
+	ship := model.Job{
+		ID: "ship-1", Priority: model.PriorityShip, State: model.StateQueued,
+		Needs: model.Needs{Cores: 4, MemMB: 4096}, CreatedAt: now,
+	}
+
+	actions := Plan(Snapshot{Now: now, Machines: machines, Running: running, Queued: []model.Job{ship}})
+	var nominated, preempted string
+	var mode PreemptMode
+	for _, a := range actions {
+		if a.Kind == ActionNominate {
+			nominated = a.JobID
+		}
+		if a.Kind == ActionPreempt {
+			preempted = a.JobID
+			mode = a.PreemptMode
+		}
+	}
+	if nominated != "ship-1" {
+		t.Fatalf("expected nomination for ship-1, got %+v", actions)
+	}
+	if preempted != "new-check" {
+		t.Fatalf("expected least-work-lost victim new-check, got %q (%+v)", preempted, actions)
+	}
+	if mode != PreemptFreeze {
+		t.Fatalf("expected freeze mode on linux, got %s", mode)
+	}
+}
+
+func TestBackfillUsesP80Window(t *testing.T) {
+	now := time.Now()
+	machines := []model.Machine{
+		{Name: "chalk", OS: "linux", Cores: 8, MemTotalMB: 32768, MemAvailMB: 20000, Online: true},
+	}
+	// chalk is nominated for big-ship starting in 90s.
+	noms := map[string]Nomination{
+		"chalk": {JobID: "big-ship", Machine: "chalk", ExpectedStartAt: now.Add(90 * time.Second)},
+	}
+	history := map[string]model.HistoryStats{
+		store.HistoryKey("fast-lint", "chalk"): {Kind: "fast-lint", Machine: "chalk", Samples: 5, P50Sec: 20, P80Sec: 30},
+		store.HistoryKey("slow-unit", "chalk"): {Kind: "slow-unit", Machine: "chalk", Samples: 5, P50Sec: 70, P80Sec: 120},
+	}
+	queued := []model.Job{
+		{ID: "q-slow", Kind: "slow-unit", Priority: model.PriorityCheck, State: model.StateQueued, Needs: model.Needs{Cores: 2, MemMB: 1024}, CreatedAt: now},
+		{ID: "q-fast", Kind: "fast-lint", Priority: model.PriorityCheck, State: model.StateQueued, Needs: model.Needs{Cores: 2, MemMB: 1024}, CreatedAt: now.Add(time.Second)},
+	}
+
+	actions := Plan(Snapshot{Now: now, Machines: machines, Queued: queued, History: history, Nominations: noms})
+	if len(actions) != 1 || actions[0].Kind != ActionStart || actions[0].JobID != "q-fast" {
+		t.Fatalf("expected only q-fast (p80=30s <= 90s) to backfill, got %+v", actions)
+	}
+}
+
+func TestGroupFailFastSupersedeAndDedupe(t *testing.T) {
+	active := []model.Job{
+		{ID: "g1-a", GroupID: "g1", FailFast: true, State: model.StateFailed},
+		{ID: "g1-b", GroupID: "g1", FailFast: true, State: model.StateRunning, Machine: "mba"},
+		{ID: "sup-old", SupersedeKey: "branch:foo", State: model.StateRunning, Machine: "chalk"},
+		{ID: "dup-1", DedupeKey: "abc123", State: model.StateRunning, Machine: "chalk"},
+	}
+
+	ff := GroupFailFast(active[0], active)
+	if len(ff) != 1 || ff[0].JobID != "g1-b" || ff[0].Kind != ActionCancel {
+		t.Fatalf("expected fail-fast cancel of g1-b, got %+v", ff)
+	}
+
+	sup := SupersedeTargets(model.Job{ID: "sup-new", SupersedeKey: "branch:foo"}, active)
+	if len(sup) != 1 || sup[0].JobID != "sup-old" {
+		t.Fatalf("expected supersede cancel of sup-old, got %+v", sup)
+	}
+
+	dup, ok := FindInFlightDuplicate(model.Job{ID: "dup-2", DedupeKey: "abc123"}, active)
+	if !ok || dup.ID != "dup-1" {
+		t.Fatalf("expected in-flight dedupe hit on dup-1, got %v %+v", ok, dup)
+	}
+	if _, ok := FindInFlightDuplicate(model.Job{ID: "dup-3", DedupeKey: "abc123", NoCache: true}, active); ok {
+		t.Fatalf("expected NoCache to skip in-flight dedupe")
+	}
+}

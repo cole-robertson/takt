@@ -1,0 +1,391 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"takt.now/takt/internal/coord"
+	"takt.now/takt/internal/install"
+	mcpserver "takt.now/takt/internal/mcp"
+	"takt.now/takt/internal/model"
+	taktssh "takt.now/takt/internal/ssh"
+	"takt.now/takt/internal/worker"
+)
+
+func main() {
+	if len(os.Args) < 2 {
+		usage()
+		os.Exit(2)
+	}
+	sub := os.Args[1]
+	args := os.Args[2:]
+	stateDir := os.Getenv("TAKT_STATE_DIR")
+
+	switch sub {
+	case "worker":
+		os.Exit(worker.RunCLI(args))
+	case "serve":
+		runServe(stateDir)
+	case "init":
+		exe, _ := os.Executable()
+		if err := install.Init(exe); err != nil {
+			fatal(err)
+		}
+	case "add":
+		runAdd(stateDir, args)
+	case "machines":
+		runMachines(stateDir)
+	case "submit":
+		runSubmit(stateDir, args, false)
+	case "run":
+		runSubmit(stateDir, args, true)
+	case "wait":
+		runWait(stateDir, args)
+	case "logs":
+		runLogs(stateDir, args)
+	case "cancel":
+		runCancel(stateDir, args)
+	case "status":
+		runStatus(stateDir, args)
+	case "mcp":
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		if err := mcpserver.ServeStdio(ctx, stateDir); err != nil {
+			fatal(err)
+		}
+	case "-h", "--help", "help":
+		usage()
+	default:
+		fmt.Fprintf(os.Stderr, "takt: unknown command %q\n", sub)
+		usage()
+		os.Exit(2)
+	}
+}
+
+func usage() {
+	fmt.Println(`takt: the software factory floor for your agents
+
+Commands:
+  takt init                     Set up SSH key, coordinator service, and agent skill
+  takt serve                    Run the coordinator daemon
+  takt add <ssh-host> [flags]   Deploy takt to a machine, probe it, and register it
+  takt machines                 List registered machines and capabilities
+  takt run [flags] -- <cmd>     Submit a job, wait for completion, and print logs
+  takt submit [flags] -- <cmd>  Submit a job and print its ID immediately
+  takt wait <job-id>            Block until a job finishes
+  takt logs <job-id>            Print a job's output log
+  takt cancel <job-id>          Cancel a queued or running job
+  takt status [--json]          Show fleet status, latency, and wasted machine-hours
+  takt mcp                      Run the stdio MCP server
+  takt worker <probe|exec|...>  Worker subcommands invoked over SSH`)
+}
+
+func runServe(stateDir string) {
+	c, err := coord.New(coord.Config{StateDir: stateDir})
+	if err != nil {
+		fatal(err)
+	}
+	defer c.Close()
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	fmt.Printf("takt coordinator listening on %s\n", coord.SocketPath(stateDir))
+	if err := c.ServeUnix(ctx); err != nil {
+		fatal(err)
+	}
+}
+
+func runAdd(stateDir string, args []string) {
+	fs := flag.NewFlagSet("add", flag.ExitOnError)
+	name := fs.String("name", "", "Machine name (defaults to host)")
+	binDir := fs.String("bin-dir", "", "Directory with cross-compiled takt-<os>-<arch> binaries")
+	denyFeats := fs.String("deny-features", "", "Comma-separated features this machine refuses (e.g. browser)")
+	maxCores := fs.Int("max-cores", 0, "Cap cores used on this machine")
+	minPrio := fs.String("min-priority", "", "Minimum priority class accepted (ship, check, explore, idle)")
+	noDeploy := fs.Bool("no-deploy", false, "Skip copying the takt binary")
+	_ = fs.Parse(args)
+
+	if fs.NArg() < 1 {
+		fatal(fmt.Errorf("usage: takt add <ssh-host> [--name NAME] [--bin-dir DIR]"))
+	}
+	host := fs.Arg(0)
+	if *name == "" {
+		*name = strings.Split(host, ".")[0]
+		if at := strings.LastIndex(*name, "@"); at >= 0 {
+			*name = (*name)[at+1:]
+		}
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	var m model.Machine
+	var err error
+	if host == "local" {
+		m = worker.Probe(*name, "local")
+	} else {
+		pool := taktssh.NewPool("")
+		defer pool.Close()
+
+		if !*noDeploy {
+			goos, goarch, err := pool.RemoteOSArch(ctx, host)
+			if err != nil {
+				fatal(fmt.Errorf("detect remote OS/arch on %s: %w", host, err))
+			}
+			binPath := findBinary(*binDir, goos, goarch)
+			if binPath == "" {
+				fatal(fmt.Errorf("no binary found for %s/%s (build with GOOS=%s GOARCH=%s or pass --bin-dir)", goos, goarch, goos, goarch))
+			}
+			fmt.Printf("Deploying %s (%s/%s) to %s...\n", filepath.Base(binPath), goos, goarch, host)
+			if err := pool.DeployBinary(ctx, host, binPath); err != nil {
+				fatal(err)
+			}
+		}
+		m, err = pool.Probe(ctx, *name, host)
+		if err != nil {
+			fatal(err)
+		}
+	}
+
+	if *denyFeats != "" {
+		for _, f := range strings.Split(*denyFeats, ",") {
+			if f = strings.TrimSpace(f); f != "" {
+				m.Constraints.DenyFeatures = append(m.Constraints.DenyFeatures, f)
+			}
+		}
+	}
+	if *maxCores > 0 {
+		m.Constraints.MaxCores = *maxCores
+	}
+	if *minPrio != "" {
+		p, err := model.ParsePriority(*minPrio)
+		if err != nil {
+			fatal(err)
+		}
+		m.Constraints.MinPriority = p
+	}
+
+	client := coord.NewClient(stateDir)
+	if err := client.AddMachine(ctx, m); err != nil {
+		fatal(err)
+	}
+	fmt.Printf("Added %s (%s/%s, %d cores, %d MB RAM, %d MB avail, features: %s)\n",
+		m.Name, m.OS, m.Arch, m.Cores, m.MemTotalMB, m.MemAvailMB, strings.Join(m.Features, ","))
+}
+
+func findBinary(binDir, goos, goarch string) string {
+	candidates := []string{}
+	if binDir != "" {
+		candidates = append(candidates, filepath.Join(binDir, fmt.Sprintf("takt-%s-%s", goos, goarch)))
+	}
+	if exe, err := os.Executable(); err == nil {
+		dir := filepath.Dir(exe)
+		candidates = append(candidates, filepath.Join(dir, fmt.Sprintf("takt-%s-%s", goos, goarch)))
+		if goos == runtime.GOOS && goarch == runtime.GOARCH {
+			candidates = append(candidates, exe)
+		}
+	}
+	for _, p := range candidates {
+		if _, err := os.Stat(p); err == nil {
+			return p
+		}
+	}
+	return ""
+}
+
+func runMachines(stateDir string) {
+	ms, err := coord.NewClient(stateDir).Machines(context.Background())
+	if err != nil {
+		fatal(err)
+	}
+	for _, m := range ms {
+		state := "online"
+		if !m.Online {
+			state = "offline"
+		} else if time.Now().Before(m.CooldownUntil) {
+			state = "cooldown"
+		}
+		fmt.Printf("%-14s %-8s %s/%-6s %2d cores  %5d/%5d MB avail  features=%s\n",
+			m.Name, state, m.OS, m.Arch, m.EffectiveCores(), m.MemAvailMB, m.MemTotalMB, strings.Join(m.Features, ","))
+	}
+}
+
+func runSubmit(stateDir string, args []string, block bool) {
+	fs := flag.NewFlagSet("submit", flag.ExitOnError)
+	prioStr := fs.String("priority", "check", "Priority class: ship, check, explore, idle")
+	cores := fs.Int("cores", 1, "CPU cores needed")
+	mem := fs.String("mem", "512M", "RAM needed (e.g. 512M, 4G)")
+	gpuMem := fs.Int("gpu-mem", 0, "GPU VRAM needed in MB")
+	features := fs.String("feature", "", "Comma-separated required features")
+	exclusive := fs.Bool("exclusive", false, "Require machine to be idle")
+	kind := fs.String("kind", "", "Job kind for history")
+	cwd := fs.String("cwd", "", "Working directory (defaults to current dir)")
+	groupID := fs.String("group", "", "Group ID")
+	failFast := fs.Bool("fail-fast", false, "Cancel group siblings on failure")
+	supersede := fs.String("supersede", "", "Supersede key")
+	noCache := fs.Bool("no-cache", false, "Bypass pass cache and dedupe")
+	timeoutSec := fs.Int("timeout", 3600, "Timeout in seconds")
+	_ = fs.Parse(args)
+
+	cmdParts := fs.Args()
+	if len(cmdParts) == 0 {
+		fatal(fmt.Errorf("missing command after --"))
+	}
+	prio, err := model.ParsePriority(*prioStr)
+	if err != nil {
+		fatal(err)
+	}
+	if *cwd == "" {
+		*cwd, _ = os.Getwd()
+	}
+	var featList []string
+	if *features != "" {
+		for _, f := range strings.Split(*features, ",") {
+			if f = strings.TrimSpace(f); f != "" {
+				featList = append(featList, f)
+			}
+		}
+	}
+	j, err := coord.NewClient(stateDir).Submit(context.Background(), model.Job{
+		Command:      strings.Join(cmdParts, " "),
+		WorkDir:      *cwd,
+		Kind:         *kind,
+		Priority:     prio,
+		GroupID:      *groupID,
+		FailFast:     *failFast,
+		SupersedeKey: *supersede,
+		NoCache:      *noCache,
+		TimeoutSec:   *timeoutSec,
+		Needs: model.Needs{
+			Cores:     *cores,
+			MemMB:     parseMemMB(*mem),
+			GPUMemMB:  *gpuMem,
+			Features:  featList,
+			Exclusive: *exclusive,
+		},
+	})
+	if err != nil {
+		fatal(err)
+	}
+	if !block {
+		fmt.Printf("%s %s\n", j.ID, j.State)
+		return
+	}
+	done, err := coord.NewClient(stateDir).Wait(context.Background(), j.ID)
+	if err != nil {
+		fatal(err)
+	}
+	if logs, err := coord.NewClient(stateDir).Logs(context.Background(), done.ID); err == nil && logs != "" {
+		fmt.Print(logs)
+	}
+	fmt.Fprintf(os.Stderr, "takt: %s %s on %s in %.1fs (exit %d)\n",
+		done.ID, done.State, done.Machine, done.EndedAt.Sub(done.StartedAt).Seconds(), done.ExitCode)
+	if done.State != model.StateDone {
+		if done.ExitCode != 0 {
+			os.Exit(done.ExitCode)
+		}
+		os.Exit(1)
+	}
+}
+
+func runWait(stateDir string, args []string) {
+	if len(args) < 1 {
+		fatal(fmt.Errorf("usage: takt wait <job-id>"))
+	}
+	j, err := coord.NewClient(stateDir).Wait(context.Background(), args[0])
+	if err != nil {
+		fatal(err)
+	}
+	fmt.Printf("%s %s on %s exit=%d duration=%.1fs peak_mem=%dMB %s\n",
+		j.ID, j.State, j.Machine, j.ExitCode, j.EndedAt.Sub(j.StartedAt).Seconds(), j.PeakMemMB, j.Reason)
+	if j.State != model.StateDone {
+		if j.ExitCode != 0 {
+			os.Exit(j.ExitCode)
+		}
+		os.Exit(1)
+	}
+}
+
+func runLogs(stateDir string, args []string) {
+	if len(args) < 1 {
+		fatal(fmt.Errorf("usage: takt logs <job-id>"))
+	}
+	logs, err := coord.NewClient(stateDir).Logs(context.Background(), args[0])
+	if err != nil {
+		fatal(err)
+	}
+	fmt.Print(logs)
+}
+
+func runCancel(stateDir string, args []string) {
+	if len(args) < 1 {
+		fatal(fmt.Errorf("usage: takt cancel <job-id>"))
+	}
+	if err := coord.NewClient(stateDir).Cancel(context.Background(), args[0]); err != nil {
+		fatal(err)
+	}
+	fmt.Printf("cancelled %s\n", args[0])
+}
+
+func runStatus(stateDir string, args []string) {
+	fs := flag.NewFlagSet("status", flag.ExitOnError)
+	asJSON := fs.Bool("json", false, "Output JSON")
+	_ = fs.Parse(args)
+
+	st, err := coord.NewClient(stateDir).Status(context.Background())
+	if err != nil {
+		fatal(err)
+	}
+	if *asJSON {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		_ = enc.Encode(st)
+		return
+	}
+	fmt.Printf("Machines (%d):\n", len(st.Machines))
+	for _, m := range st.Machines {
+		state := "online"
+		if !m.Online {
+			state = "offline"
+		} else if time.Now().Before(m.CooldownUntil) {
+			state = "cooldown"
+		}
+		fmt.Printf("  %-14s %-8s cores=%d/%d  mem_res=%dMB  mem_avail=%dMB  running=%d\n",
+			m.Name, state, m.ReservedCores, m.EffectiveCores(), m.ReservedMemMB, m.MemAvailMB, m.RunningJobs)
+	}
+	fmt.Printf("\nRunning (%d), Queued (%d), Cache hits (24h): %d, Dedupe hits: %d\n",
+		len(st.Running), len(st.Queued), st.CacheHits, st.DedupeHits)
+	fmt.Printf("Submit-to-result (24h): median %.1fs, p90 %.1fs\n", st.MedianSubmitSec, st.P90SubmitSec)
+	if len(st.WasteHours) > 0 {
+		fmt.Printf("Wasted machine-hours (24h):")
+		for k, v := range st.WasteHours {
+			fmt.Printf(" %s=%.2fh", k, v)
+		}
+		fmt.Println()
+	}
+}
+
+func parseMemMB(s string) int {
+	s = strings.ToUpper(strings.TrimSpace(s))
+	if strings.HasSuffix(s, "G") || strings.HasSuffix(s, "GB") {
+		n, _ := strconv.Atoi(strings.TrimRight(s, "GB"))
+		return n * 1024
+	}
+	n, _ := strconv.Atoi(strings.TrimRight(s, "MB"))
+	return n
+}
+
+func fatal(err error) {
+	fmt.Fprintf(os.Stderr, "takt: %v\n", err)
+	os.Exit(1)
+}

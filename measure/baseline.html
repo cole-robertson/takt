@@ -1,0 +1,59 @@
+<title>Queue Baseline</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Space+Grotesk:wght@600&family=JetBrains+Mono&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#f4f2ec;--fg:#1c1b18;--muted:#5e5a52;--line:#d9d4c7;--card:#fbfaf6;--ok:#3f7d4e;--real:#b4532a;--flaky:#c99a2e;--infra:#7a6fb0;--accent:#c2410c}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--bg:#14130f;--fg:#ece8df;--muted:#a39d90;--line:#2e2b24;--card:#1b1a15;--ok:#6fbf82;--real:#e0794a;--flaky:#e3b955;--infra:#a89ee0;--accent:#fb923c;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#14130f;--fg:#ece8df;--muted:#a39d90;--line:#2e2b24;--card:#1b1a15;--ok:#6fbf82;--real:#e0794a;--flaky:#e3b955;--infra:#a89ee0;--accent:#fb923c;color-scheme:dark}
+body{background:var(--bg);color:var(--fg);font:16px/1.55 Inter,system-ui,sans-serif;padding-block:32px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+main{max-width:820px;margin:0 auto}
+.k{font:500 .75rem "JetBrains Mono",monospace;letter-spacing:.12em;color:var(--accent);text-transform:uppercase}
+h1{font:600 2rem/1.15 "Space Grotesk",sans-serif;margin:8px 0 6px;text-wrap:balance}
+h2{font:600 1.15rem "Space Grotesk",sans-serif;margin:34px 0 10px}
+p{color:var(--muted);margin:4px 0}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin-top:20px}
+.tile{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px}
+.tile b{display:block;font:600 1.7rem "Space Grotesk",sans-serif}
+.tile span{color:var(--muted);font-size:.9rem}
+.stack{display:flex;height:34px;border-radius:6px;overflow:hidden;border:1px solid var(--line)}
+.stack div{height:100%}
+.legend{display:flex;flex-wrap:wrap;gap:14px;margin-top:8px;font-size:.9rem;color:var(--muted)}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:middle}
+.row{display:grid;grid-template-columns:90px 1fr 70px;gap:10px;align-items:center;margin:8px 0;font-size:.95rem}
+.row .bar{display:flex;height:16px;border-radius:4px;overflow:hidden;background:var(--line)}
+.row .n{text-align:right;color:var(--muted);font-family:"JetBrains Mono",monospace;font-size:.85rem}
+ul{padding-left:20px} li{margin:6px 0}
+</style>
+<main>
+<div class="k">Takt · Landing queue baseline</div>
+<h1>19 to 27 November: half the test machines' time went to runs that didn't land</h1>
+<p>Chat with Work's landing queue, from its own records. Measured by Antigravity; the next report is on Friday 4 December.</p>
+
+<div class="tiles">
+<div class="tile"><b>20 min</b><span>typical time from queued to landed</span></div>
+<div class="tile"><b>1 h 12</b><span>slowest tenth (max 2 h 59)</span></div>
+<div class="tile"><b>101 h</b><span>machine time on test runs</span></div>
+<div class="tile"><b>51%</b><span>of it on runs that failed</span></div>
+</div>
+
+<h2>Where the 101 machine-hours went</h2>
+<div class="stack" role="img" aria-label="Landed 49.3 hours, real failures 27.7, flaky 12.9, machine trouble 11.6">
+<div style="width:48.6%;background:var(--ok)"></div><div style="width:27.3%;background:var(--real)"></div><div style="width:12.7%;background:var(--flaky)"></div><div style="width:11.5%;background:var(--infra)"></div>
+</div>
+<div class="legend"><span><i style="background:var(--ok)"></i>Passed and landed 49.3 h</span><span><i style="background:var(--real)"></i>A change's own failing test 27.7 h</span><span><i style="background:var(--flaky)"></i>Flaky test 12.9 h</span><span><i style="background:var(--infra)"></i>Machine trouble 11.6 h</span></div>
+
+<h2>By machine: share of runs that failed, and why</h2>
+<div class="row"><span>chalk</span><div class="bar"><div style="width:28.8%;background:var(--real)"></div><div style="width:12.6%;background:var(--flaky)"></div><div style="width:8.5%;background:var(--infra)"></div></div><span class="n">413 runs</span></div>
+<div class="row"><span>MacBook Air</span><div class="bar"><div style="width:28.8%;background:var(--real)"></div><div style="width:11.6%;background:var(--flaky)"></div><div style="width:13%;background:var(--infra)"></div></div><span class="n">146 runs</span></div>
+<div class="row"><span>Mac mini</span><div class="bar"><div style="width:30.5%;background:var(--real)"></div><div style="width:14.2%;background:var(--flaky)"></div><div style="width:9.2%;background:var(--infra)"></div></div><span class="n">141 runs</span></div>
+<p>Each bar is the share of that machine's runs: own failures, flaky, machine trouble. The rest passed.</p>
+
+<h2>What it says</h2>
+<ul>
+<li><b>The biggest waste is changes that fail their own tests in the queue: 28 hours.</b> Each failed change costs a full run and, in a batch, the batch's time too. Running a change's affected tests before it enters the queue is the cheapest fix.</li>
+<li><b>Flaky tests and machine trouble together: 24 hours,</b> about 3 machine-hours a day. That is the part a scheduler like Takt (quarantine, retry elsewhere, placement) removes outright.</li>
+<li><b>The MacBook Air fails somewhat more on machine trouble (13% vs 9%),</b> not dramatically. Over the week, machines matter less than failing changes and flaky tests. Today's bad afternoon was the exception.</li>
+<li><b>People feel the slowest tenth:</b> one change in ten waited over an hour, mostly behind other changes' failures.</li>
+</ul>
+<p>Caveat: failure causes are classified from log patterns; a few may be misfiled. A once-a-minute load and memory log now runs on every machine for next week's comparison.</p>
+</main>

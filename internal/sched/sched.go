@@ -1,0 +1,495 @@
+package sched
+
+import (
+	"sort"
+	"time"
+
+	"takt.now/takt/internal/model"
+	"takt.now/takt/internal/store"
+)
+
+const (
+	DefaultMemHeadroomMB = 2048 // Keep 2 GB real MemAvailable floor for OS/desktop/agents.
+	MaxMemPSI            = 10.0 // Linux PSI some avg10 threshold.
+	DefaultEstDuration   = 120.0
+	AgingStep            = 10 * time.Minute
+)
+
+// Snapshot is the immutable state evaluated by the pure scheduler.
+type Snapshot struct {
+	Now         time.Time
+	Machines    []model.Machine
+	Running     []model.Job
+	Queued      []model.Job
+	History     map[string]model.HistoryStats
+	Nominations map[string]Nomination // machineName -> active nomination
+}
+
+// Nomination reserves a machine for a high-priority waiting job while victims clear or running work finishes.
+type Nomination struct {
+	JobID           string
+	Machine         string
+	ExpectedStartAt time.Time
+}
+
+type ActionKind string
+
+const (
+	ActionStart    ActionKind = "start"
+	ActionPreempt  ActionKind = "preempt"
+	ActionNominate ActionKind = "nominate"
+	ActionCancel   ActionKind = "cancel"
+)
+
+type PreemptMode string
+
+const (
+	PreemptFreeze PreemptMode = "freeze" // Linux cgroup.freeze + memory.reclaim or SIGSTOP
+	PreemptKill   PreemptMode = "kill"   // Stop and requeue when RAM cannot be reclaimed
+)
+
+type Action struct {
+	Kind        ActionKind
+	JobID       string
+	Machine     string
+	Reason      string
+	PreemptMode PreemptMode
+	ExpectedAt  time.Time
+}
+
+type usage struct {
+	cores     int
+	memMB     int
+	gpuMemMB  int
+	jobs      int
+	exclusive bool
+}
+
+// EffectiveNeeds combines declared needs with learned peak RAM from history.
+func EffectiveNeeds(j model.Job, history map[string]model.HistoryStats) model.Needs {
+	n := j.Needs
+	if n.Cores <= 0 {
+		n.Cores = 1
+	}
+	if n.MemMB <= 0 {
+		n.MemMB = 512
+	}
+	// If history shows a higher peak RAM across machines for this kind, respect it so we do not OOM.
+	for _, h := range history {
+		if h.Kind == j.Kind && h.PeakMemMB > n.MemMB {
+			n.MemMB = h.PeakMemMB
+		}
+	}
+	return n
+}
+
+// MachineFitsStatic checks constraints that do not depend on currently running jobs.
+func MachineFitsStatic(m model.Machine, j model.Job, n model.Needs, now time.Time) bool {
+	if !m.Online {
+		return false
+	}
+	if !m.CooldownUntil.IsZero() && now.Before(m.CooldownUntil) {
+		return false
+	}
+	if j.Priority < m.Constraints.MinPriority {
+		return false
+	}
+	for _, tried := range j.TriedMachines {
+		if tried == m.Name {
+			return false
+		}
+	}
+	for _, req := range n.Features {
+		if !m.HasFeature(req) {
+			return false
+		}
+		for _, denied := range m.Constraints.DenyFeatures {
+			if denied == req {
+				return false
+			}
+		}
+	}
+	if m.EffectiveCores() < n.Cores {
+		return false
+	}
+	if m.MemTotalMB > 0 && m.MemTotalMB < n.MemMB {
+		return false
+	}
+	if n.GPUMemMB > 0 && m.TotalGPUMemMB() < n.GPUMemMB {
+		return false
+	}
+	return true
+}
+
+// MachineFitsNow checks both static fit and live reserved + MemAvailable/PSI capacity.
+func MachineFitsNow(m model.Machine, u usage, j model.Job, n model.Needs, now time.Time) bool {
+	if !MachineFitsStatic(m, j, n, now) {
+		return false
+	}
+	if u.exclusive || (n.Exclusive && u.jobs > 0) {
+		return false
+	}
+	if m.EffectiveCores()-u.cores < n.Cores {
+		return false
+	}
+	if m.MemTotalMB > 0 && m.MemTotalMB-u.memMB < n.MemMB {
+		return false
+	}
+	// Live memory floor: never place if actual MemAvailable cannot cover the job + headroom.
+	if m.MemAvailMB > 0 && m.MemAvailMB < n.MemMB+DefaultMemHeadroomMB {
+		return false
+	}
+	if m.MemPSI >= MaxMemPSI {
+		return false
+	}
+	if n.GPUMemMB > 0 && m.TotalGPUMemMB()-u.gpuMemMB < n.GPUMemMB {
+		return false
+	}
+	return true
+}
+
+// ScoreMachine returns a higher score for faster, warmer, healthier, less-loaded machines.
+func ScoreMachine(m model.Machine, u usage, j model.Job, history map[string]model.HistoryStats) float64 {
+	score := 100.0
+	if h, ok := history[store.HistoryKey(j.Kind, m.Name)]; ok && h.Samples > 0 {
+		// Faster p50 gives a strong bonus (up to +100).
+		if h.P50Sec > 0 {
+			score += 1000.0 / (10.0 + h.P50Sec)
+		}
+		// Penalize machines with historical infra failures on this kind.
+		score -= float64(h.InfraFails) * 15.0
+	} else {
+		// Cold start: prefer machines with more cores.
+		score += float64(m.EffectiveCores()) * 0.5
+	}
+	if m.HasWarmEnv(j.EnvHash) {
+		score += 15.0
+	}
+	// Buildkite-style recency-of-success tie-breaker.
+	if !m.LastSuccessAt.IsZero() {
+		score += 5.0
+	}
+	// Spread load across machines (LeastAllocated).
+	if m.EffectiveCores() > 0 {
+		freeRatio := float64(m.EffectiveCores()-u.cores) / float64(m.EffectiveCores())
+		score += freeRatio * 10.0
+	}
+	return score
+}
+
+func expectedDuration(j model.Job, machine string, history map[string]model.HistoryStats, useP80 bool) float64 {
+	if h, ok := history[store.HistoryKey(j.Kind, machine)]; ok && h.Samples > 0 {
+		if useP80 && h.P80Sec > 0 {
+			return h.P80Sec
+		}
+		if h.P50Sec > 0 {
+			return h.P50Sec
+		}
+	}
+	return DefaultEstDuration
+}
+
+// Plan computes the next batch of scheduling actions from an immutable snapshot.
+func Plan(snap Snapshot) []Action {
+	now := snap.Now
+	if now.IsZero() {
+		now = time.Now()
+	}
+
+	// Build machine map and current usage.
+	machines := make(map[string]model.Machine, len(snap.Machines))
+	used := make(map[string]usage, len(snap.Machines))
+	runningByMachine := make(map[string][]model.Job)
+	for _, m := range snap.Machines {
+		machines[m.Name] = m
+	}
+	for _, r := range snap.Running {
+		if r.State != model.StateRunning {
+			continue
+		}
+		u := used[r.Machine]
+		n := EffectiveNeeds(r, snap.History)
+		u.cores += n.Cores
+		u.memMB += n.MemMB
+		u.gpuMemMB += n.GPUMemMB
+		u.jobs++
+		if n.Exclusive {
+			u.exclusive = true
+		}
+		used[r.Machine] = u
+		runningByMachine[r.Machine] = append(runningByMachine[r.Machine], r)
+	}
+
+	// Copy active nominations.
+	nominations := make(map[string]Nomination, len(snap.Nominations))
+	for k, v := range snap.Nominations {
+		nominations[k] = v
+	}
+
+	// Sort queued jobs: priority desc, then aged FIFO (older jobs first).
+	queued := append([]model.Job(nil), snap.Queued...)
+	sort.SliceStable(queued, func(i, j int) bool {
+		if queued[i].Priority != queued[j].Priority {
+			return queued[i].Priority > queued[j].Priority
+		}
+		return queued[i].CreatedAt.Before(queued[j].CreatedAt)
+	})
+
+	var actions []Action
+	for _, j := range queued {
+		if j.State != model.StateQueued {
+			continue
+		}
+		n := EffectiveNeeds(j, snap.History)
+
+		// 1. Find all feasible machines right now.
+		var candidates []model.Machine
+		for _, m := range snap.Machines {
+			if !MachineFitsNow(m, used[m.Name], j, n, now) {
+				continue
+			}
+			// Respect active nomination by a higher-priority job, unless this job fits in the backfill window (p80).
+			if nom, ok := nominations[m.Name]; ok && nom.JobID != j.ID {
+				p80 := time.Duration(expectedDuration(j, m.Name, snap.History, true) * float64(time.Second))
+				if now.Add(p80).After(nom.ExpectedStartAt) {
+					continue
+				}
+			}
+			candidates = append(candidates, m)
+		}
+
+		if len(candidates) > 0 {
+			best := candidates[0]
+			bestScore := ScoreMachine(best, used[best.Name], j, snap.History)
+			for _, m := range candidates[1:] {
+				sc := ScoreMachine(m, used[m.Name], j, snap.History)
+				if sc > bestScore || (sc == bestScore && m.Name < best.Name) {
+					best = m
+					bestScore = sc
+				}
+			}
+			actions = append(actions, Action{
+				Kind:    ActionStart,
+				JobID:   j.ID,
+				Machine: best.Name,
+			})
+			// Account for reservation immediately so subsequent placements in this tick see it.
+			u := used[best.Name]
+			u.cores += n.Cores
+			u.memMB += n.MemMB
+			u.gpuMemMB += n.GPUMemMB
+			u.jobs++
+			if n.Exclusive {
+				u.exclusive = true
+			}
+			used[best.Name] = u
+			delete(nominations, best.Name)
+			continue
+		}
+
+		// 2. No machine fits now. For ship (or aged check), try preemption with least-work-lost victim scoring.
+		agedCheck := j.Priority == model.PriorityCheck && now.Sub(j.CreatedAt) >= AgingStep
+		if j.Priority == model.PriorityShip || agedCheck {
+			if machineName, victims, mode := selectPreemption(snap.Machines, runningByMachine, used, j, n, snap.History, now); machineName != "" {
+				// Nominate machine atomically so nothing steals the freed slot.
+				nom := Nomination{JobID: j.ID, Machine: machineName, ExpectedStartAt: now.Add(5 * time.Second)}
+				nominations[machineName] = nom
+				actions = append(actions, Action{
+					Kind:       ActionNominate,
+					JobID:      j.ID,
+					Machine:    machineName,
+					ExpectedAt: nom.ExpectedStartAt,
+				})
+				for _, v := range victims {
+					actions = append(actions, Action{
+						Kind:        ActionPreempt,
+						JobID:       v.ID,
+						Machine:     machineName,
+						PreemptMode: mode,
+						Reason:      "preempted for " + j.Priority.String() + " job " + j.ID,
+					})
+				}
+				continue
+			}
+		}
+
+		// 3. Otherwise, nominate the best static-fit machine so smaller jobs only backfill if p80 fits.
+		if bestM, expectedAt := estimateNextFree(snap.Machines, runningByMachine, j, n, snap.History, now); bestM != "" {
+			if _, exists := nominations[bestM]; !exists {
+				nominations[bestM] = Nomination{JobID: j.ID, Machine: bestM, ExpectedStartAt: expectedAt}
+				actions = append(actions, Action{
+					Kind:       ActionNominate,
+					JobID:      j.ID,
+					Machine:    bestM,
+					ExpectedAt: expectedAt,
+				})
+			}
+		}
+	}
+
+	return actions
+}
+
+// selectPreemption picks the machine where evicting/freezing lower-priority preemptible jobs
+// frees enough resources while destroying the least elapsed work.
+func selectPreemption(
+	machines []model.Machine,
+	runningByMachine map[string][]model.Job,
+	used map[string]usage,
+	j model.Job,
+	n model.Needs,
+	history map[string]model.HistoryStats,
+	now time.Time,
+) (string, []model.Job, PreemptMode) {
+	bestMachine := ""
+	var bestVictims []model.Job
+	bestLoss := time.Duration(1<<63 - 1)
+	bestMode := PreemptFreeze
+
+	for _, m := range machines {
+		if !MachineFitsStatic(m, j, n, now) {
+			continue
+		}
+		var eligible []model.Job
+		for _, r := range runningByMachine[m.Name] {
+			if r.Preemptible && r.Priority < j.Priority {
+				eligible = append(eligible, r)
+			}
+		}
+		if len(eligible) == 0 {
+			continue
+		}
+		// Sort victims by lowest priority first, then least elapsed work invested (newest first).
+		sort.Slice(eligible, func(a, b int) bool {
+			if eligible[a].Priority != eligible[b].Priority {
+				return eligible[a].Priority < eligible[b].Priority
+			}
+			return eligible[a].StartedAt.After(eligible[b].StartedAt)
+		})
+
+		u := used[m.Name]
+		var chosen []model.Job
+		var loss time.Duration
+		for _, v := range eligible {
+			vn := EffectiveNeeds(v, history)
+			u.cores -= vn.Cores
+			u.memMB -= vn.MemMB
+			u.gpuMemMB -= vn.GPUMemMB
+			u.jobs--
+			if u.jobs == 0 {
+				u.exclusive = false
+			}
+			chosen = append(chosen, v)
+			if !v.StartedAt.IsZero() && now.After(v.StartedAt) {
+				loss += now.Sub(v.StartedAt)
+			}
+			if m.EffectiveCores()-u.cores >= n.Cores &&
+				(m.MemTotalMB == 0 || m.MemTotalMB-u.memMB >= n.MemMB) &&
+				(n.GPUMemMB == 0 || m.TotalGPUMemMB()-u.gpuMemMB >= n.GPUMemMB) &&
+				(!n.Exclusive || u.jobs == 0) {
+				mode := PreemptFreeze
+				if m.OS != "linux" && m.MemAvailMB > 0 && m.MemAvailMB < n.MemMB+DefaultMemHeadroomMB {
+					mode = PreemptKill
+				}
+				if loss < bestLoss || (loss == bestLoss && m.Name < bestMachine) {
+					bestLoss = loss
+					bestMachine = m.Name
+					bestVictims = chosen
+					bestMode = mode
+				}
+				break
+			}
+		}
+	}
+	return bestMachine, bestVictims, bestMode
+}
+
+func estimateNextFree(
+	machines []model.Machine,
+	runningByMachine map[string][]model.Job,
+	j model.Job,
+	n model.Needs,
+	history map[string]model.HistoryStats,
+	now time.Time,
+) (string, time.Time) {
+	bestM := ""
+	var earliest time.Time
+	for _, m := range machines {
+		if !MachineFitsStatic(m, j, n, now) {
+			continue
+		}
+		var maxEnd time.Time
+		for _, r := range runningByMachine[m.Name] {
+			est := time.Duration(expectedDuration(r, m.Name, history, true) * float64(time.Second))
+			end := r.StartedAt.Add(est)
+			if end.Before(now.Add(5 * time.Second)) {
+				end = now.Add(5 * time.Second)
+			}
+			if end.After(maxEnd) {
+				maxEnd = end
+			}
+		}
+		if maxEnd.IsZero() {
+			continue
+		}
+		if bestM == "" || maxEnd.Before(earliest) {
+			bestM = m.Name
+			earliest = maxEnd
+		}
+	}
+	return bestM, earliest
+}
+
+// GroupFailFast returns Cancel actions for active siblings when a fail-fast job fails.
+func GroupFailFast(failed model.Job, active []model.Job) []Action {
+	if failed.GroupID == "" || !failed.FailFast {
+		return nil
+	}
+	var actions []Action
+	for _, j := range active {
+		if j.ID == failed.ID || j.GroupID != failed.GroupID || j.State.Terminal() {
+			continue
+		}
+		actions = append(actions, Action{
+			Kind:    ActionCancel,
+			JobID:   j.ID,
+			Machine: j.Machine,
+			Reason:  "fail-fast: sibling " + failed.ID + " failed",
+		})
+	}
+	return actions
+}
+
+// SupersedeTargets returns Cancel actions for older active jobs sharing the same supersede key.
+func SupersedeTargets(incoming model.Job, active []model.Job) []Action {
+	if incoming.SupersedeKey == "" {
+		return nil
+	}
+	var actions []Action
+	for _, j := range active {
+		if j.ID == incoming.ID || j.SupersedeKey != incoming.SupersedeKey || j.State.Terminal() {
+			continue
+		}
+		actions = append(actions, Action{
+			Kind:    ActionCancel,
+			JobID:   j.ID,
+			Machine: j.Machine,
+			Reason:  "superseded by " + incoming.ID,
+		})
+	}
+	return actions
+}
+
+// FindInFlightDuplicate returns an active queued/running job with the same dedupe key.
+func FindInFlightDuplicate(incoming model.Job, active []model.Job) (model.Job, bool) {
+	if incoming.DedupeKey == "" || incoming.NoCache {
+		return model.Job{}, false
+	}
+	for _, j := range active {
+		if j.ID != incoming.ID && j.DedupeKey == incoming.DedupeKey &&
+			(j.State == model.StateQueued || j.State == model.StateRunning) {
+			return j, true
+		}
+	}
+	return model.Job{}, false
+}

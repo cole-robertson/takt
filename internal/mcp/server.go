@@ -1,0 +1,190 @@
+package mcpserver
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"takt.now/takt/internal/coord"
+	"takt.now/takt/internal/model"
+)
+
+const queueNeverVetoes = "Takt queues work across your machines; it never vetoes a task. Submit work and wait for the result rather than skipping verification."
+
+type SubmitInput struct {
+	Command      string   `json:"command" jsonschema:"Shell command to execute"`
+	WorkDir      string   `json:"work_dir,omitempty" jsonschema:"Working directory on the target machine"`
+	Kind         string   `json:"kind,omitempty" jsonschema:"Job kind name for speed/RAM history (e.g. rails-unit, rails-system)"`
+	Cores        int      `json:"cores,omitempty" jsonschema:"CPU cores needed (default 1)"`
+	MemMB        int      `json:"mem_mb,omitempty" jsonschema:"RAM needed in MB (default 512)"`
+	GPUMemMB     int      `json:"gpu_mem_mb,omitempty" jsonschema:"GPU VRAM needed in MB"`
+	Features     []string `json:"features,omitempty" jsonschema:"Required machine features (e.g. linux, docker, xcode, cuda)"`
+	Exclusive    bool     `json:"exclusive,omitempty" jsonschema:"Run alone on the machine (for benchmarks)"`
+	Priority     string   `json:"priority,omitempty" jsonschema:"Priority class: ship, check (default), explore, or idle"`
+	GroupID      string   `json:"group_id,omitempty" jsonschema:"Shared group ID for related jobs"`
+	FailFast     bool     `json:"fail_fast,omitempty" jsonschema:"Cancel sibling jobs in group_id if this job fails"`
+	SupersedeKey string   `json:"supersede_key,omitempty" jsonschema:"Cancel older queued/running jobs with the same key"`
+	NoCache      bool     `json:"no_cache,omitempty" jsonschema:"Skip pass cache and in-flight deduplication"`
+	TimeoutSec   int      `json:"timeout_sec,omitempty" jsonschema:"Hard timeout in seconds"`
+}
+
+type WaitInput struct {
+	JobID string `json:"job_id" jsonschema:"Job ID returned by submit"`
+}
+
+type LogsInput struct {
+	JobID string `json:"job_id" jsonschema:"Job ID"`
+	Lines int    `json:"lines,omitempty" jsonschema:"Number of trailing lines to return (default 100)"`
+}
+
+type CancelInput struct {
+	JobID   string `json:"job_id,omitempty" jsonschema:"Job ID to cancel"`
+	GroupID string `json:"group_id,omitempty" jsonschema:"Group ID to cancel all jobs in"`
+}
+
+type EmptyInput struct{}
+
+// ServeStdio runs the Takt MCP server over stdin/stdout.
+func ServeStdio(ctx context.Context, stateDir string) error {
+	client := coord.NewClient(stateDir)
+	srv := mcp.NewServer(&mcp.Implementation{
+		Name:    "takt",
+		Version: "0.1.0",
+	}, nil)
+
+	mcp.AddTool(srv, &mcp.Tool{
+		Name:        "submit",
+		Description: "Queue a command on the best fitting machine. Returns immediately with the final result if it finishes within 10s, otherwise returns job_id and state. " + queueNeverVetoes,
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in SubmitInput) (*mcp.CallToolResult, any, error) {
+		prio, err := model.ParsePriority(in.Priority)
+		if err != nil {
+			return nil, nil, err
+		}
+		j, err := client.Submit(ctx, model.Job{
+			Command:      in.Command,
+			WorkDir:      in.WorkDir,
+			Kind:         in.Kind,
+			Priority:     prio,
+			GroupID:      in.GroupID,
+			FailFast:     in.FailFast,
+			SupersedeKey: in.SupersedeKey,
+			NoCache:      in.NoCache,
+			TimeoutSec:   in.TimeoutSec,
+			Needs: model.Needs{
+				Cores:     in.Cores,
+				MemMB:     in.MemMB,
+				GPUMemMB:  in.GPUMemMB,
+				Features:  in.Features,
+				Exclusive: in.Exclusive,
+			},
+		})
+		if err != nil {
+			return nil, nil, err
+		}
+		// Short-command fast path: wait up to 10s inline to save an agent turn.
+		if !j.State.Terminal() {
+			wctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			done, werr := client.Wait(wctx, j.ID)
+			cancel()
+			if werr == nil {
+				j = done
+			}
+		}
+		return jsonResult(j), nil, nil
+	})
+
+	mcp.AddTool(srv, &mcp.Tool{
+		Name:        "wait",
+		Description: "Block until a submitted job finishes and return its exit code, machine, duration, peak RAM, and log tail. " + queueNeverVetoes,
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in WaitInput) (*mcp.CallToolResult, any, error) {
+		j, err := client.Wait(ctx, in.JobID)
+		if err != nil {
+			return nil, nil, err
+		}
+		logs, _ := client.Logs(ctx, in.JobID)
+		out := map[string]any{
+			"job":      j,
+			"log_tail": tailLines(logs, 60),
+		}
+		return jsonResult(out), nil, nil
+	})
+
+	mcp.AddTool(srv, &mcp.Tool{
+		Name:        "status",
+		Description: "Show Takt fleet status: machines (reserved vs real free RAM), running and queued jobs, submit-to-result p50/p90, and wasted machine-hours by cause. " + queueNeverVetoes,
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ EmptyInput) (*mcp.CallToolResult, any, error) {
+		st, err := client.Status(ctx)
+		if err != nil {
+			return nil, nil, err
+		}
+		return jsonResult(st), nil, nil
+	})
+
+	mcp.AddTool(srv, &mcp.Tool{
+		Name:        "logs",
+		Description: "Read the output log of a Takt job.",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in LogsInput) (*mcp.CallToolResult, any, error) {
+		logs, err := client.Logs(ctx, in.JobID)
+		if err != nil {
+			return nil, nil, err
+		}
+		n := in.Lines
+		if n <= 0 {
+			n = 100
+		}
+		return &mcp.CallToolResult{
+			Content: []mcp.Content{&mcp.TextContent{Text: tailLines(logs, n)}},
+		}, nil, nil
+	})
+
+	mcp.AddTool(srv, &mcp.Tool{
+		Name:        "cancel",
+		Description: "Cancel a queued or running Takt job (or all jobs in a group_id).",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in CancelInput) (*mcp.CallToolResult, any, error) {
+		if in.GroupID != "" {
+			if err := client.CancelGroup(ctx, in.GroupID); err != nil {
+				return nil, nil, err
+			}
+			return &mcp.CallToolResult{
+				Content: []mcp.Content{&mcp.TextContent{Text: "cancelled group " + in.GroupID}},
+			}, nil, nil
+		}
+		if err := client.Cancel(ctx, in.JobID); err != nil {
+			return nil, nil, err
+		}
+		return &mcp.CallToolResult{
+			Content: []mcp.Content{&mcp.TextContent{Text: "cancelled job " + in.JobID}},
+		}, nil, nil
+	})
+
+	mcp.AddTool(srv, &mcp.Tool{
+		Name:        "machines",
+		Description: "List registered Takt machines, their probed features, constraints, and live resources.",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ EmptyInput) (*mcp.CallToolResult, any, error) {
+		ms, err := client.Machines(ctx)
+		if err != nil {
+			return nil, nil, err
+		}
+		return jsonResult(ms), nil, nil
+	})
+
+	return srv.Run(ctx, &mcp.StdioTransport{})
+}
+
+func jsonResult(v any) *mcp.CallToolResult {
+	b, _ := json.MarshalIndent(v, "", "  ")
+	return &mcp.CallToolResult{
+		Content: []mcp.Content{&mcp.TextContent{Text: string(b)}},
+	}
+}
+
+func tailLines(s string, n int) string {
+	lines := strings.Split(strings.TrimRight(s, "\n"), "\n")
+	if len(lines) <= n {
+		return s
+	}
+	return fmt.Sprintf("... (%d lines omitted)\n%s", len(lines)-n, strings.Join(lines[len(lines)-n:], "\n"))
+}

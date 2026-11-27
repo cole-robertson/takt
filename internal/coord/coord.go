@@ -1,0 +1,743 @@
+package coord
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"takt.now/takt/internal/model"
+	"takt.now/takt/internal/sched"
+	taktssh "takt.now/takt/internal/ssh"
+	"takt.now/takt/internal/store"
+	"takt.now/takt/internal/worker"
+)
+
+const (
+	PassCacheTTL    = 15 * time.Minute
+	CooldownPeriod  = 2 * time.Minute
+	ProbeInterval   = 30 * time.Second
+	DefaultTimeout  = 3600
+)
+
+var defaultInfraPatterns = []string{
+	"invalid session id",
+	"condition was not met",
+	"SessionNotCreatedError",
+	"Chrome failed to start",
+	"Connection reset by peer",
+	"SSH_AUTH_SOCK",
+}
+
+type Config struct {
+	StateDir string
+	KeyPath  string
+}
+
+func DefaultStateDir() string {
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".local", "state", "takt")
+}
+
+func SocketPath(stateDir string) string {
+	if stateDir == "" {
+		stateDir = DefaultStateDir()
+	}
+	return filepath.Join(stateDir, "coord.sock")
+}
+
+type Coordinator struct {
+	stateDir    string
+	logsDir     string
+	store       *store.Store
+	sshPool     *taktssh.Pool
+	mu          sync.Mutex
+	nominations map[string]sched.Nomination
+	cancels     map[string]context.CancelFunc
+	waiters     map[string][]chan model.Job
+	attached    map[string][]string // primaryJobID -> attachedJobIDs
+	tickCh      chan struct{}
+	stopCh      chan struct{}
+}
+
+func New(cfg Config) (*Coordinator, error) {
+	if cfg.StateDir == "" {
+		cfg.StateDir = DefaultStateDir()
+	}
+	logsDir := filepath.Join(cfg.StateDir, "logs")
+	if err := os.MkdirAll(logsDir, 0o755); err != nil {
+		return nil, err
+	}
+	st, err := store.Open(filepath.Join(cfg.StateDir, "takt.db"))
+	if err != nil {
+		return nil, err
+	}
+	c := &Coordinator{
+		stateDir:    cfg.StateDir,
+		logsDir:     logsDir,
+		store:       st,
+		sshPool:     taktssh.NewPool(cfg.KeyPath),
+		nominations: map[string]sched.Nomination{},
+		cancels:     map[string]context.CancelFunc{},
+		waiters:     map[string][]chan model.Job{},
+		attached:    map[string][]string{},
+		tickCh:      make(chan struct{}, 1),
+		stopCh:      make(chan struct{}),
+	}
+	// Ensure local machine exists on startup.
+	local := worker.Probe("local", "local")
+	if existing, ok, _ := st.GetMachine("local"); ok {
+		local.Constraints = existing.Constraints
+		local.LastSuccessAt = existing.LastSuccessAt
+	}
+	_ = st.UpsertMachine(local)
+	return c, nil
+}
+
+func (c *Coordinator) Close() {
+	close(c.stopCh)
+	c.sshPool.Close()
+	_ = c.store.Close()
+}
+
+func (c *Coordinator) triggerTick() {
+	select {
+	case c.tickCh <- struct{}{}:
+	default:
+	}
+}
+
+// StartLoops runs the background scheduler and periodic machine prober.
+func (c *Coordinator) StartLoops() {
+	go func() {
+		t := time.NewTicker(2 * time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-c.stopCh:
+				return
+			case <-c.tickCh:
+				c.scheduleTick()
+			case <-t.C:
+				c.scheduleTick()
+			}
+		}
+	}()
+	go func() {
+		t := time.NewTicker(ProbeInterval)
+		defer t.Stop()
+		for {
+			select {
+			case <-c.stopCh:
+				return
+			case <-t.C:
+				c.probeAllMachines()
+			}
+		}
+	}()
+}
+
+func (c *Coordinator) probeAllMachines() {
+	machines, err := c.store.ListMachines()
+	if err != nil {
+		return
+	}
+	for _, m := range machines {
+		var updated model.Machine
+		var err error
+		if m.SSHHost == "local" {
+			updated = worker.Probe(m.Name, "local")
+		} else {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			updated, err = c.sshPool.Probe(ctx, m.Name, m.SSHHost)
+			cancel()
+		}
+		if err != nil {
+			m.Online = false
+			m.LastProbeAt = time.Now()
+			_ = c.store.UpsertMachine(m)
+			continue
+		}
+		updated.Constraints = m.Constraints
+		updated.LastSuccessAt = m.LastSuccessAt
+		updated.ConsecInfra = m.ConsecInfra
+		updated.CooldownUntil = m.CooldownUntil
+		updated.WarmEnvs = m.WarmEnvs
+		_ = c.store.UpsertMachine(updated)
+	}
+	c.triggerTick()
+}
+
+// Submit registers a job, handling supersede, in-flight dedupe, and short-TTL pass cache.
+func (c *Coordinator) Submit(j model.Job) (model.Job, error) {
+	now := time.Now()
+	if j.ID == "" {
+		j.ID = newJobID()
+	}
+	if j.Kind == "" {
+		j.Kind = normalizeKind(j.Command)
+	}
+	if j.Needs.Cores <= 0 {
+		j.Needs.Cores = 1
+	}
+	if j.Needs.MemMB <= 0 {
+		j.Needs.MemMB = 512
+	}
+	if j.TimeoutSec <= 0 {
+		j.TimeoutSec = DefaultTimeout
+	}
+	if j.Priority < model.PriorityShip {
+		j.Preemptible = true
+	}
+	if j.DedupeKey == "" && j.Command != "" {
+		sum := sha256.Sum256([]byte(j.Command + "\x00" + j.GitCommit + "\x00" + j.EnvHash + "\x00" + j.WorkDir))
+		j.DedupeKey = hex.EncodeToString(sum[:8])
+	}
+	j.CreatedAt = now
+	j.State = model.StateQueued
+	j.LogPath = filepath.Join(c.logsDir, j.ID+".log")
+
+	c.mu.Lock()
+	active, _ := c.store.ListJobsByStates(model.StateQueued, model.StateRunning)
+
+	// 1. Supersede older jobs with the same supersede key.
+	for _, act := range sched.SupersedeTargets(j, active) {
+		c.cancelLocked(act.JobID, act.Reason, "superseded")
+	}
+
+	// 2. Check short-TTL pass cache.
+	if !j.NoCache {
+		if cachedID, machine, ok, _ := c.store.GetPassCache(j.DedupeKey, now); ok {
+			j.State = model.StateDone
+			j.Machine = machine
+			j.CachedFrom = cachedID
+			j.Reason = "cached pass from " + cachedID
+			j.StartedAt = now
+			j.EndedAt = now
+			_ = c.store.SaveJob(j)
+			c.mu.Unlock()
+			c.notifyWaiters(j)
+			return j, nil
+		}
+	}
+
+	// 3. Check in-flight deduplication.
+	if dup, ok := sched.FindInFlightDuplicate(j, active); ok {
+		j.AttachedTo = dup.ID
+		j.State = dup.State
+		j.Machine = dup.Machine
+		j.LogPath = dup.LogPath
+		j.Reason = "attached to in-flight job " + dup.ID
+		_ = c.store.SaveJob(j)
+		c.attached[dup.ID] = append(c.attached[dup.ID], j.ID)
+		c.mu.Unlock()
+		return j, nil
+	}
+
+	if err := c.store.SaveJob(j); err != nil {
+		c.mu.Unlock()
+		return model.Job{}, err
+	}
+	c.mu.Unlock()
+
+	c.triggerTick()
+	return j, nil
+}
+
+func (c *Coordinator) scheduleTick() {
+	c.mu.Lock()
+	machines, err := c.store.ListMachines()
+	if err != nil {
+		c.mu.Unlock()
+		return
+	}
+	running, _ := c.store.ListJobsByStates(model.StateRunning)
+	queued, _ := c.store.ListJobsByStates(model.StateQueued)
+	history, _ := c.store.LoadHistoryStats()
+
+	// Filter out attached duplicates from scheduling (they ride on their primary job).
+	var realQueued []model.Job
+	for _, j := range queued {
+		if j.AttachedTo == "" {
+			realQueued = append(realQueued, j)
+		}
+	}
+
+	now := time.Now()
+	// Drop expired nominations.
+	for k, nom := range c.nominations {
+		if now.After(nom.ExpectedStartAt.Add(30 * time.Second)) {
+			delete(c.nominations, k)
+		}
+	}
+
+	actions := sched.Plan(sched.Snapshot{
+		Now:         now,
+		Machines:    machines,
+		Running:     running,
+		Queued:      realQueued,
+		History:     history,
+		Nominations: c.nominations,
+	})
+
+	machineByName := map[string]model.Machine{}
+	for _, m := range machines {
+		machineByName[m.Name] = m
+	}
+
+	var toLaunch []struct {
+		job model.Job
+		m   model.Machine
+	}
+	for _, act := range actions {
+		switch act.Kind {
+		case sched.ActionNominate:
+			c.nominations[act.Machine] = sched.Nomination{
+				JobID:           act.JobID,
+				Machine:         act.Machine,
+				ExpectedStartAt: act.ExpectedAt,
+			}
+		case sched.ActionPreempt:
+			c.preemptLocked(act.JobID, act.Machine, act.PreemptMode, act.Reason, machineByName[act.Machine])
+		case sched.ActionStart:
+			j, ok, _ := c.store.GetJob(act.JobID)
+			if !ok || j.State != model.StateQueued {
+				continue
+			}
+			j.State = model.StateRunning
+			j.Machine = act.Machine
+			j.StartedAt = now
+			_ = c.store.SaveJob(j)
+			delete(c.nominations, act.Machine)
+			toLaunch = append(toLaunch, struct {
+				job model.Job
+				m   model.Machine
+			}{j, machineByName[act.Machine]})
+		}
+	}
+	c.mu.Unlock()
+
+	for _, item := range toLaunch {
+		go c.runJob(item.job, item.m)
+	}
+}
+
+func (c *Coordinator) preemptLocked(jobID, machineName string, mode sched.PreemptMode, reason string, m model.Machine) {
+	if cancel, ok := c.cancels[jobID]; ok {
+		cancel()
+		delete(c.cancels, jobID)
+	}
+	j, ok, _ := c.store.GetJob(jobID)
+	if !ok || j.State.Terminal() {
+		return
+	}
+	if mode == sched.PreemptFreeze && m.OS == "linux" {
+		if m.SSHHost == "local" {
+			_ = worker.Freeze(jobID)
+		} else {
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer cancel()
+				_ = c.sshPool.FreezeJob(ctx, m.SSHHost, jobID)
+			}()
+		}
+	}
+	// Requeue the preempted job so it resumes or runs on another free machine.
+	j.State = model.StateQueued
+	j.Machine = ""
+	j.Reason = reason
+	_ = c.store.SaveJob(j)
+}
+
+func (c *Coordinator) runJob(j model.Job, m model.Machine) {
+	ctx, cancel := context.WithCancel(context.Background())
+	c.mu.Lock()
+	c.cancels[j.ID] = cancel
+	c.mu.Unlock()
+	defer func() {
+		cancel()
+		c.mu.Lock()
+		delete(c.cancels, j.ID)
+		c.mu.Unlock()
+	}()
+
+	logFile, err := os.Create(j.LogPath)
+	if err != nil {
+		c.finishJob(j.ID, model.StateLost, 1, 0, "create log: "+err.Error(), "infra", m)
+		return
+	}
+	defer logFile.Close()
+
+	req := worker.ExecRequest{
+		JobID:      j.ID,
+		Attempt:    j.Retries,
+		Command:    j.Command,
+		WorkDir:    j.WorkDir,
+		Cores:      j.Needs.Cores,
+		MemMB:      j.Needs.MemMB,
+		Priority:   j.Priority,
+		TimeoutSec: j.TimeoutSec,
+	}
+
+	var res worker.ExecResult
+	if m.SSHHost == "local" {
+		res = worker.Exec(ctx, req, logFile)
+	} else {
+		res = c.sshPool.ExecJob(ctx, m.SSHHost, req, logFile)
+	}
+
+	// If cancelled or preempted externally, do not overwrite state.
+	cur, ok, _ := c.store.GetJob(j.ID)
+	if !ok || cur.State != model.StateRunning {
+		return
+	}
+
+	// Check configured + default infrastructure crash patterns.
+	infraReason := res.InfraError
+	if infraReason == "" && res.ExitCode != 0 {
+		if logBytes, err := os.ReadFile(j.LogPath); err == nil {
+			logText := string(logBytes)
+			patterns := append([]string(nil), defaultInfraPatterns...)
+			patterns = append(patterns, j.InfraPatterns...)
+			for _, pat := range patterns {
+				if pat != "" && strings.Contains(logText, pat) {
+					infraReason = "matched infra pattern: " + pat
+					break
+				}
+			}
+		}
+	}
+
+	if infraReason != "" {
+		c.handleInfraFailure(cur, m, infraReason, res.PeakMemMB)
+		return
+	}
+	if res.ExitCode == 0 {
+		c.finishJob(j.ID, model.StateDone, 0, res.PeakMemMB, "", "", m)
+		return
+	}
+	c.finishJob(j.ID, model.StateFailed, res.ExitCode, res.PeakMemMB, fmt.Sprintf("exit %d", res.ExitCode), "", m)
+}
+
+func (c *Coordinator) handleInfraFailure(j model.Job, m model.Machine, reason string, peakMemMB int) {
+	now := time.Now()
+	dur := now.Sub(j.StartedAt).Seconds()
+	_ = c.store.RecordHistory(j.Kind, m.Name, dur, peakMemMB, "infra", now)
+
+	// Update machine consecutive infra failure counter & cooldown.
+	if fresh, ok, _ := c.store.GetMachine(m.Name); ok {
+		fresh.ConsecInfra++
+		if fresh.ConsecInfra >= 2 {
+			fresh.CooldownUntil = now.Add(CooldownPeriod)
+		}
+		_ = c.store.UpsertMachine(fresh)
+	}
+
+	if j.Retries < 1 {
+		j.Retries++
+		j.TriedMachines = append(j.TriedMachines, m.Name)
+		j.State = model.StateQueued
+		j.Machine = ""
+		j.Reason = "retrying elsewhere after infra failure: " + reason
+		_ = c.store.SaveJob(j)
+		c.triggerTick()
+		return
+	}
+	c.finishJob(j.ID, model.StateLost, 1, peakMemMB, "infra failure: "+reason, "infra", m)
+}
+
+func (c *Coordinator) finishJob(jobID string, state model.JobState, exitCode, peakMemMB int, reason, wasteCause string, m model.Machine) {
+	now := time.Now()
+	c.mu.Lock()
+	j, ok, _ := c.store.GetJob(jobID)
+	if !ok || j.State.Terminal() {
+		c.mu.Unlock()
+		return
+	}
+	j.State = state
+	j.ExitCode = exitCode
+	j.PeakMemMB = peakMemMB
+	j.Reason = reason
+	j.WasteCause = wasteCause
+	j.EndedAt = now
+	_ = c.store.SaveJob(j)
+
+	dur := now.Sub(j.StartedAt).Seconds()
+	if state == model.StateDone {
+		_ = c.store.RecordHistory(j.Kind, m.Name, dur, peakMemMB, "done", now)
+		if !j.NoCache {
+			_ = c.store.PutPassCache(j.DedupeKey, j.ID, m.Name, dur, PassCacheTTL, now)
+		}
+		if fresh, ok, _ := c.store.GetMachine(m.Name); ok {
+			fresh.LastSuccessAt = now
+			fresh.ConsecInfra = 0
+			fresh.CooldownUntil = time.Time{}
+			_ = c.store.UpsertMachine(fresh)
+		}
+	} else if state == model.StateFailed {
+		_ = c.store.RecordHistory(j.Kind, m.Name, dur, peakMemMB, "failed", now)
+		active, _ := c.store.ListJobsByStates(model.StateQueued, model.StateRunning)
+		for _, act := range sched.GroupFailFast(j, active) {
+			c.cancelLocked(act.JobID, act.Reason, "fail_fast")
+		}
+	}
+
+	// Propagate terminal state to any in-flight deduplicated jobs attached to this one.
+	attachedIDs := c.attached[jobID]
+	delete(c.attached, jobID)
+	var attachedFinished []model.Job
+	for _, aid := range attachedIDs {
+		if aj, ok, _ := c.store.GetJob(aid); ok && !aj.State.Terminal() {
+			aj.State = state
+			aj.ExitCode = exitCode
+			aj.PeakMemMB = peakMemMB
+			aj.Machine = j.Machine
+			aj.EndedAt = now
+			_ = c.store.SaveJob(aj)
+			attachedFinished = append(attachedFinished, aj)
+		}
+	}
+	c.mu.Unlock()
+
+	c.notifyWaiters(j)
+	for _, aj := range attachedFinished {
+		c.notifyWaiters(aj)
+	}
+	c.triggerTick()
+}
+
+func (c *Coordinator) Cancel(jobID, reason string) error {
+	c.mu.Lock()
+	err := c.cancelLocked(jobID, reason, "cancelled")
+	c.mu.Unlock()
+	c.triggerTick()
+	return err
+}
+
+func (c *Coordinator) cancelLocked(jobID, reason, wasteCause string) error {
+	j, ok, err := c.store.GetJob(jobID)
+	if err != nil || !ok {
+		return fmt.Errorf("job %s not found", jobID)
+	}
+	if j.State.Terminal() {
+		return nil
+	}
+	if cancel, ok := c.cancels[jobID]; ok {
+		cancel()
+		delete(c.cancels, jobID)
+	}
+	j.State = model.StateCancelled
+	j.Reason = reason
+	j.WasteCause = wasteCause
+	j.EndedAt = time.Now()
+	_ = c.store.SaveJob(j)
+	go c.notifyWaiters(j)
+	return nil
+}
+
+// Wait blocks until jobID reaches a terminal state.
+func (c *Coordinator) Wait(ctx context.Context, jobID string) (model.Job, error) {
+	c.mu.Lock()
+	j, ok, err := c.store.GetJob(jobID)
+	if err != nil || !ok {
+		c.mu.Unlock()
+		return model.Job{}, fmt.Errorf("job %s not found", jobID)
+	}
+	if j.State.Terminal() {
+		c.mu.Unlock()
+		return j, nil
+	}
+	ch := make(chan model.Job, 1)
+	c.waiters[jobID] = append(c.waiters[jobID], ch)
+	c.mu.Unlock()
+
+	select {
+	case done := <-ch:
+		return done, nil
+	case <-ctx.Done():
+		return model.Job{}, ctx.Err()
+	}
+}
+
+func (c *Coordinator) notifyWaiters(j model.Job) {
+	c.mu.Lock()
+	chans := c.waiters[j.ID]
+	delete(c.waiters, j.ID)
+	c.mu.Unlock()
+	for _, ch := range chans {
+		select {
+		case ch <- j:
+		default:
+		}
+	}
+}
+
+// AddMachine registers a new machine (already probed) in the store.
+func (c *Coordinator) AddMachine(m model.Machine) error {
+	if err := c.store.UpsertMachine(m); err != nil {
+		return err
+	}
+	c.triggerTick()
+	return nil
+}
+
+// Status builds a full coordinator status summary.
+func (c *Coordinator) Status() (model.StatusSummary, error) {
+	machines, err := c.store.ListMachines()
+	if err != nil {
+		return model.StatusSummary{}, err
+	}
+	running, _ := c.store.ListJobsByStates(model.StateRunning)
+	queued, _ := c.store.ListJobsByStates(model.StateQueued)
+	recent, _ := c.store.ListRecentJobs(20)
+	p50, p90, waste, cacheHits, dedupeHits, _ := c.store.ComputeMetrics(time.Now().Add(-24 * time.Hour))
+
+	ms := make([]model.MachineStatus, 0, len(machines))
+	for _, m := range machines {
+		item := model.MachineStatus{Machine: m}
+		for _, r := range running {
+			if r.Machine == m.Name {
+				item.RunningJobs++
+				item.ReservedCores += r.Needs.Cores
+				item.ReservedMemMB += r.Needs.MemMB
+			}
+		}
+		ms = append(ms, item)
+	}
+	return model.StatusSummary{
+		Machines:        ms,
+		Running:         running,
+		Queued:          queued,
+		Recent:          recent,
+		MedianSubmitSec: p50,
+		P90SubmitSec:    p90,
+		WasteHours:      waste,
+		CacheHits:       cacheHits,
+		DedupeHits:      dedupeHits,
+	}, nil
+}
+
+// ServeUnix starts the coordinator HTTP/JSON API on a Unix domain socket.
+func (c *Coordinator) ServeUnix(ctx context.Context) error {
+	sock := SocketPath(c.stateDir)
+	_ = os.Remove(sock)
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		return err
+	}
+	_ = os.Chmod(sock, 0o600)
+
+	c.StartLoops()
+	srv := &http.Server{Handler: c.routes()}
+	go func() {
+		<-ctx.Done()
+		_ = srv.Close()
+		_ = os.Remove(sock)
+	}()
+	err = srv.Serve(ln)
+	if err == http.ErrServerClosed {
+		return nil
+	}
+	return err
+}
+
+func (c *Coordinator) routes() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /status", func(w http.ResponseWriter, r *http.Request) {
+		st, err := c.Status()
+		writeJSON(w, st, err)
+	})
+	mux.HandleFunc("GET /machines", func(w http.ResponseWriter, r *http.Request) {
+		ms, err := c.store.ListMachines()
+		writeJSON(w, ms, err)
+	})
+	mux.HandleFunc("POST /machines", func(w http.ResponseWriter, r *http.Request) {
+		var m model.Machine
+		if err := json.NewDecoder(r.Body).Decode(&m); err != nil {
+			http.Error(w, err.Error(), 400)
+			return
+		}
+		writeJSON(w, m, c.AddMachine(m))
+	})
+	mux.HandleFunc("POST /submit", func(w http.ResponseWriter, r *http.Request) {
+		var j model.Job
+		if err := json.NewDecoder(r.Body).Decode(&j); err != nil {
+			http.Error(w, err.Error(), 400)
+			return
+		}
+		out, err := c.Submit(j)
+		writeJSON(w, out, err)
+	})
+	mux.HandleFunc("GET /jobs/{id}", func(w http.ResponseWriter, r *http.Request) {
+		j, ok, err := c.store.GetJob(r.PathValue("id"))
+		if !ok && err == nil {
+			http.Error(w, "not found", 404)
+			return
+		}
+		writeJSON(w, j, err)
+	})
+	mux.HandleFunc("GET /jobs/{id}/wait", func(w http.ResponseWriter, r *http.Request) {
+		j, err := c.Wait(r.Context(), r.PathValue("id"))
+		writeJSON(w, j, err)
+	})
+	mux.HandleFunc("GET /jobs/{id}/logs", func(w http.ResponseWriter, r *http.Request) {
+		j, ok, err := c.store.GetJob(r.PathValue("id"))
+		if err != nil || !ok {
+			http.Error(w, "not found", 404)
+			return
+		}
+		f, err := os.Open(j.LogPath)
+		if err != nil {
+			return
+		}
+		defer f.Close()
+		_, _ = io.Copy(w, f)
+	})
+	mux.HandleFunc("POST /jobs/{id}/cancel", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, map[string]string{"status": "cancelled"}, c.Cancel(r.PathValue("id"), "cancelled by user"))
+	})
+	mux.HandleFunc("POST /groups/{id}/cancel", func(w http.ResponseWriter, r *http.Request) {
+		jobs, _ := c.store.ListGroupJobs(r.PathValue("id"))
+		for _, j := range jobs {
+			_ = c.Cancel(j.ID, "group cancelled")
+		}
+		writeJSON(w, map[string]int{"cancelled": len(jobs)}, nil)
+	})
+	return mux
+}
+
+func writeJSON(w http.ResponseWriter, v any, err error) {
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func newJobID() string {
+	var b [4]byte
+	_, _ = rand.Read(b[:])
+	return fmt.Sprintf("%s-%s", time.Now().Format("20060102-150405"), hex.EncodeToString(b[:]))
+}
+
+func normalizeKind(cmd string) string {
+	fields := strings.Fields(cmd)
+	if len(fields) == 0 {
+		return "job"
+	}
+	if len(fields) >= 2 {
+		return fields[0] + " " + fields[1]
+	}
+	return fields[0]
+}
