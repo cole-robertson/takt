@@ -58,6 +58,9 @@ func Probe(name, sshHost string) model.Machine {
 	m.FreeDiskGB = probeFreeDiskGB()
 	m.GPUs = probeGPUs()
 	m.Features = probeFeatures()
+	if sshHost == "local" {
+		m.Features = append(m.Features, "local")
+	}
 	return m
 }
 
