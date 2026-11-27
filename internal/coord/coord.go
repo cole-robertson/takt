@@ -200,7 +200,8 @@ func (c *Coordinator) Submit(j model.Job) (model.Job, error) {
 		j.Preemptible = true
 	}
 	if j.DedupeKey == "" && j.Command != "" {
-		sum := sha256.Sum256([]byte(j.Command + "\x00" + j.GitCommit + "\x00" + j.EnvHash + "\x00" + j.WorkDir))
+		feats := strings.Join(j.Needs.Features, ",")
+		sum := sha256.Sum256([]byte(j.Command + "\x00" + j.GitCommit + "\x00" + j.EnvHash + "\x00" + j.WorkDir + "\x00" + feats))
 		j.DedupeKey = hex.EncodeToString(sum[:8])
 	}
 	j.CreatedAt = now
