@@ -12,6 +12,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -280,7 +281,28 @@ func resolveTarget(target string) (user, addr string) {
 			port = cfgPort
 		}
 	}
+	if strings.HasSuffix(strings.ToLower(host), ".local") {
+		if ip := resolveMDNS(host); ip != "" {
+			host = ip
+		}
+	}
 	return user, net.JoinHostPort(host, port)
+}
+
+func resolveMDNS(host string) string {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if out, err := exec.CommandContext(ctx, "getent", "ahostsv4", host).Output(); err == nil {
+		if fields := strings.Fields(string(out)); len(fields) > 0 && net.ParseIP(fields[0]) != nil {
+			return fields[0]
+		}
+	}
+	if out, err := exec.CommandContext(ctx, "avahi-resolve-host-name", "-4", host).Output(); err == nil {
+		if fields := strings.Fields(string(out)); len(fields) >= 2 && net.ParseIP(fields[1]) != nil {
+			return fields[1]
+		}
+	}
+	return ""
 }
 
 func lookupSSHConfig(alias string) (hostName, user, port string) {
