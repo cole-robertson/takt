@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
@@ -273,11 +274,15 @@ func (p *Pool) Probe(ctx context.Context, name, target string) (model.Machine, e
 func (p *Pool) ExecJob(ctx context.Context, target string, req worker.ExecRequest, out io.Writer) worker.ExecResult {
 	reqBytes, _ := json.Marshal(req)
 	var stderr bytes.Buffer
-	cmd := "sh -c '\"$HOME/.local/bin/takt\" worker exec'"
+	var err error
 	if p.isWindows(target) {
-		cmd = `cmd /c "%USERPROFILE%\.local\bin\takt.exe" worker exec`
+		b64 := base64.StdEncoding.EncodeToString(reqBytes)
+		cmd := fmt.Sprintf(`& "$env:USERPROFILE\.local\bin\takt.exe" worker exec --b64 %s`, b64)
+		err = p.Run(ctx, target, cmd, nil, out, &stderr)
+	} else {
+		cmd := "sh -c '\"$HOME/.local/bin/takt\" worker exec'"
+		err = p.Run(ctx, target, cmd, bytes.NewReader(reqBytes), out, &stderr)
 	}
-	err := p.Run(ctx, target, cmd, bytes.NewReader(reqBytes), out, &stderr)
 	if res, ok := worker.ParseResultMarker(stderr.String()); ok {
 		return res
 	}

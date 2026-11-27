@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -119,8 +120,15 @@ func RunCLI(args []string) int {
 		return 0
 	case "exec":
 		var req ExecRequest
-		raw, err := io.ReadAll(os.Stdin)
-		if err != nil || json.Unmarshal(bytes.TrimSpace(raw), &req) != nil {
+		var raw []byte
+		var err error
+		if len(args) >= 3 && args[1] == "--b64" {
+			raw, err = base64.StdEncoding.DecodeString(args[2])
+		} else {
+			raw, err = io.ReadAll(os.Stdin)
+		}
+		raw = bytes.TrimPrefix(bytes.TrimSpace(raw), []byte{0xEF, 0xBB, 0xBF})
+		if err != nil || json.Unmarshal(raw, &req) != nil {
 			fmt.Fprintln(os.Stderr, "worker exec: invalid JSON request on stdin")
 			return 2
 		}
