@@ -1,0 +1,84 @@
+name: Packaging
+
+on:
+  push:
+    branches: [main]
+    paths: [native-packages.yaml, packaging/**, .goreleaser.yml, .github/workflows/packaging.yml, .github/workflows/release.yml, go.mod, go.sum]
+  pull_request:
+    paths: [native-packages.yaml, packaging/**, .goreleaser.yml, .github/workflows/packaging.yml, .github/workflows/release.yml, go.mod, go.sum]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Published version to package (empty validates snapshot packages)
+        type: string
+        default: ''
+      publish:
+        description: Attach DEB/RPM packages and push AUR/Homebrew recipes
+        type: boolean
+        default: false
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        required: true
+      publish:
+        type: boolean
+        default: true
+    secrets:
+      AUR_SSH_KEY:
+        required: false
+      AUR_KNOWN_HOSTS:
+        required: false
+      HOMEBREW_TAP_SSH_KEY:
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  release-packages:
+    if: inputs.version != ''
+    permissions:
+      contents: write
+    uses: crmne/native-packages/.github/workflows/package.yml@51500464793687a52be65abb1b4dfc23639e3f48 # v0.12.0
+    with:
+      version: ${{ inputs.version }}
+      publish: ${{ inputs.publish == true }}
+    secrets: inherit
+
+  binary-packages:
+    if: inputs.version == ''
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '4.0'
+      - name: Install packaging tools
+        run: |
+          gem install native-packages --version 0.12.0 --no-document
+          GOTOOLCHAIN=auto go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.47.0
+          sudo apt-get update
+          sudo apt-get install -y libarchive-tools binutils rpm
+      - uses: goreleaser/goreleaser-action@v6
+        with:
+          version: v2.20.0
+          args: release --snapshot --clean --skip=publish
+      - name: Build snapshot DEB, RPM, AUR, and Homebrew packages
+        run: |
+          for os in linux darwin; do
+            for arch in amd64 arm64; do
+              cp dist/takt_*_${os}_${arch}.tar.gz "dist/takt_0.0.0_${os}_${arch}.tar.gz"
+            done
+          done
+          native-packages validate
+          native-packages build --version 0.0.0 --output dist/snapshot-packages
+      - uses: actions/upload-artifact@v4
+        with:
+          name: binary-packages
+          path: dist/snapshot-packages/

@@ -1,0 +1,6 @@
+[Unit]
+Description=Slice for Takt worker jobs
+
+[Slice]
+MemoryAccounting=true
+CPUAccounting=true

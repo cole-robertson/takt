@@ -1,0 +1,97 @@
+# Binary packages (DEB, RPM), AUR recipe, and Homebrew formula for Takt.
+---
+schema: 1
+tool:
+  version: 0.12.0
+  nfpm: 2.47.0
+nfpm:
+  maintainer: Carmine Paolino <carmine@paolino.me>
+  homepage: https://takt.now
+  description: The agent-native job scheduler for your software factory
+  license: MIT
+  recommends:
+  - systemd
+  name: takt
+  contents:
+  - src: "@PAYLOAD@/takt"
+    dst: "/usr/bin/takt"
+    file_info:
+      mode: 493
+  - src: "@PAYLOAD@/packaging/systemd/takt.service"
+    dst: "/usr/lib/systemd/user/takt.service"
+    file_info:
+      mode: 420
+  - src: "@PAYLOAD@/packaging/systemd/takt-jobs.slice"
+    dst: "/usr/lib/systemd/user/takt-jobs.slice"
+    file_info:
+      mode: 420
+  - src: "@PAYLOAD@/LICENSE"
+    dst: "/usr/share/licenses/takt/LICENSE"
+    file_info:
+      mode: 420
+  - src: "@PAYLOAD@/README.md"
+    dst: "/usr/share/doc/takt/README.md"
+    file_info:
+      mode: 420
+targets:
+  linux-amd64:
+    platform: linux
+    arch: amd64
+    libc: static
+    formats:
+    - deb
+    - rpm
+    input:
+      local: dist/takt_@VERSION@_linux_amd64.tar.gz
+      release_asset: takt_@VERSION@_linux_amd64.tar.gz
+  linux-arm64:
+    platform: linux
+    arch: arm64
+    libc: static
+    formats:
+    - deb
+    - rpm
+    input:
+      local: dist/takt_@VERSION@_linux_arm64.tar.gz
+      release_asset: takt_@VERSION@_linux_arm64.tar.gz
+release:
+  repository: crmne/takt
+  checksums: checksums.txt
+assets:
+  LINUX_AMD64:
+    file: takt_@VERSION@_linux_amd64.tar.gz
+    local: dist/takt_@VERSION@_linux_amd64.tar.gz
+  LINUX_ARM64:
+    file: takt_@VERSION@_linux_arm64.tar.gz
+    local: dist/takt_@VERSION@_linux_arm64.tar.gz
+  DARWIN_AMD64:
+    file: takt_@VERSION@_darwin_amd64.tar.gz
+    local: dist/takt_@VERSION@_darwin_amd64.tar.gz
+  DARWIN_ARM64:
+    file: takt_@VERSION@_darwin_arm64.tar.gz
+    local: dist/takt_@VERSION@_darwin_arm64.tar.gz
+templates:
+  arch/takt-bin/PKGBUILD: packaging/arch/takt-bin/PKGBUILD.in
+  homebrew/Formula/takt.rb: packaging/homebrew/takt.rb.in
+repositories:
+  aur-bin:
+    group: aur
+    url: https://aur.archlinux.org/takt-bin.git
+    push_url: ssh://aur@aur.archlinux.org/takt-bin.git
+    branch: master
+    package_path: "."
+    files:
+      arch/takt-bin: "."
+    version_file: ".SRCINFO"
+    version_pattern: "^\\s*pkgver = (\\S+)"
+    publish: push
+  homebrew:
+    url: https://github.com/crmne/homebrew-tap.git
+    push_url: git@github.com:crmne/homebrew-tap.git
+    branch: main
+    package_path: Formula/takt.rb
+    files:
+      homebrew/Formula/takt.rb: Formula/takt.rb
+    version_file: Formula/takt.rb
+    version_pattern: 'version "([^"]+)"'
+    publish: push
