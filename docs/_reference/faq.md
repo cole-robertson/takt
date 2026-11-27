@@ -17,11 +17,15 @@ Nomad is great for server clusters, but it is a heavy fit for a personal or smal
 
 ## Does Takt require Docker?
 
-No. Takt runs commands natively in your existing toolchains (`mise`, Ruby, Go, Rust, Node, Xcode, Android SDK) and enforces memory and CPU limits natively using Linux `systemd-run --user --scope` (cgroup v2) and macOS `taskpolicy`. If a project wants Docker, its command or environment prepare step can call `docker` directly, and machines with Docker automatically advertise the `docker` feature.
+No. Takt runs commands natively in your existing toolchains (`mise`, Ruby, Go, Rust, Node, Xcode, Android SDK) and enforces memory and CPU limits natively using Linux `systemd-run --user --scope` (cgroup v2), macOS `taskpolicy`, and Windows Job Objects. If a project wants Docker, its command or environment prepare step can call `docker` directly, and machines with Docker automatically advertise the `docker` feature.
 
-## What about Windows?
+## What about Windows and FreeBSD?
 
-Version 1 supports Linux (`amd64`, `arm64`) and macOS (`arm64`). Windows support (using Windows Job Objects for memory and CPU limits) is planned after v1 proves itself on Linux and macOS fleets.
+0.1.0 ships static binaries for Linux (`amd64`, `arm64`), macOS (`amd64`, `arm64`), Windows (`amd64`, `arm64`), and FreeBSD (`amd64`, `arm64`).
+
+On Windows, the client and SSH worker run natively over Windows OpenSSH Server and enforce memory limits and process-tree teardown with Windows Job Objects (`JOB_OBJECT_LIMIT_JOB_MEMORY` and `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`). Install with `irm https://takt.now/install.ps1 | iex` or Scoop.
+
+The coordinator service currently requires a Unix domain socket and runs on Linux (`systemd --user`) and macOS (`launchd`). Running the coordinator itself on Windows is planned for a later release.
 
 ## How does Takt handle security and SSH keys?
 

@@ -275,6 +275,25 @@ func runSubmit(stateDir string, args []string, block bool) {
 		},
 	})
 	if err != nil {
+		if block {
+			// Instant fallback: if the coordinator is unreachable, run locally under a
+			// native systemd scope with the same memory cap and say so.
+			memMB := parseMemMB(*mem)
+			fmt.Fprintf(os.Stderr, "takt: coordinator unreachable (%v); running locally under native limits (mem=%dMB)\n", err, memMB)
+			res := worker.Exec(context.Background(), worker.ExecRequest{
+				JobID:      fmt.Sprintf("local-%d", time.Now().Unix()),
+				Command:    strings.Join(cmdParts, " "),
+				WorkDir:    *cwd,
+				Cores:      *cores,
+				MemMB:      memMB,
+				Priority:   prio,
+				TimeoutSec: *timeoutSec,
+			}, os.Stdout)
+			if res.ExitCode != 0 {
+				os.Exit(res.ExitCode)
+			}
+			return
+		}
 		fatal(err)
 	}
 	if !block {

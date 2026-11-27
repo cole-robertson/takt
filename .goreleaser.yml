@@ -21,6 +21,8 @@ builds:
     goos:
       - linux
       - darwin
+      - windows
+      - freebsd
     goarch:
       - amd64
       - arm64
@@ -30,6 +32,9 @@ builds:
 archives:
   - id: bundle
     formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
     ids:
       - takt
     name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"

@@ -41,6 +41,8 @@ targets:
     formats:
     - deb
     - rpm
+    - archlinux
+    - apk
     input:
       local: dist/takt_@VERSION@_linux_amd64.tar.gz
       release_asset: takt_@VERSION@_linux_amd64.tar.gz
@@ -51,6 +53,8 @@ targets:
     formats:
     - deb
     - rpm
+    - archlinux
+    - apk
     input:
       local: dist/takt_@VERSION@_linux_arm64.tar.gz
       release_asset: takt_@VERSION@_linux_arm64.tar.gz
@@ -70,9 +74,16 @@ assets:
   DARWIN_ARM64:
     file: takt_@VERSION@_darwin_arm64.tar.gz
     local: dist/takt_@VERSION@_darwin_arm64.tar.gz
+  WINDOWS_AMD64:
+    file: takt_@VERSION@_windows_amd64.zip
+    local: dist/takt_@VERSION@_windows_amd64.zip
+  WINDOWS_ARM64:
+    file: takt_@VERSION@_windows_arm64.zip
+    local: dist/takt_@VERSION@_windows_arm64.zip
 templates:
   arch/takt-bin/PKGBUILD: packaging/arch/takt-bin/PKGBUILD.in
   homebrew/Formula/takt.rb: packaging/homebrew/takt.rb.in
+  scoop/bucket/takt.json: packaging/scoop/takt.json.in
 repositories:
   aur-bin:
     group: aur

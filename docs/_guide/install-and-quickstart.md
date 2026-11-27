@@ -7,15 +7,27 @@ description: Install Takt in one command, add your SSH machines, and run your fi
 
 # Install and Quick Start
 
-Takt ships as a single static Go binary for Linux (`amd64`, `arm64`) and macOS (`arm64`). No runtime, no database server, and no daemons on worker machines.
+Takt ships as a single static Go binary for Linux (`amd64`, `arm64`), macOS (`amd64`, `arm64`), Windows (`amd64`, `arm64`), and FreeBSD (`amd64`, `arm64`). No runtime, no database server, and no daemons on worker machines.
+
+In 0.1.0, the coordinator runs on Linux and macOS (Unix domain socket + `systemd --user` or `launchd`). Windows and FreeBSD machines run the client and the SSH worker (Windows uses OpenSSH Server and Job Objects for memory and CPU limits).
 
 ## 1. Install on your coordinator machine
+
+### Shell installer (Linux and macOS)
 
 ```sh
 curl -fsSL https://takt.now/install | sh
 ```
 
-The installer downloads the static binary to `~/.local/bin/takt` and runs `takt init`, which:
+### Package managers
+
+- **macOS (Homebrew)**: `brew install crmne/tap/takt`
+- **Arch Linux (AUR)**: `yay -S takt-bin`
+- **Debian / Ubuntu (`.deb`)**, **Fedora / RHEL (`.rpm`)**, **Alpine (`.apk`)**, **FreeBSD (`.tar.gz`)**: download from the [GitHub Releases](https://github.com/crmne/takt/releases) page.
+- **Windows (PowerShell)**: `irm https://takt.now/install.ps1 | iex`
+- **Windows (Scoop)**: `scoop bucket add crmne https://github.com/crmne/scoop-bucket && scoop install takt`
+
+The shell installer downloads the static binary to `~/.local/bin/takt` and runs `takt init`, which:
 
 1. Generates a dedicated Ed25519 SSH key at `~/.ssh/takt_ed25519` (so a locked password manager never stalls your fleet).
 2. Installs and starts the coordinator user service (`systemd --user` on Linux, `launchd` on macOS), listening on `~/.local/state/takt/coord.sock`.
@@ -55,11 +67,11 @@ Run a command and block for output:
 takt run --feature darwin --cwd /tmp -- 'hostname && uname -sm'
 ```
 
-Submit two halves in a fail-fast group:
+Submit two halves in a fail-fast group (pass `--feature local` when the job reads from a local checkout):
 
 ```sh
-UNIT=$(takt submit --priority check --cores 4 --mem 4G --group check-1 --fail-fast -- go test ./... | awk '{print $1}')
-LINT=$(takt submit --priority check --cores 2 --mem 1G --group check-1 --fail-fast -- golangci-lint run | awk '{print $1}')
+UNIT=$(takt submit --priority check --cores 4 --mem 4G --feature local --group check-1 --fail-fast -- go test ./... | awk '{print $1}')
+LINT=$(takt submit --priority check --cores 2 --mem 1G --feature local --group check-1 --fail-fast -- golangci-lint run | awk '{print $1}')
 takt wait "$UNIT" &
 takt wait "$LINT" &
 wait

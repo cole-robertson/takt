@@ -62,9 +62,10 @@ func EnsureKey(keyPath string) (pubAuthorized string, created bool, err error) {
 
 // Pool caches multiplexed SSH connections keyed by sshHost using Takt's own key.
 type Pool struct {
-	keyPath string
-	mu      sync.Mutex
-	clients map[string]*gossh.Client
+	keyPath  string
+	mu       sync.Mutex
+	clients  map[string]*gossh.Client
+	targetOS map[string]string
 }
 
 func NewPool(keyPath string) *Pool {
@@ -72,9 +73,28 @@ func NewPool(keyPath string) *Pool {
 		keyPath = DefaultKeyPath()
 	}
 	return &Pool{
-		keyPath: keyPath,
-		clients: map[string]*gossh.Client{},
+		keyPath:  keyPath,
+		clients:  map[string]*gossh.Client{},
+		targetOS: map[string]string{},
 	}
+}
+
+// SetTargetOS records the detected GOOS for a target host so Windows OpenSSH
+// targets use cmd.exe / PowerShell invocations instead of POSIX sh.
+func (p *Pool) SetTargetOS(target, goos string) {
+	if target == "" || goos == "" {
+		return
+	}
+	p.mu.Lock()
+	p.targetOS[target] = strings.ToLower(goos)
+	p.mu.Unlock()
+}
+
+func (p *Pool) isWindows(target string) bool {
+	p.mu.Lock()
+	goos := p.targetOS[target]
+	p.mu.Unlock()
+	return goos == "windows"
 }
 
 func (p *Pool) Close() {
@@ -177,28 +197,44 @@ func (p *Pool) Run(ctx context.Context, target, command string, stdin io.Reader,
 // RemoteOSArch detects the remote machine's GOOS and GOARCH.
 func (p *Pool) RemoteOSArch(ctx context.Context, target string) (string, string, error) {
 	var out bytes.Buffer
-	if err := p.Run(ctx, target, "uname -s && uname -m", nil, &out, io.Discard); err != nil {
-		return "", "", err
+	if err := p.Run(ctx, target, "uname -s && uname -m", nil, &out, io.Discard); err == nil {
+		lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+		if len(lines) >= 2 {
+			goos := strings.ToLower(strings.TrimSpace(lines[0]))
+			goarch := normalizeArch(strings.TrimSpace(lines[1]))
+			p.SetTargetOS(target, goos)
+			return goos, goarch, nil
+		}
 	}
-	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	// Windows OpenSSH fallback (cmd.exe default shell).
+	out.Reset()
+	if err := p.Run(ctx, target, "cmd /c echo %OS%& echo %PROCESSOR_ARCHITECTURE%", nil, &out, io.Discard); err != nil {
+		return "", "", fmt.Errorf("detect remote os/arch on %s: %w", target, err)
+	}
+	lines := strings.Split(strings.TrimSpace(strings.ReplaceAll(out.String(), "\r\n", "\n")), "\n")
 	if len(lines) < 2 {
-		return "", "", fmt.Errorf("unexpected uname output: %q", out.String())
+		return "", "", fmt.Errorf("unexpected windows os output: %q", out.String())
 	}
-	goos := strings.ToLower(strings.TrimSpace(lines[0]))
-	archRaw := strings.TrimSpace(lines[1])
-	var goarch string
-	switch archRaw {
-	case "x86_64", "amd64":
-		goarch = "amd64"
-	case "arm64", "aarch64":
-		goarch = "arm64"
-	default:
-		goarch = archRaw
+	if strings.Contains(strings.ToLower(lines[0]), "windows") {
+		goarch := normalizeArch(strings.TrimSpace(lines[1]))
+		p.SetTargetOS(target, "windows")
+		return "windows", goarch, nil
 	}
-	return goos, goarch, nil
+	return "", "", fmt.Errorf("unrecognized remote os output: %q", out.String())
 }
 
-// DeployBinary copies localBinPath to ~/.local/bin/takt on target.
+func normalizeArch(raw string) string {
+	switch strings.ToLower(raw) {
+	case "x86_64", "amd64":
+		return "amd64"
+	case "arm64", "aarch64":
+		return "arm64"
+	default:
+		return strings.ToLower(raw)
+	}
+}
+
+// DeployBinary copies localBinPath to ~/.local/bin/takt (or %USERPROFILE%\.local\bin\takt.exe on Windows).
 func (p *Pool) DeployBinary(ctx context.Context, target, localBinPath string) error {
 	f, err := os.Open(localBinPath)
 	if err != nil {
@@ -206,6 +242,9 @@ func (p *Pool) DeployBinary(ctx context.Context, target, localBinPath string) er
 	}
 	defer f.Close()
 	cmd := "sh -c 'mkdir -p \"$HOME/.local/bin\" && cat > \"$HOME/.local/bin/takt.new\" && chmod 755 \"$HOME/.local/bin/takt.new\" && mv \"$HOME/.local/bin/takt.new\" \"$HOME/.local/bin/takt\"'"
+	if p.isWindows(target) {
+		cmd = `powershell -NoProfile -Command "$dir = Join-Path $env:USERPROFILE '.local\bin'; New-Item -ItemType Directory -Force -Path $dir | Out-Null; $dst = Join-Path $dir 'takt.exe'; $tmp = $dst + '.new'; $in = [Console]::OpenStandardInput(); $out = [System.IO.File]::Create($tmp); $in.CopyTo($out); $out.Close(); Move-Item -Force $tmp $dst"`
+	}
 	var stderr bytes.Buffer
 	if err := p.Run(ctx, target, cmd, f, io.Discard, &stderr); err != nil {
 		return fmt.Errorf("deploy binary to %s: %w (%s)", target, err, strings.TrimSpace(stderr.String()))
@@ -217,6 +256,9 @@ func (p *Pool) DeployBinary(ctx context.Context, target, localBinPath string) er
 func (p *Pool) Probe(ctx context.Context, name, target string) (model.Machine, error) {
 	var stdout, stderr bytes.Buffer
 	cmd := fmt.Sprintf("sh -c '\"$HOME/.local/bin/takt\" worker probe %q %q'", name, target)
+	if p.isWindows(target) {
+		cmd = fmt.Sprintf(`cmd /c "%%USERPROFILE%%\.local\bin\takt.exe" worker probe %s %s`, name, target)
+	}
 	if err := p.Run(ctx, target, cmd, nil, &stdout, &stderr); err != nil {
 		return model.Machine{}, fmt.Errorf("probe %s: %w (%s)", target, err, strings.TrimSpace(stderr.String()))
 	}
@@ -231,7 +273,11 @@ func (p *Pool) Probe(ctx context.Context, name, target string) (model.Machine, e
 func (p *Pool) ExecJob(ctx context.Context, target string, req worker.ExecRequest, out io.Writer) worker.ExecResult {
 	reqBytes, _ := json.Marshal(req)
 	var stderr bytes.Buffer
-	err := p.Run(ctx, target, "sh -c '\"$HOME/.local/bin/takt\" worker exec'", bytes.NewReader(reqBytes), out, &stderr)
+	cmd := "sh -c '\"$HOME/.local/bin/takt\" worker exec'"
+	if p.isWindows(target) {
+		cmd = `cmd /c "%USERPROFILE%\.local\bin\takt.exe" worker exec`
+	}
+	err := p.Run(ctx, target, cmd, bytes.NewReader(reqBytes), out, &stderr)
 	if res, ok := worker.ParseResultMarker(stderr.String()); ok {
 		return res
 	}
@@ -246,6 +292,9 @@ func (p *Pool) ExecJob(ctx context.Context, target string, req worker.ExecReques
 
 // FreezeJob freezes a running job on a remote Linux host.
 func (p *Pool) FreezeJob(ctx context.Context, target, jobID string) error {
+	if p.isWindows(target) {
+		return nil
+	}
 	cmd := fmt.Sprintf("sh -c '\"$HOME/.local/bin/takt\" worker freeze %q'", jobID)
 	return p.Run(ctx, target, cmd, nil, io.Discard, io.Discard)
 }
@@ -253,6 +302,9 @@ func (p *Pool) FreezeJob(ctx context.Context, target, jobID string) error {
 // StopJob stops a running job on a remote host.
 func (p *Pool) StopJob(ctx context.Context, target, jobID string) error {
 	cmd := fmt.Sprintf("sh -c '\"$HOME/.local/bin/takt\" worker stop %q'", jobID)
+	if p.isWindows(target) {
+		cmd = fmt.Sprintf(`cmd /c "%%USERPROFILE%%\.local\bin\takt.exe" worker stop %s`, jobID)
+	}
 	return p.Run(ctx, target, cmd, nil, io.Discard, io.Discard)
 }
 

@@ -158,6 +158,7 @@ func (c *Coordinator) probeAllMachines() {
 		if m.SSHHost == "local" {
 			updated = worker.Probe(m.Name, "local")
 		} else {
+			c.sshPool.SetTargetOS(m.SSHHost, m.OS)
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			updated, err = c.sshPool.Probe(ctx, m.Name, m.SSHHost)
 			cancel()
@@ -394,6 +395,7 @@ func (c *Coordinator) runJob(j model.Job, m model.Machine) {
 	if m.SSHHost == "local" {
 		res = worker.Exec(ctx, req, logFile)
 	} else {
+		c.sshPool.SetTargetOS(m.SSHHost, m.OS)
 		res = c.sshPool.ExecJob(ctx, m.SSHHost, req, logFile)
 	}
 

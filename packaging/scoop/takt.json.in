@@ -1,0 +1,30 @@
+{
+  "version": "@VERSION@",
+  "description": "The agent-native job scheduler for your software factory",
+  "homepage": "https://takt.now",
+  "license": "MIT",
+  "architecture": {
+    "64bit": {
+      "url": "@WINDOWS_AMD64_URL@",
+      "hash": "@WINDOWS_AMD64_SHA256@"
+    },
+    "arm64": {
+      "url": "@WINDOWS_ARM64_URL@",
+      "hash": "@WINDOWS_ARM64_SHA256@"
+    }
+  },
+  "bin": "takt.exe",
+  "checkver": {
+    "github": "https://github.com/crmne/takt"
+  },
+  "autoupdate": {
+    "architecture": {
+      "64bit": {
+        "url": "https://github.com/crmne/takt/releases/download/v$version/takt_$version_windows_amd64.zip"
+      },
+      "arm64": {
+        "url": "https://github.com/crmne/takt/releases/download/v$version/takt_$version_windows_arm64.zip"
+      }
+    }
+  }
+}
