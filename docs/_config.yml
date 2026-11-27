@@ -40,13 +40,15 @@ jekyll_vitepress:
   seo:
     page_type: TechArticle
     image:
-      path: /assets/images/logo.svg
+      path: /assets/images/mark-512.png
       alt: Takt
+      width: 512
+      height: 512
     publisher:
       type: Organization
       name: Takt
       url: https://takt.now
-      logo: /assets/images/logo.svg
+      logo: /assets/images/mark-512.png
       same_as:
         - https://github.com/crmne/takt
   llms:
@@ -61,32 +63,34 @@ jekyll_vitepress:
       and the design; then use the CLI/MCP reference, prior art, and FAQ.
       Source is on [GitHub](https://github.com/crmne/takt).
   branding:
-    site_title: Takt
+    site_title: false
     logo:
-      default: /assets/images/logo.svg
+      default: /assets/images/logo-light.svg
+      light: /assets/images/logo-light.svg
+      dark: /assets/images/logo-dark.svg
       alt: Takt
-      width: 24
-      height: 24
+      width: 93
+      height: 28
   syntax:
     light_theme: github
     dark_theme: github.dark
   tokens:
     light:
-      "--vp-c-brand-1": "#0F766E"
-      "--vp-c-brand-2": "#115E59"
-      "--vp-c-brand-3": "#134E4A"
-      "--vp-c-brand-soft": "rgba(15, 118, 110, 0.14)"
+      "--vp-c-brand-1": "#C93B0B"
+      "--vp-c-brand-2": "#FF5A1F"
+      "--vp-c-brand-3": "#E04812"
+      "--vp-c-brand-soft": "rgba(255, 90, 31, 0.14)"
       "--vp-home-hero-name-color": transparent
-      "--vp-home-hero-name-background": "-webkit-linear-gradient(120deg, #0D9488 30%, #0F766E)"
-      "--vp-home-hero-image-background-image": "linear-gradient(-45deg, #14B8A6 50%, #0F766E 50%)"
+      "--vp-home-hero-name-background": "-webkit-linear-gradient(120deg, #ff4d1a 25%, #ffb23e)"
+      "--vp-home-hero-image-background-image": "linear-gradient(-45deg, #ff4d1a 50%, #ffb23e 50%)"
     dark:
-      "--vp-c-brand-1": "#2DD4BF"
-      "--vp-c-brand-2": "#5EEAD4"
-      "--vp-c-brand-3": "#14B8A6"
-      "--vp-c-brand-soft": "rgba(45, 212, 191, 0.16)"
+      "--vp-c-brand-1": "#FF7A45"
+      "--vp-c-brand-2": "#FF5A1F"
+      "--vp-c-brand-3": "#E04812"
+      "--vp-c-brand-soft": "rgba(255, 90, 31, 0.18)"
       "--vp-home-hero-name-color": transparent
-      "--vp-home-hero-name-background": "-webkit-linear-gradient(120deg, #5EEAD4 30%, #2DD4BF)"
-      "--vp-home-hero-image-background-image": "linear-gradient(-45deg, #2DD4BF 50%, #0F766E 50%)"
+      "--vp-home-hero-name-background": "-webkit-linear-gradient(120deg, #ff4d1a 25%, #ffb23e)"
+      "--vp-home-hero-image-background-image": "linear-gradient(-45deg, #ff4d1a 50%, #ffb23e 50%)"
   footer:
     enabled: true
     show_on_docs: false

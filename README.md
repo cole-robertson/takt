@@ -1,4 +1,10 @@
-# Takt
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="brand/final/logo-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="brand/final/logo-light.svg">
+    <img alt="Takt" src="brand/final/logo-light.svg" height="40">
+  </picture>
+</p>
 
 The agent-native job scheduler for your software factory. Your coding agents hand it builds and tests; it runs them on the right machine of yours, at the right time, and tells them when they're done.
 

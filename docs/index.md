@@ -20,10 +20,11 @@ hero:
       text: Read the Design
       link: /design/
   image:
-    src: /assets/images/logo.svg
+    light: /assets/images/mark-light.svg
+    dark: /assets/images/mark-dark.svg
     alt: Takt
-    width: 220
-    height: 220
+    width: 240
+    height: 240
 features:
   - title: Place by fit, never degrade silently
     details: Machines probe their own OS, cores, live MemAvailable, Linux PSI, GPUs, and features. Slow hosts can deny browser tests so clean commits never time out on the wrong box.
