@@ -1,0 +1,4 @@
+items:
+  - title: Releases
+    url: https://github.com/crmne/takt/releases
+    external: true

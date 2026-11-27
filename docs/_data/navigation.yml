@@ -1,0 +1,10 @@
+- title: Guide
+  url: /why-takt/
+  collections:
+    - guide
+- title: Reference
+  url: /cli-and-mcp/
+  collections:
+    - reference
+- title: Blog
+  url: https://paolino.me

@@ -1,4 +1,7 @@
 /bin/
 /dist/
+/docs/_site/
+/docs/.jekyll-cache/
+/docs-preview/
 *.test
 .DS_Store

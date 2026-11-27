@@ -1,0 +1,142 @@
+title: Takt
+description: "Takt is a single-binary job scheduler for coding agents across multiple machines over SSH."
+url: https://takt.now
+lang: en-US
+timezone: Europe/Berlin
+
+markdown: kramdown
+kramdown:
+  input: GFM
+  syntax_highlighter_opts:
+    block:
+      line_numbers: false
+
+permalink: pretty
+theme: jekyll-vitepress-theme
+
+collections:
+  guide:
+    output: true
+    permalink: "/:name/"
+  reference:
+    output: true
+    permalink: "/:name/"
+
+defaults:
+  - scope:
+      path: ""
+    values:
+      layout: default
+  - scope:
+      type: guide
+    values:
+      layout: default
+  - scope:
+      type: reference
+    values:
+      layout: default
+
+jekyll_vitepress:
+  seo:
+    page_type: TechArticle
+    image:
+      path: /assets/images/logo.svg
+      alt: Takt
+    publisher:
+      type: Organization
+      name: Takt
+      url: https://takt.now
+      logo: /assets/images/logo.svg
+      same_as:
+        - https://github.com/crmne/takt
+  llms:
+    title: Takt Documentation
+    description: >-
+      Documentation for Takt, a single-binary Go job scheduler for coding agents
+      across multiple Linux and macOS machines over SSH, with priorities,
+      cgroup v2 memory limits, cross-machine fail-fast, and MCP integration.
+    full: true
+    details: >-
+      Start with why Takt exists, why it beats raw SSH, install and quick start,
+      and the design; then use the CLI/MCP reference, prior art, and FAQ.
+      Source is on [GitHub](https://github.com/crmne/takt).
+  branding:
+    site_title: Takt
+    logo:
+      default: /assets/images/logo.svg
+      alt: Takt
+      width: 24
+      height: 24
+  syntax:
+    light_theme: github
+    dark_theme: github.dark
+  tokens:
+    light:
+      "--vp-c-brand-1": "#0F766E"
+      "--vp-c-brand-2": "#115E59"
+      "--vp-c-brand-3": "#134E4A"
+      "--vp-c-brand-soft": "rgba(15, 118, 110, 0.14)"
+      "--vp-home-hero-name-color": transparent
+      "--vp-home-hero-name-background": "-webkit-linear-gradient(120deg, #0D9488 30%, #0F766E)"
+      "--vp-home-hero-image-background-image": "linear-gradient(-45deg, #14B8A6 50%, #0F766E 50%)"
+    dark:
+      "--vp-c-brand-1": "#2DD4BF"
+      "--vp-c-brand-2": "#5EEAD4"
+      "--vp-c-brand-3": "#14B8A6"
+      "--vp-c-brand-soft": "rgba(45, 212, 191, 0.16)"
+      "--vp-home-hero-name-color": transparent
+      "--vp-home-hero-name-background": "-webkit-linear-gradient(120deg, #5EEAD4 30%, #2DD4BF)"
+      "--vp-home-hero-image-background-image": "linear-gradient(-45deg, #2DD4BF 50%, #0F766E 50%)"
+  footer:
+    enabled: true
+    show_on_docs: false
+    message: >-
+      Brought to you by <a href="https://paolino.me" target="_blank" rel="noreferrer">Carmine Paolino</a>, maker of
+    copyright: >-
+      <span class="footer-brand-links"><a href="https://chatwithwork.com" class="footer-chatwithwork-link" target="_blank" rel="noreferrer"><img class="footer-chatwithwork-logo theme-image light" src="https://chatwithwork.com/logotype.svg" alt="Chat with Work"><img class="footer-chatwithwork-logo theme-image dark" src="https://chatwithwork.com/logotype-dark.svg" alt="Chat with Work"></a><a href="https://rubyllm.com" class="footer-rubyllm-link" target="_blank" rel="noreferrer"><img class="footer-rubyllm-logo theme-image light" src="https://rubyllm.com/assets/images/logotype.svg" alt="RubyLLM"><img class="footer-rubyllm-logo theme-image dark" src="https://rubyllm.com/assets/images/logotype_dark.svg" alt="RubyLLM"></a><a href="https://paolino.me/projects" target="_blank" rel="noreferrer" aria-label="More projects by Carmine Paolino">and more</a></span><br><span class="footer-built-with">Docs built with <a href="https://jekyll-vitepress.dev" target="_blank" rel="noreferrer">Jekyll VitePress</a>.</span>
+  doc_footer:
+    enabled: true
+    previous_label: Previous page
+    next_label: Next page
+  last_updated:
+    enabled: true
+    text: Last updated
+    format: "%Y-%m-%d %H:%M"
+  edit_link:
+    enabled: true
+    pattern: "https://github.com/crmne/takt/edit/main/docs/:path"
+    text: Edit this page on GitHub
+  github_star:
+    enabled: true
+    repository: crmne/takt
+    text: Star
+    show_count: false
+  github_sponsor:
+    enabled: true
+    user: crmne
+    text: Sponsor
+  labels:
+    outline: On this page
+    sidebar_menu: Menu
+    return_to_top: Return to top
+    skip_to_content: Skip to content
+    appearance_menu: Appearance
+    switch_to_dark: Switch to dark theme
+    switch_to_light: Switch to light theme
+  behavior:
+    scroll_offset: 134
+  versions:
+    next: true
+
+plugins:
+  - jekyll-vitepress-theme
+  - jekyll-redirect-from
+
+exclude:
+  - _site
+  - .jekyll-cache
+  - .sass-cache
+  - .bundle
+  - vendor
+  - Gemfile
+  - Gemfile.lock
