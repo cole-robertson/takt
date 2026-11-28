@@ -64,8 +64,6 @@ func probeFeatures() []string {
 	feats := []string{runtime.GOOS, runtime.GOARCH, "powershell"}
 	bins := map[string]string{
 		"docker": "docker",
-		"cuda":   "nvidia-smi",
-		"nvenc":  "nvidia-smi",
 		"go":     "go",
 		"node":   "node",
 		"ruby":   "ruby",

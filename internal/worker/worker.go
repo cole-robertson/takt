@@ -68,6 +68,9 @@ func Probe(name, sshHost string) model.Machine {
 	m.FreeDiskGB = probeFreeDiskGB()
 	m.GPUs = probeGPUs()
 	m.Features = probeFeatures()
+	if len(m.GPUs) > 0 {
+		m.Features = append(m.Features, "gpu", "cuda", "nvenc")
+	}
 	m.Features = appendServiceFeatures(m.Features)
 	if sshHost == "local" {
 		m.Features = append(m.Features, "local")

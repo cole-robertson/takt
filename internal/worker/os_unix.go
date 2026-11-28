@@ -102,8 +102,6 @@ func probeFeatures() []string {
 	probes := map[string]string{
 		"kvm":           "test -w /dev/kvm",
 		"docker":        "command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1",
-		"cuda":          "command -v nvidia-smi >/dev/null 2>&1",
-		"nvenc":         "command -v nvidia-smi >/dev/null 2>&1",
 		"xcode":         "xcode-select -p >/dev/null 2>&1",
 		"ios-simulator": "xcrun simctl list devices >/dev/null 2>&1",
 		"ruby":          "command -v ruby >/dev/null 2>&1 || test -x \"$HOME/.local/share/mise/shims/ruby\"",
