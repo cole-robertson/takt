@@ -92,7 +92,7 @@ func PushSnapshot(repoRoot, bareRepoPath, refName, commitSHA string) error {
 		}
 	}
 	spec := fmt.Sprintf("%s:%s", commitSHA, refName)
-	return runGitEnv(repoRoot, os.Environ(), "push", "--force", "-q", bareRepoPath, spec)
+	return runGitEnv(repoRoot, os.Environ(), "push", "--no-verify", "--force", "-q", bareRepoPath, spec)
 }
 
 // WorkerCacheDir returns the OS cache directory for Takt (~/.cache/takt on Linux,
@@ -138,15 +138,32 @@ func WorkerCheckout(cacheBase, repoID, remoteURL, refName, jobID string) (string
 	return workDir, nil
 }
 
+// WorktreeStatus returns trimmed porcelain git status for workDir.
+func WorktreeStatus(workDir string) string {
+	out, err := outputGitEnv(workDir, os.Environ(), "status", "--porcelain")
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(out)
+}
+
 // WorkerCommitResult commits any code changes (tracked + untracked-not-gitignored) made
 // during the job and pushes them to resultRef on remoteURL. Returns the result commit SHA
 // (empty if the job made no code changes).
 func WorkerCommitResult(workDir, remoteURL, resultRef string) (string, error) {
+	return WorkerCommitResultSince(workDir, remoteURL, resultRef, "")
+}
+
+// WorkerCommitResultSince commits code changes made after baselineStatus (e.g. after [prepare])
+// and pushes them to resultRef on remoteURL. If the worktree status is empty or identical to
+// baselineStatus, no commit is created and an empty SHA is returned.
+func WorkerCommitResultSince(workDir, remoteURL, resultRef, baselineStatus string) (string, error) {
 	statusOut, err := outputGitEnv(workDir, os.Environ(), "status", "--porcelain")
 	if err != nil {
 		return "", err
 	}
-	if strings.TrimSpace(statusOut) == "" {
+	cur := strings.TrimSpace(statusOut)
+	if cur == "" || cur == strings.TrimSpace(baselineStatus) {
 		return "", nil
 	}
 	env := append(os.Environ(),
@@ -158,7 +175,7 @@ func WorkerCommitResult(workDir, remoteURL, resultRef string) (string, error) {
 	if err := runGitEnv(workDir, env, "add", "-A"); err != nil {
 		return "", err
 	}
-	if err := runGitEnv(workDir, env, "commit", "-q", "--no-gpg-sign", "-m", "takt job result"); err != nil {
+	if err := runGitEnv(workDir, env, "commit", "--no-verify", "-q", "--no-gpg-sign", "-m", "takt job result"); err != nil {
 		return "", err
 	}
 	shaOut, err := outputGitEnv(workDir, env, "rev-parse", "HEAD")
@@ -166,7 +183,7 @@ func WorkerCommitResult(workDir, remoteURL, resultRef string) (string, error) {
 		return "", err
 	}
 	sha := strings.TrimSpace(shaOut)
-	if err := runGitEnv(workDir, env, "push", "--force", "-q", remoteURL, sha+":"+resultRef); err != nil {
+	if err := runGitEnv(workDir, env, "push", "--no-verify", "--force", "-q", remoteURL, sha+":"+resultRef); err != nil {
 		return "", fmt.Errorf("push result commit: %w", err)
 	}
 	return sha, nil

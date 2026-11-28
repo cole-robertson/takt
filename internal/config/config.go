@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -127,6 +128,11 @@ func (c *Config) ResolveSecrets(repoRoot string) (map[string]string, error) {
 				return nil, fmt.Errorf("secret %q from_file must stay inside repo: %s", name, src.FromFile)
 			}
 			data, err := os.ReadFile(filepath.Join(repoRoot, clean))
+			if err != nil && os.IsNotExist(err) {
+				if mainRoot := mainWorktreeRoot(repoRoot); mainRoot != "" && mainRoot != repoRoot {
+					data, err = os.ReadFile(filepath.Join(mainRoot, clean))
+				}
+			}
 			if err != nil {
 				return nil, fmt.Errorf("read secret %q from %s: %w", name, clean, err)
 			}
@@ -144,4 +150,25 @@ func (c *Config) ResolveSecrets(repoRoot string) (map[string]string, error) {
 		}
 	}
 	return out, nil
+}
+
+// mainWorktreeRoot returns the main repository root when repoRoot is a linked git worktree,
+// so gitignored secret files (like config/master.key) in the main checkout are still found.
+func mainWorktreeRoot(repoRoot string) string {
+	out, err := exec.Command("git", "-C", repoRoot, "rev-parse", "--git-common-dir").Output()
+	if err != nil {
+		return ""
+	}
+	common := strings.TrimSpace(string(out))
+	if common == "" {
+		return ""
+	}
+	if !filepath.IsAbs(common) {
+		common = filepath.Join(repoRoot, common)
+	}
+	common = filepath.Clean(common)
+	if filepath.Base(common) == ".git" {
+		return filepath.Dir(common)
+	}
+	return ""
 }

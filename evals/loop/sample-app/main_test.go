@@ -27,8 +27,8 @@ func TestHeavyWorkSimulation(t *testing.T) {
 	}
 	buf := []byte("takt-sample-workload")
 	t.Logf("SUITE_ITERATIONS=%d", iters)
-	// 10 rounds per iteration so SUITE_ITERATIONS=500000 takes ~2-3s (verifiably exercises --env).
-	for i := 0; i < iters*10; i++ {
+	// 80 rounds per iteration so SUITE_ITERATIONS=500000 takes ~2-3s (verifiably exercises --env).
+	for i := 0; i < iters*80; i++ {
 		sum := sha256.Sum256(buf)
 		buf = sum[:]
 	}

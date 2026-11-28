@@ -80,3 +80,57 @@ func TestGitBothWaysSnapshotShipAndPull(t *testing.T) {
 		t.Fatalf("expected pulled generated.txt, got %q err=%v", string(gotGen), err)
 	}
 }
+
+func TestPushSnapshotSkipsHooksAndResultIgnoresPrepareBaseline(t *testing.T) {
+	tmp := t.TempDir()
+	repo := filepath.Join(tmp, "repo")
+	bare := filepath.Join(tmp, "bare.git")
+	cache := filepath.Join(tmp, "worker-cache")
+	if err := os.MkdirAll(repo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	run := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=Test", "GIT_AUTHOR_EMAIL=test@example.com",
+			"GIT_COMMITTER_NAME=Test", "GIT_COMMITTER_EMAIL=test@example.com",
+		)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v (%s)", args, err, string(out))
+		}
+	}
+	run("init", "-q")
+	_ = os.WriteFile(filepath.Join(repo, "app.txt"), []byte("v1\n"), 0o644)
+	run("add", "app.txt")
+	run("commit", "-q", "--no-gpg-sign", "-m", "initial")
+
+	// Install a failing pre-push hook to ensure PushSnapshot uses --no-verify.
+	hookPath := filepath.Join(repo, ".git", "hooks", "pre-push")
+	if err := os.WriteFile(hookPath, []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	snap, err := SnapshotCommit(repo)
+	if err != nil {
+		t.Fatalf("SnapshotCommit: %v", err)
+	}
+	if err := PushSnapshot(repo, bare, "refs/takt/job-2", snap); err != nil {
+		t.Fatalf("PushSnapshot must bypass pre-push hooks: %v", err)
+	}
+
+	workDir, err := WorkerCheckout(cache, "hookrepo", bare, "refs/takt/job-2", "job-2")
+	if err != nil {
+		t.Fatalf("WorkerCheckout: %v", err)
+	}
+	// Simulate [prepare] leaving an untracked build output, then a read-only job changing nothing.
+	_ = os.WriteFile(filepath.Join(workDir, "build-bin"), []byte("binary\n"), 0o755)
+	baseline := WorktreeStatus(workDir)
+	resSHA, err := WorkerCommitResultSince(workDir, bare, "refs/takt/job-2-result", baseline)
+	if err != nil {
+		t.Fatalf("WorkerCommitResultSince: %v", err)
+	}
+	if resSHA != "" {
+		t.Fatalf("expected empty result commit when job made no changes beyond [prepare], got %s", resSHA)
+	}
+}

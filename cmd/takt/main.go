@@ -259,7 +259,8 @@ func runSubmit(stateDir string, args []string, block bool) {
 	gpuMem := fs.Int("gpu-mem", 0, "GPU VRAM needed in MB")
 	features := fs.String("feature", "", "Comma-separated required features")
 	exclusive := fs.Bool("exclusive", false, "Require machine to be idle")
-	kind := fs.String("kind", "", "Job kind for history")
+	kind := fs.String("kind", "", "Job kind/name for history and dashboard")
+	jobName := fs.String("name", "", "Job name (alias of --kind)")
 	cwd := fs.String("cwd", "", "Working directory (defaults to current dir)")
 	groupID := fs.String("group", "", "Group ID")
 	failFast := fs.Bool("fail-fast", false, "Cancel group siblings on failure")
@@ -304,11 +305,15 @@ func runSubmit(stateDir string, args []string, block bool) {
 
 	commandStr := joinCommandArgs(cmdParts)
 	resolvedEnv := resolveEnvFlags(envSpecs)
+	effectiveKind := *kind
+	if effectiveKind == "" {
+		effectiveKind = *jobName
+	}
 	jobReq := model.Job{
 		Command:      commandStr,
 		WorkDir:      *cwd,
 		Env:          resolvedEnv,
-		Kind:         *kind,
+		Kind:         effectiveKind,
 		Priority:     prio,
 		GroupID:      *groupID,
 		FailFast:     *failFast,
@@ -411,6 +416,8 @@ func runSubmit(stateDir string, args []string, block bool) {
 	}
 	if done.ResultCommit != "" {
 		fmt.Fprintf(os.Stderr, "takt: code result commit %s (apply with: takt pull %s)\n", done.ResultCommit[:9], done.ID)
+	} else if done.SnapshotRef != "" {
+		fmt.Fprintf(os.Stderr, "takt: no code changes\n")
 	}
 	fmt.Fprintf(os.Stderr, "takt: %s %s on %s in %.1fs (exit %d)\n",
 		done.ID, done.State, done.Machine, done.EndedAt.Sub(done.StartedAt).Seconds(), done.ExitCode)

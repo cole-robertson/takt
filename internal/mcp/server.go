@@ -17,7 +17,8 @@ const queueNeverVetoes = "Takt queues work across your machines; it never vetoes
 type SubmitInput struct {
 	Command      string   `json:"command" jsonschema:"Shell command to execute"`
 	WorkDir      string   `json:"work_dir,omitempty" jsonschema:"Working directory on the target machine"`
-	Kind         string   `json:"kind,omitempty" jsonschema:"Job kind name for speed/RAM history (e.g. rails-unit, rails-system)"`
+	Kind         string   `json:"kind,omitempty" jsonschema:"Job kind/name for speed/RAM history and dashboard (e.g. rails-unit, rails-system)"`
+	Name         string   `json:"name,omitempty" jsonschema:"Job name (alias of kind)"`
 	Cores        int      `json:"cores,omitempty" jsonschema:"CPU cores needed (default 1)"`
 	MemMB        int      `json:"mem_mb,omitempty" jsonschema:"RAM needed in MB (default 512)"`
 	GPUMemMB     int      `json:"gpu_mem_mb,omitempty" jsonschema:"GPU VRAM needed in MB"`
@@ -65,12 +66,16 @@ func ServeStdio(ctx context.Context, stateDir string) error {
 		if err != nil {
 			return nil, nil, err
 		}
+		effectiveKind := in.Kind
+		if effectiveKind == "" {
+			effectiveKind = in.Name
+		}
 		j, err := client.Submit(ctx, model.Job{
 			Command:      in.Command,
 			WorkDir:      in.WorkDir,
 			Env:          in.Env,
 			Artifacts:    in.Artifacts,
-			Kind:         in.Kind,
+			Kind:         effectiveKind,
 			Priority:     prio,
 			GroupID:      in.GroupID,
 			FailFast:     in.FailFast,

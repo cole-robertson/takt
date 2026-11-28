@@ -157,6 +157,7 @@ func RunExec(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 		wrappedOut = &redactingWriter{dst: out, values: secretVals}
 	}
 
+	var baselineStatus string
 	if req.SnapshotRef != "" && req.RepoID != "" {
 		workDir, err := gitship.WorkerCheckout("", req.RepoID, req.RemoteGitURL, req.SnapshotRef, req.JobID)
 		if err != nil {
@@ -178,11 +179,12 @@ func RunExec(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 				_ = os.WriteFile(stampFile, []byte("ok\n"), 0o644)
 			}
 		}
+		baselineStatus = gitship.WorktreeStatus(req.WorkDir)
 	}
 
 	res := Exec(ctx, req, wrappedOut)
 	if res.ExitCode == 0 && req.ResultRef != "" && req.RemoteGitURL != "" && req.WorkDir != "" {
-		if sha, err := gitship.WorkerCommitResult(req.WorkDir, req.RemoteGitURL, req.ResultRef); err == nil && sha != "" {
+		if sha, err := gitship.WorkerCommitResultSince(req.WorkDir, req.RemoteGitURL, req.ResultRef, baselineStatus); err == nil && sha != "" {
 			res.ResultCommit = sha
 		}
 	}

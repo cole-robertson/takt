@@ -2,6 +2,7 @@ package config
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 )
@@ -61,5 +62,45 @@ func TestUnknownKeyRejected(t *testing.T) {
 		if _, err := Load(path); err == nil {
 			t.Fatalf("expected unknown key in %q to be rejected", bad)
 		}
+	}
+}
+
+func TestResolveSecretsFallsBackToMainWorktree(t *testing.T) {
+	tmp := t.TempDir()
+	mainRepo := filepath.Join(tmp, "main")
+	wtRepo := filepath.Join(tmp, "wt")
+	if err := os.MkdirAll(filepath.Join(mainRepo, "config"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	run := func(dir string, args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=Test", "GIT_AUTHOR_EMAIL=test@example.com",
+			"GIT_COMMITTER_NAME=Test", "GIT_COMMITTER_EMAIL=test@example.com",
+		)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v (%s)", args, err, string(out))
+		}
+	}
+	run(mainRepo, "init", "-q")
+	_ = os.WriteFile(filepath.Join(mainRepo, ".gitignore"), []byte("config/master.key\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(mainRepo, "takt.toml"), []byte("[secrets]\nRAILS_MASTER_KEY = { from_file = \"config/master.key\" }\n"), 0o644)
+	run(mainRepo, "add", ".gitignore", "takt.toml")
+	run(mainRepo, "commit", "-q", "--no-gpg-sign", "-m", "init")
+	// Secret lives only in main checkout, not in the linked worktree.
+	_ = os.WriteFile(filepath.Join(mainRepo, "config", "master.key"), []byte("main-secret-123\n"), 0o600)
+	run(mainRepo, "worktree", "add", "-q", "-b", "wt-branch", wtRepo)
+
+	cfg, root, err := FindAndLoad(wtRepo)
+	if err != nil {
+		t.Fatalf("FindAndLoad: %v", err)
+	}
+	sec, err := cfg.ResolveSecrets(root)
+	if err != nil {
+		t.Fatalf("ResolveSecrets from linked worktree: %v", err)
+	}
+	if sec["RAILS_MASTER_KEY"] != "main-secret-123" {
+		t.Fatalf("expected main-secret-123, got %q", sec["RAILS_MASTER_KEY"])
 	}
 }
