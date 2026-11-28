@@ -25,10 +25,13 @@ import (
 )
 
 const (
-	PassCacheTTL    = 15 * time.Minute
-	CooldownPeriod  = 2 * time.Minute
-	ProbeInterval   = 30 * time.Second
-	DefaultTimeout  = 3600
+	PassCacheTTL      = 15 * time.Minute
+	CooldownPeriod    = 2 * time.Minute
+	HeartbeatInterval = 5 * time.Second
+	OfflineThreshold  = 12 * time.Second
+	OfflineRetryBase  = 3 * time.Second
+	OfflineRetryMax   = 15 * time.Second
+	DefaultTimeout    = 3600
 )
 
 var defaultInfraPatterns = []string{
@@ -41,8 +44,11 @@ var defaultInfraPatterns = []string{
 }
 
 type Config struct {
-	StateDir string
-	KeyPath  string
+	StateDir          string
+	KeyPath           string
+	HeartbeatInterval time.Duration                                             // Optional override (default 5s)
+	OfflineThreshold  time.Duration                                             // Optional override (default 12s)
+	ProbeFn           func(ctx context.Context, m model.Machine) (model.Machine, error) // Optional test hook
 }
 
 func DefaultStateDir() string {
@@ -68,11 +74,23 @@ type Coordinator struct {
 	waiters       map[string][]chan model.Job
 	attached      map[string][]string // primaryJobID -> attachedJobIDs
 	sealedSecrets map[string]map[string]string
-	draining      bool
-	stopping      bool
-	startedAt     time.Time
-	tickCh        chan struct{}
-	stopCh        chan struct{}
+	draining          bool
+	stopping          bool
+	startedAt         time.Time
+	heartbeatInterval time.Duration
+	offlineThreshold  time.Duration
+	probeFn           func(ctx context.Context, m model.Machine) (model.Machine, error)
+	hbState           map[string]*machineHeartbeat
+	tickCh            chan struct{}
+	stopCh            chan struct{}
+}
+
+type machineHeartbeat struct {
+	lastSeen      time.Time
+	missed        int
+	nextRetryAt   time.Time
+	retryBackoff  time.Duration
+	probing       bool
 }
 
 func New(cfg Config) (*Coordinator, error) {
@@ -87,19 +105,31 @@ func New(cfg Config) (*Coordinator, error) {
 	if err != nil {
 		return nil, err
 	}
+	hbInterval := cfg.HeartbeatInterval
+	if hbInterval <= 0 {
+		hbInterval = HeartbeatInterval
+	}
+	offThresh := cfg.OfflineThreshold
+	if offThresh <= 0 {
+		offThresh = OfflineThreshold
+	}
 	c := &Coordinator{
-		stateDir:      cfg.StateDir,
-		logsDir:       logsDir,
-		store:         st,
-		sshPool:       taktssh.NewPool(cfg.KeyPath),
-		nominations:   map[string]sched.Nomination{},
-		cancels:       map[string]context.CancelFunc{},
-		waiters:       map[string][]chan model.Job{},
-		attached:      map[string][]string{},
-		sealedSecrets: map[string]map[string]string{},
-		startedAt:     time.Now(),
-		tickCh:        make(chan struct{}, 1),
-		stopCh:        make(chan struct{}),
+		stateDir:          cfg.StateDir,
+		logsDir:           logsDir,
+		store:             st,
+		sshPool:           taktssh.NewPool(cfg.KeyPath),
+		nominations:       map[string]sched.Nomination{},
+		cancels:           map[string]context.CancelFunc{},
+		waiters:           map[string][]chan model.Job{},
+		attached:          map[string][]string{},
+		sealedSecrets:     map[string]map[string]string{},
+		startedAt:         time.Now(),
+		heartbeatInterval: hbInterval,
+		offlineThreshold:  offThresh,
+		probeFn:           cfg.ProbeFn,
+		hbState:           map[string]*machineHeartbeat{},
+		tickCh:            make(chan struct{}, 1),
+		stopCh:            make(chan struct{}),
 	}
 	// Ensure local machine exists on startup.
 	local := worker.Probe("local", "local")
@@ -141,8 +171,9 @@ func (c *Coordinator) StartLoops() {
 		}
 	}()
 	go func() {
-		t := time.NewTicker(ProbeInterval)
+		t := time.NewTicker(c.heartbeatInterval)
 		defer t.Stop()
+		c.probeAllMachines()
 		for {
 			select {
 			case <-c.stopCh:
@@ -159,31 +190,159 @@ func (c *Coordinator) probeAllMachines() {
 	if err != nil {
 		return
 	}
+	var wg sync.WaitGroup
 	for _, m := range machines {
-		var updated model.Machine
-		var err error
+		m := m
 		if m.SSHHost == "local" {
-			updated = worker.Probe(m.Name, "local")
-		} else {
-			c.sshPool.SetTargetOS(m.SSHHost, m.OS)
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			updated, err = c.sshPool.Probe(ctx, m.Name, m.SSHHost)
-			cancel()
-		}
-		if err != nil {
-			m.Online = false
-			m.LastProbeAt = time.Now()
-			_ = c.store.UpsertMachine(m)
+			updated := worker.Probe(m.Name, "local")
+			updated.Constraints = m.Constraints
+			updated.LastSuccessAt = m.LastSuccessAt
+			updated.ConsecInfra = m.ConsecInfra
+			updated.CooldownUntil = m.CooldownUntil
+			updated.WarmEnvs = m.WarmEnvs
+			updated.Online = true
+			updated.OfflineSince = time.Time{}
+			_ = c.store.UpsertMachine(updated)
 			continue
 		}
+
+		c.mu.Lock()
+		hb, ok := c.hbState[m.Name]
+		if !ok {
+			ls := m.LastProbeAt
+			if ls.IsZero() {
+				ls = time.Now()
+			}
+			hb = &machineHeartbeat{lastSeen: ls, retryBackoff: OfflineRetryBase}
+			c.hbState[m.Name] = hb
+		}
+		if hb.probing {
+			c.mu.Unlock()
+			continue
+		}
+		now := time.Now()
+		if !m.Online && !hb.nextRetryAt.IsZero() && now.Before(hb.nextRetryAt) {
+			c.mu.Unlock()
+			continue
+		}
+		hb.probing = true
+		c.mu.Unlock()
+
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer func() {
+				c.mu.Lock()
+				if st, ok := c.hbState[m.Name]; ok {
+					st.probing = false
+				}
+				c.mu.Unlock()
+			}()
+			c.probeRemoteMachine(m)
+		}()
+	}
+	wg.Wait()
+	c.triggerTick()
+}
+
+func (c *Coordinator) probeRemoteMachine(m model.Machine) {
+	probeTimeout := 4 * time.Second
+	if c.heartbeatInterval < probeTimeout {
+		probeTimeout = c.heartbeatInterval
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), probeTimeout)
+	var updated model.Machine
+	var err error
+	if c.probeFn != nil {
+		updated, err = c.probeFn(ctx, m)
+	} else {
+		c.sshPool.SetTargetOS(m.SSHHost, m.OS)
+		updated, err = c.sshPool.Probe(ctx, m.Name, m.SSHHost)
+	}
+	cancel()
+
+	now := time.Now()
+	if err == nil {
+		c.mu.Lock()
+		if hb, ok := c.hbState[m.Name]; ok {
+			hb.lastSeen = now
+			hb.missed = 0
+			hb.nextRetryAt = time.Time{}
+			hb.retryBackoff = OfflineRetryBase
+		}
+		c.mu.Unlock()
+
 		updated.Constraints = m.Constraints
 		updated.LastSuccessAt = m.LastSuccessAt
 		updated.ConsecInfra = m.ConsecInfra
 		updated.CooldownUntil = m.CooldownUntil
 		updated.WarmEnvs = m.WarmEnvs
+		updated.Online = true
+		updated.OfflineSince = time.Time{}
+		updated.LastProbeAt = now
 		_ = c.store.UpsertMachine(updated)
+		return
 	}
-	c.triggerTick()
+
+	// Heartbeat failed: mark offline after 2 missed heartbeats or OfflineThreshold without answer.
+	c.mu.Lock()
+	hb := c.hbState[m.Name]
+	hb.missed++
+	goOffline := !m.Online || hb.missed >= 2 || now.Sub(hb.lastSeen) >= c.offlineThreshold
+	if !m.Online {
+		// Short capped backoff while offline (3s -> 6s -> 12s -> 15s max) so resume/reboot recovers fast.
+		backoff := hb.retryBackoff
+		if backoff <= 0 {
+			backoff = OfflineRetryBase
+		}
+		if c.heartbeatInterval < backoff {
+			backoff = c.heartbeatInterval
+		}
+		hb.nextRetryAt = now.Add(backoff)
+		if hb.retryBackoff < OfflineRetryMax {
+			hb.retryBackoff *= 2
+			if hb.retryBackoff > OfflineRetryMax {
+				hb.retryBackoff = OfflineRetryMax
+			}
+		}
+	}
+	c.mu.Unlock()
+
+	if !goOffline {
+		return
+	}
+
+	wasOnline := m.Online
+	m.Online = false
+	if m.OfflineSince.IsZero() {
+		m.OfflineSince = now
+	}
+	m.LastProbeAt = now
+	_ = c.store.UpsertMachine(m)
+	c.sshPool.Drop(m.SSHHost)
+
+	if wasOnline {
+		c.failRunningJobsOnOfflineMachine(m)
+	}
+}
+
+func (c *Coordinator) failRunningJobsOnOfflineMachine(m model.Machine) {
+	running, err := c.store.ListJobsByStates(model.StateRunning)
+	if err != nil {
+		return
+	}
+	for _, j := range running {
+		if j.Machine != m.Name {
+			continue
+		}
+		c.mu.Lock()
+		if cancel, ok := c.cancels[j.ID]; ok {
+			cancel()
+			delete(c.cancels, j.ID)
+		}
+		c.mu.Unlock()
+		c.handleInfraFailure(j, m, "worker "+m.Name+" went offline", 0)
+	}
 }
 
 // Submit registers a job, handling supersede, in-flight dedupe, and short-TTL pass cache.

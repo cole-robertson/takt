@@ -95,6 +95,7 @@ type Machine struct {
 	PubKey        string      `json:"pub_key,omitempty"` // Base64 NaCl X25519 public key for sealed Takt secrets
 	Constraints   Constraints `json:"constraints,omitempty"`
 	Online        bool        `json:"online"`
+	OfflineSince  time.Time   `json:"offline_since,omitempty"`
 	LastProbeAt   time.Time   `json:"last_probe_at"`
 	LastSuccessAt time.Time   `json:"last_success_at"`
 	ConsecInfra   int         `json:"consec_infra"`

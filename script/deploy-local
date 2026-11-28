@@ -26,8 +26,8 @@ systemctl --user restart takt.service
 sleep 1
 
 echo "Deploying worker binaries to mac-mini and zenbook..."
-ssh -i ~/.ssh/takt_ed25519 carmines-mac-mini.local 'sh -c "cat > \"\$HOME/.local/bin/takt.new\" && chmod 755 \"\$HOME/.local/bin/takt.new\" && mv \"\$HOME/.local/bin/takt.new\" \"\$HOME/.local/bin/takt\""' < dist/takt-darwin-arm64
-ssh -i ~/.ssh/takt_ed25519 zenbook.local 'sh -c "cat > \"\$HOME/.local/bin/takt.new\" && chmod 755 \"\$HOME/.local/bin/takt.new\" && mv \"\$HOME/.local/bin/takt.new\" \"\$HOME/.local/bin/takt\""' < dist/takt-linux-amd64
+ssh -o ConnectTimeout=5 -i ~/.ssh/takt_ed25519 carmines-mac-mini.local 'sh -c "cat > \"\$HOME/.local/bin/takt.new\" && chmod 755 \"\$HOME/.local/bin/takt.new\" && mv \"\$HOME/.local/bin/takt.new\" \"\$HOME/.local/bin/takt\""' < dist/takt-darwin-arm64 || echo "warning: mac-mini unreachable (skipped)"
+ssh -o ConnectTimeout=5 -i ~/.ssh/takt_ed25519 zenbook.local 'sh -c "cat > \"\$HOME/.local/bin/takt.new\" && chmod 755 \"\$HOME/.local/bin/takt.new\" && mv \"\$HOME/.local/bin/takt.new\" \"\$HOME/.local/bin/takt\""' < dist/takt-linux-amd64 || echo "warning: zenbook unreachable (skipped)"
 
 STATUS=$(~/.local/bin/takt status)
 echo "$STATUS"

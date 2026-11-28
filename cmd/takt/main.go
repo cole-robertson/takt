@@ -242,11 +242,15 @@ func runMachines(stateDir string) {
 	for _, m := range ms {
 		state := "online"
 		if !m.Online {
-			state = "offline"
+			if !m.OfflineSince.IsZero() {
+				state = "offline since " + m.OfflineSince.Local().Format("15:04")
+			} else {
+				state = "offline"
+			}
 		} else if time.Now().Before(m.CooldownUntil) {
 			state = "cooldown"
 		}
-		fmt.Printf("%-14s %-8s %s/%-6s %2d cores  %5d/%5d MB avail  features=%s\n",
+		fmt.Printf("%-14s %-20s %s/%-6s %2d cores  %5d/%5d MB avail  features=%s\n",
 			m.Name, state, m.OS, m.Arch, m.EffectiveCores(), m.MemAvailMB, m.MemTotalMB, strings.Join(m.Features, ","))
 	}
 }
@@ -502,11 +506,15 @@ func runStatus(stateDir string, args []string) {
 	for _, m := range st.Machines {
 		state := "online"
 		if !m.Online {
-			state = "offline"
+			if !m.OfflineSince.IsZero() {
+				state = "offline since " + m.OfflineSince.Local().Format("15:04")
+			} else {
+				state = "offline"
+			}
 		} else if time.Now().Before(m.CooldownUntil) {
 			state = "cooldown"
 		}
-		fmt.Printf("  %-14s %-8s cores=%d/%d  mem_res=%dMB  mem_avail=%dMB  running=%d\n",
+		fmt.Printf("  %-14s %-20s cores=%d/%d  mem_res=%dMB  mem_avail=%dMB  running=%d\n",
 			m.Name, state, m.ReservedCores, m.EffectiveCores(), m.ReservedMemMB, m.MemAvailMB, m.RunningJobs)
 	}
 	fmt.Printf("\nRunning (%d), Queued (%d), Cache hits (24h): %d, Dedupe hits: %d\n",

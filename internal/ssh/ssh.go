@@ -107,17 +107,49 @@ func (p *Pool) Close() {
 	}
 }
 
+// Drop closes and removes any cached SSH connection for target (e.g. when heartbeat detects it offline).
+func (p *Pool) Drop(target string) {
+	p.mu.Lock()
+	if c, ok := p.clients[target]; ok {
+		_ = c.Close()
+		delete(p.clients, target)
+	}
+	p.mu.Unlock()
+}
+
+// sendKeepalive sends an SSH keepalive request bounded by ctx. If ctx expires
+// (e.g. a suspended laptop with a half-open TCP socket), the client is closed
+// immediately so the blocked SendRequest unblocks right away.
+func sendKeepalive(ctx context.Context, c *gossh.Client) error {
+	ch := make(chan error, 1)
+	go func() {
+		_, _, err := c.SendRequest("keepalive@takt.now", true, nil)
+		ch <- err
+	}()
+	select {
+	case err := <-ch:
+		return err
+	case <-ctx.Done():
+		_ = c.Close()
+		return ctx.Err()
+	}
+}
+
 func (p *Pool) getClient(ctx context.Context, target string) (*gossh.Client, error) {
 	p.mu.Lock()
 	if c, ok := p.clients[target]; ok {
 		p.mu.Unlock()
-		// Quick liveness check via SendRequest.
-		if _, _, err := c.SendRequest("keepalive@takt.now", true, nil); err == nil {
+		kaCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+		err := sendKeepalive(kaCtx, c)
+		cancel()
+		if err == nil {
 			return c, nil
 		}
 		p.mu.Lock()
 		_ = c.Close()
-		delete(p.clients, target)
+		if p.clients[target] == c {
+			delete(p.clients, target)
+		}
 	}
 	p.mu.Unlock()
 
@@ -135,19 +167,25 @@ func (p *Pool) getClient(ctx context.Context, target string) (*gossh.Client, err
 		User:            user,
 		Auth:            []gossh.AuthMethod{gossh.PublicKeys(signer)},
 		HostKeyCallback: gossh.InsecureIgnoreHostKey(),
-		Timeout:         8 * time.Second,
+		Timeout:         4 * time.Second,
 	}
 
-	dialer := net.Dialer{Timeout: 8 * time.Second, KeepAlive: 15 * time.Second}
+	dialer := net.Dialer{Timeout: 4 * time.Second, KeepAlive: 5 * time.Second}
 	conn, err := dialer.DialContext(ctx, "tcp", addr)
 	if err != nil {
 		return nil, fmt.Errorf("ssh dial %s (%s): %w", target, addr, err)
+	}
+	if dl, ok := ctx.Deadline(); ok {
+		_ = conn.SetDeadline(dl)
+	} else {
+		_ = conn.SetDeadline(time.Now().Add(4 * time.Second))
 	}
 	c, chans, reqs, err := gossh.NewClientConn(conn, addr, cfg)
 	if err != nil {
 		_ = conn.Close()
 		return nil, fmt.Errorf("ssh handshake %s: %w", target, err)
 	}
+	_ = conn.SetDeadline(time.Time{})
 	client := gossh.NewClient(c, chans, reqs)
 
 	p.mu.Lock()
