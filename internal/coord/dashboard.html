@@ -128,23 +128,32 @@ header {
 .hdr-right {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
 }
 .live-pill {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font: 500 11px/1 "JetBrains Mono", monospace;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  font: 500 11.5px/1 "JetBrains Mono", monospace;
   color: var(--muted);
 }
-.live-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--green); }
+.live-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--green); flex-shrink: 0; }
 .live-dot.off { background: var(--red); }
 .theme-btn {
-  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  background: var(--surface);
   border: 1px solid var(--line);
   color: var(--muted);
   border-radius: 7px;
-  padding: 5px 10px;
+  padding: 0 11px;
   font: 500 12px/1 "Inter", sans-serif;
   cursor: pointer;
 }
@@ -169,18 +178,20 @@ header {
   gap: 12px;
   margin-bottom: 10px;
 }
-.lane-id { display: flex; align-items: center; gap: 8px; }
-.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); }
+.lane-id { display: inline-flex; align-items: center; gap: 8px; }
+.lane-titles { display: inline-flex; align-items: baseline; gap: 8px; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); flex-shrink: 0; }
 .dot.offline { background: var(--red); }
-.lane-name { font: 700 16px/1 "Space Grotesk", sans-serif; }
+.lane-name { font: 700 16px/1.15 "Space Grotesk", sans-serif; }
 .os-tag {
-  font: 500 11px/1 "JetBrains Mono", monospace;
+  font: 500 11.5px/1.15 "JetBrains Mono", monospace;
   color: var(--muted);
 }
 .lane-cap {
-  font: 500 11px/1 "JetBrains Mono", monospace;
+  font: 500 11.5px/1.15 "JetBrains Mono", monospace;
   color: var(--muted);
-  display: flex;
+  display: inline-flex;
+  align-items: baseline;
   gap: 14px;
 }
 .timeline {
@@ -258,11 +269,12 @@ header {
 }
 @media (max-width: 960px) { .queue-col { border-left: none; padding-left: 0; border-top: 1px solid var(--line); padding-top: 18px; } }
 .q-head {
-  font: 700 13px/1 "Space Grotesk", sans-serif;
+  font: 700 13px/1.15 "Space Grotesk", sans-serif;
   text-transform: uppercase;
   letter-spacing: .05em;
   color: var(--muted);
   display: flex;
+  align-items: baseline;
   justify-content: space-between;
   margin: 0 0 12px;
 }
@@ -397,8 +409,10 @@ function render(st) {
       <div class="lane-head">
         <div class="lane-id">
           <span class="dot ${m.online ? '' : 'offline'}"></span>
-          <span class="lane-name">${esc(m.name)}</span>
-          <span class="os-tag">${esc(m.os)}/${esc(m.arch)}</span>
+          <span class="lane-titles">
+            <span class="lane-name">${esc(m.name)}</span>
+            <span class="os-tag">${esc(m.os)}/${esc(m.arch)}</span>
+          </span>
         </div>
         <div class="lane-cap">
           <span>${m.reserved_cores}/${m.cores} cores</span>
