@@ -29,7 +29,7 @@ Fleet: `local` (chalk, 24c, 61.7 GB), `mac-mini` (darwin/arm64, 10c, 16.4 GB), `
 
 ## Live Takt Shape proof (`e4afa51`)
 
-- **2026-11-28 02:20 (`chalk` -> `mac-mini` in 1.8s)**: Isolated coordinator on `e4afa51` shipped a dirty git snapshot over coordinator SSH into `~/Library/Caches/takt/worktrees/...`, ran `[prepare]`, injected `TAKT_JOB_ID`, sealed `DEMO_SECRET` (`from_file`) to `mac-mini`'s X25519 key, decrypted in process env only (`SEC_LEN=29`, `NO_SECRET_FILE_ON_DISK=OK`), redacted echo (`LEAK=[REDACTED]`), and left zero secret bytes in `takt.db` (`DB_CLEAN=OK`).
+- **2026-11-28 02:36 (Pure job runner `06c8476`)**: Removed all `--onto` / landing code and `[services]`; `takt.toml` now has only `[prepare]` and `[secrets]`. Added one-line worker installer (`curl -fsSL https://takt.now/install | sh -s worker` and PowerShell `$env:TAKT_WORKER=1`), verified with `shellcheck` + local dry run, rebuilt docs, deployed to `chalk`, `mac-mini`, and `zenbook`, and updated Chat with Work's queued `takt.toml` to the final 2-section schema.
 
 ## Incidents / adjustments
 
