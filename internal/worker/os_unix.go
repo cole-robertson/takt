@@ -277,6 +277,10 @@ func Stop(jobID string) error {
 
 func cgroupPath(unit string) string {
 	uid := os.Getuid()
+	nested := fmt.Sprintf("/sys/fs/cgroup/user.slice/user-%d.slice/user@%d.service/takt.slice/takt-jobs.slice/%s.scope", uid, uid, unit)
+	if _, err := os.Stat(nested); err == nil {
+		return nested
+	}
 	return fmt.Sprintf("/sys/fs/cgroup/user.slice/user-%d.slice/user@%d.service/takt-jobs.slice/%s.scope", uid, uid, unit)
 }
 
