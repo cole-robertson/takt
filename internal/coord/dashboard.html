@@ -299,14 +299,34 @@ header {
   padding: 9px 11px;
   border: 1px solid var(--line);
   background: var(--surface);
+  cursor: pointer;
 }
 .q-item.ship { border-color: var(--ship-border); background: var(--ship-bg); }
+.block { cursor: pointer; }
+.pin-tag {
+  display: block;
+  margin-top: 4px;
+  font: 500 10px/1.3 "JetBrains Mono", monospace;
+  color: var(--muted);
+}
 .chain-tag {
-  display: inline-block;
-  margin-top: 5px;
-  font: 500 10px/1 "JetBrains Mono", monospace;
+  display: block;
+  margin-top: 4px;
+  font: 500 10.5px/1.3 "JetBrains Mono", monospace;
   color: var(--accent-text);
 }
+.cmd-full {
+  display: none;
+  margin-top: 6px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--track);
+  font: 500 10.5px/1.35 "JetBrains Mono", monospace;
+  color: var(--text);
+  word-break: break-all;
+  white-space: pre-wrap;
+}
+.expanded .cmd-full { display: block; }
 #chain-svg {
   position: absolute;
   inset: 0;
@@ -371,20 +391,39 @@ const fmtDur = (sec) => {
 };
 const fmtMem = (mb) => mb >= 1024 ? (mb/1024).toFixed(mb%1024===0?0:1) + 'G' : mb + 'M';
 const esc = (s) => String(s||'').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const expandedJobs = new Set();
 const cleanName = (j) => {
   let k = (j.kind || '').replace(/['"]/g, '').trim();
-  if (!k || /^(bash|sh)\s+(-lc|-c)/.test(k) || k.startsWith('/tmp/')) {
-    const raw = (j.command || k || j.id).replace(/['"]/g, '').trim();
-    const tokens = raw.split(/\s+/).filter(t => t && !/^(bash|sh|zsh|env|-lc|-c|&&|;|\|\|)$/.test(t) && !t.includes('='));
-    if (tokens.length) {
-      let first = tokens[0];
-      if (first.startsWith('/tmp/') || first.startsWith('/var/')) first = first.split('/').pop();
-      k = tokens.length > 1 && first.startsWith('bin/') ? first + ' ' + tokens[1] : first;
-    } else {
-      k = j.id.slice(-8);
+  const looksGarbage = !k || /[()$<>|;&]/.test(k) || /^(bash|sh|zsh|export|where|set|cd)\b/.test(k) || k.startsWith('/tmp/') || k.startsWith('/var/');
+  if (!looksGarbage) return k;
+  let raw = (j.command || k || j.id).trim();
+  raw = raw.replace(/^(bash|sh|zsh)\s+(-lc|-c)\s+(['"])([\s\S]*)\3$/, '$4');
+  const segs = raw.split(/\s*(?:&&|;|\|\|)\s*/);
+  const setup = /^(cd|export|set|ulimit|source|\.|mkdir|rm|chmod|eval|unset|true)\b/;
+  for (const seg of segs) {
+    const s = seg.trim();
+    if (!s || setup.test(s)) continue;
+    const toks = s.split(/\s+/).filter(t => t && !/^[A-Za-z_][A-Za-z0-9_]*=/.test(t) && !/^(env|bash|sh|zsh|-lc|-c|-euo|pipefail)$/.test(t));
+    if (!toks.length) continue;
+    let first = toks[0].replace(/^['"]|['"]$/g, '').replace(/^\.\//, '');
+    if (/[()$<>|;&`]/.test(first)) continue;
+    if (!first.startsWith('bin/') && !first.startsWith('script/') && first.includes('/')) {
+      first = first.split('/').pop();
     }
+    const runners = new Set(['bin/rails','rails','go','npm','yarn','cargo','pytest','ruby','python3','node','script/takt-ci']);
+    if (runners.has(first) && toks[1]) {
+      const sub = toks[1].replace(/^['"]|['"]$/g, '');
+      if (sub && !sub.startsWith('-') && !/[()$<>|;&`]/.test(sub)) return `${first} ${sub}`;
+    }
+    return first;
   }
-  return k;
+  return j.id.slice(-8);
+};
+const pinExplain = (j) => {
+  if (j.pin_source) return j.pin_source;
+  const feats = (j.needs && j.needs.features) || [];
+  if (feats.length) return `--feature ${feats.join(',')}, set by the submitter`;
+  return '';
 };
 
 function render(st) {
@@ -427,12 +466,16 @@ function render(st) {
       const mem = (j.needs && j.needs.mem_mb) || 512;
       const elapsed = j.started_at ? Math.max(0, (nowMs - Date.parse(j.started_at)) / 1000) : 0;
       const label = cleanName(j);
-      return `<div class="block ${p}" data-job-id="${esc(j.id)}" data-after="${esc(j.after_job_id||'')}" style="flex:${cores} 1 0%">
+      const feats = (j.needs && j.needs.features) || [];
+      const reqStr = `${cores}c · ${fmtMem(mem)}${feats.length ? ' · ' + feats.join(',') : ''}`;
+      const pin = pinExplain(j);
+      const tip = `${j.command}${pin ? '\nPinned: ' + pin : ''}`;
+      return `<div class="block ${p}" data-job-id="${esc(j.id)}" data-after="${esc(j.after_job_id||'')}" style="flex:${cores} 1 0%" title="${esc(tip)}">
         <div class="block-top">
-          <span class="block-kind" title="${esc(j.command)}">${esc(label)}</span>
+          <span class="block-kind">${esc(label)}</span>
           <span class="prio ${p}">${p}</span>
         </div>
-        <div class="block-meta"><span>${cores}c · ${fmtMem(mem)}</span><span>${fmtDur(elapsed)}</span></div>
+        <div class="block-meta"><span>${esc(reqStr)}</span><span>${fmtDur(elapsed)}</span></div>
       </div>`;
     }).join('');
 
@@ -473,15 +516,29 @@ function render(st) {
     const mem = (j.needs && j.needs.mem_mb) || 512;
     const waited = j.created_at ? Math.max(0, (nowMs - Date.parse(j.created_at)) / 1000) : 0;
     const why = j.wait_reason || (j.after_job_id ? ('after ' + j.after_job_id.slice(-8)) : 'waiting');
-    return `<div class="q-item ${p}" data-job-id="${esc(j.id)}" data-after="${esc(j.after_job_id||'')}">
+    const feats = (j.needs && j.needs.features) || [];
+    const reqStr = `${cores}c · ${fmtMem(mem)}${feats.length ? ' · ' + feats.join(',') : ''}`;
+    const pin = pinExplain(j);
+    const exp = expandedJobs.has(j.id) ? ' expanded' : '';
+    return `<div class="q-item ${p}${exp}" data-job-id="${esc(j.id)}" data-after="${esc(j.after_job_id||'')}" title="${esc(j.command)}">
       <div class="block-top">
         <span class="block-kind">${esc(cleanName(j))}</span>
         <span class="prio ${p}">${p}</span>
       </div>
-      <div class="block-meta"><span>${cores}c · ${fmtMem(mem)}</span><span>wait ${fmtDur(waited)}</span></div>
+      <div class="block-meta"><span>${esc(reqStr)}</span><span>wait ${fmtDur(waited)}</span></div>
+      ${pin ? `<span class="pin-tag">${esc(pin)}</span>` : ''}
       <span class="chain-tag">${esc(why)}</span>
+      <div class="cmd-full">${esc(j.command)}</div>
     </div>`;
   }).join('') : `<div class="tl-empty">Queue empty</div>`;
+
+  document.querySelectorAll('.q-item[data-job-id]').forEach(el => {
+    el.onclick = () => {
+      const id = el.getAttribute('data-job-id');
+      if (expandedJobs.has(id)) { expandedJobs.delete(id); el.classList.remove('expanded'); }
+      else { expandedJobs.add(id); el.classList.add('expanded'); }
+    };
+  });
 
   requestAnimationFrame(drawChains);
 }

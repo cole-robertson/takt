@@ -191,3 +191,49 @@ func TestSmallJobDoesNotWaitBehindUnfitBigJob(t *testing.T) {
 		t.Fatalf("expected tiny-shot (1c/2G) to start immediately without waiting behind big-check, got %+v", actions)
 	}
 }
+
+func TestShipDoesNotReserveWholeMachine(t *testing.T) {
+	now := time.Now()
+	machines := []model.Machine{
+		{Name: "local", OS: "linux", Cores: 24, MemTotalMB: 61440, MemAvailMB: 36000, MemPSI: 0.4, Online: true, Features: []string{"linux", "local"}},
+	}
+	running := []model.Job{
+		{ID: "ship-1", Kind: "cww-ci", Machine: "local", Priority: model.PriorityShip, State: model.StateRunning, Needs: model.Needs{Cores: 8, MemMB: 14336, Features: []string{"local"}}, StartedAt: now.Add(-2 * time.Minute)},
+	}
+	queued := []model.Job{
+		{ID: "chk-1", Kind: "unit-1", Priority: model.PriorityCheck, State: model.StateQueued, Needs: model.Needs{Cores: 2, MemMB: 4096, Features: []string{"local"}}, CreatedAt: now.Add(-30 * time.Second)},
+		{ID: "chk-2", Kind: "unit-2", Priority: model.PriorityCheck, State: model.StateQueued, Needs: model.Needs{Cores: 1, MemMB: 3072, Features: []string{"local"}}, CreatedAt: now.Add(-20 * time.Second)},
+		{ID: "chk-3", Kind: "ci-half", Priority: model.PriorityCheck, State: model.StateQueued, Needs: model.Needs{Cores: 8, MemMB: 14336, Features: []string{"local"}}, CreatedAt: now.Add(-10 * time.Second)},
+	}
+	actions := Plan(Snapshot{Now: now, Machines: machines, Running: running, Queued: queued})
+	started := map[string]bool{}
+	for _, a := range actions {
+		if a.Kind == ActionStart && a.Machine == "local" {
+			started[a.JobID] = true
+		}
+	}
+	for _, id := range []string{"chk-1", "chk-2", "chk-3"} {
+		if !started[id] {
+			t.Fatalf("expected %s to start alongside running 8c ship job on 24c local, got actions=%+v", id, actions)
+		}
+	}
+}
+
+func TestExplainRefusalNamesRealCheck(t *testing.T) {
+	now := time.Now()
+	m := model.Machine{Name: "local", Cores: 24, MemTotalMB: 61440, MemAvailMB: 30000, MemPSI: 18.0, Online: true, Features: []string{"local"}}
+	j := model.Job{ID: "j1", Priority: model.PriorityCheck, Needs: model.Needs{Cores: 2, MemMB: 4096, Features: []string{"local"}}}
+	if got := ExplainRefusal(m, MachineUsage{Cores: 8, MemMB: 14336}, j, j.Needs, nil, now); got != "memory pressure 18%" {
+		t.Fatalf("expected memory pressure reason, got %q", got)
+	}
+	m.MemPSI = 0.2
+	m.MemAvailMB = 3000
+	if got := ExplainRefusal(m, MachineUsage{Cores: 8, MemMB: 14336}, j, j.Needs, nil, now); got != "low free RAM (3000MB avail, needs 6144MB)" {
+		t.Fatalf("expected low free RAM reason, got %q", got)
+	}
+	m.MemAvailMB = 30000
+	nom := &Nomination{JobID: "20261128-150000-abcdef12", Machine: "local", ExpectedStartAt: now.Add(5 * time.Second)}
+	if got := ExplainRefusal(m, MachineUsage{Cores: 8, MemMB: 14336}, j, j.Needs, nom, now); got != "held for waiting job abcdef12" {
+		t.Fatalf("expected nomination reason, got %q", got)
+	}
+}

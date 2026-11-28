@@ -170,6 +170,7 @@ type Job struct {
 	Detached      bool              `json:"detached,omitempty"`     // True for `takt submit`; false for waiting `takt run`
 	SubmitterPID  int               `json:"submitter_pid,omitempty"`
 	WaitReason    string            `json:"wait_reason,omitempty"`  // Populated live in Status() for queued jobs
+	PinSource     string            `json:"pin_source,omitempty"`   // Why machine/feature constraints were set (e.g. "--feature local, set by the submitter")
 	SecretNames   []string          `json:"secret_names,omitempty"`
 	SealedSecrets map[string]string `json:"-"` // In-memory only: machineName -> base64 NaCl sealed box; never persisted.
 	Kind          string            `json:"kind"`

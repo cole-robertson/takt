@@ -292,6 +292,7 @@ func runSubmit(stateDir string, args []string, block bool) {
 	}
 	var featList []string
 	hasLocalFeature := *forceLocal
+	pinSource := ""
 	if *features != "" {
 		for _, f := range strings.Split(*features, ",") {
 			if f = strings.TrimSpace(f); f != "" {
@@ -301,6 +302,11 @@ func runSubmit(stateDir string, args []string, block bool) {
 				}
 			}
 		}
+		if len(featList) > 0 {
+			pinSource = "--feature " + strings.Join(featList, ",") + ", set by the submitter"
+		}
+	} else if *forceLocal {
+		pinSource = "--local, set by the submitter"
 	}
 
 	commandStr := joinCommandArgs(cmdParts)
@@ -314,6 +320,7 @@ func runSubmit(stateDir string, args []string, block bool) {
 		WorkDir:      *cwd,
 		Env:          resolvedEnv,
 		Kind:         effectiveKind,
+		PinSource:    pinSource,
 		Priority:     prio,
 		GroupID:      *groupID,
 		FailFast:     *failFast,

@@ -1,6 +1,7 @@
 package sched
 
 import (
+	"fmt"
 	"sort"
 	"time"
 
@@ -63,6 +64,86 @@ type usage struct {
 	gpuMemMB  int
 	jobs      int
 	exclusive bool
+}
+
+// MachineUsage summarizes live reserved resources on a machine for ExplainRefusal.
+type MachineUsage struct {
+	Cores     int
+	MemMB     int
+	GPUMemMB  int
+	Jobs      int
+	Exclusive bool
+}
+
+// ExplainRefusal returns the exact admission check that prevented j from starting on m right now,
+// or "" if j fits on m. Mirrors MachineFitsStatic, MachineFitsNow, and nomination checks.
+func ExplainRefusal(m model.Machine, u MachineUsage, j model.Job, n model.Needs, nom *Nomination, now time.Time) string {
+	if !m.Online {
+		return "offline"
+	}
+	if !m.CooldownUntil.IsZero() && now.Before(m.CooldownUntil) {
+		rem := int(m.CooldownUntil.Sub(now).Seconds())
+		if rem < 1 {
+			rem = 1
+		}
+		return fmt.Sprintf("cooldown (%ds left)", rem)
+	}
+	if j.Priority < m.Constraints.MinPriority {
+		return fmt.Sprintf("priority %s < min %s", j.Priority.String(), m.Constraints.MinPriority.String())
+	}
+	for _, tried := range j.TriedMachines {
+		if tried == m.Name {
+			return "already tried after infra failure"
+		}
+	}
+	for _, req := range n.Features {
+		if !m.HasFeature(req) {
+			return "missing feature " + req
+		}
+		for _, denied := range m.Constraints.DenyFeatures {
+			if denied == req {
+				return "denies feature " + req
+			}
+		}
+	}
+	if m.EffectiveCores() < n.Cores {
+		return fmt.Sprintf("needs %dc (max %dc)", n.Cores, m.EffectiveCores())
+	}
+	if m.MemTotalMB > 0 && m.MemTotalMB < n.MemMB {
+		return fmt.Sprintf("needs %dMB RAM (total %dMB)", n.MemMB, m.MemTotalMB)
+	}
+	if n.GPUMemMB > 0 && m.TotalGPUMemMB() < n.GPUMemMB {
+		return fmt.Sprintf("needs %dMB VRAM (total %dMB)", n.GPUMemMB, m.TotalGPUMemMB())
+	}
+	if u.Exclusive {
+		return "exclusive job running"
+	}
+	if n.Exclusive && u.Jobs > 0 {
+		return "waiting for idle machine (exclusive)"
+	}
+	if m.EffectiveCores()-u.Cores < n.Cores {
+		return fmt.Sprintf("cores full (%d/%d)", u.Cores, m.EffectiveCores())
+	}
+	if m.MemTotalMB > 0 && m.MemTotalMB-u.MemMB < n.MemMB {
+		return fmt.Sprintf("reserved RAM full (%d/%dMB)", u.MemMB, m.MemTotalMB)
+	}
+	if m.MemAvailMB > 0 && m.MemAvailMB < n.MemMB+DefaultMemHeadroomMB {
+		return fmt.Sprintf("low free RAM (%dMB avail, needs %dMB)", m.MemAvailMB, n.MemMB+DefaultMemHeadroomMB)
+	}
+	if m.MemPSI >= MaxMemPSI {
+		return fmt.Sprintf("memory pressure %.0f%%", m.MemPSI)
+	}
+	if n.GPUMemMB > 0 && m.TotalGPUMemMB()-u.GPUMemMB < n.GPUMemMB {
+		return "GPU VRAM full"
+	}
+	if nom != nil && nom.JobID != j.ID {
+		short := nom.JobID
+		if len(short) > 8 {
+			short = short[len(short)-8:]
+		}
+		return "held for waiting job " + short
+	}
+	return ""
 }
 
 // EffectiveNeeds combines declared needs with learned peak RAM from history.

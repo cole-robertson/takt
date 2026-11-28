@@ -699,22 +699,43 @@ func (c *Coordinator) Status() (model.StatusSummary, error) {
 	running, _ := c.store.ListJobsByStates(model.StateRunning)
 	queued, _ := c.store.ListJobsByStates(model.StateQueued)
 	recent, _ := c.store.ListRecentJobs(20)
+	history, _ := c.store.LoadHistoryStats()
 	p50, p90, waste, cacheHits, dedupeHits, _ := c.store.ComputeMetrics(time.Now().Add(-24 * time.Hour))
 
+	c.mu.Lock()
+	draining := c.draining
+	noms := make(map[string]sched.Nomination, len(c.nominations))
+	for k, v := range c.nominations {
+		noms[k] = v
+	}
+	c.mu.Unlock()
+
+	now := time.Now()
+	usageByMachine := make(map[string]sched.MachineUsage, len(machines))
 	ms := make([]model.MachineStatus, 0, len(machines))
 	for _, m := range machines {
 		item := model.MachineStatus{Machine: m}
+		var u sched.MachineUsage
 		for _, r := range running {
 			if r.Machine == m.Name {
+				n := sched.EffectiveNeeds(r, history)
 				item.RunningJobs++
-				item.ReservedCores += r.Needs.Cores
-				item.ReservedMemMB += r.Needs.MemMB
+				item.ReservedCores += n.Cores
+				item.ReservedMemMB += n.MemMB
+				u.Jobs++
+				u.Cores += n.Cores
+				u.MemMB += n.MemMB
+				u.GPUMemMB += n.GPUMemMB
+				if n.Exclusive {
+					u.Exclusive = true
+				}
 			}
 		}
+		usageByMachine[m.Name] = u
 		ms = append(ms, item)
 	}
 	for i := range queued {
-		queued[i].WaitReason = explainWaitReason(queued[i], ms)
+		queued[i].WaitReason = explainWaitReason(queued[i], ms, usageByMachine, noms, history, draining, now)
 	}
 	return model.StatusSummary{
 		CoordinatorVersion: model.BuildVersion,
@@ -879,7 +900,15 @@ func processAlive(pid int) bool {
 	return syscall.Kill(pid, 0) == nil
 }
 
-func explainWaitReason(j model.Job, machines []model.MachineStatus) string {
+func explainWaitReason(
+	j model.Job,
+	machines []model.MachineStatus,
+	usageByMachine map[string]sched.MachineUsage,
+	noms map[string]sched.Nomination,
+	history map[string]model.HistoryStats,
+	draining bool,
+	now time.Time,
+) string {
 	if j.AfterJobID != "" {
 		short := j.AfterJobID
 		if len(short) > 8 {
@@ -887,13 +916,17 @@ func explainWaitReason(j model.Job, machines []model.MachineStatus) string {
 		}
 		return "after " + short
 	}
-	var staticFit []model.MachineStatus
+	if draining {
+		return "coordinator draining for restart"
+	}
+	n := sched.EffectiveNeeds(j, history)
+	var featMatch []model.MachineStatus
 	for _, m := range machines {
 		if !m.Online {
 			continue
 		}
 		ok := true
-		for _, req := range j.Needs.Features {
+		for _, req := range n.Features {
 			if !m.HasFeature(req) {
 				ok = false
 				break
@@ -906,61 +939,243 @@ func explainWaitReason(j model.Job, machines []model.MachineStatus) string {
 			}
 		}
 		if ok {
-			staticFit = append(staticFit, m)
+			featMatch = append(featMatch, m)
 		}
 	}
-	if len(staticFit) == 0 {
-		if len(j.Needs.Features) > 0 {
-			return "needs " + strings.Join(j.Needs.Features, ",")
+	if len(featMatch) == 0 {
+		if len(n.Features) > 0 {
+			return "needs " + strings.Join(n.Features, ",") + " (no online machine)"
 		}
-		return "no online machine fits"
+		return "no online machine"
 	}
-	if len(staticFit) == 1 {
-		m := staticFit[0]
-		prefix := ""
-		if len(j.Needs.Features) > 0 {
-			prefix = "needs " + strings.Join(j.Needs.Features, ",") + ": "
+	reasons := make([]string, 0, len(featMatch))
+	for _, m := range featMatch {
+		var nomPtr *sched.Nomination
+		if nom, ok := noms[m.Name]; ok {
+			nomCopy := nom
+			nomPtr = &nomCopy
 		}
-		if m.EffectiveCores()-m.ReservedCores < j.Needs.Cores {
-			return fmt.Sprintf("%s%s full %d/%d", prefix, m.Name, m.ReservedCores, m.EffectiveCores())
+		r := sched.ExplainRefusal(m.Machine, usageByMachine[m.Name], j, n, nomPtr, now)
+		if r == "" {
+			r = "scheduling on next tick"
 		}
-		if m.MemTotalMB > 0 && m.MemTotalMB-m.ReservedMemMB < j.Needs.MemMB {
-			return fmt.Sprintf("%s%s mem %d/%dMB", prefix, m.Name, m.ReservedMemMB, m.MemTotalMB)
-		}
-		return fmt.Sprintf("%s%s busy (%d/%d)", prefix, m.Name, m.ReservedCores, m.EffectiveCores())
+		reasons = append(reasons, m.Name+": "+r)
 	}
-	return fmt.Sprintf("fleet busy (%d machines fit)", len(staticFit))
+	if len(featMatch) == 1 && len(n.Features) > 0 {
+		return "needs " + strings.Join(n.Features, ",") + " (" + reasons[0] + ")"
+	}
+	if len(reasons) <= 2 {
+		return strings.Join(reasons, "; ")
+	}
+	return fmt.Sprintf("%s (+%d more)", reasons[0], len(reasons)-1)
 }
 
 func normalizeKind(cmd string) string {
-	cleaned := strings.ReplaceAll(cmd, "'", "")
-	cleaned = strings.ReplaceAll(cleaned, "\"", "")
-	fields := strings.Fields(cleaned)
-	skip := map[string]bool{"bash": true, "sh": true, "zsh": true, "env": true, "-c": true, "-lc": true, "-euo": true, "pipefail": true}
-	var meaningful []string
-	for i := 0; i < len(fields); i++ {
-		f := fields[i]
-		if f == "&&" || f == ";" || f == "||" {
-			meaningful = nil
-			continue
-		}
-		if skip[f] || strings.Contains(f, "=") {
-			continue
-		}
-		if f == "cd" && i+1 < len(fields) {
-			i++
-			continue
-		}
-		if strings.HasPrefix(f, "/tmp/") || strings.HasPrefix(f, "/var/") {
-			f = filepath.Base(f)
-		}
-		meaningful = append(meaningful, f)
-		if len(meaningful) >= 2 {
+	s := strings.TrimSpace(cmd)
+	// Unwrap outer bash/sh -lc "..." or -c '...' wrapper if present.
+	for _, pfx := range []string{"bash -lc ", "bash -c ", "sh -lc ", "sh -c ", "zsh -lc ", "zsh -c "} {
+		if strings.HasPrefix(s, pfx) {
+			s = strings.TrimSpace(s[len(pfx):])
+			if len(s) >= 2 && ((s[0] == '\'' && s[len(s)-1] == '\'') || (s[0] == '"' && s[len(s)-1] == '"')) {
+				s = s[1 : len(s)-1]
+			}
 			break
 		}
 	}
-	if len(meaningful) == 0 {
+	// Split into shell statements on &&, ;, || while respecting quotes and $(...).
+	segments := splitShellStatements(s)
+	setupCmds := map[string]bool{
+		"cd": true, "export": true, "set": true, "ulimit": true, "source": true, ".": true,
+		"mkdir": true, "rm": true, "chmod": true, "eval": true, "unset": true, "true": true,
+	}
+	var chosen []string
+	for _, seg := range segments {
+		toks := splitShellTokens(seg)
+		// Drop leading env assignments (KEY=VAL) and wrapper commands.
+		i := 0
+		for i < len(toks) {
+			t := toks[i]
+			if strings.Contains(t, "=") && !strings.HasPrefix(t, "-") && !strings.HasPrefix(t, "/") {
+				i++
+				continue
+			}
+			if t == "env" || t == "nohup" || t == "nice" {
+				i++
+				continue
+			}
+			if t == "timeout" && i+1 < len(toks) {
+				i += 2
+				continue
+			}
+			if t == "mise" && i+1 < len(toks) && (toks[i+1] == "x" || toks[i+1] == "exec") {
+				// Skip until "--"
+				j := i + 2
+				for j < len(toks) && toks[j] != "--" {
+					j++
+				}
+				if j < len(toks) {
+					i = j + 1
+					continue
+				}
+			}
+			break
+		}
+		if i >= len(toks) {
+			continue
+		}
+		head := toks[i]
+		if setupCmds[head] {
+			continue
+		}
+		if head == "bash" || head == "sh" || head == "zsh" {
+			i++
+			for i < len(toks) && strings.HasPrefix(toks[i], "-") {
+				i++
+			}
+			if i >= len(toks) {
+				continue
+			}
+		}
+		chosen = toks[i:]
+		break
+	}
+	if len(chosen) == 0 {
 		return "job"
 	}
-	return strings.Join(meaningful, " ")
+	first := cleanTokenName(chosen[0])
+	if first == "" {
+		return "job"
+	}
+	// Keep subcommand for common runners (e.g. bin/rails test, go test, bundle exec rspec, script/takt-ci rest).
+	if first == "bundle" && len(chosen) >= 3 && chosen[1] == "exec" {
+		sub := cleanTokenName(chosen[2])
+		if sub != "" {
+			return sub
+		}
+	}
+	runnerWithSub := map[string]bool{
+		"bin/rails": true, "rails": true, "go": true, "npm": true, "yarn": true, "pnpm": true,
+		"cargo": true, "pytest": true, "ruby": true, "python": true, "python3": true, "node": true,
+		"script/takt-ci": true, "rake": true, "bin/rake": true, "bin/takt": true,
+	}
+	if runnerWithSub[first] && len(chosen) >= 2 {
+		sub := cleanTokenName(chosen[1])
+		if sub != "" && !strings.HasPrefix(sub, "-") {
+			return first + " " + sub
+		}
+	}
+	return first
+}
+
+func cleanTokenName(tok string) string {
+	tok = strings.Trim(tok, "'\"")
+	if tok == "" || strings.ContainsAny(tok, "$(){}|><;&`") {
+		return ""
+	}
+	tok = strings.TrimPrefix(tok, "./")
+	if strings.HasPrefix(tok, "bin/") || strings.HasPrefix(tok, "script/") {
+		return tok
+	}
+	if strings.Contains(tok, "/") {
+		return filepath.Base(tok)
+	}
+	return tok
+}
+
+func splitShellStatements(s string) []string {
+	var out []string
+	var cur strings.Builder
+	var quote byte
+	parenDepth := 0
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		if quote != 0 {
+			if ch == quote {
+				quote = 0
+			}
+			cur.WriteByte(ch)
+			continue
+		}
+		if ch == '\'' || ch == '"' {
+			quote = ch
+			cur.WriteByte(ch)
+			continue
+		}
+		if ch == '(' {
+			parenDepth++
+			cur.WriteByte(ch)
+			continue
+		}
+		if ch == ')' && parenDepth > 0 {
+			parenDepth--
+			cur.WriteByte(ch)
+			continue
+		}
+		if parenDepth == 0 {
+			if ch == ';' {
+				if part := strings.TrimSpace(cur.String()); part != "" {
+					out = append(out, part)
+				}
+				cur.Reset()
+				continue
+			}
+			if (ch == '&' || ch == '|') && i+1 < len(s) && s[i+1] == ch {
+				if part := strings.TrimSpace(cur.String()); part != "" {
+					out = append(out, part)
+				}
+				cur.Reset()
+				i++
+				continue
+			}
+		}
+		cur.WriteByte(ch)
+	}
+	if part := strings.TrimSpace(cur.String()); part != "" {
+		out = append(out, part)
+	}
+	return out
+}
+
+func splitShellTokens(s string) []string {
+	var out []string
+	var cur strings.Builder
+	var quote byte
+	parenDepth := 0
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		if quote != 0 {
+			if ch == quote {
+				quote = 0
+			}
+			cur.WriteByte(ch)
+			continue
+		}
+		if ch == '\'' || ch == '"' {
+			quote = ch
+			cur.WriteByte(ch)
+			continue
+		}
+		if ch == '(' {
+			parenDepth++
+			cur.WriteByte(ch)
+			continue
+		}
+		if ch == ')' && parenDepth > 0 {
+			parenDepth--
+			cur.WriteByte(ch)
+			continue
+		}
+		if parenDepth == 0 && (ch == ' ' || ch == '\t' || ch == '\n') {
+			if cur.Len() > 0 {
+				out = append(out, cur.String())
+				cur.Reset()
+			}
+			continue
+		}
+		cur.WriteByte(ch)
+	}
+	if cur.Len() > 0 {
+		out = append(out, cur.String())
+	}
+	return out
 }

@@ -70,12 +70,17 @@ func ServeStdio(ctx context.Context, stateDir string) error {
 		if effectiveKind == "" {
 			effectiveKind = in.Name
 		}
+		pinSource := ""
+		if len(in.Features) > 0 {
+			pinSource = "--feature " + strings.Join(in.Features, ",") + ", set by the submitter"
+		}
 		j, err := client.Submit(ctx, model.Job{
 			Command:      in.Command,
 			WorkDir:      in.WorkDir,
 			Env:          in.Env,
 			Artifacts:    in.Artifacts,
 			Kind:         effectiveKind,
+			PinSource:    pinSource,
 			Priority:     prio,
 			GroupID:      in.GroupID,
 			FailFast:     in.FailFast,
