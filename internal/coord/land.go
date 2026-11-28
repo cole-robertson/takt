@@ -54,91 +54,88 @@ func (c *Coordinator) shipBundleOverSSH(ctx context.Context, m model.Machine, j 
 }
 
 // landOntoBranch handles automatic landing for a passing job submitted with --onto <branch>.
-// One landing per project runs at a time, serialized by c.landMu.
 func (c *Coordinator) landOntoBranch(j model.Job, m model.Machine, peakMemMB int) {
-	c.landMu.Lock()
-	defer c.landMu.Unlock()
-
-	targetBranch := j.OntoBranch
 	repoRoot := j.GitRepo
 	if repoRoot == "" {
 		repoRoot = j.WorkDir
 	}
+	commitSHA := j.ResultCommit
+	if commitSHA == "" {
+		commitSHA = j.GitCommit
+	}
+	landedSHA, exitCode, msg := c.GateAndLand(repoRoot, j.WorkDir, j.RepoID, j.OntoBranch, commitSHA, j.BaseSHA)
+	if exitCode != 0 {
+		c.finishJob(j.ID, model.StateFailed, exitCode, peakMemMB, msg, "", m)
+		return
+	}
+	if latest, ok, _ := c.store.GetJob(j.ID); ok {
+		latest.LandedSHA = landedSHA
+		_ = c.store.SaveJob(latest)
+	}
+	c.finishJob(j.ID, model.StateDone, 0, peakMemMB, msg, "", m)
+}
+
+// GateAndLand is the single serialized landing gate for a repository branch.
+// Both `--onto <branch>` and a future git receive-pack hook call this function:
+// fetch origin/<branch>, merge/cherry-pick commits, fast-path push if unmoved or
+// rerun [onto.<branch>].ci (with 1x flaky rerun on another machine), push and signoff.
+func (c *Coordinator) GateAndLand(repoRoot, srcWorkDir, repoID, targetBranch, commitSHA, baseSHA string) (landedSHA string, exitCode int, message string) {
+	c.landMu.Lock()
+	defer c.landMu.Unlock()
+
 	cfg, _, err := config.FindAndLoad(repoRoot)
 	if err != nil || cfg == nil {
-		c.finishJob(j.ID, model.StateFailed, 1, peakMemMB, "missing takt.toml for --onto "+targetBranch, "", m)
-		return
+		return "", 1, "missing takt.toml for --onto " + targetBranch
 	}
 	ontoCfg := cfg.Onto[targetBranch]
 
-	repoID := j.RepoID
 	if repoID == "" {
 		repoID = gitship.RepoID(repoRoot)
 	}
 	landDir := filepath.Join(gitship.WorkerCacheDir(), "land", repoID)
 	if err := prepareLandWorktree(repoRoot, landDir, targetBranch); err != nil {
-		c.finishJob(j.ID, model.StateFailed, 1, peakMemMB, "prepare land worktree: "+err.Error(), "", m)
-		return
+		return "", 1, "prepare land worktree: " + err.Error()
 	}
 
-	// Check current origin/<targetBranch> SHA after fetching GitHub.
 	originBytes, err := exec.Command("git", "-C", landDir, "rev-parse", "origin/"+targetBranch).Output()
 	if err != nil {
-		c.finishJob(j.ID, model.StateFailed, 1, peakMemMB, "rev-parse origin/"+targetBranch+": "+err.Error(), "", m)
-		return
+		return "", 1, "rev-parse origin/" + targetBranch + ": " + err.Error()
 	}
 	originSHA := strings.TrimSpace(string(originBytes))
 
-	// Apply the job's commits onto origin/<targetBranch>.
-	commitSHA := j.ResultCommit
-	if commitSHA == "" {
-		commitSHA = j.GitCommit
-	}
-	if err := applyCommitsOnto(landDir, j.WorkDir, targetBranch, commitSHA); err != nil {
+	if err := applyCommitsOnto(landDir, srcWorkDir, targetBranch, commitSHA); err != nil {
 		_ = exec.Command("git", "-C", landDir, "cherry-pick", "--abort").Run()
-		c.finishJob(j.ID, model.StateFailed, 2, peakMemMB, "conflict", "", m)
-		return
+		return "", 2, "conflict"
 	}
 
 	headBytes, err := exec.Command("git", "-C", landDir, "rev-parse", "HEAD").Output()
 	if err != nil {
-		c.finishJob(j.ID, model.StateFailed, 1, peakMemMB, "rev-parse HEAD: "+err.Error(), "", m)
-		return
+		return "", 1, "rev-parse HEAD: " + err.Error()
 	}
 	mergedSHA := strings.TrimSpace(string(headBytes))
 
-	// If main moved since the job's tests ran, rerun ONLY [onto.<branch>].ci on the merged commit.
-	mainMoved := j.BaseSHA == "" || originSHA != j.BaseSHA
+	// If targetBranch moved since tests ran, rerun ONLY [onto.<branch>].ci on the merged commit.
+	mainMoved := baseSHA == "" || originSHA != baseSHA
 	if mainMoved && ontoCfg.CI != "" {
 		passed, failedMachine, failSummary := c.runOntoCI(repoRoot, landDir, repoID, mergedSHA, cfg, ontoCfg.CI, "")
 		if !passed && failedMachine != "" {
-			// Flaky test policy: rerun once on a different machine; if it passes, record as flaky and land.
 			rerunPassed, _, _ := c.runOntoCI(repoRoot, landDir, repoID, mergedSHA, cfg, ontoCfg.CI, failedMachine)
 			if !rerunPassed {
-				c.finishJob(j.ID, model.StateFailed, 1, peakMemMB, "failed: "+failSummary, "", m)
-				return
+				return "", 1, "failed: " + failSummary
 			}
 		} else if !passed {
-			c.finishJob(j.ID, model.StateFailed, 1, peakMemMB, "failed: "+failSummary, "", m)
-			return
+			return "", 1, "failed: " + failSummary
 		}
 	}
 
-	// Push green merged commit to origin/<targetBranch> and record signoff.
 	pushCmd := exec.Command("git", "-C", landDir, "push", "--no-verify", "origin", mergedSHA+":"+targetBranch)
 	if out, err := pushCmd.CombinedOutput(); err != nil {
-		c.finishJob(j.ID, model.StateFailed, 1, peakMemMB, "push failed: "+strings.TrimSpace(string(out)), "", m)
-		return
+		return "", 1, "push failed: " + strings.TrimSpace(string(out))
 	}
 	if ontoCfg.Signoff {
 		_ = exec.Command("gh", "signoff").Run()
 	}
-
-	if latest, ok, _ := c.store.GetJob(j.ID); ok {
-		latest.LandedSHA = mergedSHA
-		_ = c.store.SaveJob(latest)
-	}
-	c.finishJob(j.ID, model.StateDone, 0, peakMemMB, "landed "+mergedSHA[:9], "", m)
+	return mergedSHA, 0, "landed " + mergedSHA[:9]
 }
 
 func (c *Coordinator) runOntoCI(repoRoot, landDir, repoID, mergedSHA string, cfg *config.Config, ciCmd, excludeMachine string) (bool, string, string) {
