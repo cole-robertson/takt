@@ -25,7 +25,11 @@ Fleet: `local` (chalk, 24c, 61.7 GB), `mac-mini` (darwin/arm64, 10c, 16.4 GB), `
 | ---: | :--- | :--- | :--- | ---: | :--- |
 | 1 | 2026-11-27 23:53 - 00:11 | `takt-docs` (`2f0e7ce54`) | `ship` | 18m27s (`system` 8m01s on chalk via Takt, `rest` 8m23s on mac-mini) | Landed green on `main`; `system` on chalk via Takt was 8m01s (vs 9m26s old baseline) |
 | 2 | 2026-11-28 00:11 - 00:31 | `takt-direct` (`51fa29e44`) + `defaults-audit` (`e8bc59588`) | `ship` | 20m17s (`system` 9m06s on chalk via Takt, `rest` 10m13s on mac-mini) | Landed green on `main` (`19e2fe23`) |
-| 3 | pending | portable commit-shipped landing via `takt land` | `ship` | pending | Next: `takt land` + git-both-ways + sealed `[secrets]` |
+| 3 | 2026-11-28 02:21 | `takt-toml` (adds `takt.toml` to Chat with Work) | `ship` | queued | Next: restart `takt.service` onto `e4afa51` once `running=0`, prove `--onto main` landing, then remove `bin/land`/`bin/heavy`/`bin/ci-pick` |
+
+## Live Takt Shape proof (`e4afa51`)
+
+- **2026-11-28 02:20 (`chalk` -> `mac-mini` in 1.8s)**: Isolated coordinator on `e4afa51` shipped a dirty git snapshot over coordinator SSH into `~/Library/Caches/takt/worktrees/...`, ran `[prepare]`, injected `TAKT_JOB_ID`, sealed `DEMO_SECRET` (`from_file`) to `mac-mini`'s X25519 key, decrypted in process env only (`SEC_LEN=29`, `NO_SECRET_FILE_ON_DISK=OK`), redacted echo (`LEAK=[REDACTED]`), and left zero secret bytes in `takt.db` (`DB_CLEAN=OK`).
 
 ## Incidents / adjustments
 

@@ -93,6 +93,10 @@ func appendServiceFeatures(features []string) []string {
 		add("postgres")
 	} else if _, err := exec.LookPath("postgres"); err == nil {
 		add("postgres")
+	} else if matches, _ := filepath.Glob("/opt/homebrew/opt/postgresql*/bin/pg_ctl"); len(matches) > 0 {
+		add("postgres")
+	} else if _, err := os.Stat("/opt/homebrew/bin/pg_ctl"); err == nil {
+		add("postgres")
 	} else if has["docker"] {
 		add("postgres")
 	}
