@@ -171,6 +171,35 @@ func ServeStdio(ctx context.Context, stateDir string) error {
 		return jsonResult(ms), nil, nil
 	})
 
+	type LandInput struct {
+		RepoRoot string `json:"repo_root"`
+		Branch   string `json:"branch"`
+		HeadSHA  string `json:"head_sha"`
+		Worktree string `json:"worktree"`
+		Wait     bool   `json:"wait,omitempty"`
+	}
+	mcp.AddTool(srv, &mcp.Tool{
+		Name:        "land",
+		Description: "Queue a branch in Takt's landing queue (batches onto main, runs takt.toml CI halves at ship priority, splits failing batches, reruns flaky tests once elsewhere, pushes green and records signoff).",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in LandInput) (*mcp.CallToolResult, any, error) {
+		entry, err := client.EnqueueLand(ctx, coord.LandRequest{
+			RepoRoot: in.RepoRoot,
+			Branch:   in.Branch,
+			HeadSHA:  in.HeadSHA,
+			Worktree: in.Worktree,
+		})
+		if err != nil {
+			return nil, nil, err
+		}
+		if in.Wait {
+			entry, err = client.WaitLand(ctx, entry.ID)
+			if err != nil {
+				return nil, nil, err
+			}
+		}
+		return jsonResult(entry), nil, nil
+	})
+
 	return srv.Run(ctx, &mcp.StdioTransport{})
 }
 

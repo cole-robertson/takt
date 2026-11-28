@@ -2,13 +2,16 @@ package coord_test
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"takt.now/takt/internal/coord"
 	"takt.now/takt/internal/model"
+	"takt.now/takt/internal/secrets"
 	"takt.now/takt/internal/worker"
 )
 
@@ -133,5 +136,99 @@ func TestEndToEndTwoMachinesDedupeFailFastAndInfraRetry(t *testing.T) {
 	}
 	if _, err := os.Stat(marker); err != nil {
 		t.Fatalf("marker missing: %v", err)
+	}
+}
+
+func TestSealedSecretsNeverInDBLogsOrStatus(t *testing.T) {
+	stateDir := t.TempDir()
+	t.Setenv("TAKT_STATE_DIR", stateDir)
+	c, err := coord.New(coord.Config{StateDir: stateDir})
+	if err != nil {
+		t.Fatalf("coord.New: %v", err)
+	}
+	defer c.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = c.ServeUnix(ctx) }()
+	time.Sleep(100 * time.Millisecond)
+
+	client := coord.NewClient(stateDir)
+	machines, err := client.Machines(ctx)
+	if err != nil || len(machines) == 0 || machines[0].PubKey == "" {
+		t.Fatalf("expected local machine with PubKey, got %+v err=%v", machines, err)
+	}
+
+	const secretVal = "ultra-secret-master-key-987654"
+	ct, err := secrets.Seal(machines[0].PubKey, map[string]string{"RAILS_MASTER_KEY": secretVal})
+	if err != nil {
+		t.Fatalf("Seal: %v", err)
+	}
+
+	// Job receives RAILS_MASTER_KEY in process env and intentionally echoes it to test redaction.
+	j, err := client.Submit(ctx, model.Job{
+		Command:       `test -n "$RAILS_MASTER_KEY" && echo "GOT_LEN=$(printf %s "$RAILS_MASTER_KEY" | wc -c | tr -d ' ') LEAK=$RAILS_MASTER_KEY"`,
+		Kind:          "secret-check",
+		NoCache:       true,
+		Priority:      model.PriorityCheck,
+		SecretNames:   []string{"RAILS_MASTER_KEY"},
+		SealedSecrets: map[string]string{machines[0].Name: ct},
+		Needs:         model.Needs{Cores: 1, MemMB: 128, Features: []string{"local"}},
+	})
+	if err != nil {
+		t.Fatalf("submit: %v", err)
+	}
+	wctx, wcancel := context.WithTimeout(ctx, 10*time.Second)
+	defer wcancel()
+	done, err := client.Wait(wctx, j.ID)
+	if err != nil || done.State != model.StateDone || done.ExitCode != 0 {
+		t.Fatalf("secret job failed: err=%v job=%+v", err, done)
+	}
+
+	// 1. Logs must prove env var was received (len 30) AND secret value was redacted.
+	logs, err := client.Logs(ctx, j.ID)
+	if err != nil {
+		t.Fatalf("logs: %v", err)
+	}
+	if !strings.Contains(logs, "GOT_LEN=30") {
+		t.Fatalf("expected secret in job env, got logs: %q", logs)
+	}
+	if strings.Contains(logs, secretVal) || !strings.Contains(logs, "[REDACTED]") {
+		t.Fatalf("secret value leaked in logs or was not redacted: %q", logs)
+	}
+
+	// 2. SQLite database must contain neither plaintext nor ciphertext.
+	dbBytes, err := os.ReadFile(filepath.Join(stateDir, "takt.db"))
+	if err != nil {
+		t.Fatalf("read db: %v", err)
+	}
+	if strings.Contains(string(dbBytes), secretVal) || strings.Contains(string(dbBytes), ct) {
+		t.Fatalf("secret plaintext or ciphertext found in SQLite database")
+	}
+
+	// 3. Status JSON must not contain plaintext or ciphertext.
+	st, err := client.Status(ctx)
+	if err != nil {
+		t.Fatalf("status: %v", err)
+	}
+	stJSON, _ := json.Marshal(st)
+	if strings.Contains(string(stJSON), secretVal) || strings.Contains(string(stJSON), ct) {
+		t.Fatalf("secret leaked in status JSON")
+	}
+
+	// 4. A job without sealed secrets gets nothing.
+	jNoSec, err := client.Submit(ctx, model.Job{
+		Command:  `test -z "$RAILS_MASTER_KEY" && echo NO_SECRET_OK`,
+		Kind:     "no-secret-check",
+		NoCache:  true,
+		Priority: model.PriorityCheck,
+		Needs:    model.Needs{Cores: 1, MemMB: 128, Features: []string{"local"}},
+	})
+	if err != nil {
+		t.Fatalf("submit no-sec: %v", err)
+	}
+	doneNoSec, err := client.Wait(wctx, jNoSec.ID)
+	if err != nil || doneNoSec.State != model.StateDone || doneNoSec.ExitCode != 0 {
+		t.Fatalf("expected job without declaration to receive no secret: err=%v job=%+v", err, doneNoSec)
 	}
 }

@@ -1,0 +1,225 @@
+package gitship
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+)
+
+// RepoRoot returns the git top-level directory for dir.
+func RepoRoot(dir string) (string, error) {
+	cmd := exec.Command("git", "-C", dir, "rev-parse", "--show-toplevel")
+	out, err := cmd.Output()
+	if err != nil {
+		return "", fmt.Errorf("not a git repository: %s", dir)
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+// RepoID returns a stable filesystem-safe identifier for a repo root.
+func RepoID(repoRoot string) string {
+	base := filepath.Base(repoRoot)
+	sum := sha256.Sum256([]byte(repoRoot))
+	return fmt.Sprintf("%s-%s", base, hex.EncodeToString(sum[:])[:8])
+}
+
+// SnapshotCommit creates a throwaway commit object containing HEAD plus all uncommitted
+// tracked changes and untracked non-gitignored files, without touching the local stash,
+// index, or working tree.
+func SnapshotCommit(repoRoot string) (string, error) {
+	headOut, err := exec.Command("git", "-C", repoRoot, "rev-parse", "HEAD").Output()
+	if err != nil {
+		return "", fmt.Errorf("git rev-parse HEAD: %w", err)
+	}
+	head := strings.TrimSpace(string(headOut))
+
+	tmpIndex, err := os.CreateTemp("", "takt-index-*")
+	if err != nil {
+		return "", err
+	}
+	indexPath := tmpIndex.Name()
+	_ = tmpIndex.Close()
+	_ = os.Remove(indexPath)
+	defer os.Remove(indexPath)
+
+	env := append(os.Environ(), "GIT_INDEX_FILE="+indexPath)
+
+	// Load HEAD into temp index, then stage working tree (tracked + untracked-not-ignored).
+	if err := runGitEnv(repoRoot, env, "read-tree", head); err != nil {
+		return "", fmt.Errorf("git read-tree: %w", err)
+	}
+	if err := runGitEnv(repoRoot, env, "add", "-A"); err != nil {
+		return "", fmt.Errorf("git add -A: %w", err)
+	}
+	treeOut, err := outputGitEnv(repoRoot, env, "write-tree")
+	if err != nil {
+		return "", fmt.Errorf("git write-tree: %w", err)
+	}
+	tree := strings.TrimSpace(treeOut)
+
+	// If tree matches HEAD's tree, reuse HEAD directly.
+	headTreeOut, err := exec.Command("git", "-C", repoRoot, "rev-parse", "HEAD^{tree}").Output()
+	if err == nil && strings.TrimSpace(string(headTreeOut)) == tree {
+		return head, nil
+	}
+
+	commitEnv := append(env,
+		"GIT_AUTHOR_NAME=Takt Snapshot",
+		"GIT_AUTHOR_EMAIL=takt@localhost",
+		"GIT_COMMITTER_NAME=Takt Snapshot",
+		"GIT_COMMITTER_EMAIL=takt@localhost",
+	)
+	commitOut, err := outputGitEnv(repoRoot, commitEnv, "commit-tree", tree, "-p", head, "-m", "takt working-tree snapshot")
+	if err != nil {
+		return "", fmt.Errorf("git commit-tree: %w", err)
+	}
+	return strings.TrimSpace(commitOut), nil
+}
+
+// PushSnapshot pushes commitSHA to bareRepoPath at refName (creating the bare repo if needed).
+func PushSnapshot(repoRoot, bareRepoPath, refName, commitSHA string) error {
+	if _, err := os.Stat(filepath.Join(bareRepoPath, "HEAD")); os.IsNotExist(err) {
+		if err := os.MkdirAll(bareRepoPath, 0o755); err != nil {
+			return err
+		}
+		if err := runGitEnv(bareRepoPath, os.Environ(), "init", "--bare", "-q"); err != nil {
+			return fmt.Errorf("init bare repo: %w", err)
+		}
+	}
+	spec := fmt.Sprintf("%s:%s", commitSHA, refName)
+	return runGitEnv(repoRoot, os.Environ(), "push", "--force", "-q", bareRepoPath, spec)
+}
+
+// WorkerCacheDir returns the OS cache directory for Takt (~/.cache/takt on Linux,
+// ~/Library/Caches/takt on macOS, %LOCALAPPDATA%\takt on Windows).
+func WorkerCacheDir() string {
+	if base, err := os.UserCacheDir(); err == nil && base != "" {
+		return filepath.Join(base, "takt")
+	}
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".cache", "takt")
+}
+
+// WorkerCheckout fetches refName from remoteURL into the worker's cached clone under cacheBase
+// and checks out a clean detached worktree for jobID.
+func WorkerCheckout(cacheBase, repoID, remoteURL, refName, jobID string) (string, error) {
+	if cacheBase == "" {
+		cacheBase = WorkerCacheDir()
+	}
+	mirrorDir := filepath.Join(cacheBase, "mirrors", repoID+".git")
+	if _, err := os.Stat(filepath.Join(mirrorDir, "HEAD")); os.IsNotExist(err) {
+		if err := os.MkdirAll(mirrorDir, 0o755); err != nil {
+			return "", err
+		}
+		if err := runGitEnv(mirrorDir, os.Environ(), "init", "--bare", "-q"); err != nil {
+			return "", fmt.Errorf("init worker mirror: %w", err)
+		}
+	}
+	fetchEnv := append(os.Environ(), "GIT_LFS_SKIP_SMUDGE=1")
+	if remoteURL != "" {
+		if err := runGitEnv(mirrorDir, fetchEnv, "fetch", "--force", "-q", remoteURL, refName+":"+refName); err != nil {
+			return "", fmt.Errorf("fetch %s: %w", refName, err)
+		}
+	}
+
+	workDir := filepath.Join(cacheBase, "worktrees", repoID, jobID)
+	_ = os.RemoveAll(workDir)
+	if err := os.MkdirAll(filepath.Dir(workDir), 0o755); err != nil {
+		return "", err
+	}
+	if err := runGitEnv(mirrorDir, fetchEnv, "worktree", "add", "--detach", "-q", workDir, refName); err != nil {
+		return "", fmt.Errorf("worktree add: %w", err)
+	}
+	return workDir, nil
+}
+
+// WorkerCommitResult commits any code changes (tracked + untracked-not-gitignored) made
+// during the job and pushes them to resultRef on remoteURL. Returns the result commit SHA
+// (empty if the job made no code changes).
+func WorkerCommitResult(workDir, remoteURL, resultRef string) (string, error) {
+	statusOut, err := outputGitEnv(workDir, os.Environ(), "status", "--porcelain")
+	if err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(statusOut) == "" {
+		return "", nil
+	}
+	env := append(os.Environ(),
+		"GIT_AUTHOR_NAME=Takt Worker",
+		"GIT_AUTHOR_EMAIL=takt@localhost",
+		"GIT_COMMITTER_NAME=Takt Worker",
+		"GIT_COMMITTER_EMAIL=takt@localhost",
+	)
+	if err := runGitEnv(workDir, env, "add", "-A"); err != nil {
+		return "", err
+	}
+	if err := runGitEnv(workDir, env, "commit", "-q", "--no-gpg-sign", "-m", "takt job result"); err != nil {
+		return "", err
+	}
+	shaOut, err := outputGitEnv(workDir, env, "rev-parse", "HEAD")
+	if err != nil {
+		return "", err
+	}
+	sha := strings.TrimSpace(shaOut)
+	if err := runGitEnv(workDir, env, "push", "--force", "-q", remoteURL, sha+":"+resultRef); err != nil {
+		return "", fmt.Errorf("push result commit: %w", err)
+	}
+	return sha, nil
+}
+
+// PullResult fetches resultRef from bareRepoPath and applies its changes to repoRoot.
+func PullResult(repoRoot, bareRepoPath, resultRef string) error {
+	if err := runGitEnv(repoRoot, os.Environ(), "fetch", "-q", bareRepoPath, resultRef); err != nil {
+		return fmt.Errorf("fetch result ref: %w", err)
+	}
+	// Apply the single result commit's diff cleanly onto the caller's working branch.
+	return runGitEnv(repoRoot, os.Environ(), "cherry-pick", "--no-commit", "FETCH_HEAD")
+}
+
+// PutBlob stores a file in the content-addressed blob cache and returns its SHA-256 hex.
+func PutBlob(blobDir, srcPath string) (string, error) {
+	data, err := os.ReadFile(srcPath)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(data)
+	hexSum := hex.EncodeToString(sum[:])
+	if err := os.MkdirAll(blobDir, 0o755); err != nil {
+		return "", err
+	}
+	dst := filepath.Join(blobDir, hexSum)
+	if _, err := os.Stat(dst); os.IsNotExist(err) {
+		if err := os.WriteFile(dst, data, 0o644); err != nil {
+			return "", err
+		}
+	}
+	return hexSum, nil
+}
+
+func runGitEnv(dir string, env []string, args ...string) error {
+	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	cmd.Env = env
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("git %s: %w (%s)", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
+	}
+	return nil
+}
+
+func outputGitEnv(dir string, env []string, args ...string) (string, error) {
+	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	cmd.Env = env
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return "", fmt.Errorf("git %s: %w (%s)", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
+	}
+	return stdout.String(), nil
+}

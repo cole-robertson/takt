@@ -66,9 +66,43 @@ func (c *Client) doJSON(ctx context.Context, method, path string, in, out any) e
 }
 
 func (c *Client) Submit(ctx context.Context, j model.Job) (model.Job, error) {
+	req := SubmitRequest{
+		Job:           j,
+		SealedSecrets: j.SealedSecrets,
+	}
 	var out model.Job
-	err := c.doJSON(ctx, "POST", "/submit", j, &out)
+	err := c.doJSON(ctx, "POST", "/submit", req, &out)
 	return out, err
+}
+
+func (c *Client) EnqueueLand(ctx context.Context, req LandRequest) (model.LandEntry, error) {
+	var out model.LandEntry
+	err := c.doJSON(ctx, "POST", "/land", req, &out)
+	return out, err
+}
+
+func (c *Client) ListLand(ctx context.Context, repoRoot string) ([]model.LandEntry, error) {
+	var out []model.LandEntry
+	path := "/land"
+	if repoRoot != "" {
+		path += "?repo=" + repoRoot
+	}
+	err := c.doJSON(ctx, "GET", path, nil, &out)
+	return out, err
+}
+
+func (c *Client) WaitLand(ctx context.Context, id string) (model.LandEntry, error) {
+	var out model.LandEntry
+	err := c.doJSON(ctx, "GET", "/land/"+id+"/wait", nil, &out)
+	return out, err
+}
+
+func (c *Client) CancelLand(ctx context.Context, target string) error {
+	return c.doJSON(ctx, "POST", "/land/"+target+"/cancel", nil, nil)
+}
+
+func (c *Client) FrontLand(ctx context.Context, target string) error {
+	return c.doJSON(ctx, "POST", "/land/"+target+"/front", nil, nil)
 }
 
 func (c *Client) Wait(ctx context.Context, jobID string) (model.Job, error) {

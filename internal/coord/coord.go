@@ -57,17 +57,20 @@ func SocketPath(stateDir string) string {
 }
 
 type Coordinator struct {
-	stateDir    string
-	logsDir     string
-	store       *store.Store
-	sshPool     *taktssh.Pool
-	mu          sync.Mutex
-	nominations map[string]sched.Nomination
-	cancels     map[string]context.CancelFunc
-	waiters     map[string][]chan model.Job
-	attached    map[string][]string // primaryJobID -> attachedJobIDs
-	tickCh      chan struct{}
-	stopCh      chan struct{}
+	stateDir      string
+	logsDir       string
+	store         *store.Store
+	sshPool       *taktssh.Pool
+	mu            sync.Mutex
+	nominations   map[string]sched.Nomination
+	cancels       map[string]context.CancelFunc
+	waiters       map[string][]chan model.Job
+	attached      map[string][]string // primaryJobID -> attachedJobIDs
+	sealedSecrets map[string]map[string]string
+	landWaiters   map[string][]chan model.LandEntry
+	landCh        chan struct{}
+	tickCh        chan struct{}
+	stopCh        chan struct{}
 }
 
 func New(cfg Config) (*Coordinator, error) {
@@ -83,16 +86,19 @@ func New(cfg Config) (*Coordinator, error) {
 		return nil, err
 	}
 	c := &Coordinator{
-		stateDir:    cfg.StateDir,
-		logsDir:     logsDir,
-		store:       st,
-		sshPool:     taktssh.NewPool(cfg.KeyPath),
-		nominations: map[string]sched.Nomination{},
-		cancels:     map[string]context.CancelFunc{},
-		waiters:     map[string][]chan model.Job{},
-		attached:    map[string][]string{},
-		tickCh:      make(chan struct{}, 1),
-		stopCh:      make(chan struct{}),
+		stateDir:      cfg.StateDir,
+		logsDir:       logsDir,
+		store:         st,
+		sshPool:       taktssh.NewPool(cfg.KeyPath),
+		nominations:   map[string]sched.Nomination{},
+		cancels:       map[string]context.CancelFunc{},
+		waiters:       map[string][]chan model.Job{},
+		attached:      map[string][]string{},
+		sealedSecrets: map[string]map[string]string{},
+		landWaiters:   map[string][]chan model.LandEntry{},
+		landCh:        make(chan struct{}, 1),
+		tickCh:        make(chan struct{}, 1),
+		stopCh:        make(chan struct{}),
 	}
 	// Ensure local machine exists on startup.
 	local := worker.Probe("local", "local")
@@ -117,8 +123,9 @@ func (c *Coordinator) triggerTick() {
 	}
 }
 
-// StartLoops runs the background scheduler and periodic machine prober.
+// StartLoops runs the background scheduler, periodic machine prober, and landing queue loop.
 func (c *Coordinator) StartLoops() {
+	go c.landLoop()
 	go func() {
 		t := time.NewTicker(2 * time.Second)
 		defer t.Stop()
@@ -209,7 +216,13 @@ func (c *Coordinator) Submit(j model.Job) (model.Job, error) {
 	j.State = model.StateQueued
 	j.LogPath = filepath.Join(c.logsDir, j.ID+".log")
 
+	sealedCopy := j.SealedSecrets
+	j.SealedSecrets = nil // Never persist ciphertext or secrets in SQLite.
+
 	c.mu.Lock()
+	if len(sealedCopy) > 0 {
+		c.sealedSecrets[j.ID] = sealedCopy
+	}
 	active, _ := c.store.ListJobsByStates(model.StateQueued, model.StateRunning)
 
 	// 1. Supersede older jobs with the same supersede key.
@@ -384,22 +397,46 @@ func (c *Coordinator) runJob(j model.Job, m model.Machine) {
 	}
 	defer logFile.Close()
 
+	c.mu.Lock()
+	var sealed string
+	if sm, ok := c.sealedSecrets[j.ID]; ok {
+		sealed = sm[m.Name]
+	}
+	c.mu.Unlock()
+
 	req := worker.ExecRequest{
-		JobID:      j.ID,
-		Attempt:    j.Retries,
-		Command:    j.Command,
-		WorkDir:    j.WorkDir,
-		Cores:      j.Needs.Cores,
-		MemMB:      j.Needs.MemMB,
-		Priority:   j.Priority,
-		TimeoutSec: j.TimeoutSec,
+		JobID:         j.ID,
+		Attempt:       j.Retries,
+		Command:       j.Command,
+		WorkDir:       j.WorkDir,
+		Cores:         j.Needs.Cores,
+		MemMB:         j.Needs.MemMB,
+		Priority:      j.Priority,
+		TimeoutSec:    j.TimeoutSec,
+		SealedSecrets: sealed,
+		RepoID:        j.RepoID,
+		SnapshotRef:   j.SnapshotRef,
+		ResultRef:     j.ResultRef,
+		PrepareCmd:    j.PrepareCmd,
+		EnvHash:       j.EnvHash,
+	}
+	if j.RepoID != "" {
+		req.RemoteGitURL = filepath.Join(c.stateDir, "repos", j.RepoID+".git")
 	}
 
 	var res worker.ExecResult
 	if m.SSHHost == "local" {
-		res = worker.Exec(ctx, req, logFile)
+		res = worker.RunExec(ctx, req, logFile)
 	} else {
 		c.sshPool.SetTargetOS(m.SSHHost, m.OS)
+		if j.SnapshotRef != "" && j.RepoID != "" {
+			if err := c.shipBundleOverSSH(ctx, m, j); err != nil {
+				c.handleInfraFailure(j, m, "ship git bundle: "+err.Error(), 0)
+				return
+			}
+			// Remote worker fetches from its local mirror (already populated by shipBundleOverSSH).
+			req.RemoteGitURL = ""
+		}
 		res = c.sshPool.ExecJob(ctx, m.SSHHost, req, logFile)
 	}
 
@@ -430,6 +467,12 @@ func (c *Coordinator) runJob(j model.Job, m model.Machine) {
 		return
 	}
 	if res.ExitCode == 0 {
+		if res.ResultCommit != "" {
+			if latest, ok, _ := c.store.GetJob(j.ID); ok {
+				latest.ResultCommit = res.ResultCommit
+				_ = c.store.SaveJob(latest)
+			}
+		}
 		c.finishJob(j.ID, model.StateDone, 0, res.PeakMemMB, "", "", m)
 		return
 	}
@@ -580,6 +623,7 @@ func (c *Coordinator) notifyWaiters(j model.Job) {
 	c.mu.Lock()
 	chans := c.waiters[j.ID]
 	delete(c.waiters, j.ID)
+	delete(c.sealedSecrets, j.ID)
 	c.mu.Unlock()
 	for _, ch := range chans {
 		select {
@@ -677,13 +721,38 @@ func (c *Coordinator) routes() http.Handler {
 		writeJSON(w, m, c.AddMachine(m))
 	})
 	mux.HandleFunc("POST /submit", func(w http.ResponseWriter, r *http.Request) {
-		var j model.Job
-		if err := json.NewDecoder(r.Body).Decode(&j); err != nil {
+		var req SubmitRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			http.Error(w, err.Error(), 400)
 			return
 		}
+		j := req.Job
+		j.SealedSecrets = req.SealedSecrets
 		out, err := c.Submit(j)
 		writeJSON(w, out, err)
+	})
+	mux.HandleFunc("POST /land", func(w http.ResponseWriter, r *http.Request) {
+		var req LandRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, err.Error(), 400)
+			return
+		}
+		out, err := c.EnqueueLand(req)
+		writeJSON(w, out, err)
+	})
+	mux.HandleFunc("GET /land", func(w http.ResponseWriter, r *http.Request) {
+		out, err := c.ListLand(r.URL.Query().Get("repo"))
+		writeJSON(w, out, err)
+	})
+	mux.HandleFunc("GET /land/{id}/wait", func(w http.ResponseWriter, r *http.Request) {
+		out, err := c.WaitLand(r.Context(), r.PathValue("id"))
+		writeJSON(w, out, err)
+	})
+	mux.HandleFunc("POST /land/{id}/cancel", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, map[string]string{"status": "cancelled"}, c.CancelLand(r.PathValue("id")))
+	})
+	mux.HandleFunc("POST /land/{id}/front", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, map[string]string{"status": "fronted"}, c.FrontLand(r.PathValue("id")))
 	})
 	mux.HandleFunc("GET /jobs/{id}", func(w http.ResponseWriter, r *http.Request) {
 		j, ok, err := c.store.GetJob(r.PathValue("id"))

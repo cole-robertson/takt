@@ -10,32 +10,43 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
 	"time"
 
+	"takt.now/takt/internal/gitship"
 	"takt.now/takt/internal/model"
+	"takt.now/takt/internal/secrets"
 )
 
 // ExecRequest is passed to `takt worker exec` as JSON on stdin or in-process.
 type ExecRequest struct {
-	JobID      string         `json:"job_id"`
-	Attempt    int            `json:"attempt,omitempty"`
-	Command    string         `json:"command"`
-	WorkDir    string         `json:"work_dir,omitempty"`
-	Cores      int            `json:"cores"`
-	MemMB      int            `json:"mem_mb"`
-	Priority   model.Priority `json:"priority"`
-	TimeoutSec int            `json:"timeout_sec,omitempty"`
-	Env        []string       `json:"env,omitempty"`
+	JobID         string         `json:"job_id"`
+	Attempt       int            `json:"attempt,omitempty"`
+	Command       string         `json:"command"`
+	WorkDir       string         `json:"work_dir,omitempty"`
+	Cores         int            `json:"cores"`
+	MemMB         int            `json:"mem_mb"`
+	Priority      model.Priority `json:"priority"`
+	TimeoutSec    int            `json:"timeout_sec,omitempty"`
+	Env           []string       `json:"env,omitempty"`
+	SealedSecrets string         `json:"sealed_secrets,omitempty"` // NaCl sealed box to this worker's PubKey
+	RepoID        string         `json:"repo_id,omitempty"`
+	SnapshotRef   string         `json:"snapshot_ref,omitempty"`
+	ResultRef     string         `json:"result_ref,omitempty"`
+	RemoteGitURL  string         `json:"remote_git_url,omitempty"`
+	PrepareCmd    string         `json:"prepare_cmd,omitempty"`
+	EnvHash       string         `json:"env_hash,omitempty"`
 }
 
 // ExecResult is the final status of a worker execution.
 type ExecResult struct {
-	ExitCode   int    `json:"exit_code"`
-	PeakMemMB  int    `json:"peak_mem_mb"`
-	InfraError string `json:"infra_error,omitempty"`
+	ExitCode     int    `json:"exit_code"`
+	PeakMemMB    int    `json:"peak_mem_mb"`
+	InfraError   string `json:"infra_error,omitempty"`
+	ResultCommit string `json:"result_commit,omitempty"`
 }
 
 // Probe collects live machine specs, free memory, PSI, GPUs, and features.
@@ -57,10 +68,118 @@ func Probe(name, sshHost string) model.Machine {
 	m.FreeDiskGB = probeFreeDiskGB()
 	m.GPUs = probeGPUs()
 	m.Features = probeFeatures()
+	m.Features = appendServiceFeatures(m.Features)
 	if sshHost == "local" {
 		m.Features = append(m.Features, "local")
 	}
+	if pub, err := secrets.EnsureWorkerKey(""); err == nil {
+		m.PubKey = pub
+	}
 	return m
+}
+
+func appendServiceFeatures(features []string) []string {
+	has := map[string]bool{}
+	for _, f := range features {
+		has[f] = true
+	}
+	add := func(f string) {
+		if !has[f] {
+			has[f] = true
+			features = append(features, f)
+		}
+	}
+	if _, err := exec.LookPath("pg_ctl"); err == nil {
+		add("postgres")
+	} else if _, err := exec.LookPath("postgres"); err == nil {
+		add("postgres")
+	} else if has["docker"] {
+		add("postgres")
+	}
+	for _, bin := range []string{"chromium", "google-chrome", "chrome-headless-shell", "chromium-browser"} {
+		if _, err := exec.LookPath(bin); err == nil {
+			add("chrome")
+			add("browser")
+			break
+		}
+	}
+	if !has["chrome"] {
+		home, _ := os.UserHomeDir()
+		if matches, _ := filepath.Glob(filepath.Join(home, "agent-work", "chatwithwork-ci", "browsers", "*", "*", "chrome-headless-shell*")); len(matches) > 0 {
+			add("chrome")
+			add("browser")
+		}
+	}
+	return features
+}
+
+type redactingWriter struct {
+	dst    io.Writer
+	values []string
+}
+
+func (r *redactingWriter) Write(p []byte) (int, error) {
+	if len(r.values) == 0 {
+		return r.dst.Write(p)
+	}
+	redacted := secrets.Redact(string(p), r.values)
+	if _, err := r.dst.Write([]byte(redacted)); err != nil {
+		return 0, err
+	}
+	return len(p), nil
+}
+
+// RunExec decrypts sealed secrets into memory, checks out git snapshot if present,
+// runs prepare once per (repo, envHash), executes the job, and pushes code results back.
+func RunExec(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
+	var secretVals []string
+	if req.SealedSecrets != "" {
+		envMap, err := secrets.Open("", req.SealedSecrets)
+		if err != nil {
+			return ExecResult{ExitCode: 1, InfraError: "decrypt secrets: " + err.Error()}
+		}
+		for k, v := range envMap {
+			req.Env = append(req.Env, k+"="+v)
+			if len(v) >= 4 {
+				secretVals = append(secretVals, v)
+			}
+		}
+	}
+	wrappedOut := out
+	if len(secretVals) > 0 && out != nil {
+		wrappedOut = &redactingWriter{dst: out, values: secretVals}
+	}
+
+	if req.SnapshotRef != "" && req.RepoID != "" {
+		workDir, err := gitship.WorkerCheckout("", req.RepoID, req.RemoteGitURL, req.SnapshotRef, req.JobID)
+		if err != nil {
+			return ExecResult{ExitCode: 1, InfraError: "git checkout: " + err.Error()}
+		}
+		req.WorkDir = workDir
+		if req.PrepareCmd != "" {
+			stampDir := filepath.Join(gitship.WorkerCacheDir(), "prepared")
+			stampFile := filepath.Join(stampDir, fmt.Sprintf("%s-%s", req.RepoID, req.EnvHash))
+			if _, err := os.Stat(stampFile); os.IsNotExist(err) {
+				prepReq := req
+				prepReq.JobID = req.JobID + "-prep"
+				prepReq.Command = req.PrepareCmd
+				prepRes := Exec(ctx, prepReq, wrappedOut)
+				if prepRes.ExitCode != 0 {
+					return prepRes
+				}
+				_ = os.MkdirAll(stampDir, 0o755)
+				_ = os.WriteFile(stampFile, []byte("ok\n"), 0o644)
+			}
+		}
+	}
+
+	res := Exec(ctx, req, wrappedOut)
+	if res.ExitCode == 0 && req.ResultRef != "" && req.RemoteGitURL != "" && req.WorkDir != "" {
+		if sha, err := gitship.WorkerCommitResult(req.WorkDir, req.RemoteGitURL, req.ResultRef); err == nil && sha != "" {
+			res.ResultCommit = sha
+		}
+	}
+	return res
 }
 
 func probeGPUs() []model.GPU {
@@ -132,7 +251,7 @@ func RunCLI(args []string) int {
 			fmt.Fprintln(os.Stderr, "worker exec: invalid JSON request on stdin")
 			return 2
 		}
-		res := Exec(context.Background(), req, os.Stdout)
+		res := RunExec(context.Background(), req, os.Stdout)
 		b, _ := json.Marshal(res)
 		fmt.Fprintf(os.Stderr, "\n__TAKT_RESULT__%s\n", string(b))
 		return res.ExitCode

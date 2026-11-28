@@ -6,18 +6,23 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
+	"takt.now/takt/internal/config"
 	"takt.now/takt/internal/coord"
+	"takt.now/takt/internal/gitship"
 	"takt.now/takt/internal/install"
 	mcpserver "takt.now/takt/internal/mcp"
 	"takt.now/takt/internal/model"
+	"takt.now/takt/internal/secrets"
 	taktssh "takt.now/takt/internal/ssh"
 	"takt.now/takt/internal/worker"
 )
@@ -55,6 +60,10 @@ func main() {
 		runLogs(stateDir, args)
 	case "cancel":
 		runCancel(stateDir, args)
+	case "pull":
+		runPull(stateDir, args)
+	case "land":
+		runLand(stateDir, args)
 	case "status":
 		runStatus(stateDir, args)
 	case "mcp":
@@ -83,6 +92,8 @@ Commands:
   takt run [flags] -- <cmd>     Submit a job, wait for completion, and print logs
   takt submit [flags] -- <cmd>  Submit a job and print its ID immediately
   takt wait <job-id>            Block until a job finishes
+  takt pull <job-id>            Fetch and apply a job's code result commit
+  takt land [flags]             Queue, batch, test, and land a branch on main
   takt logs <job-id>            Print a job's output log
   takt cancel <job-id>          Cancel a queued or running job
   takt status [--json]          Show fleet status, latency, and wasted machine-hours
@@ -235,6 +246,10 @@ func runSubmit(stateDir string, args []string, block bool) {
 	supersede := fs.String("supersede", "", "Supersede key")
 	noCache := fs.Bool("no-cache", false, "Bypass pass cache and dedupe")
 	timeoutSec := fs.Int("timeout", 3600, "Timeout in seconds")
+	forceLocal := fs.Bool("local", false, "Run locally even if takt.toml is present")
+	var inputs, artifacts stringListFlag
+	fs.Var(&inputs, "input", "Non-code input file to ship to the worker (repeatable)")
+	fs.Var(&artifacts, "artifact", "Output artifact path or glob to copy back (repeatable)")
 	_ = fs.Parse(args)
 
 	cmdParts := fs.Args()
@@ -249,14 +264,19 @@ func runSubmit(stateDir string, args []string, block bool) {
 		*cwd, _ = os.Getwd()
 	}
 	var featList []string
+	hasLocalFeature := *forceLocal
 	if *features != "" {
 		for _, f := range strings.Split(*features, ",") {
 			if f = strings.TrimSpace(f); f != "" {
 				featList = append(featList, f)
+				if f == "local" {
+					hasLocalFeature = true
+				}
 			}
 		}
 	}
-	j, err := coord.NewClient(stateDir).Submit(context.Background(), model.Job{
+
+	jobReq := model.Job{
 		Command:      strings.Join(cmdParts, " "),
 		WorkDir:      *cwd,
 		Kind:         *kind,
@@ -266,6 +286,8 @@ func runSubmit(stateDir string, args []string, block bool) {
 		SupersedeKey: *supersede,
 		NoCache:      *noCache,
 		TimeoutSec:   *timeoutSec,
+		Inputs:       inputs,
+		Artifacts:    artifacts,
 		Needs: model.Needs{
 			Cores:     *cores,
 			MemMB:     parseMemMB(*mem),
@@ -273,7 +295,56 @@ func runSubmit(stateDir string, args []string, block bool) {
 			Features:  featList,
 			Exclusive: *exclusive,
 		},
-	})
+	}
+
+	// If takt.toml exists in this repo and --local was not requested, snapshot code via git
+	// and seal [secrets] to every online worker's public key.
+	client := coord.NewClient(stateDir)
+	if !hasLocalFeature {
+		if cfg, repoRoot, cfgErr := config.FindAndLoad(*cwd); cfgErr == nil && cfg != nil && repoRoot != "" {
+			if snapSHA, snapErr := gitship.SnapshotCommit(repoRoot); snapErr == nil {
+				repoID := gitship.RepoID(repoRoot)
+				sd := stateDir
+				if sd == "" {
+					sd = coord.DefaultStateDir()
+				}
+				bareRepo := filepath.Join(sd, "repos", repoID+".git")
+				snapRef := fmt.Sprintf("refs/takt/snap-%d", time.Now().UnixNano())
+				if pushErr := gitship.PushSnapshot(repoRoot, bareRepo, snapRef, snapSHA); pushErr == nil {
+					jobReq.RepoID = repoID
+					jobReq.SnapshotRef = snapRef
+					jobReq.ResultRef = snapRef + "-result"
+					jobReq.GitCommit = snapSHA
+					jobReq.PrepareCmd = cfg.Prepare
+					jobReq.EnvHash, _ = cfg.PrepareInputsHash(repoRoot)
+					for _, svc := range cfg.Services {
+						jobReq.Needs.Features = append(jobReq.Needs.Features, svc)
+					}
+					if plainSecrets, secErr := cfg.ResolveSecrets(repoRoot); secErr == nil && len(plainSecrets) > 0 {
+						names := make([]string, 0, len(plainSecrets))
+						for k := range plainSecrets {
+							names = append(names, k)
+						}
+						sort.Strings(names)
+						jobReq.SecretNames = names
+						if machines, mErr := client.Machines(context.Background()); mErr == nil {
+							sealed := map[string]string{}
+							for _, m := range machines {
+								if m.PubKey != "" {
+									if ct, sErr := secrets.Seal(m.PubKey, plainSecrets); sErr == nil && ct != "" {
+										sealed[m.Name] = ct
+									}
+								}
+							}
+							jobReq.SealedSecrets = sealed
+						}
+					}
+				}
+			}
+		}
+	}
+
+	j, err := client.Submit(context.Background(), jobReq)
 	if err != nil {
 		if block {
 			// Instant fallback: if the coordinator is unreachable, run locally under a
@@ -306,6 +377,9 @@ func runSubmit(stateDir string, args []string, block bool) {
 	}
 	if logs, err := coord.NewClient(stateDir).Logs(context.Background(), done.ID); err == nil && logs != "" {
 		fmt.Print(logs)
+	}
+	if done.ResultCommit != "" {
+		fmt.Fprintf(os.Stderr, "takt: code result commit %s (apply with: takt pull %s)\n", done.ResultCommit[:9], done.ID)
 	}
 	fmt.Fprintf(os.Stderr, "takt: %s %s on %s in %.1fs (exit %d)\n",
 		done.ID, done.State, done.Machine, done.EndedAt.Sub(done.StartedAt).Seconds(), done.ExitCode)
@@ -407,4 +481,134 @@ func parseMemMB(s string) int {
 func fatal(err error) {
 	fmt.Fprintf(os.Stderr, "takt: %v\n", err)
 	os.Exit(1)
+}
+
+type stringListFlag []string
+
+func (s *stringListFlag) String() string { return strings.Join(*s, ",") }
+func (s *stringListFlag) Set(v string) error {
+	*s = append(*s, v)
+	return nil
+}
+
+func runPull(stateDir string, args []string) {
+	if len(args) < 1 {
+		fatal(fmt.Errorf("usage: takt pull <job-id>"))
+	}
+	client := coord.NewClient(stateDir)
+	j, err := client.GetJob(context.Background(), args[0])
+	if err != nil {
+		fatal(err)
+	}
+	if j.ResultCommit == "" || j.ResultRef == "" || j.RepoID == "" {
+		fatal(fmt.Errorf("job %s has no code result commit", j.ID))
+	}
+	cwd, _ := os.Getwd()
+	repoRoot, err := gitship.RepoRoot(cwd)
+	if err != nil {
+		fatal(err)
+	}
+	sd := stateDir
+	if sd == "" {
+		sd = coord.DefaultStateDir()
+	}
+	bareRepo := filepath.Join(sd, "repos", j.RepoID+".git")
+	if err := gitship.PullResult(repoRoot, bareRepo, j.ResultRef); err != nil {
+		fatal(err)
+	}
+	fmt.Printf("Pulled code result %s from job %s into %s\n", j.ResultCommit[:9], j.ID, repoRoot)
+}
+
+func runLand(stateDir string, args []string) {
+	fs := flag.NewFlagSet("land", flag.ExitOnError)
+	statusFlag := fs.Bool("status", false, "Show the landing queue")
+	waitFlag := fs.Bool("wait", false, "Wait for a queued landing entry to finish")
+	cancelTarget := fs.String("cancel", "", "Cancel a waiting entry by id or branch")
+	frontTarget := fs.String("front", "", "Move a waiting entry to the front of the queue")
+	_ = fs.Parse(args)
+
+	client := coord.NewClient(stateDir)
+	cwd, _ := os.Getwd()
+	repoRoot, _ := gitship.RepoRoot(cwd)
+
+	if *statusFlag {
+		entries, err := client.ListLand(context.Background(), repoRoot)
+		if err != nil {
+			fatal(err)
+		}
+		for _, e := range entries {
+			fmt.Printf("%-24s %-10s %-24s %s\n", e.ID, e.Status, e.Branch, e.Message)
+		}
+		return
+	}
+	if *cancelTarget != "" {
+		if err := client.CancelLand(context.Background(), *cancelTarget); err != nil {
+			fatal(err)
+		}
+		fmt.Printf("Cancelled %s\n", *cancelTarget)
+		return
+	}
+	if *frontTarget != "" {
+		if err := client.FrontLand(context.Background(), *frontTarget); err != nil {
+			fatal(err)
+		}
+		fmt.Printf("Moved %s to front of land queue\n", *frontTarget)
+		return
+	}
+	if *waitFlag {
+		targetID := ""
+		if fs.NArg() > 0 {
+			targetID = fs.Arg(0)
+		} else {
+			entries, err := client.ListLand(context.Background(), repoRoot)
+			if err != nil {
+				fatal(err)
+			}
+			for i := len(entries) - 1; i >= 0; i-- {
+				if entries[i].Worktree == cwd {
+					targetID = entries[i].ID
+					break
+				}
+			}
+		}
+		if targetID == "" {
+			fatal(fmt.Errorf("no land entry found to wait on"))
+		}
+		done, err := client.WaitLand(context.Background(), targetID)
+		if err != nil {
+			fatal(err)
+		}
+		fmt.Printf("takt land: %s %s (%s)\n", done.ID, done.Status, done.Message)
+		switch done.Status {
+		case "landed":
+			return
+		case "conflict":
+			os.Exit(2)
+		default:
+			os.Exit(1)
+		}
+	}
+
+	if repoRoot == "" {
+		fatal(fmt.Errorf("not inside a git repository"))
+	}
+	branchOut, err := exec.Command("git", "-C", cwd, "rev-parse", "--abbrev-ref", "HEAD").Output()
+	if err != nil {
+		fatal(err)
+	}
+	headOut, err := exec.Command("git", "-C", cwd, "rev-parse", "HEAD").Output()
+	if err != nil {
+		fatal(err)
+	}
+	entry, err := client.EnqueueLand(context.Background(), coord.LandRequest{
+		RepoRoot: repoRoot,
+		Branch:   strings.TrimSpace(string(branchOut)),
+		HeadSHA:  strings.TrimSpace(string(headOut)),
+		Worktree: cwd,
+	})
+	if err != nil {
+		fatal(err)
+	}
+	fmt.Printf("takt land: queued %s (%s) as %s\n", entry.Branch, entry.HeadSHA[:9], entry.ID)
+	fmt.Printf("takt land: wait with: takt land --wait %s\n", entry.ID)
 }

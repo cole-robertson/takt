@@ -92,6 +92,7 @@ type Machine struct {
 	FreeDiskGB    int         `json:"free_disk_gb"`
 	Features      []string    `json:"features,omitempty"`
 	WarmEnvs      []string    `json:"warm_envs,omitempty"`
+	PubKey        string      `json:"pub_key,omitempty"` // Base64 NaCl X25519 public key for sealed Takt secrets
 	Constraints   Constraints `json:"constraints,omitempty"`
 	Online        bool        `json:"online"`
 	LastProbeAt   time.Time   `json:"last_probe_at"`
@@ -153,11 +154,20 @@ type Environment struct {
 // Job is a single unit of work submitted by an agent or CLI.
 type Job struct {
 	ID            string    `json:"id"`
-	Command       string    `json:"command"`
-	WorkDir       string    `json:"work_dir,omitempty"`
-	GitRepo       string    `json:"git_repo,omitempty"`
-	GitCommit     string    `json:"git_commit,omitempty"`
-	Kind          string    `json:"kind"`
+	Command       string            `json:"command"`
+	WorkDir       string            `json:"work_dir,omitempty"`
+	GitRepo       string            `json:"git_repo,omitempty"`
+	GitCommit     string            `json:"git_commit,omitempty"`
+	RepoID        string            `json:"repo_id,omitempty"`
+	SnapshotRef   string            `json:"snapshot_ref,omitempty"`
+	ResultRef     string            `json:"result_ref,omitempty"`
+	ResultCommit  string            `json:"result_commit,omitempty"`
+	PrepareCmd    string            `json:"prepare_cmd,omitempty"`
+	Inputs        []string          `json:"inputs,omitempty"`
+	Artifacts     []string          `json:"artifacts,omitempty"`
+	SecretNames   []string          `json:"secret_names,omitempty"`
+	SealedSecrets map[string]string `json:"-"` // In-memory only: machineName -> base64 NaCl sealed box; never persisted.
+	Kind          string            `json:"kind"`
 	Needs         Needs     `json:"needs"`
 	EnvName       string    `json:"env_name,omitempty"`
 	EnvHash       string    `json:"env_hash,omitempty"`
@@ -217,4 +227,20 @@ type MachineStatus struct {
 	ReservedCores int `json:"reserved_cores"`
 	ReservedMemMB int `json:"reserved_mem_mb"`
 	RunningJobs   int `json:"running_jobs"`
+}
+
+// LandEntry represents one branch queued in `takt land`.
+type LandEntry struct {
+	ID         string    `json:"id"`
+	RepoRoot   string    `json:"repo_root"`
+	Branch     string    `json:"branch"`
+	HeadSHA    string    `json:"head_sha"`
+	Worktree   string    `json:"worktree"`
+	Status     string    `json:"status"` // waiting, running, landed, failed, conflict, cancelled
+	Message    string    `json:"message,omitempty"`
+	LandedSHA  string    `json:"landed_sha,omitempty"`
+	LogPath    string    `json:"log_path,omitempty"`
+	FrontOrder int       `json:"front_order,omitempty"`
+	CreatedAt  time.Time `json:"created_at"`
+	FinishedAt time.Time `json:"finished_at,omitempty"`
 }
