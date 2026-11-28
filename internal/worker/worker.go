@@ -132,6 +132,9 @@ func (r *redactingWriter) Write(p []byte) (int, error) {
 // RunExec decrypts sealed secrets into memory, checks out git snapshot if present,
 // runs prepare once per (repo, envHash), executes the job, and pushes code results back.
 func RunExec(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
+	if req.JobID != "" {
+		req.Env = append(req.Env, "TAKT_JOB_ID="+sanitizeUnit(req.JobID))
+	}
 	var secretVals []string
 	if req.SealedSecrets != "" {
 		envMap, err := secrets.Open("", req.SealedSecrets)

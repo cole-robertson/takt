@@ -18,24 +18,20 @@ func TestLoadAndResolveSecretsAndHash(t *testing.T) {
 		t.Fatal(err)
 	}
 	tomlContent := `
-prepare = "bundle check || bundle install"
-prepare_inputs = ["Gemfile.lock"]
-services = ["postgres", "chrome"]
+[prepare]
+command = "bin/setup --skip-server"
+inputs  = ["Gemfile.lock"]
+
+[services]
+postgres = "17"
 
 [secrets]
 RAILS_MASTER_KEY = { from_file = "config/master.key" }
 API_TOKEN = { from_env = "TEST_TAKT_API_TOKEN" }
 
-[land]
-branch = "main"
+[onto.main]
+ci = "bin/ci"
 signoff = true
-
-[[ci.halves]]
-name = "rest"
-command = "CI_PART=rest bin/ci"
-cores = 8
-mem = "8G"
-services = ["postgres"]
 `
 	if err := os.WriteFile(filepath.Join(dir, "takt.toml"), []byte(tomlContent), 0o644); err != nil {
 		t.Fatal(err)
@@ -60,8 +56,11 @@ services = ["postgres"]
 	if sec["RAILS_MASTER_KEY"] != "super-secret-master-key" || sec["API_TOKEN"] != "tok-123" {
 		t.Fatalf("unexpected secrets: %+v", sec)
 	}
-	if len(cfg.CI.Halves) != 1 || cfg.CI.Halves[0].Name != "rest" {
-		t.Fatalf("unexpected CI halves: %+v", cfg.CI.Halves)
+	if cfg.Onto["main"].CI != "bin/ci" || !cfg.Onto["main"].Signoff {
+		t.Fatalf("unexpected [onto.main]: %+v", cfg.Onto["main"])
+	}
+	if svcs := cfg.ServiceNames(); len(svcs) != 1 || svcs[0] != "postgres" {
+		t.Fatalf("unexpected services: %+v", svcs)
 	}
 }
 

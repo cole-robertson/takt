@@ -165,6 +165,10 @@ type Job struct {
 	PrepareCmd    string            `json:"prepare_cmd,omitempty"`
 	Inputs        []string          `json:"inputs,omitempty"`
 	Artifacts     []string          `json:"artifacts,omitempty"`
+	AfterJobID    string            `json:"after_job_id,omitempty"` // Chain: start from this job's result commit
+	OntoBranch    string            `json:"onto_branch,omitempty"`  // Auto-land onto this branch when job passes
+	BaseSHA       string            `json:"base_sha,omitempty"`     // origin/<onto_branch> SHA when job was submitted
+	LandedSHA     string            `json:"landed_sha,omitempty"`
 	SecretNames   []string          `json:"secret_names,omitempty"`
 	SealedSecrets map[string]string `json:"-"` // In-memory only: machineName -> base64 NaCl sealed box; never persisted.
 	Kind          string            `json:"kind"`

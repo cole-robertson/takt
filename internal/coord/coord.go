@@ -67,8 +67,7 @@ type Coordinator struct {
 	waiters       map[string][]chan model.Job
 	attached      map[string][]string // primaryJobID -> attachedJobIDs
 	sealedSecrets map[string]map[string]string
-	landWaiters   map[string][]chan model.LandEntry
-	landCh        chan struct{}
+	landMu        sync.Mutex
 	tickCh        chan struct{}
 	stopCh        chan struct{}
 }
@@ -95,8 +94,6 @@ func New(cfg Config) (*Coordinator, error) {
 		waiters:       map[string][]chan model.Job{},
 		attached:      map[string][]string{},
 		sealedSecrets: map[string]map[string]string{},
-		landWaiters:   map[string][]chan model.LandEntry{},
-		landCh:        make(chan struct{}, 1),
 		tickCh:        make(chan struct{}, 1),
 		stopCh:        make(chan struct{}),
 	}
@@ -123,9 +120,8 @@ func (c *Coordinator) triggerTick() {
 	}
 }
 
-// StartLoops runs the background scheduler, periodic machine prober, and landing queue loop.
+// StartLoops runs the background scheduler and periodic machine prober.
 func (c *Coordinator) StartLoops() {
-	go c.landLoop()
 	go func() {
 		t := time.NewTicker(2 * time.Second)
 		defer t.Stop()
@@ -280,12 +276,40 @@ func (c *Coordinator) scheduleTick() {
 	queued, _ := c.store.ListJobsByStates(model.StateQueued)
 	history, _ := c.store.LoadHistoryStats()
 
-	// Filter out attached duplicates from scheduling (they ride on their primary job).
+	// Filter out attached duplicates and jobs waiting on --after predecessors.
 	var realQueued []model.Job
 	for _, j := range queued {
-		if j.AttachedTo == "" {
-			realQueued = append(realQueued, j)
+		if j.AttachedTo != "" {
+			continue
 		}
+		if j.AfterJobID != "" {
+			prev, ok, _ := c.store.GetJob(j.AfterJobID)
+			if !ok || !prev.State.Terminal() {
+				continue
+			}
+			if prev.State != model.StateDone {
+				j.State = model.StateFailed
+				j.ExitCode = 1
+				j.Reason = fmt.Sprintf("chain stopped: predecessor %s %s", prev.ID, prev.State)
+				j.EndedAt = time.Now()
+				_ = c.store.SaveJob(j)
+				c.notifyWaiters(j)
+				continue
+			}
+			if prev.ResultRef != "" && prev.ResultCommit != "" {
+				j.SnapshotRef = prev.ResultRef
+				j.GitCommit = prev.ResultCommit
+			} else if prev.SnapshotRef != "" {
+				j.SnapshotRef = prev.SnapshotRef
+				j.GitCommit = prev.GitCommit
+			}
+			if j.RepoID == "" {
+				j.RepoID = prev.RepoID
+			}
+			j.AfterJobID = ""
+			_ = c.store.SaveJob(j)
+		}
+		realQueued = append(realQueued, j)
 	}
 
 	now := time.Now()
@@ -471,7 +495,12 @@ func (c *Coordinator) runJob(j model.Job, m model.Machine) {
 			if latest, ok, _ := c.store.GetJob(j.ID); ok {
 				latest.ResultCommit = res.ResultCommit
 				_ = c.store.SaveJob(latest)
+				j.ResultCommit = res.ResultCommit
 			}
+		}
+		if j.OntoBranch != "" {
+			c.landOntoBranch(j, m, res.PeakMemMB)
+			return
 		}
 		c.finishJob(j.ID, model.StateDone, 0, res.PeakMemMB, "", "", m)
 		return
@@ -730,29 +759,6 @@ func (c *Coordinator) routes() http.Handler {
 		j.SealedSecrets = req.SealedSecrets
 		out, err := c.Submit(j)
 		writeJSON(w, out, err)
-	})
-	mux.HandleFunc("POST /land", func(w http.ResponseWriter, r *http.Request) {
-		var req LandRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			http.Error(w, err.Error(), 400)
-			return
-		}
-		out, err := c.EnqueueLand(req)
-		writeJSON(w, out, err)
-	})
-	mux.HandleFunc("GET /land", func(w http.ResponseWriter, r *http.Request) {
-		out, err := c.ListLand(r.URL.Query().Get("repo"))
-		writeJSON(w, out, err)
-	})
-	mux.HandleFunc("GET /land/{id}/wait", func(w http.ResponseWriter, r *http.Request) {
-		out, err := c.WaitLand(r.Context(), r.PathValue("id"))
-		writeJSON(w, out, err)
-	})
-	mux.HandleFunc("POST /land/{id}/cancel", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, map[string]string{"status": "cancelled"}, c.CancelLand(r.PathValue("id")))
-	})
-	mux.HandleFunc("POST /land/{id}/front", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, map[string]string{"status": "fronted"}, c.FrontLand(r.PathValue("id")))
 	})
 	mux.HandleFunc("GET /jobs/{id}", func(w http.ResponseWriter, r *http.Request) {
 		j, ok, err := c.store.GetJob(r.PathValue("id"))

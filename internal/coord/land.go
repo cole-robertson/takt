@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
@@ -21,14 +20,6 @@ import (
 type SubmitRequest struct {
 	model.Job
 	SealedSecrets map[string]string `json:"sealed_secrets,omitempty"`
-}
-
-// LandRequest is sent by `takt land` to queue a branch for landing.
-type LandRequest struct {
-	RepoRoot string `json:"repo_root"`
-	Branch   string `json:"branch"`
-	HeadSHA  string `json:"head_sha"`
-	Worktree string `json:"worktree"`
 }
 
 // shipBundleOverSSH streams a git bundle for j.SnapshotRef from the coordinator's
@@ -62,408 +53,136 @@ func (c *Coordinator) shipBundleOverSSH(ctx context.Context, m model.Machine, j 
 	return nil
 }
 
-func (c *Coordinator) triggerLand() {
-	select {
-	case c.landCh <- struct{}{}:
-	default:
-	}
-}
+// landOntoBranch handles automatic landing for a passing job submitted with --onto <branch>.
+// One landing per project runs at a time, serialized by c.landMu.
+func (c *Coordinator) landOntoBranch(j model.Job, m model.Machine, peakMemMB int) {
+	c.landMu.Lock()
+	defer c.landMu.Unlock()
 
-// EnqueueLand validates commits on the branch and adds an entry to the SQLite land queue.
-func (c *Coordinator) EnqueueLand(req LandRequest) (model.LandEntry, error) {
-	if req.RepoRoot == "" || req.HeadSHA == "" {
-		return model.LandEntry{}, fmt.Errorf("repo_root and head_sha are required")
-	}
-	cfg, _, err := config.FindAndLoad(req.Worktree)
-	if err != nil {
-		return model.LandEntry{}, err
-	}
-	targetBranch := "main"
-	if cfg != nil && cfg.Land.Branch != "" {
-		targetBranch = cfg.Land.Branch
-	}
-
-	// Validate commits since origin/<targetBranch>: single parent, no forbidden trailers.
-	if err := validateCommitsForLand(req.Worktree, "origin/"+targetBranch, req.HeadSHA); err != nil {
-		return model.LandEntry{}, err
-	}
-
-	// Supersede any existing waiting entry for the same (repo, branch, worktree).
-	existing, _ := c.store.ListLandEntries(req.RepoRoot, 100)
-	for _, e := range existing {
-		if e.Status == "waiting" && e.Branch == req.Branch && e.Worktree == req.Worktree {
-			e.Status = "cancelled"
-			e.Message = "superseded by newer takt land"
-			e.FinishedAt = time.Now()
-			_ = c.store.SaveLandEntry(e)
-			c.notifyLandWaiters(e)
-		}
-	}
-
-	id := newJobID()
-	entry := model.LandEntry{
-		ID:        id,
-		RepoRoot:  req.RepoRoot,
-		Branch:    req.Branch,
-		HeadSHA:   req.HeadSHA,
-		Worktree:  req.Worktree,
-		Status:    "waiting",
-		LogPath:   filepath.Join(c.logsDir, "land-"+id+".log"),
-		CreatedAt: time.Now(),
-	}
-	if err := c.store.SaveLandEntry(entry); err != nil {
-		return model.LandEntry{}, err
-	}
-	c.triggerLand()
-	return entry, nil
-}
-
-func (c *Coordinator) ListLand(repoRoot string) ([]model.LandEntry, error) {
-	return c.store.ListLandEntries(repoRoot, 50)
-}
-
-func (c *Coordinator) CancelLand(target string) error {
-	entries, err := c.store.ListLandEntries("", 100)
-	if err != nil {
-		return err
-	}
-	for _, e := range entries {
-		if (e.ID == target || e.Branch == target) && e.Status == "waiting" {
-			e.Status = "cancelled"
-			e.Message = "cancelled by user"
-			e.FinishedAt = time.Now()
-			if err := c.store.SaveLandEntry(e); err != nil {
-				return err
-			}
-			c.notifyLandWaiters(e)
-			return nil
-		}
-	}
-	return fmt.Errorf("no waiting land entry matching %q", target)
-}
-
-func (c *Coordinator) FrontLand(target string) error {
-	entries, err := c.store.ListLandEntries("", 100)
-	if err != nil {
-		return err
-	}
-	maxOrder := 0
-	for _, e := range entries {
-		if e.FrontOrder > maxOrder {
-			maxOrder = e.FrontOrder
-		}
-	}
-	for _, e := range entries {
-		if (e.ID == target || e.Branch == target) && e.Status == "waiting" {
-			e.FrontOrder = maxOrder + 1
-			return c.store.SaveLandEntry(e)
-		}
-	}
-	return fmt.Errorf("no waiting land entry matching %q", target)
-}
-
-func (c *Coordinator) WaitLand(ctx context.Context, id string) (model.LandEntry, error) {
-	c.mu.Lock()
-	e, ok, err := c.store.GetLandEntry(id)
-	if err != nil {
-		c.mu.Unlock()
-		return model.LandEntry{}, err
-	}
-	if !ok {
-		c.mu.Unlock()
-		return model.LandEntry{}, fmt.Errorf("land entry %s not found", id)
-	}
-	if e.Status != "waiting" && e.Status != "running" {
-		c.mu.Unlock()
-		return e, nil
-	}
-	ch := make(chan model.LandEntry, 1)
-	c.landWaiters[id] = append(c.landWaiters[id], ch)
-	c.mu.Unlock()
-
-	select {
-	case done := <-ch:
-		return done, nil
-	case <-ctx.Done():
-		return model.LandEntry{}, ctx.Err()
-	}
-}
-
-func (c *Coordinator) notifyLandWaiters(e model.LandEntry) {
-	c.mu.Lock()
-	chans := c.landWaiters[e.ID]
-	delete(c.landWaiters, e.ID)
-	c.mu.Unlock()
-	for _, ch := range chans {
-		select {
-		case ch <- e:
-		default:
-		}
-	}
-}
-
-func (c *Coordinator) landLoop() {
-	t := time.NewTicker(3 * time.Second)
-	defer t.Stop()
-	for {
-		select {
-		case <-c.stopCh:
-			return
-		case <-c.landCh:
-			c.processLandQueue()
-		case <-t.C:
-			c.processLandQueue()
-		}
-	}
-}
-
-func (c *Coordinator) processLandQueue() {
-	entries, err := c.store.ListLandEntries("", 100)
-	if err != nil {
-		return
-	}
-	byRepo := map[string][]model.LandEntry{}
-	for _, e := range entries {
-		if e.Status == "waiting" {
-			byRepo[e.RepoRoot] = append(byRepo[e.RepoRoot], e)
-		}
-	}
-	for repoRoot, batch := range byRepo {
-		c.landBatch(repoRoot, batch)
-	}
-}
-
-func (c *Coordinator) landBatch(repoRoot string, batch []model.LandEntry) {
-	if len(batch) == 0 {
-		return
+	targetBranch := j.OntoBranch
+	repoRoot := j.GitRepo
+	if repoRoot == "" {
+		repoRoot = j.WorkDir
 	}
 	cfg, _, err := config.FindAndLoad(repoRoot)
-	if err != nil || cfg == nil || len(cfg.CI.Halves) == 0 {
-		msg := "missing takt.toml with [[ci.halves]]"
-		if err != nil {
-			msg = err.Error()
-		}
-		for _, e := range batch {
-			e.Status = "failed"
-			e.Message = msg
-			e.FinishedAt = time.Now()
-			_ = c.store.SaveLandEntry(e)
-			c.notifyLandWaiters(e)
-		}
+	if err != nil || cfg == nil {
+		c.finishJob(j.ID, model.StateFailed, 1, peakMemMB, "missing takt.toml for --onto "+targetBranch, "", m)
 		return
 	}
-	targetBranch := cfg.Land.Branch
-	if targetBranch == "" {
-		targetBranch = "main"
-	}
+	ontoCfg := cfg.Onto[targetBranch]
 
-	// Mark batch running.
-	for i := range batch {
-		batch[i].Status = "running"
-		_ = c.store.SaveLandEntry(batch[i])
+	repoID := j.RepoID
+	if repoID == "" {
+		repoID = gitship.RepoID(repoRoot)
 	}
-
-	repoID := gitship.RepoID(repoRoot)
 	landDir := filepath.Join(gitship.WorkerCacheDir(), "land", repoID)
 	if err := prepareLandWorktree(repoRoot, landDir, targetBranch); err != nil {
-		for _, e := range batch {
-			e.Status = "failed"
-			e.Message = "prepare land worktree: " + err.Error()
-			e.FinishedAt = time.Now()
-			_ = c.store.SaveLandEntry(e)
-			c.notifyLandWaiters(e)
-		}
+		c.finishJob(j.ID, model.StateFailed, 1, peakMemMB, "prepare land worktree: "+err.Error(), "", m)
 		return
 	}
 
-	// Apply each entry's commits cleanly onto origin/<targetBranch>.
-	var applied []model.LandEntry
-	for _, e := range batch {
-		if err := applyEntryCommits(landDir, targetBranch, e); err != nil {
-			e.Status = "conflict"
-			e.Message = fmt.Sprintf("rebase/cherry-pick conflict on %s: %v", targetBranch, err)
-			e.FinishedAt = time.Now()
-			_ = c.store.SaveLandEntry(e)
-			c.notifyLandWaiters(e)
-			_ = exec.Command("git", "-C", landDir, "cherry-pick", "--abort").Run()
-			continue
-		}
-		applied = append(applied, e)
+	// Check current origin/<targetBranch> SHA after fetching GitHub.
+	originBytes, err := exec.Command("git", "-C", landDir, "rev-parse", "origin/"+targetBranch).Output()
+	if err != nil {
+		c.finishJob(j.ID, model.StateFailed, 1, peakMemMB, "rev-parse origin/"+targetBranch+": "+err.Error(), "", m)
+		return
 	}
-	if len(applied) == 0 {
+	originSHA := strings.TrimSpace(string(originBytes))
+
+	// Apply the job's commits onto origin/<targetBranch>.
+	commitSHA := j.ResultCommit
+	if commitSHA == "" {
+		commitSHA = j.GitCommit
+	}
+	if err := applyCommitsOnto(landDir, j.WorkDir, targetBranch, commitSHA); err != nil {
+		_ = exec.Command("git", "-C", landDir, "cherry-pick", "--abort").Run()
+		c.finishJob(j.ID, model.StateFailed, 2, peakMemMB, "conflict", "", m)
 		return
 	}
 
 	headBytes, err := exec.Command("git", "-C", landDir, "rev-parse", "HEAD").Output()
 	if err != nil {
+		c.finishJob(j.ID, model.StateFailed, 1, peakMemMB, "rev-parse HEAD: "+err.Error(), "", m)
 		return
 	}
-	combinedSHA := strings.TrimSpace(string(headBytes))
+	mergedSHA := strings.TrimSpace(string(headBytes))
 
-	// Run CI halves from takt.toml across fitting machines at PriorityShip.
-	passed, failedHalf, failedMachine, failSummary := c.runLandCI(repoRoot, landDir, repoID, combinedSHA, cfg)
-	if passed {
-		// Push green combined head to origin/<targetBranch>.
-		pushCmd := exec.Command("git", "-C", landDir, "push", "--no-verify", "origin", combinedSHA+":"+targetBranch)
-		if out, err := pushCmd.CombinedOutput(); err != nil {
-			for _, e := range applied {
-				e.Status = "failed"
-				e.Message = fmt.Sprintf("push failed: %s", strings.TrimSpace(string(out)))
-				e.FinishedAt = time.Now()
-				_ = c.store.SaveLandEntry(e)
-				c.notifyLandWaiters(e)
+	// If main moved since the job's tests ran, rerun ONLY [onto.<branch>].ci on the merged commit.
+	mainMoved := j.BaseSHA == "" || originSHA != j.BaseSHA
+	if mainMoved && ontoCfg.CI != "" {
+		passed, failedMachine, failSummary := c.runOntoCI(repoRoot, landDir, repoID, mergedSHA, cfg, ontoCfg.CI, "")
+		if !passed && failedMachine != "" {
+			// Flaky test policy: rerun once on a different machine; if it passes, record as flaky and land.
+			rerunPassed, _, _ := c.runOntoCI(repoRoot, landDir, repoID, mergedSHA, cfg, ontoCfg.CI, failedMachine)
+			if !rerunPassed {
+				c.finishJob(j.ID, model.StateFailed, 1, peakMemMB, "failed: "+failSummary, "", m)
+				return
 			}
+		} else if !passed {
+			c.finishJob(j.ID, model.StateFailed, 1, peakMemMB, "failed: "+failSummary, "", m)
 			return
 		}
-		if cfg.Land.Signoff {
-			_ = exec.Command("gh", "signoff").Run()
-		}
-		for _, e := range applied {
-			e.Status = "landed"
-			e.LandedSHA = combinedSHA
-			e.Message = fmt.Sprintf("landed %s", combinedSHA[:9])
-			e.FinishedAt = time.Now()
-			_ = c.store.SaveLandEntry(e)
-			c.notifyLandWaiters(e)
-		}
+	}
+
+	// Push green merged commit to origin/<targetBranch> and record signoff.
+	pushCmd := exec.Command("git", "-C", landDir, "push", "--no-verify", "origin", mergedSHA+":"+targetBranch)
+	if out, err := pushCmd.CombinedOutput(); err != nil {
+		c.finishJob(j.ID, model.StateFailed, 1, peakMemMB, "push failed: "+strings.TrimSpace(string(out)), "", m)
 		return
 	}
-
-	// Batch failed: bisect if >1 entry.
-	if len(applied) > 1 {
-		mid := len(applied) / 2
-		for i := range applied {
-			applied[i].Status = "waiting"
-			_ = c.store.SaveLandEntry(applied[i])
-		}
-		c.landBatch(repoRoot, applied[:mid])
-		c.landBatch(repoRoot, applied[mid:])
-		return
+	if ontoCfg.Signoff {
+		_ = exec.Command("gh", "signoff").Run()
 	}
 
-	// Single entry failed: rerun the failing half ONCE on another machine to detect flaky tests.
-	if failedHalf != nil && failedMachine != "" {
-		rerunPassed := c.rerunLandHalfElsewhere(repoRoot, landDir, repoID, combinedSHA, cfg, *failedHalf, failedMachine)
-		if rerunPassed {
-			pushCmd := exec.Command("git", "-C", landDir, "push", "--no-verify", "origin", combinedSHA+":"+targetBranch)
-			if out, err := pushCmd.CombinedOutput(); err == nil {
-				if cfg.Land.Signoff {
-					_ = exec.Command("gh", "signoff").Run()
-				}
-				e := applied[0]
-				e.Status = "landed"
-				e.LandedSHA = combinedSHA
-				e.Message = fmt.Sprintf("landed %s (flaky rerun passed for %s)", combinedSHA[:9], failedHalf.Name)
-				e.FinishedAt = time.Now()
-				_ = c.store.SaveLandEntry(e)
-				c.notifyLandWaiters(e)
-				return
-			} else {
-				failSummary = "push after flaky rerun failed: " + strings.TrimSpace(string(out))
-			}
-		}
+	if latest, ok, _ := c.store.GetJob(j.ID); ok {
+		latest.LandedSHA = mergedSHA
+		_ = c.store.SaveJob(latest)
 	}
-
-	e := applied[0]
-	e.Status = "failed"
-	e.Message = fmt.Sprintf("failed: %s, real", failSummary)
-	e.FinishedAt = time.Now()
-	_ = c.store.SaveLandEntry(e)
-	c.notifyLandWaiters(e)
+	c.finishJob(j.ID, model.StateDone, 0, peakMemMB, "landed "+mergedSHA[:9], "", m)
 }
 
-func (c *Coordinator) runLandCI(repoRoot, landDir, repoID, combinedSHA string, cfg *config.Config) (bool, *config.CIHalf, string, string) {
+func (c *Coordinator) runOntoCI(repoRoot, landDir, repoID, mergedSHA string, cfg *config.Config, ciCmd, excludeMachine string) (bool, string, string) {
 	bareRepo := filepath.Join(c.stateDir, "repos", repoID+".git")
-	snapRef := "refs/takt/land-" + combinedSHA[:12]
-	if err := gitship.PushSnapshot(landDir, bareRepo, snapRef, combinedSHA); err != nil {
-		return false, nil, "", "push snapshot: " + err.Error()
+	snapRef := "refs/takt/onto-" + mergedSHA[:12]
+	if err := gitship.PushSnapshot(landDir, bareRepo, snapRef, mergedSHA); err != nil {
+		return false, "", "push snapshot: " + err.Error()
 	}
 	envHash, _ := cfg.PrepareInputsHash(landDir)
 	sealedByMachine := c.sealProjectSecrets(repoRoot, cfg)
-	groupID := "land-" + combinedSHA[:12] + "-" + newJobID()
-
-	type submitted struct {
-		half config.CIHalf
-		job  model.Job
+	var tried []string
+	if excludeMachine != "" {
+		tried = []string{excludeMachine}
 	}
-	var subs []submitted
-	for _, half := range cfg.CI.Halves {
-		features := append([]string(nil), cfg.Services...)
-		features = append(features, half.Services...)
-		features = append(features, half.Features...)
-		j := model.Job{
-			Command:       half.Command,
-			WorkDir:       landDir,
-			RepoID:        repoID,
-			SnapshotRef:   snapRef,
-			GitCommit:     combinedSHA,
-			PrepareCmd:    cfg.Prepare,
-			EnvHash:       envHash,
-			Kind:          repoID + "-" + half.Name,
-			Priority:      model.PriorityShip,
-			GroupID:       groupID,
-			FailFast:      true,
-			NoCache:       true,
-			SealedSecrets: sealedByMachine,
-			Needs: model.Needs{
-				Cores:    half.Cores,
-				MemMB:    parseMemMBSimple(half.Mem, 4096),
-				Features: features,
-			},
-		}
-		out, err := c.Submit(j)
-		if err != nil {
-			return false, &half, "", half.Name + ": " + err.Error()
-		}
-		subs = append(subs, submitted{half: half, job: out})
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Minute)
-	defer cancel()
-	for _, s := range subs {
-		done, err := c.Wait(ctx, s.job.ID)
-		if err != nil || done.State != model.StateDone || done.ExitCode != 0 {
-			h := s.half
-			return false, &h, done.Machine, fmt.Sprintf("%s on %s (exit %d)", h.Name, done.Machine, done.ExitCode)
-		}
-	}
-	return true, nil, "", ""
-}
-
-func (c *Coordinator) rerunLandHalfElsewhere(repoRoot, landDir, repoID, combinedSHA string, cfg *config.Config, half config.CIHalf, excludeMachine string) bool {
-	snapRef := "refs/takt/land-" + combinedSHA[:12]
-	envHash, _ := cfg.PrepareInputsHash(landDir)
-	sealedByMachine := c.sealProjectSecrets(repoRoot, cfg)
-	features := append([]string(nil), cfg.Services...)
-	features = append(features, half.Services...)
-	features = append(features, half.Features...)
 	j := model.Job{
-		Command:       half.Command,
+		Command:       ciCmd,
 		WorkDir:       landDir,
 		RepoID:        repoID,
 		SnapshotRef:   snapRef,
-		GitCommit:     combinedSHA,
-		PrepareCmd:    cfg.Prepare,
+		GitCommit:     mergedSHA,
+		PrepareCmd:    cfg.Prepare.Command,
 		EnvHash:       envHash,
-		Kind:          repoID + "-" + half.Name,
+		Kind:          repoID + "-onto-ci",
 		Priority:      model.PriorityShip,
 		NoCache:       true,
-		TriedMachines: []string{excludeMachine},
+		TriedMachines: tried,
 		SealedSecrets: sealedByMachine,
 		Needs: model.Needs{
-			Cores:    half.Cores,
-			MemMB:    parseMemMBSimple(half.Mem, 4096),
-			Features: features,
+			Cores:    8,
+			MemMB:    14336,
+			Features: cfg.ServiceNames(),
 		},
 	}
 	out, err := c.Submit(j)
 	if err != nil {
-		return false
+		return false, "", err.Error()
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Minute)
 	defer cancel()
 	done, err := c.Wait(ctx, out.ID)
-	return err == nil && done.State == model.StateDone && done.ExitCode == 0
+	if err != nil || done.State != model.StateDone || done.ExitCode != 0 {
+		return false, done.Machine, fmt.Sprintf("ci on %s (exit %d)", done.Machine, done.ExitCode)
+	}
+	return true, "", ""
 }
 
 func (c *Coordinator) sealProjectSecrets(repoRoot string, cfg *config.Config) map[string]string {
@@ -484,30 +203,6 @@ func (c *Coordinator) sealProjectSecrets(repoRoot string, cfg *config.Config) ma
 		}
 	}
 	return out
-}
-
-func validateCommitsForLand(worktree, baseRef, headSHA string) error {
-	out, err := exec.Command("git", "-C", worktree, "rev-list", "--parents", baseRef+".."+headSHA).Output()
-	if err != nil {
-		return fmt.Errorf("list commits %s..%s: %w", baseRef, headSHA, err)
-	}
-	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
-	if len(lines) == 0 || lines[0] == "" {
-		return fmt.Errorf("no commits ahead of %s", baseRef)
-	}
-	for _, line := range lines {
-		parts := strings.Fields(line)
-		if len(parts) > 2 {
-			return fmt.Errorf("merge commit %s not allowed (rebase instead)", parts[0][:9])
-		}
-		sha := parts[0]
-		msgOut, _ := exec.Command("git", "-C", worktree, "log", "-1", "--format=%B", sha).Output()
-		msg := string(msgOut)
-		if strings.Contains(msg, "Co-Authored-By:") || strings.Contains(msg, "Generated with") {
-			return fmt.Errorf("commit %s contains forbidden trailer", sha[:9])
-		}
-	}
-	return nil
 }
 
 func prepareLandWorktree(repoRoot, landDir, targetBranch string) error {
@@ -532,12 +227,15 @@ func prepareLandWorktree(repoRoot, landDir, targetBranch string) error {
 	return nil
 }
 
-func applyEntryCommits(landDir, targetBranch string, e model.LandEntry) error {
-	out, err := exec.Command("git", "-C", e.Worktree, "rev-list", "--reverse", "origin/"+targetBranch+".."+e.HeadSHA).Output()
+func applyCommitsOnto(landDir, srcWorkDir, targetBranch, commitSHA string) error {
+	out, err := exec.Command("git", "-C", srcWorkDir, "rev-list", "--reverse", "origin/"+targetBranch+".."+commitSHA).Output()
 	if err != nil {
 		return err
 	}
 	commits := strings.Fields(string(out))
+	if len(commits) == 0 {
+		return fmt.Errorf("no commits ahead of origin/%s", targetBranch)
+	}
 	for _, sha := range commits {
 		cmd := exec.Command("git", "-C", landDir, "cherry-pick", "-S", sha)
 		if co, err := cmd.CombinedOutput(); err != nil {
@@ -545,23 +243,4 @@ func applyEntryCommits(landDir, targetBranch string, e model.LandEntry) error {
 		}
 	}
 	return nil
-}
-
-func parseMemMBSimple(s string, fallback int) int {
-	s = strings.TrimSpace(strings.ToUpper(s))
-	if s == "" {
-		return fallback
-	}
-	mult := 1
-	if strings.HasSuffix(s, "G") || strings.HasSuffix(s, "GB") {
-		mult = 1024
-		s = strings.TrimRight(s, "GB")
-	} else if strings.HasSuffix(s, "M") || strings.HasSuffix(s, "MB") {
-		s = strings.TrimRight(s, "MB")
-	}
-	n, err := strconv.Atoi(strings.TrimSpace(s))
-	if err != nil || n <= 0 {
-		return fallback
-	}
-	return n * mult
 }

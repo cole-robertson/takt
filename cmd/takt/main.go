@@ -62,8 +62,6 @@ func main() {
 		runCancel(stateDir, args)
 	case "pull":
 		runPull(stateDir, args)
-	case "land":
-		runLand(stateDir, args)
 	case "status":
 		runStatus(stateDir, args)
 	case "mcp":
@@ -93,7 +91,6 @@ Commands:
   takt submit [flags] -- <cmd>  Submit a job and print its ID immediately
   takt wait <job-id>            Block until a job finishes
   takt pull <job-id>            Fetch and apply a job's code result commit
-  takt land [flags]             Queue, batch, test, and land a branch on main
   takt logs <job-id>            Print a job's output log
   takt cancel <job-id>          Cancel a queued or running job
   takt status [--json]          Show fleet status, latency, and wasted machine-hours
@@ -247,6 +244,8 @@ func runSubmit(stateDir string, args []string, block bool) {
 	noCache := fs.Bool("no-cache", false, "Bypass pass cache and dedupe")
 	timeoutSec := fs.Int("timeout", 3600, "Timeout in seconds")
 	forceLocal := fs.Bool("local", false, "Run locally even if takt.toml is present")
+	afterJob := fs.String("after", "", "Start from this earlier job's result commit")
+	ontoBranch := fs.String("onto", "", "Auto-land onto this branch when the job passes (e.g. main)")
 	var inputs, artifacts stringListFlag
 	fs.Var(&inputs, "input", "Non-code input file to ship to the worker (repeatable)")
 	fs.Var(&artifacts, "artifact", "Output artifact path or glob to copy back (repeatable)")
@@ -288,6 +287,8 @@ func runSubmit(stateDir string, args []string, block bool) {
 		TimeoutSec:   *timeoutSec,
 		Inputs:       inputs,
 		Artifacts:    artifacts,
+		AfterJobID:   *afterJob,
+		OntoBranch:   *ontoBranch,
 		Needs: model.Needs{
 			Cores:     *cores,
 			MemMB:     parseMemMB(*mem),
@@ -311,14 +312,20 @@ func runSubmit(stateDir string, args []string, block bool) {
 				bareRepo := filepath.Join(sd, "repos", repoID+".git")
 				snapRef := fmt.Sprintf("refs/takt/snap-%d", time.Now().UnixNano())
 				if pushErr := gitship.PushSnapshot(repoRoot, bareRepo, snapRef, snapSHA); pushErr == nil {
+					jobReq.GitRepo = repoRoot
 					jobReq.RepoID = repoID
 					jobReq.SnapshotRef = snapRef
 					jobReq.ResultRef = snapRef + "-result"
 					jobReq.GitCommit = snapSHA
-					jobReq.PrepareCmd = cfg.Prepare
+					jobReq.PrepareCmd = cfg.Prepare.Command
 					jobReq.EnvHash, _ = cfg.PrepareInputsHash(repoRoot)
-					for _, svc := range cfg.Services {
+					for _, svc := range cfg.ServiceNames() {
 						jobReq.Needs.Features = append(jobReq.Needs.Features, svc)
+					}
+					if *ontoBranch != "" {
+						if baseOut, bErr := exec.Command("git", "-C", repoRoot, "rev-parse", "origin/"+*ontoBranch).Output(); bErr == nil {
+							jobReq.BaseSHA = strings.TrimSpace(string(baseOut))
+						}
 					}
 					if plainSecrets, secErr := cfg.ResolveSecrets(repoRoot); secErr == nil && len(plainSecrets) > 0 {
 						names := make([]string, 0, len(plainSecrets))
@@ -517,98 +524,4 @@ func runPull(stateDir string, args []string) {
 		fatal(err)
 	}
 	fmt.Printf("Pulled code result %s from job %s into %s\n", j.ResultCommit[:9], j.ID, repoRoot)
-}
-
-func runLand(stateDir string, args []string) {
-	fs := flag.NewFlagSet("land", flag.ExitOnError)
-	statusFlag := fs.Bool("status", false, "Show the landing queue")
-	waitFlag := fs.Bool("wait", false, "Wait for a queued landing entry to finish")
-	cancelTarget := fs.String("cancel", "", "Cancel a waiting entry by id or branch")
-	frontTarget := fs.String("front", "", "Move a waiting entry to the front of the queue")
-	_ = fs.Parse(args)
-
-	client := coord.NewClient(stateDir)
-	cwd, _ := os.Getwd()
-	repoRoot, _ := gitship.RepoRoot(cwd)
-
-	if *statusFlag {
-		entries, err := client.ListLand(context.Background(), repoRoot)
-		if err != nil {
-			fatal(err)
-		}
-		for _, e := range entries {
-			fmt.Printf("%-24s %-10s %-24s %s\n", e.ID, e.Status, e.Branch, e.Message)
-		}
-		return
-	}
-	if *cancelTarget != "" {
-		if err := client.CancelLand(context.Background(), *cancelTarget); err != nil {
-			fatal(err)
-		}
-		fmt.Printf("Cancelled %s\n", *cancelTarget)
-		return
-	}
-	if *frontTarget != "" {
-		if err := client.FrontLand(context.Background(), *frontTarget); err != nil {
-			fatal(err)
-		}
-		fmt.Printf("Moved %s to front of land queue\n", *frontTarget)
-		return
-	}
-	if *waitFlag {
-		targetID := ""
-		if fs.NArg() > 0 {
-			targetID = fs.Arg(0)
-		} else {
-			entries, err := client.ListLand(context.Background(), repoRoot)
-			if err != nil {
-				fatal(err)
-			}
-			for i := len(entries) - 1; i >= 0; i-- {
-				if entries[i].Worktree == cwd {
-					targetID = entries[i].ID
-					break
-				}
-			}
-		}
-		if targetID == "" {
-			fatal(fmt.Errorf("no land entry found to wait on"))
-		}
-		done, err := client.WaitLand(context.Background(), targetID)
-		if err != nil {
-			fatal(err)
-		}
-		fmt.Printf("takt land: %s %s (%s)\n", done.ID, done.Status, done.Message)
-		switch done.Status {
-		case "landed":
-			return
-		case "conflict":
-			os.Exit(2)
-		default:
-			os.Exit(1)
-		}
-	}
-
-	if repoRoot == "" {
-		fatal(fmt.Errorf("not inside a git repository"))
-	}
-	branchOut, err := exec.Command("git", "-C", cwd, "rev-parse", "--abbrev-ref", "HEAD").Output()
-	if err != nil {
-		fatal(err)
-	}
-	headOut, err := exec.Command("git", "-C", cwd, "rev-parse", "HEAD").Output()
-	if err != nil {
-		fatal(err)
-	}
-	entry, err := client.EnqueueLand(context.Background(), coord.LandRequest{
-		RepoRoot: repoRoot,
-		Branch:   strings.TrimSpace(string(branchOut)),
-		HeadSHA:  strings.TrimSpace(string(headOut)),
-		Worktree: cwd,
-	})
-	if err != nil {
-		fatal(err)
-	}
-	fmt.Printf("takt land: queued %s (%s) as %s\n", entry.Branch, entry.HeadSHA[:9], entry.ID)
-	fmt.Printf("takt land: wait with: takt land --wait %s\n", entry.ID)
 }

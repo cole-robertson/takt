@@ -12,14 +12,18 @@ import (
 	"github.com/BurntSushi/toml"
 )
 
-// Config represents a repository's project-only takt.toml.
+// Config represents a repository's project-only takt.toml matching the Takt Shape spec.
 type Config struct {
-	Prepare       string                  `toml:"prepare"`
-	PrepareInputs []string                `toml:"prepare_inputs"`
-	Services      []string                `toml:"services"`
-	Secrets       map[string]SecretSource `toml:"secrets"`
-	Land          LandConfig              `toml:"land"`
-	CI            CIConfig                `toml:"ci"`
+	Prepare  PrepareConfig           `toml:"prepare"`
+	Services map[string]string       `toml:"services"`
+	Secrets  map[string]SecretSource `toml:"secrets"`
+	Onto     map[string]OntoConfig   `toml:"onto"`
+}
+
+// PrepareConfig defines the one-time per-worker setup keyed by input file hashes.
+type PrepareConfig struct {
+	Command string   `toml:"command"`
+	Inputs  []string `toml:"inputs"`
 }
 
 // SecretSource defines where a Takt env-var secret is read at submit time.
@@ -28,26 +32,10 @@ type SecretSource struct {
 	FromFile string `toml:"from_file"`
 }
 
-// LandConfig configures `takt land` for the repository.
-type LandConfig struct {
-	Branch        string `toml:"branch"`
-	Signoff       bool   `toml:"signoff"`
-	CommitSigners string `toml:"commit_signers"`
-}
-
-// CIConfig holds the CI halves run by `takt land`.
-type CIConfig struct {
-	Halves []CIHalf `toml:"halves"`
-}
-
-// CIHalf is one parallel CI leg declared in takt.toml.
-type CIHalf struct {
-	Name     string   `toml:"name"`
-	Command  string   `toml:"command"`
-	Cores    int      `toml:"cores"`
-	Mem      string   `toml:"mem"`
-	Services []string `toml:"services"`
-	Features []string `toml:"features"`
+// OntoConfig configures automatic landing for `--onto <branch>` jobs.
+type OntoConfig struct {
+	CI      string `toml:"ci"`
+	Signoff bool   `toml:"signoff"`
 }
 
 // FindAndLoad walks up from dir looking for takt.toml.
@@ -68,7 +56,6 @@ func FindAndLoad(dir string) (*Config, string, error) {
 			return cfg, cur, nil
 		}
 		if _, err := os.Stat(filepath.Join(cur, ".git")); err == nil {
-			// Reached repo root with no takt.toml.
 			return nil, cur, nil
 		}
 		parent := filepath.Dir(cur)
@@ -93,12 +80,8 @@ func Load(path string) (*Config, error) {
 		}
 		return nil, fmt.Errorf("%s: unknown keys: %s", path, strings.Join(keys, ", "))
 	}
-	if cfg.Land.Branch == "" {
-		cfg.Land.Branch = "main"
-	}
 	for name, src := range cfg.Secrets {
 		if src.FromEnv == "" && src.FromFile == "" {
-			// Shorthand: empty table defaults to reading env var of the same name.
 			src.FromEnv = name
 			cfg.Secrets[name] = src
 		}
@@ -109,19 +92,32 @@ func Load(path string) (*Config, error) {
 	return &cfg, nil
 }
 
-// PrepareInputsHash returns a deterministic SHA-256 hash of prepare + prepare_inputs contents.
+// ServiceNames returns the sorted list of service names required by the project.
+func (c *Config) ServiceNames() []string {
+	if len(c.Services) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(c.Services))
+	for k := range c.Services {
+		names = append(names, k)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// PrepareInputsHash returns a deterministic SHA-256 hash of prepare.command + prepare.inputs contents.
 func (c *Config) PrepareInputsHash(repoRoot string) (string, error) {
 	h := sha256.New()
 	h.Write([]byte("prepare:\n"))
-	h.Write([]byte(c.Prepare))
+	h.Write([]byte(c.Prepare.Command))
 	h.Write([]byte("\n"))
 
-	inputs := append([]string(nil), c.PrepareInputs...)
+	inputs := append([]string(nil), c.Prepare.Inputs...)
 	sort.Strings(inputs)
 	for _, rel := range inputs {
 		clean := filepath.Clean(rel)
 		if filepath.IsAbs(clean) || strings.HasPrefix(clean, "..") {
-			return "", fmt.Errorf("prepare_inputs path must be inside repo: %s", rel)
+			return "", fmt.Errorf("prepare.inputs path must be inside repo: %s", rel)
 		}
 		h.Write([]byte("file:" + clean + "\n"))
 		data, err := os.ReadFile(filepath.Join(repoRoot, clean))
