@@ -542,14 +542,27 @@ func (c *Coordinator) handleInfraFailure(j model.Job, m model.Machine, reason st
 	}
 
 	if j.Retries < 1 {
-		j.Retries++
 		j.TriedMachines = append(j.TriedMachines, m.Name)
-		j.State = model.StateQueued
-		j.Machine = ""
-		j.Reason = "retrying elsewhere after infra failure: " + reason
-		_ = c.store.SaveJob(j)
-		c.triggerTick()
-		return
+		// Only requeue for retry elsewhere if another online machine can statically fit this job.
+		hasAlternative := false
+		if machines, merr := c.store.ListMachines(); merr == nil {
+			n := sched.EffectiveNeeds(j, nil)
+			for _, cand := range machines {
+				if sched.MachineFitsStatic(cand, j, n, now) {
+					hasAlternative = true
+					break
+				}
+			}
+		}
+		if hasAlternative {
+			j.Retries++
+			j.State = model.StateQueued
+			j.Machine = ""
+			j.Reason = "retrying elsewhere after infra failure: " + reason
+			_ = c.store.SaveJob(j)
+			c.triggerTick()
+			return
+		}
 	}
 	c.finishJob(j.ID, model.StateLost, 1, peakMemMB, "infra failure: "+reason, "infra", m)
 }

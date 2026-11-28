@@ -132,7 +132,13 @@ func WorkerCheckout(cacheBase, repoID, remoteURL, refName, jobID string) (string
 	if err := os.MkdirAll(filepath.Dir(workDir), 0o755); err != nil {
 		return "", err
 	}
-	if err := runGitEnv(mirrorDir, fetchEnv, "worktree", "add", "--detach", "-q", workDir, refName); err != nil {
+	if err := runGitEnv(mirrorDir, fetchEnv,
+		"-c", "filter.lfs.process=",
+		"-c", "filter.lfs.smudge=",
+		"-c", "filter.lfs.clean=",
+		"-c", "filter.lfs.required=false",
+		"worktree", "add", "--detach", "-q", workDir, refName,
+	); err != nil {
 		return "", fmt.Errorf("worktree add: %w", err)
 	}
 	return workDir, nil
