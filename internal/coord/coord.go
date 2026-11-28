@@ -295,7 +295,7 @@ func (c *Coordinator) scheduleTick() {
 			j.WasteCause = "cancelled"
 			j.EndedAt = time.Now()
 			_ = c.store.SaveJob(j)
-			c.notifyWaiters(j)
+			c.notifyWaitersLocked(j)
 			continue
 		}
 		if j.AfterJobID != "" {
@@ -309,7 +309,7 @@ func (c *Coordinator) scheduleTick() {
 				j.Reason = fmt.Sprintf("chain stopped: predecessor %s %s", prev.ID, prev.State)
 				j.EndedAt = time.Now()
 				_ = c.store.SaveJob(j)
-				c.notifyWaiters(j)
+				c.notifyWaitersLocked(j)
 				continue
 			}
 			if prev.ResultRef != "" && prev.ResultCommit != "" {
@@ -669,10 +669,14 @@ func (c *Coordinator) Wait(ctx context.Context, jobID string) (model.Job, error)
 
 func (c *Coordinator) notifyWaiters(j model.Job) {
 	c.mu.Lock()
+	c.notifyWaitersLocked(j)
+	c.mu.Unlock()
+}
+
+func (c *Coordinator) notifyWaitersLocked(j model.Job) {
 	chans := c.waiters[j.ID]
 	delete(c.waiters, j.ID)
 	delete(c.sealedSecrets, j.ID)
-	c.mu.Unlock()
 	for _, ch := range chans {
 		select {
 		case ch <- j:
