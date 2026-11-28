@@ -118,13 +118,13 @@ func (c *Coordinator) collectArtifacts(ctx context.Context, m model.Machine, j m
 	} else {
 		srcDirExpr = fmt.Sprintf(`%q`, j.WorkDir)
 	}
-	// Expand globs in remote shell and tar only existing files.
-	remoteCmd := fmt.Sprintf(
-		`sh -c 'cd %s || exit 1; files=""; for p in %s; do for f in $p; do [ -f "$f" ] && files="$files $f"; done; done; [ -n "$files" ] && tar -czf - $files'`,
+	// Pass script to /bin/sh on stdin so remote login shells like fish never glob or misquote it.
+	remoteScript := fmt.Sprintf(
+		"cd %s || exit 1\nfiles=\"\"\nfor p in %s; do\n  for f in $p; do\n    [ -f \"$f\" ] && files=\"$files $f\"\n  done\ndone\nif [ -n \"$files\" ]; then\n  tar -czf - $files\nfi\n",
 		srcDirExpr, strings.Join(quotedPats, " "),
 	)
 	var tarBuf, stderr bytes.Buffer
-	if err := c.sshPool.Run(ctx, m.SSHHost, remoteCmd, nil, &tarBuf, &stderr); err != nil {
+	if err := c.sshPool.Run(ctx, m.SSHHost, "/bin/sh", strings.NewReader(remoteScript), &tarBuf, &stderr); err != nil {
 		return nil, fmt.Errorf("collect artifacts from %s: %w (%s)", m.Name, err, strings.TrimSpace(stderr.String()))
 	}
 	if tarBuf.Len() == 0 {
