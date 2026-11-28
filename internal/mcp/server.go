@@ -29,6 +29,7 @@ type SubmitInput struct {
 	SupersedeKey string   `json:"supersede_key,omitempty" jsonschema:"Cancel older queued/running jobs with the same key"`
 	NoCache      bool     `json:"no_cache,omitempty" jsonschema:"Skip pass cache and in-flight deduplication"`
 	TimeoutSec   int      `json:"timeout_sec,omitempty" jsonschema:"Hard timeout in seconds"`
+	Env          []string `json:"env,omitempty" jsonschema:"Plain environment variables (NAME or NAME=VALUE) to forward; secrets stay in [secrets]"`
 }
 
 type WaitInput struct {
@@ -66,6 +67,7 @@ func ServeStdio(ctx context.Context, stateDir string) error {
 		j, err := client.Submit(ctx, model.Job{
 			Command:      in.Command,
 			WorkDir:      in.WorkDir,
+			Env:          in.Env,
 			Kind:         in.Kind,
 			Priority:     prio,
 			GroupID:      in.GroupID,

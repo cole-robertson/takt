@@ -156,6 +156,7 @@ type Job struct {
 	ID            string    `json:"id"`
 	Command       string            `json:"command"`
 	WorkDir       string            `json:"work_dir,omitempty"`
+	Env           []string          `json:"env,omitempty"` // Explicit plain K=V pairs from --env (secrets stay in [secrets])
 	GitRepo       string            `json:"git_repo,omitempty"`
 	GitCommit     string            `json:"git_commit,omitempty"`
 	RepoID        string            `json:"repo_id,omitempty"`

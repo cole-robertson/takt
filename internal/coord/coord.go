@@ -204,7 +204,8 @@ func (c *Coordinator) Submit(j model.Job) (model.Job, error) {
 	}
 	if j.DedupeKey == "" && j.Command != "" {
 		feats := strings.Join(j.Needs.Features, ",")
-		sum := sha256.Sum256([]byte(j.Command + "\x00" + j.GitCommit + "\x00" + j.EnvHash + "\x00" + j.WorkDir + "\x00" + feats))
+		envs := strings.Join(j.Env, "\x01")
+		sum := sha256.Sum256([]byte(j.Command + "\x00" + j.GitCommit + "\x00" + j.EnvHash + "\x00" + j.WorkDir + "\x00" + feats + "\x00" + envs))
 		j.DedupeKey = hex.EncodeToString(sum[:8])
 	}
 	j.CreatedAt = now
@@ -436,6 +437,7 @@ func (c *Coordinator) runJob(j model.Job, m model.Machine) {
 		MemMB:         j.Needs.MemMB,
 		Priority:      j.Priority,
 		TimeoutSec:    j.TimeoutSec,
+		Env:           append([]string(nil), j.Env...),
 		SealedSecrets: sealed,
 		RepoID:        j.RepoID,
 		SnapshotRef:   j.SnapshotRef,

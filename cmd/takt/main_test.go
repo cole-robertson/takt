@@ -25,3 +25,11 @@ func TestJoinCommandArgsPreservesBashLC(t *testing.T) {
 		t.Fatalf("expected verbatim single command, got %q", single)
 	}
 }
+
+func TestResolveEnvFlags(t *testing.T) {
+	t.Setenv("TAKT_TEST_DB", "cww_test_branch")
+	got := resolveEnvFlags([]string{"EXPLICIT=123", "TAKT_TEST_DB", "DEFINITELY_UNSET_VAR_XYZ"})
+	if len(got) != 2 || got[0] != "EXPLICIT=123" || got[1] != "TAKT_TEST_DB=cww_test_branch" {
+		t.Fatalf("unexpected resolved env: %+v", got)
+	}
+}

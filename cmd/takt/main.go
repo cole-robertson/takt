@@ -244,7 +244,8 @@ func runSubmit(stateDir string, args []string, block bool) {
 	timeoutSec := fs.Int("timeout", 3600, "Timeout in seconds")
 	forceLocal := fs.Bool("local", false, "Run locally even if takt.toml is present")
 	afterJob := fs.String("after", "", "Start from this earlier job's result commit")
-	var inputs, artifacts stringListFlag
+	var inputs, artifacts, envSpecs stringListFlag
+	fs.Var(&envSpecs, "env", "Forward plain env var NAME or NAME=VALUE to the job (repeatable; secrets stay in [secrets])")
 	fs.Var(&inputs, "input", "Non-code input file to ship to the worker (repeatable)")
 	fs.Var(&artifacts, "artifact", "Output artifact path or glob to copy back (repeatable)")
 	_ = fs.Parse(args)
@@ -278,9 +279,11 @@ func runSubmit(stateDir string, args []string, block bool) {
 	}
 
 	commandStr := joinCommandArgs(cmdParts)
+	resolvedEnv := resolveEnvFlags(envSpecs)
 	jobReq := model.Job{
 		Command:      commandStr,
 		WorkDir:      *cwd,
+		Env:          resolvedEnv,
 		Kind:         *kind,
 		Priority:     prio,
 		GroupID:      *groupID,
@@ -356,6 +359,7 @@ func runSubmit(stateDir string, args []string, block bool) {
 				JobID:      fmt.Sprintf("local-%d", time.Now().Unix()),
 				Command:    commandStr,
 				WorkDir:    *cwd,
+				Env:        resolvedEnv,
 				Cores:      *cores,
 				MemMB:      memMB,
 				Priority:   prio,
@@ -499,6 +503,23 @@ func joinCommandArgs(parts []string) string {
 		quoted[i] = "'" + strings.ReplaceAll(p, "'", `'\''`) + "'"
 	}
 	return strings.Join(quoted, " ")
+}
+
+// resolveEnvFlags turns repeatable --env NAME or --env NAME=VALUE flags into K=V pairs.
+// Never forwards the whole environment; unset bare NAMEs are omitted.
+func resolveEnvFlags(specs []string) []string {
+	if len(specs) == 0 {
+		return nil
+	}
+	var out []string
+	for _, spec := range specs {
+		if strings.Contains(spec, "=") {
+			out = append(out, spec)
+		} else if val, ok := os.LookupEnv(spec); ok {
+			out = append(out, spec+"="+val)
+		}
+	}
+	return out
 }
 
 type stringListFlag []string

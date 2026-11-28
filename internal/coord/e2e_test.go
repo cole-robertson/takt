@@ -232,3 +232,63 @@ func TestSealedSecretsNeverInDBLogsOrStatus(t *testing.T) {
 		t.Fatalf("expected job without declaration to receive no secret: err=%v job=%+v", err, doneNoSec)
 	}
 }
+
+func TestEnvForwardingAndDedupeIsolation(t *testing.T) {
+	stateDir := t.TempDir()
+	c, err := coord.New(coord.Config{StateDir: stateDir})
+	if err != nil {
+		t.Fatalf("coord.New: %v", err)
+	}
+	defer c.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = c.ServeUnix(ctx) }()
+	time.Sleep(100 * time.Millisecond)
+
+	client := coord.NewClient(stateDir)
+	wctx, wcancel := context.WithTimeout(ctx, 10*time.Second)
+	defer wcancel()
+
+	j1, err := client.Submit(ctx, model.Job{
+		Command:  `echo "DB=$TEST_DATABASE"`,
+		Kind:     "env-test",
+		Env:      []string{"TEST_DATABASE=cww_test_branch_a"},
+		Priority: model.PriorityCheck,
+		Needs:    model.Needs{Cores: 1, MemMB: 128, Features: []string{"local"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d1, err := client.Wait(wctx, j1.ID)
+	if err != nil || d1.State != model.StateDone {
+		t.Fatalf("j1 failed: %v %+v", err, d1)
+	}
+	logs1, _ := client.Logs(ctx, j1.ID)
+	if !strings.Contains(logs1, "DB=cww_test_branch_a") {
+		t.Fatalf("expected DB=cww_test_branch_a, got %q", logs1)
+	}
+
+	// Same command, different --env -> must NOT hit j1's pass cache.
+	j2, err := client.Submit(ctx, model.Job{
+		Command:  `echo "DB=$TEST_DATABASE"`,
+		Kind:     "env-test",
+		Env:      []string{"TEST_DATABASE=cww_test_branch_b"},
+		Priority: model.PriorityCheck,
+		Needs:    model.Needs{Cores: 1, MemMB: 128, Features: []string{"local"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if j2.CachedFrom != "" {
+		t.Fatalf("expected different --env to miss pass cache, got CachedFrom=%q", j2.CachedFrom)
+	}
+	d2, err := client.Wait(wctx, j2.ID)
+	if err != nil || d2.State != model.StateDone {
+		t.Fatalf("j2 failed: %v %+v", err, d2)
+	}
+	logs2, _ := client.Logs(ctx, j2.ID)
+	if !strings.Contains(logs2, "DB=cww_test_branch_b") {
+		t.Fatalf("expected DB=cww_test_branch_b, got %q", logs2)
+	}
+}
