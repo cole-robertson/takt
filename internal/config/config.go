@@ -12,12 +12,11 @@ import (
 	"github.com/BurntSushi/toml"
 )
 
-// Config represents a repository's project-only takt.toml matching the Takt Shape spec.
+// Config represents a repository's project-only takt.toml.
+// Takt is a pure job runner: takt.toml declares only [prepare] and [secrets].
 type Config struct {
-	Prepare  PrepareConfig           `toml:"prepare"`
-	Services map[string]string       `toml:"services"`
-	Secrets  map[string]SecretSource `toml:"secrets"`
-	Onto     map[string]OntoConfig   `toml:"onto"`
+	Prepare PrepareConfig           `toml:"prepare"`
+	Secrets map[string]SecretSource `toml:"secrets"`
 }
 
 // PrepareConfig defines the one-time per-worker setup keyed by input file hashes.
@@ -30,12 +29,6 @@ type PrepareConfig struct {
 type SecretSource struct {
 	FromEnv  string `toml:"from_env"`
 	FromFile string `toml:"from_file"`
-}
-
-// OntoConfig configures automatic landing for `--onto <branch>` jobs.
-type OntoConfig struct {
-	CI      string `toml:"ci"`
-	Signoff bool   `toml:"signoff"`
 }
 
 // FindAndLoad walks up from dir looking for takt.toml.
@@ -90,19 +83,6 @@ func Load(path string) (*Config, error) {
 		}
 	}
 	return &cfg, nil
-}
-
-// ServiceNames returns the sorted list of service names required by the project.
-func (c *Config) ServiceNames() []string {
-	if len(c.Services) == 0 {
-		return nil
-	}
-	names := make([]string, 0, len(c.Services))
-	for k := range c.Services {
-		names = append(names, k)
-	}
-	sort.Strings(names)
-	return names
 }
 
 // PrepareInputsHash returns a deterministic SHA-256 hash of prepare.command + prepare.inputs contents.

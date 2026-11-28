@@ -37,7 +37,19 @@ The shell installer downloads the static binary to `~/.local/bin/takt` and runs 
 
 ## 2. Add your other machines
 
-Copy `~/.ssh/takt_ed25519.pub` into `~/.ssh/authorized_keys` on each machine you want to use, then add it with `takt add`:
+On each worker machine (Linux, macOS, or FreeBSD), run the one-line worker installer (can also be run by an agent over SSH):
+
+```sh
+TAKT_PUBKEY="$(cat ~/.ssh/takt_ed25519.pub)" curl -fsSL https://takt.now/install | sh -s worker
+```
+
+On Windows (PowerShell):
+
+```powershell
+$env:TAKT_WORKER = "1"; $env:TAKT_PUBKEY = "ssh-ed25519 ..."; irm https://takt.now/install.ps1 | iex
+```
+
+The worker installer enables the OS SSH server (macOS Remote Login, Linux `sshd`, Windows OpenSSH Server), installs `takt`, authorizes your coordinator's public key, initializes the worker's X25519 keypair, and prints the exact `takt add` command to run on your coordinator:
 
 ```sh
 takt add --name mac-mini mac-mini.local

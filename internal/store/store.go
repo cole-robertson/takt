@@ -76,16 +76,6 @@ CREATE TABLE IF NOT EXISTS pass_cache (
 	duration_sec REAL NOT NULL,
 	expires_at INTEGER NOT NULL
 );
-CREATE TABLE IF NOT EXISTS land_queue (
-	id TEXT PRIMARY KEY,
-	repo_root TEXT NOT NULL,
-	branch TEXT NOT NULL,
-	status TEXT NOT NULL,
-	front_order INTEGER NOT NULL DEFAULT 0,
-	created_at INTEGER NOT NULL,
-	data TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_land_status ON land_queue(status);
 `
 	_, err := s.db.Exec(schema)
 	return err
@@ -394,66 +384,6 @@ func percentile(sorted []float64, p float64) float64 {
 		return sorted[f]
 	}
 	return sorted[f]*(float64(c)-k) + sorted[c]*(k-float64(f))
-}
-
-func (s *Store) SaveLandEntry(e model.LandEntry) error {
-	raw, err := json.Marshal(e)
-	if err != nil {
-		return err
-	}
-	_, err = s.db.Exec(
-		`INSERT INTO land_queue(id, repo_root, branch, status, front_order, created_at, data)
-		 VALUES(?, ?, ?, ?, ?, ?, ?)
-		 ON CONFLICT(id) DO UPDATE SET status=excluded.status, front_order=excluded.front_order, data=excluded.data`,
-		e.ID, e.RepoRoot, e.Branch, e.Status, e.FrontOrder, e.CreatedAt.Unix(), string(raw),
-	)
-	return err
-}
-
-func (s *Store) GetLandEntry(id string) (model.LandEntry, bool, error) {
-	var raw string
-	err := s.db.QueryRow(`SELECT data FROM land_queue WHERE id=?`, id).Scan(&raw)
-	if err == sql.ErrNoRows {
-		return model.LandEntry{}, false, nil
-	}
-	if err != nil {
-		return model.LandEntry{}, false, err
-	}
-	var e model.LandEntry
-	if err := json.Unmarshal([]byte(raw), &e); err != nil {
-		return model.LandEntry{}, false, err
-	}
-	return e, true, nil
-}
-
-func (s *Store) ListLandEntries(repoRoot string, limit int) ([]model.LandEntry, error) {
-	if limit <= 0 {
-		limit = 50
-	}
-	var rows *sql.Rows
-	var err error
-	if repoRoot != "" {
-		rows, err = s.db.Query(`SELECT data FROM land_queue WHERE repo_root=? ORDER BY front_order DESC, created_at ASC LIMIT ?`, repoRoot, limit)
-	} else {
-		rows, err = s.db.Query(`SELECT data FROM land_queue ORDER BY front_order DESC, created_at ASC LIMIT ?`, limit)
-	}
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []model.LandEntry
-	for rows.Next() {
-		var raw string
-		if err := rows.Scan(&raw); err != nil {
-			return nil, err
-		}
-		var e model.LandEntry
-		if err := json.Unmarshal([]byte(raw), &e); err != nil {
-			return nil, err
-		}
-		out = append(out, e)
-	}
-	return out, rows.Err()
 }
 
 func HistoryKey(kind, machine string) string {

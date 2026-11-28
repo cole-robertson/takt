@@ -6,7 +6,6 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"runtime"
@@ -245,7 +244,6 @@ func runSubmit(stateDir string, args []string, block bool) {
 	timeoutSec := fs.Int("timeout", 3600, "Timeout in seconds")
 	forceLocal := fs.Bool("local", false, "Run locally even if takt.toml is present")
 	afterJob := fs.String("after", "", "Start from this earlier job's result commit")
-	ontoBranch := fs.String("onto", "", "Auto-land onto this branch when the job passes (e.g. main)")
 	var inputs, artifacts stringListFlag
 	fs.Var(&inputs, "input", "Non-code input file to ship to the worker (repeatable)")
 	fs.Var(&artifacts, "artifact", "Output artifact path or glob to copy back (repeatable)")
@@ -288,7 +286,6 @@ func runSubmit(stateDir string, args []string, block bool) {
 		Inputs:       inputs,
 		Artifacts:    artifacts,
 		AfterJobID:   *afterJob,
-		OntoBranch:   *ontoBranch,
 		Needs: model.Needs{
 			Cores:     *cores,
 			MemMB:     parseMemMB(*mem),
@@ -319,14 +316,6 @@ func runSubmit(stateDir string, args []string, block bool) {
 					jobReq.GitCommit = snapSHA
 					jobReq.PrepareCmd = cfg.Prepare.Command
 					jobReq.EnvHash, _ = cfg.PrepareInputsHash(repoRoot)
-					for _, svc := range cfg.ServiceNames() {
-						jobReq.Needs.Features = append(jobReq.Needs.Features, svc)
-					}
-					if *ontoBranch != "" {
-						if baseOut, bErr := exec.Command("git", "-C", repoRoot, "rev-parse", "origin/"+*ontoBranch).Output(); bErr == nil {
-							jobReq.BaseSHA = strings.TrimSpace(string(baseOut))
-						}
-					}
 					if plainSecrets, secErr := cfg.ResolveSecrets(repoRoot); secErr == nil && len(plainSecrets) > 0 {
 						names := make([]string, 0, len(plainSecrets))
 						for k := range plainSecrets {

@@ -166,9 +166,6 @@ type Job struct {
 	Inputs        []string          `json:"inputs,omitempty"`
 	Artifacts     []string          `json:"artifacts,omitempty"`
 	AfterJobID    string            `json:"after_job_id,omitempty"` // Chain: start from this job's result commit
-	OntoBranch    string            `json:"onto_branch,omitempty"`  // Auto-land onto this branch when job passes
-	BaseSHA       string            `json:"base_sha,omitempty"`     // origin/<onto_branch> SHA when job was submitted
-	LandedSHA     string            `json:"landed_sha,omitempty"`
 	SecretNames   []string          `json:"secret_names,omitempty"`
 	SealedSecrets map[string]string `json:"-"` // In-memory only: machineName -> base64 NaCl sealed box; never persisted.
 	Kind          string            `json:"kind"`
@@ -231,20 +228,4 @@ type MachineStatus struct {
 	ReservedCores int `json:"reserved_cores"`
 	ReservedMemMB int `json:"reserved_mem_mb"`
 	RunningJobs   int `json:"running_jobs"`
-}
-
-// LandEntry represents one branch queued in `takt land`.
-type LandEntry struct {
-	ID         string    `json:"id"`
-	RepoRoot   string    `json:"repo_root"`
-	Branch     string    `json:"branch"`
-	HeadSHA    string    `json:"head_sha"`
-	Worktree   string    `json:"worktree"`
-	Status     string    `json:"status"` // waiting, running, landed, failed, conflict, cancelled
-	Message    string    `json:"message,omitempty"`
-	LandedSHA  string    `json:"landed_sha,omitempty"`
-	LogPath    string    `json:"log_path,omitempty"`
-	FrontOrder int       `json:"front_order,omitempty"`
-	CreatedAt  time.Time `json:"created_at"`
-	FinishedAt time.Time `json:"finished_at,omitempty"`
 }

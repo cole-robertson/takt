@@ -67,7 +67,6 @@ type Coordinator struct {
 	waiters       map[string][]chan model.Job
 	attached      map[string][]string // primaryJobID -> attachedJobIDs
 	sealedSecrets map[string]map[string]string
-	landMu        sync.Mutex
 	tickCh        chan struct{}
 	stopCh        chan struct{}
 }
@@ -495,12 +494,7 @@ func (c *Coordinator) runJob(j model.Job, m model.Machine) {
 			if latest, ok, _ := c.store.GetJob(j.ID); ok {
 				latest.ResultCommit = res.ResultCommit
 				_ = c.store.SaveJob(latest)
-				j.ResultCommit = res.ResultCommit
 			}
-		}
-		if j.OntoBranch != "" {
-			c.landOntoBranch(j, m, res.PeakMemMB)
-			return
 		}
 		c.finishJob(j.ID, model.StateDone, 0, res.PeakMemMB, "", "", m)
 		return
