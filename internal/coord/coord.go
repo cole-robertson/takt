@@ -276,9 +276,13 @@ func (c *Coordinator) scheduleTick() {
 	}
 
 	now := time.Now()
-	// Drop expired nominations.
+	queuedIDs := make(map[string]bool, len(realQueued))
+	for _, j := range realQueued {
+		queuedIDs[j.ID] = true
+	}
+	// Drop expired or orphaned nominations (e.g. nominated job cancelled or already started).
 	for k, nom := range c.nominations {
-		if now.After(nom.ExpectedStartAt.Add(30 * time.Second)) {
+		if !queuedIDs[nom.JobID] || now.After(nom.ExpectedStartAt.Add(30*time.Second)) {
 			delete(c.nominations, k)
 		}
 	}

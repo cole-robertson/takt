@@ -186,6 +186,9 @@ func expectedDuration(j model.Job, machine string, history map[string]model.Hist
 			return h.P50Sec
 		}
 	}
+	if j.Needs.Cores <= 2 && j.Needs.MemMB <= 2048 {
+		return 30.0
+	}
 	return DefaultEstDuration
 }
 
@@ -313,16 +316,19 @@ func Plan(snap Snapshot) []Action {
 			}
 		}
 
-		// 3. Otherwise, nominate the best static-fit machine so smaller jobs only backfill if p80 fits.
-		if bestM, expectedAt := estimateNextFree(snap.Machines, runningByMachine, j, n, snap.History, now); bestM != "" {
-			if _, exists := nominations[bestM]; !exists {
-				nominations[bestM] = Nomination{JobID: j.ID, Machine: bestM, ExpectedStartAt: expectedAt}
-				actions = append(actions, Action{
-					Kind:       ActionNominate,
-					JobID:      j.ID,
-					Machine:    bestM,
-					ExpectedAt: expectedAt,
-				})
+		// 3. Only nominate for ship priority or aged jobs so a newly queued big check job
+		// never causes head-of-line blocking for smaller jobs that fit right now.
+		if j.Priority == model.PriorityShip || agedCheck {
+			if bestM, expectedAt := estimateNextFree(snap.Machines, runningByMachine, j, n, snap.History, now); bestM != "" {
+				if _, exists := nominations[bestM]; !exists {
+					nominations[bestM] = Nomination{JobID: j.ID, Machine: bestM, ExpectedStartAt: expectedAt}
+					actions = append(actions, Action{
+						Kind:       ActionNominate,
+						JobID:      j.ID,
+						Machine:    bestM,
+						ExpectedAt: expectedAt,
+					})
+				}
 			}
 		}
 	}
@@ -422,8 +428,14 @@ func estimateNextFree(
 		for _, r := range runningByMachine[m.Name] {
 			est := time.Duration(expectedDuration(r, m.Name, history, true) * float64(time.Second))
 			end := r.StartedAt.Add(est)
-			if end.Before(now.Add(5 * time.Second)) {
-				end = now.Add(5 * time.Second)
+			if end.Before(now.Add(30 * time.Second)) {
+				rem := 30 * time.Second
+				if !r.StartedAt.IsZero() && now.After(r.StartedAt) {
+					if quarter := now.Sub(r.StartedAt) / 4; quarter > rem {
+						rem = quarter
+					}
+				}
+				end = now.Add(rem)
 			}
 			if end.After(maxEnd) {
 				maxEnd = end

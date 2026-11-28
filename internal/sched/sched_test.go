@@ -162,3 +162,32 @@ func TestGroupFailFastSupersedeAndDedupe(t *testing.T) {
 		t.Fatalf("expected NoCache to skip in-flight dedupe")
 	}
 }
+
+func TestSmallJobDoesNotWaitBehindUnfitBigJob(t *testing.T) {
+	now := time.Now()
+	// Reproduce dogfood incident: local has 23/24 cores used, 43008MB reserved, 14073MB avail.
+	// A big check job (8 cores, 14G) is queued ahead of a tiny 2-second job (1 core, 2G).
+	machines := []model.Machine{
+		{Name: "local", OS: "linux", Cores: 24, MemTotalMB: 61670, MemAvailMB: 14073, MemPSI: 0.5, Online: true, Features: []string{"linux", "local"}},
+	}
+	running := []model.Job{
+		{ID: "r1", Machine: "local", Priority: model.PriorityCheck, State: model.StateRunning, Needs: model.Needs{Cores: 8, MemMB: 14336}, StartedAt: now.Add(-5 * time.Minute)},
+		{ID: "r2", Machine: "local", Priority: model.PriorityCheck, State: model.StateRunning, Needs: model.Needs{Cores: 8, MemMB: 14336}, StartedAt: now.Add(-5 * time.Minute)},
+		{ID: "r3", Machine: "local", Priority: model.PriorityCheck, State: model.StateRunning, Needs: model.Needs{Cores: 7, MemMB: 14336}, StartedAt: now.Add(-5 * time.Minute)},
+	}
+	queued := []model.Job{
+		{ID: "big-check", Kind: "cww-ci", Priority: model.PriorityCheck, State: model.StateQueued, Needs: model.Needs{Cores: 8, MemMB: 14336, Features: []string{"local"}}, CreatedAt: now.Add(-20 * time.Second)},
+		{ID: "tiny-shot", Kind: "screenshot", Priority: model.PriorityCheck, State: model.StateQueued, Needs: model.Needs{Cores: 1, MemMB: 2048, Features: []string{"local"}}, CreatedAt: now.Add(-10 * time.Second)},
+	}
+
+	actions := Plan(Snapshot{Now: now, Machines: machines, Running: running, Queued: queued})
+	startedTiny := false
+	for _, a := range actions {
+		if a.Kind == ActionStart && a.JobID == "tiny-shot" && a.Machine == "local" {
+			startedTiny = true
+		}
+	}
+	if !startedTiny {
+		t.Fatalf("expected tiny-shot (1c/2G) to start immediately without waiting behind big-check, got %+v", actions)
+	}
+}
