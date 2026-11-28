@@ -1,0 +1,551 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Takt: Live Fleet</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root {
+  --bg: #fbfaf8;
+  --surface: #ffffff;
+  --surface-2: #f4f1ec;
+  --fg: #141412;
+  --muted: #68645e;
+  --line: #e5e1d8;
+  --accent: #ff5a1f;
+  --accent-text: #c93b0b;
+  --accent-soft: #fff0e8;
+  --green: #16803c;
+  --green-soft: #e8f7ee;
+  --red: #c81e1e;
+  --red-soft: #fdecec;
+  --amber: #b45309;
+  --amber-soft: #fef3c7;
+  --mark-stroke: #141412;
+  --shadow: 0 1px 2px rgba(20,20,18,.04), 0 8px 24px rgba(20,20,18,.04);
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #111110;
+    --surface: #181816;
+    --surface-2: #21201d;
+    --fg: #f3f1ec;
+    --muted: #9c978e;
+    --line: #2a2925;
+    --accent: #ff6b2b;
+    --accent-text: #ff8547;
+    --accent-soft: #2a1810;
+    --green: #4ade80;
+    --green-soft: #12281a;
+    --red: #f87171;
+    --red-soft: #2d1414;
+    --amber: #fbbf24;
+    --amber-soft: #2b210e;
+    --mark-stroke: #f3f1ec;
+    --shadow: 0 1px 2px rgba(0,0,0,.25), 0 10px 28px rgba(0,0,0,.35);
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #111110;
+  --surface: #181816;
+  --surface-2: #21201d;
+  --fg: #f3f1ec;
+  --muted: #9c978e;
+  --line: #2a2925;
+  --accent: #ff6b2b;
+  --accent-text: #ff8547;
+  --accent-soft: #2a1810;
+  --green: #4ade80;
+  --green-soft: #12281a;
+  --red: #f87171;
+  --red-soft: #2d1414;
+  --amber: #fbbf24;
+  --amber-soft: #2b210e;
+  --mark-stroke: #f3f1ec;
+  --shadow: 0 1px 2px rgba(0,0,0,.25), 0 10px 28px rgba(0,0,0,.35);
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font: 14px/1.5 "Inter", system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+.wrap {
+  max-width: 1360px;
+  margin: 0 auto;
+  padding: 24px 28px 48px;
+  position: relative;
+}
+header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 22px;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.beat-mark {
+  width: 34px;
+  height: 34px;
+  transition: transform .25s ease;
+}
+.beat-mark.active .beat-accent {
+  animation: beatPulse 1.4s ease-in-out infinite;
+  transform-origin: center;
+}
+@keyframes beatPulse {
+  0%, 100% { filter: drop-shadow(0 0 0 rgba(255,90,31,0)); opacity: 1; }
+  50% { filter: drop-shadow(0 0 8px rgba(255,90,31,.75)); opacity: .82; }
+}
+.brand-title {
+  font: 700 22px/1 "Space Grotesk", sans-serif;
+  letter-spacing: -0.02em;
+}
+.brand-sub {
+  font-size: 12px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+.metrics {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.metric {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 7px 12px;
+  display: flex;
+  flex-direction: column;
+  min-width: 96px;
+}
+.metric .k {
+  font: 500 10px/1.2 "JetBrains Mono", monospace;
+  text-transform: uppercase;
+  letter-spacing: .06em;
+  color: var(--muted);
+}
+.metric .v {
+  font: 600 15px/1.3 "Space Grotesk", sans-serif;
+  margin-top: 2px;
+}
+.live-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font: 500 11px/1 "JetBrains Mono", monospace;
+  padding: 6px 10px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  color: var(--muted);
+}
+.live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--green);
+}
+.live-dot.off { background: var(--red); }
+.theme-btn {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  color: var(--fg);
+  border-radius: 8px;
+  padding: 6px 10px;
+  font: 500 12px/1 "Inter", sans-serif;
+  cursor: pointer;
+}
+.board {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: 20px;
+  align-items: start;
+  position: relative;
+}
+@media (max-width: 960px) {
+  .board { grid-template-columns: 1fr; }
+}
+.lanes {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.lane {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 16px 18px;
+  box-shadow: var(--shadow);
+}
+.lane-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+  flex-wrap: wrap;
+}
+.lane-id {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.status-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--green);
+  flex-shrink: 0;
+}
+.status-dot.offline { background: var(--red); }
+.lane-name {
+  font: 700 16px/1.1 "Space Grotesk", sans-serif;
+}
+.os-tag {
+  font: 500 11px/1 "JetBrains Mono", monospace;
+  color: var(--muted);
+  background: var(--surface-2);
+  padding: 3px 7px;
+  border-radius: 6px;
+}
+.lane-cap {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  font: 500 12px/1 "JetBrains Mono", monospace;
+  color: var(--muted);
+}
+.bar-wrap {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.bar {
+  width: 84px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+.bar-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #ff4d1a, #ffb23e);
+  border-radius: 999px;
+  transition: width .35s ease;
+}
+.track {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  min-height: 62px;
+  padding: 10px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  align-items: stretch;
+}
+.track-empty {
+  color: var(--muted);
+  font-size: 12px;
+  display: flex;
+  align-items: center;
+  padding: 0 6px;
+}
+.job-block {
+  background: var(--surface);
+  border: 1.5px solid var(--accent);
+  border-radius: 10px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-width: 170px;
+  position: relative;
+  transition: transform .25s ease, opacity .4s ease;
+}
+.job-block.ship { border-color: #ff4d1a; background: var(--accent-soft); }
+.job-block.explore, .job-block.idle { border-color: var(--line); }
+.job-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.job-kind {
+  font: 600 13px/1.2 "Space Grotesk", sans-serif;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.prio {
+  font: 600 10px/1 "JetBrains Mono", monospace;
+  text-transform: uppercase;
+  padding: 3px 6px;
+  border-radius: 5px;
+  background: var(--surface-2);
+  color: var(--muted);
+}
+.prio.ship { background: #ff4d1a; color: #fff; }
+.prio.check { background: var(--accent-soft); color: var(--accent-text); }
+.job-meta {
+  font: 500 11px/1.3 "JetBrains Mono", monospace;
+  color: var(--muted);
+  margin-top: 6px;
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+.recent-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+.done-chip {
+  font: 500 11px/1 "JetBrains Mono", monospace;
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--muted);
+  opacity: .82;
+  transition: opacity 1s ease;
+}
+.done-chip.done { border-color: transparent; background: var(--green-soft); color: var(--green); }
+.done-chip.failed { border-color: transparent; background: var(--red-soft); color: var(--red); }
+.done-chip.faded { opacity: .45; }
+.queue-panel {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 16px;
+  box-shadow: var(--shadow);
+}
+.panel-title {
+  font: 700 15px/1.2 "Space Grotesk", sans-serif;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 0 0 12px;
+}
+.q-list {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.q-item {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 10px 11px;
+  background: var(--surface-2);
+}
+.q-item.ship { border-color: #ff4d1a; background: var(--accent-soft); }
+.chain-badge {
+  display: inline-block;
+  margin-top: 5px;
+  font: 500 10px/1 "JetBrains Mono", monospace;
+  color: var(--accent-text);
+  background: var(--accent-soft);
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+#chain-svg {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: visible;
+  z-index: 5;
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="brand">
+      <svg id="beat-mark" class="beat-mark" viewBox="0 0 32 32" aria-label="Takt">
+        <defs>
+          <linearGradient id="taktGrad" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0" stop-color="#ff4d1a"/>
+            <stop offset="1" stop-color="#ffb23e"/>
+          </linearGradient>
+        </defs>
+        <path d="M5 24L9 12M11.5 24L15.5 12M24.5 24L28.5 12" stroke="var(--mark-stroke)" stroke-width="2.6" stroke-linecap="round" fill="none"/>
+        <path class="beat-accent" d="M17 27L22.5 6" stroke="url(#taktGrad)" stroke-width="2.6" stroke-linecap="round" fill="none"/>
+      </svg>
+      <div>
+        <div class="brand-title">takt</div>
+        <div class="brand-sub">Live Fleet Scheduler</div>
+      </div>
+    </div>
+    <div class="metrics">
+      <div class="metric"><span class="k">Running</span><span class="v" id="m-running">0</span></div>
+      <div class="metric"><span class="k">Queued</span><span class="v" id="m-queued">0</span></div>
+      <div class="metric"><span class="k">p50 / p90</span><span class="v" id="m-lat">-</span></div>
+      <div class="metric"><span class="k">Cache hits</span><span class="v" id="m-cache">0</span></div>
+      <span class="live-pill"><span id="live-dot" class="live-dot"></span><span id="live-txt">live</span></span>
+      <button class="theme-btn" id="theme-btn" type="button">Theme</button>
+    </div>
+  </header>
+
+  <div class="board" id="board">
+    <svg id="chain-svg"></svg>
+    <div class="lanes" id="lanes"></div>
+    <aside class="queue-panel">
+      <h2 class="panel-title"><span>Queue</span><span class="os-tag" id="q-count">0</span></h2>
+      <div class="q-list" id="q-list"><div class="track-empty">Queue empty</div></div>
+    </aside>
+  </div>
+</div>
+
+<script>
+const prioNames = {0:'idle', 1:'explore', 2:'check', 3:'ship'};
+const fmtDur = (sec) => {
+  if (!sec || sec < 0) return '0s';
+  if (sec < 60) return Math.round(sec) + 's';
+  return Math.floor(sec/60) + 'm' + String(Math.round(sec%60)).padStart(2,'0') + 's';
+};
+const fmtMem = (mb) => mb >= 1024 ? (mb/1024).toFixed(mb%1024===0?0:1) + 'G' : mb + 'M';
+const esc = (s) => String(s||'').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+document.getElementById('theme-btn').addEventListener('click', () => {
+  const cur = document.documentElement.getAttribute('data-theme');
+  const next = cur === 'dark' ? 'light' : 'dark';
+  document.documentElement.setAttribute('data-theme', next);
+});
+
+function render(st) {
+  const running = st.running || [];
+  const queued = st.queued || [];
+  const recent = st.recent || [];
+  const machines = st.machines || [];
+  const nowMs = Date.now();
+
+  document.getElementById('m-running').textContent = running.length;
+  document.getElementById('m-queued').textContent = queued.length;
+  document.getElementById('m-lat').textContent = fmtDur(st.median_submit_sec) + ' / ' + fmtDur(st.p90_submit_sec);
+  document.getElementById('m-cache').textContent = st.cache_hits || 0;
+  document.getElementById('q-count').textContent = queued.length;
+  document.getElementById('beat-mark').classList.toggle('active', running.length > 0);
+
+  const lanesEl = document.getElementById('lanes');
+  lanesEl.innerHTML = machines.map(m => {
+    const mRun = running.filter(j => j.machine === m.name);
+    const mDone = recent.filter(j => j.machine === m.name && j.state !== 'running' && j.state !== 'queued').slice(0, 5);
+    const corePct = m.cores ? Math.min(100, Math.round((m.reserved_cores / m.cores) * 100)) : 0;
+    const memPct = m.mem_total_mb ? Math.min(100, Math.round((m.reserved_mem_mb / m.mem_total_mb) * 100)) : 0;
+
+    const blocks = mRun.length ? mRun.map(j => {
+      const p = prioNames[j.priority] || 'check';
+      const cores = (j.needs && j.needs.cores) || 1;
+      const mem = (j.needs && j.needs.mem_mb) || 512;
+      const share = Math.max(18, Math.min(100, Math.round((cores / Math.max(1, m.cores)) * 100)));
+      const elapsed = j.started_at ? Math.max(0, (nowMs - Date.parse(j.started_at)) / 1000) : 0;
+      return `<div class="job-block ${p}" data-job-id="${esc(j.id)}" data-after="${esc(j.after_job_id||'')}" style="flex: 0 1 calc(${share}% - 10px)">
+        <div class="job-top">
+          <span class="job-kind" title="${esc(j.command)}">${esc(j.kind || j.id)}</span>
+          <span class="prio ${p}">${p}</span>
+        </div>
+        <div class="job-meta">
+          <span>${cores}c · ${fmtMem(mem)}</span>
+          <span>${fmtDur(elapsed)}</span>
+        </div>
+        ${j.after_job_id ? `<span class="chain-badge">after ${esc(j.after_job_id.slice(-8))}</span>` : ''}
+      </div>`;
+    }).join('') : `<div class="track-empty">Idle, ready for work</div>`;
+
+    const chips = mDone.length ? `<div class="recent-strip">${mDone.map((j, idx) => {
+      const dur = (j.started_at && j.ended_at) ? (Date.parse(j.ended_at)-Date.parse(j.started_at))/1000 : 0;
+      const cls = (j.state === 'done' ? 'done' : j.state === 'failed' ? 'failed' : '') + (idx >= 3 ? ' faded' : '');
+      return `<span class="done-chip ${cls}" data-job-id="${esc(j.id)}">${esc(j.kind || j.id.slice(-8))} · ${fmtDur(dur)}</span>`;
+    }).join('')}</div>` : '';
+
+    return `<section class="lane">
+      <div class="lane-head">
+        <div class="lane-id">
+          <span class="status-dot ${m.online ? '' : 'offline'}"></span>
+          <span class="lane-name">${esc(m.name)}</span>
+          <span class="os-tag">${esc(m.os)}/${esc(m.arch)}</span>
+        </div>
+        <div class="lane-cap">
+          <span class="bar-wrap">CPU ${m.reserved_cores}/${m.cores} <span class="bar"><span class="bar-fill" style="width:${corePct}%"></span></span></span>
+          <span class="bar-wrap">RAM ${fmtMem(m.reserved_mem_mb)}/${fmtMem(m.mem_total_mb)} <span class="bar"><span class="bar-fill" style="width:${memPct}%"></span></span></span>
+        </div>
+      </div>
+      <div class="track">${blocks}</div>
+      ${chips}
+    </section>`;
+  }).join('');
+
+  const qEl = document.getElementById('q-list');
+  qEl.innerHTML = queued.length ? queued.map(j => {
+    const p = prioNames[j.priority] || 'check';
+    const cores = (j.needs && j.needs.cores) || 1;
+    const mem = (j.needs && j.needs.mem_mb) || 512;
+    const waited = j.created_at ? Math.max(0, (nowMs - Date.parse(j.created_at)) / 1000) : 0;
+    return `<div class="q-item ${p}" data-job-id="${esc(j.id)}" data-after="${esc(j.after_job_id||'')}">
+      <div class="job-top">
+        <span class="job-kind">${esc(j.kind || j.id)}</span>
+        <span class="prio ${p}">${p}</span>
+      </div>
+      <div class="job-meta">
+        <span>${cores}c · ${fmtMem(mem)}</span>
+        <span>wait ${fmtDur(waited)}</span>
+      </div>
+      ${j.after_job_id ? `<span class="chain-badge">after ${esc(j.after_job_id.slice(-8))}</span>` : ''}
+    </div>`;
+  }).join('') : `<div class="track-empty">Queue empty</div>`;
+
+  requestAnimationFrame(drawChains);
+}
+
+function drawChains() {
+  const svg = document.getElementById('chain-svg');
+  const board = document.getElementById('board').getBoundingClientRect();
+  const els = document.querySelectorAll('[data-after]');
+  let paths = `<defs><marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,1 L10,5 L0,9 z" fill="#ff5a1f"/></marker></defs>`;
+  els.forEach(dst => {
+    const afterID = dst.getAttribute('data-after');
+    if (!afterID) return;
+    const src = document.querySelector(`[data-job-id="${CSS.escape(afterID)}"]`);
+    if (!src) return;
+    const a = src.getBoundingClientRect();
+    const b = dst.getBoundingClientRect();
+    const x1 = a.right - board.left, y1 = a.top + a.height/2 - board.top;
+    const x2 = b.left - board.left, y2 = b.top + b.height/2 - board.top;
+    const cx = (x1 + x2) / 2;
+    paths += `<path d="M ${x1} ${y1} C ${cx} ${y1}, ${cx} ${y2}, ${x2} ${y2}" stroke="#ff5a1f" stroke-width="2" fill="none" stroke-dasharray="4 3" marker-end="url(#arr)"/>`;
+  });
+  svg.innerHTML = paths;
+}
+
+fetch('/api/status').then(r => r.json()).then(render).catch(() => {});
+const es = new EventSource('/events');
+es.onmessage = (ev) => {
+  document.getElementById('live-dot').classList.remove('off');
+  document.getElementById('live-txt').textContent = 'live';
+  try { render(JSON.parse(ev.data)); } catch (_) {}
+};
+es.onerror = () => {
+  document.getElementById('live-dot').classList.add('off');
+  document.getElementById('live-txt').textContent = 'reconnecting';
+};
+window.addEventListener('resize', drawChains);
+</script>
+</body>
+</html>

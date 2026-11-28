@@ -39,7 +39,7 @@ func main() {
 	case "worker":
 		os.Exit(worker.RunCLI(args))
 	case "serve":
-		runServe(stateDir)
+		runServe(stateDir, args)
 	case "init":
 		exe, _ := os.Executable()
 		if err := install.Init(exe); err != nil {
@@ -100,7 +100,15 @@ Commands:
   takt worker <probe|exec|...>  Worker subcommands invoked over SSH`)
 }
 
-func runServe(stateDir string) {
+func runServe(stateDir string, args []string) {
+	fs := flag.NewFlagSet("serve", flag.ExitOnError)
+	defaultWeb := coord.DefaultWebAddr
+	if envWeb, ok := os.LookupEnv("TAKT_WEB_ADDR"); ok {
+		defaultWeb = envWeb
+	}
+	webAddr := fs.String("web", defaultWeb, "Address for local live SSE dashboard (empty to disable; e.g. 0.0.0.0:7742 to share)")
+	_ = fs.Parse(args)
+
 	c, err := coord.New(coord.Config{StateDir: stateDir})
 	if err != nil {
 		fatal(err)
@@ -109,6 +117,14 @@ func runServe(stateDir string) {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if *webAddr != "" {
+		go func() {
+			if err := c.ServeWeb(ctx, *webAddr); err != nil {
+				fmt.Fprintf(os.Stderr, "takt web dashboard (%s): %v\n", *webAddr, err)
+			}
+		}()
+		fmt.Printf("takt live dashboard on http://%s\n", *webAddr)
+	}
 	fmt.Printf("takt coordinator listening on %s\n", coord.SocketPath(stateDir))
 	if err := c.ServeUnix(ctx); err != nil {
 		fatal(err)

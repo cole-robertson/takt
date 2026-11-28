@@ -3,6 +3,9 @@ package coord_test
 import (
 	"context"
 	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -290,5 +293,57 @@ func TestEnvForwardingAndDedupeIsolation(t *testing.T) {
 	logs2, _ := client.Logs(ctx, j2.ID)
 	if !strings.Contains(logs2, "DB=cww_test_branch_b") {
 		t.Fatalf("expected DB=cww_test_branch_b, got %q", logs2)
+	}
+}
+
+func TestWebDashboardAndSSE(t *testing.T) {
+	stateDir := t.TempDir()
+	c, err := coord.New(coord.Config{StateDir: stateDir})
+	if err != nil {
+		t.Fatalf("coord.New: %v", err)
+	}
+	defer c.Close()
+
+	ts := httptest.NewServer(c.WebHandler())
+	defer ts.Close()
+
+	// 1. HTML dashboard serves Takt brand + SSE script.
+	resp, err := http.Get(ts.URL + "/")
+	if err != nil || resp.StatusCode != 200 {
+		t.Fatalf("GET /: err=%v resp=%v", err, resp)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if !strings.Contains(string(body), "EventSource('/events')") || !strings.Contains(string(body), "#ff4d1a") {
+		t.Fatalf("dashboard HTML missing SSE or brand gradient")
+	}
+
+	// 2. /api/status returns JSON StatusSummary.
+	sresp, err := http.Get(ts.URL + "/api/status")
+	if err != nil || sresp.StatusCode != 200 {
+		t.Fatalf("GET /api/status: err=%v resp=%v", err, sresp)
+	}
+	var st model.StatusSummary
+	if err := json.NewDecoder(sresp.Body).Decode(&st); err != nil {
+		t.Fatalf("decode /api/status: %v", err)
+	}
+	sresp.Body.Close()
+	if len(st.Machines) == 0 {
+		t.Fatalf("expected local machine in /api/status")
+	}
+
+	// 3. /events emits SSE data frame immediately.
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, "GET", ts.URL+"/events", nil)
+	eresp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("GET /events: %v", err)
+	}
+	defer eresp.Body.Close()
+	buf := make([]byte, 512)
+	n, _ := eresp.Body.Read(buf)
+	if !strings.Contains(string(buf[:n]), "data: {") {
+		t.Fatalf("expected SSE data frame, got %q", string(buf[:n]))
 	}
 }
