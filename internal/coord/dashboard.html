@@ -394,11 +394,15 @@ function render(st) {
   const machines = st.machines || [];
   const nowMs = Date.now();
 
-  const offLocal = [...running, ...recent].filter(j => j.machine && j.machine !== 'local').length;
-  const waste = st.waste_hours || {};
-  const savedH = ((st.cache_hits || 0) * 0.08 + (waste.fail_fast || 0) + (waste.superseded || 0)).toFixed(2);
+  const offLocalJobs = [...running, ...recent].filter(j => j.machine && j.machine !== 'local');
+  const offloadSec = offLocalJobs.reduce((acc, j) => {
+    const start = j.started_at ? Date.parse(j.started_at) : 0;
+    const end = j.ended_at ? Date.parse(j.ended_at) : nowMs;
+    return acc + (start && end > start ? (end - start) / 1000 : 0);
+  }, 0);
+  const offloadStr = offloadSec >= 60 ? `${(offloadSec / 60).toFixed(1)}m` : `${Math.round(offloadSec)}s`;
   document.getElementById('summary-left').innerHTML =
-    `<strong>${running.length}</strong> running · <strong>${queued.length}</strong> queued · <strong>${offLocal}</strong> placed off this machine today · <strong>${savedH}h</strong> machine-hours saved`;
+    `<strong>${running.length}</strong> running · <strong>${queued.length}</strong> queued · <strong>${offLocalJobs.length}</strong> placed off this machine today (${offloadStr} offloaded)`;
   document.getElementById('summary-right').textContent =
     `p50 ${fmtDur(st.median_submit_sec)} · p90 ${fmtDur(st.p90_submit_sec)} · ${st.cache_hits || 0} cache hits`;
   document.getElementById('q-count').textContent = queued.length;

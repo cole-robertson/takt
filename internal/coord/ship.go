@@ -120,7 +120,7 @@ func (c *Coordinator) collectArtifacts(ctx context.Context, m model.Machine, j m
 	}
 	// Pass script to /bin/sh on stdin so remote login shells like fish never glob or misquote it.
 	remoteScript := fmt.Sprintf(
-		"cd %s || exit 1\nfiles=\"\"\nfor p in %s; do\n  for f in $p; do\n    [ -f \"$f\" ] && files=\"$files $f\"\n  done\ndone\nif [ -n \"$files\" ]; then\n  tar -czf - $files\nfi\n",
+		"cd %s || exit 1\nfiles=\"\"\nfor p in %s; do\n  for f in $p; do\n    [ -f \"$f\" ] && files=\"$files $f\"\n  done\ndone\nif [ -n \"$files\" ]; then\n  COPYFILE_DISABLE=1 tar -czf - $files\nfi\n",
 		srcDirExpr, strings.Join(quotedPats, " "),
 	)
 	var tarBuf, stderr bytes.Buffer
