@@ -1,6 +1,8 @@
 package coord
 
 import (
+	"context"
+	"os"
 	"testing"
 	"time"
 
@@ -157,3 +159,88 @@ func TestStatusAnswersDuringOrphanStartupSweep(t *testing.T) {
 type contextDeadlineErr struct{}
 
 func (contextDeadlineErr) Error() string { return "timed out waiting for startup sweep" }
+
+func TestWaitSurvivesCoordinatorRestart(t *testing.T) {
+	stateDir := t.TempDir()
+
+	// Coordinator #1 starts draining so the submitted job stays queued across restart.
+	c1, err := New(Config{StateDir: stateDir})
+	if err != nil {
+		t.Fatalf("New c1: %v", err)
+	}
+	c1.mu.Lock()
+	c1.draining = true
+	c1.mu.Unlock()
+
+	ctx1, cancel1 := context.WithCancel(context.Background())
+	errCh1 := make(chan error, 1)
+	go func() { errCh1 <- c1.ServeUnix(ctx1) }()
+	// Wait for socket to be ready.
+	for i := 0; i < 40; i++ {
+		if _, err := os.Stat(SocketPath(stateDir)); err == nil {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+
+	client := NewClient(stateDir)
+	j, err := client.Submit(context.Background(), model.Job{
+		Command:      "echo survived-restart",
+		WorkDir:      t.TempDir(),
+		Kind:         "restart-test",
+		Detached:     false,
+		SubmitterPID: os.Getpid(),
+		NoCache:      true,
+		Needs:        model.Needs{Cores: 1, MemMB: 128},
+	})
+	if err != nil {
+		t.Fatalf("Submit: %v", err)
+	}
+	if j.State != model.StateQueued {
+		t.Fatalf("expected queued while draining, got %s", j.State)
+	}
+
+	// Start waiting just like `takt run`.
+	waitCtx, waitCancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer waitCancel()
+	waitCh := make(chan struct {
+		job model.Job
+		err error
+	}, 1)
+	go func() {
+		done, werr := client.Wait(waitCtx, j.ID)
+		waitCh <- struct {
+			job model.Job
+			err error
+		}{done, werr}
+	}()
+	time.Sleep(150 * time.Millisecond)
+
+	// Restart coordinator: stop c1, close DB, start c2 on the same stateDir.
+	cancel1()
+	<-errCh1
+	c1.Close()
+
+	c2, err := New(Config{StateDir: stateDir})
+	if err != nil {
+		t.Fatalf("New c2: %v", err)
+	}
+	ctx2, cancel2 := context.WithCancel(context.Background())
+	defer func() {
+		cancel2()
+		c2.Close()
+	}()
+	go func() { _ = c2.ServeUnix(ctx2) }()
+
+	select {
+	case res := <-waitCh:
+		if res.err != nil {
+			t.Fatalf("Wait failed across coordinator restart: %v", res.err)
+		}
+		if res.job.State != model.StateDone || res.job.ExitCode != 0 {
+			t.Fatalf("expected done exit 0 after restart, got state=%s exit=%d reason=%q", res.job.State, res.job.ExitCode, res.job.Reason)
+		}
+	case <-waitCtx.Done():
+		t.Fatalf("timed out waiting for job across coordinator restart")
+	}
+}

@@ -89,9 +89,42 @@ func (c *Client) Submit(ctx context.Context, j model.Job) (model.Job, error) {
 }
 
 func (c *Client) Wait(ctx context.Context, jobID string) (model.Job, error) {
-	var out model.Job
-	err := c.doJSON(ctx, "GET", "/jobs/"+jobID+"/wait", nil, &out)
-	return out, err
+	backoff := 200 * time.Millisecond
+	for {
+		var out model.Job
+		err := c.doJSON(ctx, "GET", "/jobs/"+jobID+"/wait", nil, &out)
+		if err == nil {
+			return out, nil
+		}
+		if ctx.Err() != nil || !isTransientCoordError(err) {
+			return model.Job{}, err
+		}
+		// Coordinator may be restarting (e.g. deploy-local); reconnect and keep waiting.
+		select {
+		case <-ctx.Done():
+			return model.Job{}, ctx.Err()
+		case <-time.After(backoff):
+		}
+		if backoff < time.Second {
+			backoff *= 2
+			if backoff > time.Second {
+				backoff = time.Second
+			}
+		}
+	}
+}
+
+func isTransientCoordError(err error) bool {
+	if err == nil {
+		return false
+	}
+	s := err.Error()
+	return strings.Contains(s, "connect to takt coordinator") ||
+		strings.Contains(s, "EOF") ||
+		strings.Contains(s, "connection refused") ||
+		strings.Contains(s, "connection reset") ||
+		strings.Contains(s, "broken pipe") ||
+		strings.Contains(s, "no such file or directory")
 }
 
 func (c *Client) GetJob(ctx context.Context, jobID string) (model.Job, error) {

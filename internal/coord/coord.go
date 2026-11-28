@@ -69,6 +69,8 @@ type Coordinator struct {
 	attached      map[string][]string // primaryJobID -> attachedJobIDs
 	sealedSecrets map[string]map[string]string
 	draining      bool
+	stopping      bool
+	startedAt     time.Time
 	tickCh        chan struct{}
 	stopCh        chan struct{}
 }
@@ -95,6 +97,7 @@ func New(cfg Config) (*Coordinator, error) {
 		waiters:       map[string][]chan model.Job{},
 		attached:      map[string][]string{},
 		sealedSecrets: map[string]map[string]string{},
+		startedAt:     time.Now(),
 		tickCh:        make(chan struct{}, 1),
 		stopCh:        make(chan struct{}),
 	}
@@ -289,14 +292,27 @@ func (c *Coordinator) scheduleTick() {
 		if j.AttachedTo != "" {
 			continue
 		}
-		if !j.Detached && j.SubmitterPID > 0 && !processAlive(j.SubmitterPID) {
-			j.State = model.StateCancelled
-			j.Reason = fmt.Sprintf("orphan: submitter pid %d exited", j.SubmitterPID)
-			j.WasteCause = "cancelled"
-			j.EndedAt = time.Now()
-			_ = c.store.SaveJob(j)
-			c.notifyWaitersLocked(j)
-			continue
+		if !j.Detached {
+			if j.SubmitterPID > 0 && !processAlive(j.SubmitterPID) {
+				j.State = model.StateCancelled
+				j.Reason = fmt.Sprintf("orphan: submitter pid %d exited", j.SubmitterPID)
+				j.WasteCause = "cancelled"
+				j.EndedAt = time.Now()
+				_ = c.store.SaveJob(j)
+				c.notifyWaitersLocked(j)
+				continue
+			}
+			// For queued non-detached jobs without a local SubmitterPID (e.g. MCP/remote HTTP),
+			// keep them across a 2-minute startup grace period so waiters can reconnect after restart.
+			if j.SubmitterPID <= 0 && time.Since(c.startedAt) >= 2*time.Minute && time.Since(j.CreatedAt) >= 2*time.Minute && len(c.waiters[j.ID]) == 0 {
+				j.State = model.StateCancelled
+				j.Reason = "orphan: waiter did not reconnect after restart grace period"
+				j.WasteCause = "cancelled"
+				j.EndedAt = time.Now()
+				_ = c.store.SaveJob(j)
+				c.notifyWaitersLocked(j)
+				continue
+			}
 		}
 		if j.AfterJobID != "" {
 			prev, ok, _ := c.store.GetJob(j.AfterJobID)
@@ -782,6 +798,9 @@ func (c *Coordinator) ServeUnix(ctx context.Context) error {
 	srv := &http.Server{Handler: c.routes()}
 	go func() {
 		<-ctx.Done()
+		c.mu.Lock()
+		c.stopping = true
+		c.mu.Unlock()
 		_ = srv.Close()
 		_ = os.Remove(sock)
 	}()
@@ -861,8 +880,18 @@ func (c *Coordinator) routes() http.Handler {
 		id := r.PathValue("id")
 		j, err := c.Wait(r.Context(), id)
 		if err != nil && r.Context().Err() != nil {
-			// Submitter disconnected while waiting: drop queued non-detached job so it never orphans.
+			// Never cancel queued jobs when the coordinator itself is draining/restarting,
+			// or when the local submitter process is still alive (it will reconnect).
+			c.mu.Lock()
+			restarting := c.draining || c.stopping
+			c.mu.Unlock()
+			if restarting {
+				return
+			}
 			if cur, ok, _ := c.store.GetJob(id); ok && cur.State == model.StateQueued && !cur.Detached {
+				if cur.SubmitterPID > 0 && processAlive(cur.SubmitterPID) {
+					return
+				}
 				_ = c.Cancel(id, "submitter disconnected while queued")
 			}
 			return
