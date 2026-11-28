@@ -259,6 +259,10 @@ func runSubmit(stateDir string, args []string, block bool) {
 	}
 	if *cwd == "" {
 		*cwd, _ = os.Getwd()
+	} else {
+		if st, err := os.Stat(*cwd); err != nil || !st.IsDir() {
+			fatal(fmt.Errorf("working directory does not exist: %s", *cwd))
+		}
 	}
 	var featList []string
 	hasLocalFeature := *forceLocal
@@ -273,8 +277,9 @@ func runSubmit(stateDir string, args []string, block bool) {
 		}
 	}
 
+	commandStr := joinCommandArgs(cmdParts)
 	jobReq := model.Job{
-		Command:      strings.Join(cmdParts, " "),
+		Command:      commandStr,
 		WorkDir:      *cwd,
 		Kind:         *kind,
 		Priority:     prio,
@@ -349,7 +354,7 @@ func runSubmit(stateDir string, args []string, block bool) {
 			fmt.Fprintf(os.Stderr, "takt: coordinator unreachable (%v); running locally under native limits (mem=%dMB)\n", err, memMB)
 			res := worker.Exec(context.Background(), worker.ExecRequest{
 				JobID:      fmt.Sprintf("local-%d", time.Now().Unix()),
-				Command:    strings.Join(cmdParts, " "),
+				Command:    commandStr,
 				WorkDir:    *cwd,
 				Cores:      *cores,
 				MemMB:      memMB,
@@ -477,6 +482,23 @@ func parseMemMB(s string) int {
 func fatal(err error) {
 	fmt.Fprintf(os.Stderr, "takt: %v\n", err)
 	os.Exit(1)
+}
+
+// joinCommandArgs preserves argv boundaries when multiple arguments are passed after `--`
+// (e.g. `takt run -- bash -lc "cd /foo && test"`), while keeping a single string argument
+// as a shell command (`takt run -- 'echo a && echo b'`).
+func joinCommandArgs(parts []string) string {
+	if len(parts) == 0 {
+		return ""
+	}
+	if len(parts) == 1 {
+		return parts[0]
+	}
+	quoted := make([]string, len(parts))
+	for i, p := range parts {
+		quoted[i] = "'" + strings.ReplaceAll(p, "'", `'\''`) + "'"
+	}
+	return strings.Join(quoted, " ")
 }
 
 type stringListFlag []string

@@ -29,7 +29,7 @@ Fleet: `local` (chalk, 24c, 61.7 GB), `mac-mini` (darwin/arm64, 10c, 16.4 GB), `
 
 ## Live Takt Shape proof (`e4afa51`)
 
-- **2026-11-28 02:36 (Pure job runner `06c8476`)**: Removed all `--onto` / landing code and `[services]`; `takt.toml` now has only `[prepare]` and `[secrets]`. Added one-line worker installer (`curl -fsSL https://takt.now/install | sh -s worker` and PowerShell `$env:TAKT_WORKER=1`), verified with `shellcheck` + local dry run, rebuilt docs, deployed to `chalk`, `mac-mini`, and `zenbook`, and updated Chat with Work's queued `takt.toml` to the final 2-section schema.
+- **2026-11-28 03:52 (Argv quote-stripping bug on `bash -lc "cd ... && ..."` + missing `--cwd` check)**: Local jobs CAN see `~/.cache` (no sandboxing/ProtectHome/mount namespace). Root cause: `cmd/takt/main.go` joined multi-arg commands with `strings.Join(cmdParts, " ")`, stripping quotes before `os_unix.go` ran `sh -c`. `takt run -- bash -lc "cd ~/.cache/foo && test"` became `sh -c 'bash -lc cd ~/.cache/foo && test'`, so `bash -lc cd` ran bare `cd` (to `$HOME`, exit 0) and then `test` ran in the caller's `$PWD` (main checkout). Audit of last 40 jobs in `takt.db`: `20261128-031926-900a1219` (`cwd=/home/carmine/Work/chatwithwork`, `bash -lc cd ~/.cache/cww-depth && ...`) was affected; other `bash -lc` jobs already had `cwd` set to their worktree (`cww-depth`, `cww-flips`, `cww-flips-main`, `cww-wk-check`). Fix: POSIX-quote every arg when `len(cmdParts) > 1` (`joinCommandArgs`), and refuse immediately on nonexistent `--cwd` in both CLI and worker (`os_unix.go`, `os_windows.go`). Added `TestJoinCommandArgsPreservesBashLC` and `TestExecRefusesMissingWorkDir`.
 
 ## Incidents / adjustments
 

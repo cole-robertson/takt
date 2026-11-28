@@ -105,6 +105,14 @@ func Exec(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 
 	cmd := exec.CommandContext(ctx, "cmd.exe", "/C", req.Command)
 	if req.WorkDir != "" {
+		st, err := os.Stat(req.WorkDir)
+		if err != nil || !st.IsDir() {
+			msg := fmt.Sprintf("working directory does not exist: %s", req.WorkDir)
+			if out != nil {
+				fmt.Fprintln(out, "takt worker:", msg)
+			}
+			return ExecResult{ExitCode: 2, InfraError: msg}
+		}
 		cmd.Dir = req.WorkDir
 	}
 	cmd.Env = append(os.Environ(), req.Env...)
