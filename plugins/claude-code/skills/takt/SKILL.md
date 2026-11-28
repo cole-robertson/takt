@@ -46,6 +46,7 @@ takt pull "$JOB"
 
 - **Secrets** (`RAILS_MASTER_KEY`, API tokens) belong in `[secrets]` in `takt.toml` (`from_env` or `from_file`). Takt seals them to the chosen worker's public key and injects them only into the job's process environment; they never touch disk, logs, or SQLite.
 - **Plain values** (`TEST_DATABASE`, `CI_PART`, `RAILS_ENV`) go on the command line with repeatable `--env NAME` or `--env NAME=VALUE` (or `env` on MCP `submit`). Takt never forwards your whole shell environment.
+- **Sizing env vars**: Takt automatically exports `TAKT_JOB_ID`, `TAKT_CORES`, and `TAKT_MEM_MB` into every job so test runners and builds can size parallelism to the job's reservation (e.g. `PARALLEL_WORKERS=${TAKT_CORES:-4}`) instead of spawning one worker per host core and hitting the memory cap.
 
 ## Never poll
 

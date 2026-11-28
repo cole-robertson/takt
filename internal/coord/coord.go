@@ -699,7 +699,11 @@ func (c *Coordinator) runJob(j model.Job, m model.Machine) {
 		c.finishJob(j.ID, model.StateDone, 0, res.PeakMemMB, "", "", m)
 		return
 	}
-	c.finishJob(j.ID, model.StateFailed, res.ExitCode, res.PeakMemMB, fmt.Sprintf("exit %d", res.ExitCode), "", m)
+	failReason := res.FailReason
+	if failReason == "" {
+		failReason = fmt.Sprintf("exit %d", res.ExitCode)
+	}
+	c.finishJob(j.ID, model.StateFailed, res.ExitCode, res.PeakMemMB, failReason, "", m)
 }
 
 func (c *Coordinator) handleInfraFailure(j model.Job, m model.Machine, reason string, peakMemMB int) {

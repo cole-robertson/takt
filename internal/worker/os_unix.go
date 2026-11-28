@@ -187,6 +187,12 @@ func Exec(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 			env = append(env, "PATH="+shims+":"+os.Getenv("PATH"))
 		}
 	}
+	if req.Cores > 0 {
+		env = append(env, fmt.Sprintf("TAKT_CORES=%d", req.Cores))
+	}
+	if req.MemMB > 0 {
+		env = append(env, fmt.Sprintf("TAKT_MEM_MB=%d", req.MemMB))
+	}
 	cmd.Env = append(env, req.Env...)
 	cmd.Stdout = out
 	cmd.Stderr = out
@@ -218,6 +224,17 @@ func Exec(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 	}
 	if exitErr, ok := err.(*exec.ExitError); ok {
 		res.ExitCode = exitErr.ExitCode()
+		ws, hasWS := exitErr.Sys().(syscall.WaitStatus)
+		sigKill := (hasWS && ws.Signaled() && ws.Signal() == syscall.SIGKILL) || res.ExitCode == 137 || res.ExitCode == -1
+		if usedSystemd && req.MemMB > 0 && ctx.Err() == nil && (readCgroupOOMKills(unit) > 0 || (sigKill && (res.PeakMemMB == 0 || res.PeakMemMB >= req.MemMB*85/100))) {
+			msg := fmt.Sprintf("killed: memory cap %s reached", formatMemCap(req.MemMB))
+			res.ExitCode = 137
+			res.FailReason = msg
+			if out != nil {
+				_, _ = fmt.Fprintf(out, "\ntakt: %s\n", msg)
+			}
+			return res
+		}
 		if res.ExitCode == 137 || res.ExitCode == 143 {
 			res.InfraError = fmt.Sprintf("signal exit %d", res.ExitCode)
 		}
@@ -270,4 +287,20 @@ func readCgroupPeakMB(unit string) int {
 	}
 	b, _ := strconv.ParseInt(strings.TrimSpace(string(data)), 10, 64)
 	return int(b / (1024 * 1024))
+}
+
+func readCgroupOOMKills(unit string) int {
+	data, err := os.ReadFile(filepath.Join(cgroupPath(unit), "memory.events"))
+	if err != nil {
+		return 0
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 2 && (fields[0] == "oom_kill" || fields[0] == "oom_group_kill") {
+			if n, err := strconv.Atoi(fields[1]); err == nil && n > 0 {
+				return n
+			}
+		}
+	}
+	return 0
 }

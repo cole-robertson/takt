@@ -430,8 +430,12 @@ func runSubmit(stateDir string, args []string, block bool) {
 	} else if done.SnapshotRef != "" {
 		fmt.Fprintf(os.Stderr, "takt: no code changes\n")
 	}
-	fmt.Fprintf(os.Stderr, "takt: %s %s on %s in %.1fs (exit %d)\n",
-		done.ID, done.State, done.Machine, done.EndedAt.Sub(done.StartedAt).Seconds(), done.ExitCode)
+	detail := fmt.Sprintf("exit %d", done.ExitCode)
+	if done.State != model.StateDone && done.Reason != "" && done.Reason != detail {
+		detail = done.Reason
+	}
+	fmt.Fprintf(os.Stderr, "takt: %s %s on %s in %.1fs (%s)\n",
+		done.ID, done.State, done.Machine, done.EndedAt.Sub(done.StartedAt).Seconds(), detail)
 	if done.State != model.StateDone {
 		if done.ExitCode != 0 {
 			os.Exit(done.ExitCode)

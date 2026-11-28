@@ -46,6 +46,7 @@ type ExecResult struct {
 	ExitCode     int    `json:"exit_code"`
 	PeakMemMB    int    `json:"peak_mem_mb"`
 	InfraError   string `json:"infra_error,omitempty"`
+	FailReason   string `json:"fail_reason,omitempty"`
 	ResultCommit string `json:"result_commit,omitempty"`
 }
 
@@ -142,6 +143,12 @@ func RunExec(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 	if req.JobID != "" {
 		req.Env = append(req.Env, "TAKT_JOB_ID="+sanitizeUnit(req.JobID))
 	}
+	if req.Cores > 0 {
+		req.Env = append(req.Env, fmt.Sprintf("TAKT_CORES=%d", req.Cores))
+	}
+	if req.MemMB > 0 {
+		req.Env = append(req.Env, fmt.Sprintf("TAKT_MEM_MB=%d", req.MemMB))
+	}
 	var secretVals []string
 	if req.SealedSecrets != "" {
 		envMap, err := secrets.Open("", req.SealedSecrets)
@@ -216,6 +223,16 @@ func probeGPUs() []model.GPU {
 		})
 	}
 	return gpus
+}
+
+func formatMemCap(mb int) string {
+	if mb >= 1024 && mb%1024 == 0 {
+		return fmt.Sprintf("%dG", mb/1024)
+	}
+	if mb >= 1024 {
+		return fmt.Sprintf("%.1fG", float64(mb)/1024.0)
+	}
+	return fmt.Sprintf("%dM", mb)
 }
 
 func sanitizeUnit(id string) string {

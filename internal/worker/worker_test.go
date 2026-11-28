@@ -31,3 +31,30 @@ func TestExecRefusesMissingWorkDir(t *testing.T) {
 		t.Fatalf("expected clear error message, got %q", res.InfraError)
 	}
 }
+
+func TestRunExecExportsTaktCoresAndMemMB(t *testing.T) {
+	var out bytes.Buffer
+	res := RunExec(context.Background(), ExecRequest{
+		JobID:    "sizing-env-test",
+		Command:  `echo "CORES=$TAKT_CORES MEM=$TAKT_MEM_MB JOB=$TAKT_JOB_ID"`,
+		WorkDir:  t.TempDir(),
+		Cores:    6,
+		MemMB:    8192,
+		Priority: model.PriorityCheck,
+	}, &out)
+	if res.ExitCode != 0 {
+		t.Fatalf("RunExec failed: %+v out=%q", res, out.String())
+	}
+	if !strings.Contains(out.String(), "CORES=6 MEM=8192 JOB=sizing-env-test") {
+		t.Fatalf("expected TAKT_CORES/TAKT_MEM_MB/TAKT_JOB_ID in output, got %q", out.String())
+	}
+}
+
+func TestFormatMemCap(t *testing.T) {
+	cases := map[int]string{512: "512M", 8192: "8G", 1536: "1.5G", 14336: "14G"}
+	for mb, want := range cases {
+		if got := formatMemCap(mb); got != want {
+			t.Errorf("formatMemCap(%d) = %q, want %q", mb, got, want)
+		}
+	}
+}
