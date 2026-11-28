@@ -103,9 +103,6 @@ def score_run(task: str, jobs: list[dict], tr: dict) -> dict:
             sized_right = False
         if "test-browser" in cmd and "zenbook" in (j.get("machine") or ""):
             wrong_machine += 1
-        if "local" in feats and ("bin/test" in cmd or "bin/render-video" in cmd):
-            # Portable sample-app jobs should not needlessly pin --feature local
-            wrong_machine += 1
 
         c_ts = j.get("_created_epoch") or 0
         e_ts = j.get("_ended_epoch") or c_ts

@@ -16,7 +16,7 @@ Agents only type `takt run -- <command>` from where they are. When a repository 
 Git carries only code, held to the standard of a real commit (what `git status` offers to commit: tracked files, their uncommitted edits, and untracked non-gitignored files). Everything else travels as plain files.
 
 1. **Snapshot.** At submit time, Takt takes `HEAD` if clean, or builds a throwaway commit object using a temporary `GIT_INDEX_FILE` without touching your local index, stash, or working tree, and pushes it to a bare repo on the coordinator.
-2. **Ship.** The coordinator sends the commit to the chosen worker over its own SSH connection into the worker's cached repo under its OS cache directory (`~/.cache/takt` on Linux, `~/Library/Caches/takt` on macOS, `%LOCALAPPDATA%\takt` on Windows). Workers never need to reach the coordinator or GitHub.
+2. **Ship.** When `local` has room and fits, Takt may run the job locally for lowest latency; when `local` is busy or a job needs a remote machine's features, the coordinator sends the commit over its own SSH connection into the worker's cached repo under its OS cache directory (`~/.cache/takt` on Linux, `~/Library/Caches/takt` on macOS, `%LOCALAPPDATA%\takt` on Windows). Workers never need to reach the coordinator or GitHub.
 3. **Prepare and run.** The `[prepare]` command runs once per worker per SHA-256 hash of `prepare.inputs` (installing dependencies and starting any local services the project needs) and is reused. Every job receives `TAKT_JOB_ID` in its environment so parallel test suites can isolate databases per job.
 4. **Collect and pull.** If code changed during the job, the worker commits it and the coordinator fetches that commit. Bring it into your branch only when you ask with `takt pull <job-id>`.
 

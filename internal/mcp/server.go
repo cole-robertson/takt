@@ -30,6 +30,7 @@ type SubmitInput struct {
 	NoCache      bool     `json:"no_cache,omitempty" jsonschema:"Skip pass cache and in-flight deduplication"`
 	TimeoutSec   int      `json:"timeout_sec,omitempty" jsonschema:"Hard timeout in seconds"`
 	Env          []string `json:"env,omitempty" jsonschema:"Plain environment variables (NAME or NAME=VALUE) to forward; secrets stay in [secrets]"`
+	Artifacts    []string `json:"artifacts,omitempty" jsonschema:"Output artifact paths or globs to copy back to work_dir after completion"`
 }
 
 type WaitInput struct {
@@ -68,6 +69,7 @@ func ServeStdio(ctx context.Context, stateDir string) error {
 			Command:      in.Command,
 			WorkDir:      in.WorkDir,
 			Env:          in.Env,
+			Artifacts:    in.Artifacts,
 			Kind:         in.Kind,
 			Priority:     prio,
 			GroupID:      in.GroupID,

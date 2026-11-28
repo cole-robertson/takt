@@ -441,3 +441,46 @@ func TestOrphanQueuedJobDroppedAndWaitReasonShown(t *testing.T) {
 		t.Fatalf("expected orphan queued job to be cancelled on waiter disconnect, got state=%s err=%v", after.State, err)
 	}
 }
+
+func TestArtifactCollectionCopiesFilesBack(t *testing.T) {
+	stateDir := t.TempDir()
+	c, err := coord.New(coord.Config{StateDir: stateDir})
+	if err != nil {
+		t.Fatalf("coord.New: %v", err)
+	}
+	defer c.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = c.ServeUnix(ctx) }()
+	time.Sleep(100 * time.Millisecond)
+
+	submitDir := t.TempDir()
+	client := coord.NewClient(stateDir)
+	j, err := client.Submit(ctx, model.Job{
+		Command:   `mkdir -p renders && printf 'fake-mp4-bytes' > renders/demo.mp4`,
+		WorkDir:   submitDir,
+		Kind:      "render-test",
+		NoCache:   true,
+		Artifacts: []string{"renders/*.mp4"},
+		Priority:  model.PriorityCheck,
+		Needs:     model.Needs{Cores: 1, MemMB: 128, Features: []string{"local"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wctx, wcancel := context.WithTimeout(ctx, 10*time.Second)
+	defer wcancel()
+	done, err := client.Wait(wctx, j.ID)
+	if err != nil || done.State != model.StateDone {
+		t.Fatalf("render job failed: err=%v job=%+v", err, done)
+	}
+	got, err := os.ReadFile(filepath.Join(submitDir, "renders", "demo.mp4"))
+	if err != nil || string(got) != "fake-mp4-bytes" {
+		t.Fatalf("expected renders/demo.mp4 back in submitDir, got %q err=%v", string(got), err)
+	}
+	blobs, _ := os.ReadDir(filepath.Join(stateDir, "blobs"))
+	if len(blobs) == 0 {
+		t.Fatalf("expected content-addressed blob in %s/blobs", stateDir)
+	}
+}

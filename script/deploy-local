@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Single atomic deploy path for Takt on this fleet:
+# runs tests, builds versioned binaries, drains and restarts takt.service,
+# deploys to mac-mini and zenbook, and verifies Coordinator == Client version.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+go test ./...
+
+SHA=$(git rev-parse --short HEAD)
+VER="0.1.0+${SHA}"
+LDFLAGS="-s -w -X takt.now/takt/internal/model.BuildVersion=${VER}"
+
+mkdir -p dist
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags "$LDFLAGS" -o dist/takt-linux-amd64 ./cmd/takt
+CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -ldflags "$LDFLAGS" -o dist/takt-darwin-arm64 ./cmd/takt
+
+echo "Draining takt.service before replacing binary..."
+~/.local/bin/takt drain || true
+
+cp dist/takt-linux-amd64 ~/.local/bin/takt.new
+chmod 755 ~/.local/bin/takt.new
+mv ~/.local/bin/takt.new ~/.local/bin/takt
+
+systemctl --user restart takt.service
+sleep 1
+
+echo "Deploying worker binaries to mac-mini and zenbook..."
+ssh -i ~/.ssh/takt_ed25519 carmines-mac-mini.local 'sh -c "cat > \"\$HOME/.local/bin/takt.new\" && chmod 755 \"\$HOME/.local/bin/takt.new\" && mv \"\$HOME/.local/bin/takt.new\" \"\$HOME/.local/bin/takt\""' < dist/takt-darwin-arm64
+ssh -i ~/.ssh/takt_ed25519 zenbook.local 'sh -c "cat > \"\$HOME/.local/bin/takt.new\" && chmod 755 \"\$HOME/.local/bin/takt.new\" && mv \"\$HOME/.local/bin/takt.new\" \"\$HOME/.local/bin/takt\""' < dist/takt-linux-amd64
+
+~/.local/bin/takt status

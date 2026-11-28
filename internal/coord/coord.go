@@ -508,6 +508,13 @@ func (c *Coordinator) runJob(j model.Job, m model.Machine) {
 		return
 	}
 	if res.ExitCode == 0 {
+		if len(j.Artifacts) > 0 {
+			if collected, aerr := c.collectArtifacts(ctx, m, j); aerr != nil {
+				_, _ = fmt.Fprintf(logFile, "\ntakt: warning collecting artifacts: %v\n", aerr)
+			} else if len(collected) > 0 {
+				_, _ = fmt.Fprintf(logFile, "\ntakt: collected %d artifact(s): %s\n", len(collected), strings.Join(collected, ", "))
+			}
+		}
 		if res.ResultCommit != "" {
 			if latest, ok, _ := c.store.GetJob(j.ID); ok {
 				latest.ResultCommit = res.ResultCommit
