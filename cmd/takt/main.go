@@ -63,6 +63,11 @@ func main() {
 		runPull(stateDir, args)
 	case "skill":
 		runSkill(args)
+	case "drain":
+		if err := coord.NewClient(stateDir).Drain(context.Background()); err != nil {
+			fatal(err)
+		}
+		fmt.Println("takt coordinator drained (0 running jobs; safe to restart)")
 	case "status":
 		runStatus(stateDir, args)
 	case "mcp":
@@ -468,6 +473,14 @@ func runStatus(stateDir string, args []string) {
 		enc.SetIndent("", "  ")
 		_ = enc.Encode(st)
 		return
+	}
+	coordVer := st.CoordinatorVersion
+	if coordVer == "" {
+		coordVer = "unknown/older"
+	}
+	fmt.Printf("Coordinator: %s  Client: %s\n", coordVer, model.BuildVersion)
+	if coordVer != model.BuildVersion {
+		fmt.Fprintf(os.Stderr, "takt: WARNING version skew detected (%s != %s); run `takt drain && systemctl --user restart takt.service`\n", coordVer, model.BuildVersion)
 	}
 	fmt.Printf("Machines (%d):\n", len(st.Machines))
 	for _, m := range st.Machines {

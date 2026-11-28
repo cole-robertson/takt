@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -55,6 +56,18 @@ func (c *Client) doJSON(ctx context.Context, method, path string, in, out any) e
 		return fmt.Errorf("connect to takt coordinator (%s): %w (is `takt serve` running?)", c.sock, err)
 	}
 	defer resp.Body.Close()
+	if coordVer := resp.Header.Get("X-Takt-Version"); coordVer != model.BuildVersion {
+		disp := coordVer
+		if disp == "" {
+			disp = "unknown/older"
+		}
+		fmt.Fprintf(os.Stderr, "takt: WARNING coordinator version (%s) != client version (%s); drain and restart takt.service\n", disp, model.BuildVersion)
+		if method == "POST" && path == "/submit" {
+			if sr, ok := in.(SubmitRequest); ok && (len(sr.Env) > 0 || sr.SnapshotRef != "" || len(sr.SealedSecrets) > 0) {
+				return fmt.Errorf("refusing to submit job with --env/snapshot/secrets to older coordinator (%s != %s); restart takt.service", disp, model.BuildVersion)
+			}
+		}
+	}
 	if resp.StatusCode >= 400 {
 		msg, _ := io.ReadAll(resp.Body)
 		return fmt.Errorf("coordinator %s %s: %s", method, path, strings.TrimSpace(string(msg)))
@@ -109,6 +122,10 @@ func (c *Client) Cancel(ctx context.Context, jobID string) error {
 
 func (c *Client) CancelGroup(ctx context.Context, groupID string) error {
 	return c.doJSON(ctx, "POST", "/groups/"+groupID+"/cancel", nil, nil)
+}
+
+func (c *Client) Drain(ctx context.Context) error {
+	return c.doJSON(ctx, "POST", "/drain", nil, nil)
 }
 
 func (c *Client) Logs(ctx context.Context, jobID string) (string, error) {

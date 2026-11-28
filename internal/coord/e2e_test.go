@@ -43,21 +43,23 @@ func TestEndToEndTwoMachinesDedupeFailFastAndInfraRetry(t *testing.T) {
 
 	client := coord.NewClient(stateDir)
 
-	// 1. Submit two identical jobs concurrently -> second attaches via in-flight dedupe.
+	// 1. Submit two identical jobs concurrently (with exact GitCommit) -> second attaches via in-flight dedupe.
 	j1, err := client.Submit(ctx, model.Job{
-		Command:  "sleep 0.4 && echo hello-takt",
-		Kind:     "echo-test",
-		Priority: model.PriorityCheck,
-		Needs:    model.Needs{Cores: 1, MemMB: 128},
+		Command:   "sleep 0.4 && echo hello-takt",
+		GitCommit: "commit-aaa111",
+		Kind:      "echo-test",
+		Priority:  model.PriorityCheck,
+		Needs:     model.Needs{Cores: 1, MemMB: 128},
 	})
 	if err != nil {
 		t.Fatalf("submit j1: %v", err)
 	}
 	j2, err := client.Submit(ctx, model.Job{
-		Command:  "sleep 0.4 && echo hello-takt",
-		Kind:     "echo-test",
-		Priority: model.PriorityCheck,
-		Needs:    model.Needs{Cores: 1, MemMB: 128},
+		Command:   "sleep 0.4 && echo hello-takt",
+		GitCommit: "commit-aaa111",
+		Kind:      "echo-test",
+		Priority:  model.PriorityCheck,
+		Needs:     model.Needs{Cores: 1, MemMB: 128},
 	})
 	if err != nil {
 		t.Fatalf("submit j2: %v", err)
@@ -77,15 +79,63 @@ func TestEndToEndTwoMachinesDedupeFailFastAndInfraRetry(t *testing.T) {
 		t.Fatalf("j2 did not finish done: err=%v job=%+v", err, d2)
 	}
 
-	// 2. Third identical submit hits short-TTL pass cache immediately.
+	// 2. Third identical submit with same GitCommit hits short-TTL pass cache immediately.
 	j3, err := client.Submit(ctx, model.Job{
-		Command:  "sleep 0.4 && echo hello-takt",
-		Kind:     "echo-test",
-		Priority: model.PriorityCheck,
-		Needs:    model.Needs{Cores: 1, MemMB: 128},
+		Command:   "sleep 0.4 && echo hello-takt",
+		GitCommit: "commit-aaa111",
+		Kind:      "echo-test",
+		Priority:  model.PriorityCheck,
+		Needs:     model.Needs{Cores: 1, MemMB: 128},
 	})
 	if err != nil || j3.CachedFrom != j1.ID || j3.State != model.StateDone {
 		t.Fatalf("expected pass cache hit from %s, got err=%v job=%+v", j1.ID, err, j3)
+	}
+
+	// 2b. No GitCommit (local job without snapshot) MUST NEVER false-green from pass cache.
+	jLocal1, err := client.Submit(ctx, model.Job{
+		Command:  "echo local-run",
+		Kind:     "local-nocache-test",
+		Priority: model.PriorityCheck,
+		Needs:    model.Needs{Cores: 1, MemMB: 128},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.Wait(wctx, jLocal1.ID); err != nil {
+		t.Fatal(err)
+	}
+	jLocal2, err := client.Submit(ctx, model.Job{
+		Command:  "echo local-run",
+		Kind:     "local-nocache-test",
+		Priority: model.PriorityCheck,
+		Needs:    model.Needs{Cores: 1, MemMB: 128},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if jLocal2.CachedFrom != "" {
+		t.Fatalf("CRITICAL: job without GitCommit falsely hit pass cache (%q)", jLocal2.CachedFrom)
+	}
+	if _, err := client.Wait(wctx, jLocal2.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	// 2c. Different GitCommit (e.g. after rebase) MUST NOT hit pass cache.
+	jRebased, err := client.Submit(ctx, model.Job{
+		Command:   "sleep 0.4 && echo hello-takt",
+		GitCommit: "commit-bbb222",
+		Kind:      "echo-test",
+		Priority:  model.PriorityCheck,
+		Needs:     model.Needs{Cores: 1, MemMB: 128},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if jRebased.CachedFrom != "" {
+		t.Fatalf("CRITICAL: rebased commit falsely hit pass cache (%q)", jRebased.CachedFrom)
+	}
+	if _, err := client.Wait(wctx, jRebased.ID); err != nil {
+		t.Fatal(err)
 	}
 
 	// 3. Group fail-fast: slow sibling is cancelled when fast sibling fails.

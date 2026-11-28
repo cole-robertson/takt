@@ -67,6 +67,7 @@ type Coordinator struct {
 	waiters       map[string][]chan model.Job
 	attached      map[string][]string // primaryJobID -> attachedJobIDs
 	sealedSecrets map[string]map[string]string
+	draining      bool
 	tickCh        chan struct{}
 	stopCh        chan struct{}
 }
@@ -202,10 +203,11 @@ func (c *Coordinator) Submit(j model.Job) (model.Job, error) {
 	if j.Priority < model.PriorityShip {
 		j.Preemptible = true
 	}
-	if j.DedupeKey == "" && j.Command != "" {
+	if j.DedupeKey == "" && j.Command != "" && j.GitCommit != "" {
 		feats := strings.Join(j.Needs.Features, ",")
 		envs := strings.Join(j.Env, "\x01")
-		sum := sha256.Sum256([]byte(j.Command + "\x00" + j.GitCommit + "\x00" + j.EnvHash + "\x00" + j.WorkDir + "\x00" + feats + "\x00" + envs))
+		inputs := strings.Join(j.Inputs, "\x01")
+		sum := sha256.Sum256([]byte(j.Command + "\x00" + j.GitCommit + "\x00" + j.EnvHash + "\x00" + feats + "\x00" + envs + "\x00" + inputs))
 		j.DedupeKey = hex.EncodeToString(sum[:8])
 	}
 	j.CreatedAt = now
@@ -226,8 +228,8 @@ func (c *Coordinator) Submit(j model.Job) (model.Job, error) {
 		c.cancelLocked(act.JobID, act.Reason, "superseded")
 	}
 
-	// 2. Check short-TTL pass cache.
-	if !j.NoCache {
+	// 2. Check short-TTL pass cache (ONLY when an exact code snapshot GitCommit is present).
+	if !j.NoCache && j.DedupeKey != "" && j.GitCommit != "" {
 		if cachedID, machine, ok, _ := c.store.GetPassCache(j.DedupeKey, now); ok {
 			j.State = model.StateDone
 			j.Machine = machine
@@ -267,6 +269,10 @@ func (c *Coordinator) Submit(j model.Job) (model.Job, error) {
 
 func (c *Coordinator) scheduleTick() {
 	c.mu.Lock()
+	if c.draining {
+		c.mu.Unlock()
+		return
+	}
 	machines, err := c.store.ListMachines()
 	if err != nil {
 		c.mu.Unlock()
@@ -691,15 +697,16 @@ func (c *Coordinator) Status() (model.StatusSummary, error) {
 		ms = append(ms, item)
 	}
 	return model.StatusSummary{
-		Machines:        ms,
-		Running:         running,
-		Queued:          queued,
-		Recent:          recent,
-		MedianSubmitSec: p50,
-		P90SubmitSec:    p90,
-		WasteHours:      waste,
-		CacheHits:       cacheHits,
-		DedupeHits:      dedupeHits,
+		CoordinatorVersion: model.BuildVersion,
+		Machines:           ms,
+		Running:            running,
+		Queued:             queued,
+		Recent:             recent,
+		MedianSubmitSec:    p50,
+		P90SubmitSec:       p90,
+		WasteHours:         waste,
+		CacheHits:          cacheHits,
+		DedupeHits:         dedupeHits,
 	}, nil
 }
 
@@ -729,25 +736,35 @@ func (c *Coordinator) ServeUnix(ctx context.Context) error {
 
 func (c *Coordinator) routes() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /status", func(w http.ResponseWriter, r *http.Request) {
+	withVersion := func(h http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("X-Takt-Version", model.BuildVersion)
+			h(w, r)
+		}
+	}
+	mux.HandleFunc("GET /status", withVersion(func(w http.ResponseWriter, r *http.Request) {
 		st, err := c.Status()
 		writeJSON(w, st, err)
-	})
-	mux.HandleFunc("GET /machines", func(w http.ResponseWriter, r *http.Request) {
+	}))
+	mux.HandleFunc("GET /machines", withVersion(func(w http.ResponseWriter, r *http.Request) {
 		ms, err := c.store.ListMachines()
 		writeJSON(w, ms, err)
-	})
-	mux.HandleFunc("POST /machines", func(w http.ResponseWriter, r *http.Request) {
+	}))
+	mux.HandleFunc("POST /machines", withVersion(func(w http.ResponseWriter, r *http.Request) {
 		var m model.Machine
-		if err := json.NewDecoder(r.Body).Decode(&m); err != nil {
+		dec := json.NewDecoder(r.Body)
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&m); err != nil {
 			http.Error(w, err.Error(), 400)
 			return
 		}
 		writeJSON(w, m, c.AddMachine(m))
-	})
-	mux.HandleFunc("POST /submit", func(w http.ResponseWriter, r *http.Request) {
+	}))
+	mux.HandleFunc("POST /submit", withVersion(func(w http.ResponseWriter, r *http.Request) {
 		var req SubmitRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		dec := json.NewDecoder(r.Body)
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&req); err != nil {
 			http.Error(w, err.Error(), 400)
 			return
 		}
@@ -755,20 +772,38 @@ func (c *Coordinator) routes() http.Handler {
 		j.SealedSecrets = req.SealedSecrets
 		out, err := c.Submit(j)
 		writeJSON(w, out, err)
-	})
-	mux.HandleFunc("GET /jobs/{id}", func(w http.ResponseWriter, r *http.Request) {
+	}))
+	mux.HandleFunc("POST /drain", withVersion(func(w http.ResponseWriter, r *http.Request) {
+		c.mu.Lock()
+		c.draining = true
+		c.mu.Unlock()
+		// Wait until all running jobs finish (or client disconnects).
+		for {
+			running, _ := c.store.ListJobsByStates(model.StateRunning)
+			if len(running) == 0 {
+				writeJSON(w, map[string]string{"status": "drained"}, nil)
+				return
+			}
+			select {
+			case <-r.Context().Done():
+				return
+			case <-time.After(1 * time.Second):
+			}
+		}
+	}))
+	mux.HandleFunc("GET /jobs/{id}", withVersion(func(w http.ResponseWriter, r *http.Request) {
 		j, ok, err := c.store.GetJob(r.PathValue("id"))
 		if !ok && err == nil {
 			http.Error(w, "not found", 404)
 			return
 		}
 		writeJSON(w, j, err)
-	})
-	mux.HandleFunc("GET /jobs/{id}/wait", func(w http.ResponseWriter, r *http.Request) {
+	}))
+	mux.HandleFunc("GET /jobs/{id}/wait", withVersion(func(w http.ResponseWriter, r *http.Request) {
 		j, err := c.Wait(r.Context(), r.PathValue("id"))
 		writeJSON(w, j, err)
-	})
-	mux.HandleFunc("GET /jobs/{id}/logs", func(w http.ResponseWriter, r *http.Request) {
+	}))
+	mux.HandleFunc("GET /jobs/{id}/logs", withVersion(func(w http.ResponseWriter, r *http.Request) {
 		j, ok, err := c.store.GetJob(r.PathValue("id"))
 		if err != nil || !ok {
 			http.Error(w, "not found", 404)
@@ -780,17 +815,17 @@ func (c *Coordinator) routes() http.Handler {
 		}
 		defer f.Close()
 		_, _ = io.Copy(w, f)
-	})
-	mux.HandleFunc("POST /jobs/{id}/cancel", func(w http.ResponseWriter, r *http.Request) {
+	}))
+	mux.HandleFunc("POST /jobs/{id}/cancel", withVersion(func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]string{"status": "cancelled"}, c.Cancel(r.PathValue("id"), "cancelled by user"))
-	})
-	mux.HandleFunc("POST /groups/{id}/cancel", func(w http.ResponseWriter, r *http.Request) {
+	}))
+	mux.HandleFunc("POST /groups/{id}/cancel", withVersion(func(w http.ResponseWriter, r *http.Request) {
 		jobs, _ := c.store.ListGroupJobs(r.PathValue("id"))
 		for _, j := range jobs {
 			_ = c.Cancel(j.ID, "group cancelled")
 		}
 		writeJSON(w, map[string]int{"cancelled": len(jobs)}, nil)
-	})
+	}))
 	return mux
 }
 

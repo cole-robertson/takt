@@ -213,15 +213,16 @@ type HistoryStats struct {
 
 // StatusSummary is returned by takt status and the MCP status tool.
 type StatusSummary struct {
-	Machines        []MachineStatus  `json:"machines"`
-	Running         []Job            `json:"running"`
-	Queued          []Job            `json:"queued"`
-	Recent          []Job            `json:"recent"`
-	MedianSubmitSec float64          `json:"median_submit_sec"`
-	P90SubmitSec    float64          `json:"p90_submit_sec"`
-	WasteHours      map[string]float64 `json:"waste_hours"`
-	CacheHits       int              `json:"cache_hits"`
-	DedupeHits      int              `json:"dedupe_hits"`
+	CoordinatorVersion string             `json:"coordinator_version,omitempty"`
+	Machines           []MachineStatus    `json:"machines"`
+	Running            []Job              `json:"running"`
+	Queued             []Job              `json:"queued"`
+	Recent             []Job              `json:"recent"`
+	MedianSubmitSec    float64            `json:"median_submit_sec"`
+	P90SubmitSec       float64            `json:"p90_submit_sec"`
+	WasteHours         map[string]float64 `json:"waste_hours"`
+	CacheHits          int                `json:"cache_hits"`
+	DedupeHits         int                `json:"dedupe_hits"`
 }
 
 type MachineStatus struct {
