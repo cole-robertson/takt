@@ -61,6 +61,42 @@ func EnsureKey(keyPath string) (pubAuthorized string, created bool, err error) {
 	return strings.TrimSpace(pubLine), true, nil
 }
 
+// InstallKey appends Takt's public key to target's ~/.ssh/authorized_keys using the user's
+// system ssh (which leverages their existing ssh-agent and ~/.ssh/config). Idempotent.
+func InstallKey(ctx context.Context, keyPath, target string) error {
+	if keyPath == "" {
+		keyPath = DefaultKeyPath()
+	}
+	pub, _, err := EnsureKey(keyPath)
+	if err != nil {
+		return fmt.Errorf("ensure takt ssh key: %w", err)
+	}
+	remoteCmd := "sh -c 'umask 077; mkdir -p ~/.ssh; touch ~/.ssh/authorized_keys; key=$(cat); grep -qxF \"$key\" ~/.ssh/authorized_keys || printf \"%s\\n\" \"$key\" >> ~/.ssh/authorized_keys'"
+	cmd := exec.CommandContext(ctx, "ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", target, remoteCmd)
+	cmd.Stdin = strings.NewReader(pub + "\n")
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		msg := strings.TrimSpace(stderr.String())
+		if msg != "" {
+			return fmt.Errorf("install takt key on %s via system ssh: %w (%s)\nRun manually: ssh-copy-id -i %s.pub %s", target, err, msg, keyPath, target)
+		}
+		return fmt.Errorf("install takt key on %s via system ssh: %w\nRun manually: ssh-copy-id -i %s.pub %s", target, err, keyPath, target)
+	}
+	return nil
+}
+
+// IsAuthError reports whether err looks like an SSH authentication rejection.
+func IsAuthError(err error) bool {
+	if err == nil {
+		return false
+	}
+	s := err.Error()
+	return strings.Contains(s, "unable to authenticate") ||
+		strings.Contains(s, "no supported methods remain") ||
+		strings.Contains(s, "permission denied")
+}
+
 // Pool caches multiplexed SSH connections keyed by sshHost using Takt's own key.
 type Pool struct {
 	keyPath  string

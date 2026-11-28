@@ -165,13 +165,24 @@ func runAdd(stateDir string, args []string) {
 	if host == "local" {
 		m = worker.Probe(*name, "local")
 	} else {
+		if _, _, kerr := taktssh.EnsureKey(""); kerr != nil {
+			fatal(fmt.Errorf("ensure takt ssh key: %w", kerr))
+		}
 		pool := taktssh.NewPool("")
 		defer pool.Close()
 
+		// Verify Takt's key works; if rejected, install ~/.ssh/takt_ed25519.pub once via system ssh.
+		goos, goarch, osErr := pool.RemoteOSArch(ctx, host)
+		if osErr != nil && taktssh.IsAuthError(osErr) {
+			fmt.Printf("Installing Takt SSH key on %s via system ssh...\n", host)
+			if ierr := taktssh.InstallKey(ctx, "", host); ierr != nil {
+				fatal(ierr)
+			}
+			goos, goarch, osErr = pool.RemoteOSArch(ctx, host)
+		}
 		if !*noDeploy {
-			goos, goarch, err := pool.RemoteOSArch(ctx, host)
-			if err != nil {
-				fatal(fmt.Errorf("detect remote OS/arch on %s: %w", host, err))
+			if osErr != nil {
+				fatal(fmt.Errorf("detect remote OS/arch on %s: %w", host, osErr))
 			}
 			binPath := findBinary(*binDir, goos, goarch)
 			if binPath == "" {
