@@ -397,3 +397,47 @@ func TestWebDashboardAndSSE(t *testing.T) {
 		t.Fatalf("expected SSE data frame, got %q", string(buf[:n]))
 	}
 }
+
+func TestOrphanQueuedJobDroppedAndWaitReasonShown(t *testing.T) {
+	stateDir := t.TempDir()
+	c, err := coord.New(coord.Config{StateDir: stateDir})
+	if err != nil {
+		t.Fatalf("coord.New: %v", err)
+	}
+	defer c.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = c.ServeUnix(ctx) }()
+	time.Sleep(100 * time.Millisecond)
+
+	client := coord.NewClient(stateDir)
+	// Submit a job requiring an unavailable feature so it stays queued.
+	j, err := client.Submit(ctx, model.Job{
+		Command:  "echo never-fits",
+		Kind:     "darwin-only",
+		Detached: false,
+		Priority: model.PriorityCheck,
+		Needs:    model.Needs{Cores: 1, MemMB: 128, Features: []string{"nonexistent-os"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Verify WaitReason is populated in Status().
+	st, err := client.Status(ctx)
+	if err != nil || len(st.Queued) != 1 || !strings.Contains(st.Queued[0].WaitReason, "needs nonexistent-os") {
+		t.Fatalf("expected WaitReason 'needs nonexistent-os', got %+v err=%v", st.Queued, err)
+	}
+
+	// Start waiting, then disconnect the waiter -> queued non-detached job must be cancelled.
+	wctx, wcancel := context.WithTimeout(ctx, 200*time.Millisecond)
+	defer wcancel()
+	_, _ = client.Wait(wctx, j.ID)
+	time.Sleep(150 * time.Millisecond)
+
+	after, err := client.GetJob(ctx, j.ID)
+	if err != nil || after.State != model.StateCancelled {
+		t.Fatalf("expected orphan queued job to be cancelled on waiter disconnect, got state=%s err=%v", after.State, err)
+	}
+}

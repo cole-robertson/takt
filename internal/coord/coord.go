@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"takt.now/takt/internal/model"
@@ -282,10 +283,19 @@ func (c *Coordinator) scheduleTick() {
 	queued, _ := c.store.ListJobsByStates(model.StateQueued)
 	history, _ := c.store.LoadHistoryStats()
 
-	// Filter out attached duplicates and jobs waiting on --after predecessors.
+	// Filter out attached duplicates, orphaned queued jobs whose submitter died, and --after waiters.
 	var realQueued []model.Job
 	for _, j := range queued {
 		if j.AttachedTo != "" {
+			continue
+		}
+		if !j.Detached && j.SubmitterPID > 0 && !processAlive(j.SubmitterPID) {
+			j.State = model.StateCancelled
+			j.Reason = fmt.Sprintf("orphan: submitter pid %d exited", j.SubmitterPID)
+			j.WasteCause = "cancelled"
+			j.EndedAt = time.Now()
+			_ = c.store.SaveJob(j)
+			c.notifyWaiters(j)
 			continue
 		}
 		if j.AfterJobID != "" {
@@ -696,6 +706,9 @@ func (c *Coordinator) Status() (model.StatusSummary, error) {
 		}
 		ms = append(ms, item)
 	}
+	for i := range queued {
+		queued[i].WaitReason = explainWaitReason(queued[i], ms)
+	}
 	return model.StatusSummary{
 		CoordinatorVersion: model.BuildVersion,
 		Machines:           ms,
@@ -800,7 +813,15 @@ func (c *Coordinator) routes() http.Handler {
 		writeJSON(w, j, err)
 	}))
 	mux.HandleFunc("GET /jobs/{id}/wait", withVersion(func(w http.ResponseWriter, r *http.Request) {
-		j, err := c.Wait(r.Context(), r.PathValue("id"))
+		id := r.PathValue("id")
+		j, err := c.Wait(r.Context(), id)
+		if err != nil && r.Context().Err() != nil {
+			// Submitter disconnected while waiting: drop queued non-detached job so it never orphans.
+			if cur, ok, _ := c.store.GetJob(id); ok && cur.State == model.StateQueued && !cur.Detached {
+				_ = c.Cancel(id, "submitter disconnected while queued")
+			}
+			return
+		}
 		writeJSON(w, j, err)
 	}))
 	mux.HandleFunc("GET /jobs/{id}/logs", withVersion(func(w http.ResponseWriter, r *http.Request) {
@@ -844,13 +865,95 @@ func newJobID() string {
 	return fmt.Sprintf("%s-%s", time.Now().Format("20060102-150405"), hex.EncodeToString(b[:]))
 }
 
+func processAlive(pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	return syscall.Kill(pid, 0) == nil
+}
+
+func explainWaitReason(j model.Job, machines []model.MachineStatus) string {
+	if j.AfterJobID != "" {
+		short := j.AfterJobID
+		if len(short) > 8 {
+			short = short[len(short)-8:]
+		}
+		return "after " + short
+	}
+	var staticFit []model.MachineStatus
+	for _, m := range machines {
+		if !m.Online {
+			continue
+		}
+		ok := true
+		for _, req := range j.Needs.Features {
+			if !m.HasFeature(req) {
+				ok = false
+				break
+			}
+			for _, denied := range m.Constraints.DenyFeatures {
+				if denied == req {
+					ok = false
+					break
+				}
+			}
+		}
+		if ok {
+			staticFit = append(staticFit, m)
+		}
+	}
+	if len(staticFit) == 0 {
+		if len(j.Needs.Features) > 0 {
+			return "needs " + strings.Join(j.Needs.Features, ",")
+		}
+		return "no online machine fits"
+	}
+	if len(staticFit) == 1 {
+		m := staticFit[0]
+		prefix := ""
+		if len(j.Needs.Features) > 0 {
+			prefix = "needs " + strings.Join(j.Needs.Features, ",") + ": "
+		}
+		if m.EffectiveCores()-m.ReservedCores < j.Needs.Cores {
+			return fmt.Sprintf("%s%s full %d/%d", prefix, m.Name, m.ReservedCores, m.EffectiveCores())
+		}
+		if m.MemTotalMB > 0 && m.MemTotalMB-m.ReservedMemMB < j.Needs.MemMB {
+			return fmt.Sprintf("%s%s mem %d/%dMB", prefix, m.Name, m.ReservedMemMB, m.MemTotalMB)
+		}
+		return fmt.Sprintf("%s%s busy (%d/%d)", prefix, m.Name, m.ReservedCores, m.EffectiveCores())
+	}
+	return fmt.Sprintf("fleet busy (%d machines fit)", len(staticFit))
+}
+
 func normalizeKind(cmd string) string {
-	fields := strings.Fields(cmd)
-	if len(fields) == 0 {
+	cleaned := strings.ReplaceAll(cmd, "'", "")
+	cleaned = strings.ReplaceAll(cleaned, "\"", "")
+	fields := strings.Fields(cleaned)
+	skip := map[string]bool{"bash": true, "sh": true, "zsh": true, "env": true, "-c": true, "-lc": true, "-euo": true, "pipefail": true}
+	var meaningful []string
+	for i := 0; i < len(fields); i++ {
+		f := fields[i]
+		if f == "&&" || f == ";" || f == "||" {
+			meaningful = nil
+			continue
+		}
+		if skip[f] || strings.Contains(f, "=") {
+			continue
+		}
+		if f == "cd" && i+1 < len(fields) {
+			i++
+			continue
+		}
+		if strings.HasPrefix(f, "/tmp/") || strings.HasPrefix(f, "/var/") {
+			f = filepath.Base(f)
+		}
+		meaningful = append(meaningful, f)
+		if len(meaningful) >= 2 {
+			break
+		}
+	}
+	if len(meaningful) == 0 {
 		return "job"
 	}
-	if len(fields) >= 2 {
-		return fields[0] + " " + fields[1]
-	}
-	return fields[0]
+	return strings.Join(meaningful, " ")
 }

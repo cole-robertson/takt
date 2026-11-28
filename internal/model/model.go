@@ -167,6 +167,9 @@ type Job struct {
 	Inputs        []string          `json:"inputs,omitempty"`
 	Artifacts     []string          `json:"artifacts,omitempty"`
 	AfterJobID    string            `json:"after_job_id,omitempty"` // Chain: start from this job's result commit
+	Detached      bool              `json:"detached,omitempty"`     // True for `takt submit`; false for waiting `takt run`
+	SubmitterPID  int               `json:"submitter_pid,omitempty"`
+	WaitReason    string            `json:"wait_reason,omitempty"`  // Populated live in Status() for queued jobs
 	SecretNames   []string          `json:"secret_names,omitempty"`
 	SealedSecrets map[string]string `json:"-"` // In-memory only: machineName -> base64 NaCl sealed box; never persisted.
 	Kind          string            `json:"kind"`

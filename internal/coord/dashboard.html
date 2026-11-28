@@ -196,13 +196,16 @@ header {
 }
 .timeline {
   display: flex;
+  flex-wrap: nowrap;
   align-items: stretch;
-  gap: 8px;
-  min-height: 68px;
-  padding: 8px 10px;
+  gap: 6px;
+  height: 68px;
+  width: 100%;
+  padding: 6px 8px;
   border-radius: 10px;
   background: var(--track);
-  overflow-x: auto;
+  overflow-x: hidden;
+  overflow-y: hidden;
 }
 .tl-empty {
   color: var(--muted);
@@ -211,28 +214,40 @@ header {
   align-items: center;
   padding: 0 4px;
 }
+.tl-spacer {
+  min-width: 0;
+  pointer-events: none;
+}
 .block {
   border-radius: 8px;
-  padding: 9px 11px;
+  padding: 8px 10px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  min-width: 150px;
+  min-width: 0;
+  overflow: hidden;
   position: relative;
   border: 1.5px solid var(--check-border);
   background: var(--check-bg);
 }
 .block.ship { border-color: var(--ship-border); background: var(--ship-bg); }
 .block.explore, .block.idle { border-color: var(--explore-border); background: var(--explore-bg); }
-.block.past {
-  border-style: dashed;
-  border-color: var(--line);
-  background: var(--surface);
-  opacity: .58;
-  min-width: 118px;
+.fading-row {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+  overflow: hidden;
 }
-.block.past.done { border-color: transparent; background: var(--green-soft); opacity: .72; }
-.block.past.failed { border-color: transparent; background: var(--red-soft); opacity: .78; }
+.fade-pill {
+  font: 500 10.5px/1 "JetBrains Mono", monospace;
+  padding: 3px 7px;
+  border-radius: 5px;
+  background: var(--green-soft);
+  color: var(--green);
+  white-space: nowrap;
+  transition: opacity 1s ease;
+}
+.fade-pill.failed { background: var(--red-soft); color: var(--red); }
 .block-top {
   display: flex;
   align-items: center;
@@ -356,6 +371,21 @@ const fmtDur = (sec) => {
 };
 const fmtMem = (mb) => mb >= 1024 ? (mb/1024).toFixed(mb%1024===0?0:1) + 'G' : mb + 'M';
 const esc = (s) => String(s||'').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const cleanName = (j) => {
+  let k = (j.kind || '').replace(/['"]/g, '').trim();
+  if (!k || /^(bash|sh)\s+(-lc|-c)/.test(k) || k.startsWith('/tmp/')) {
+    const raw = (j.command || k || j.id).replace(/['"]/g, '').trim();
+    const tokens = raw.split(/\s+/).filter(t => t && !/^(bash|sh|zsh|env|-lc|-c|&&|;|\|\|)$/.test(t) && !t.includes('='));
+    if (tokens.length) {
+      let first = tokens[0];
+      if (first.startsWith('/tmp/') || first.startsWith('/var/')) first = first.split('/').pop();
+      k = tokens.length > 1 && first.startsWith('bin/') ? first + ' ' + tokens[1] : first;
+    } else {
+      k = j.id.slice(-8);
+    }
+  }
+  return k;
+};
 
 function render(st) {
   const running = st.running || [];
@@ -376,35 +406,43 @@ function render(st) {
 
   const lanesEl = document.getElementById('lanes');
   lanesEl.innerHTML = machines.map(m => {
-    const mDone = recent.filter(j => j.machine === m.name && j.state !== 'running' && j.state !== 'queued').slice(0, 3).reverse();
     const mRun = running.filter(j => j.machine === m.name);
+    // Done jobs fade out and disappear 6 seconds after finishing (never take permanent lane room).
+    const mFading = recent.filter(j => {
+      if (j.machine !== m.name || j.state === 'running' || j.state === 'queued' || !j.ended_at) return false;
+      const ageMs = nowMs - Date.parse(j.ended_at);
+      return ageMs >= 0 && ageMs < 6000;
+    }).slice(0, 3);
 
-    const pastHTML = mDone.map(j => {
-      const dur = (j.started_at && j.ended_at) ? (Date.parse(j.ended_at)-Date.parse(j.started_at))/1000 : 0;
-      const cls = j.state === 'done' ? 'done' : j.state === 'failed' ? 'failed' : '';
-      return `<div class="block past ${cls}" data-job-id="${esc(j.id)}">
-        <div class="block-top"><span class="block-kind">${esc(j.kind || j.id.slice(-8))}</span></div>
-        <div class="block-meta"><span>${esc(j.state)}</span><span>${fmtDur(dur)}</span></div>
-      </div>`;
-    }).join('');
-
+    const totalCores = Math.max(1, m.cores || 1);
+    let usedCores = 0;
     const runHTML = mRun.map(j => {
       const p = prioNames[j.priority] || 'check';
-      const cores = (j.needs && j.needs.cores) || 1;
+      const cores = Math.max(1, (j.needs && j.needs.cores) || 1);
+      usedCores += cores;
       const mem = (j.needs && j.needs.mem_mb) || 512;
-      const weight = Math.max(1, Math.round((cores / Math.max(1, m.cores)) * 10 + (mem / Math.max(1024, m.mem_total_mb)) * 6));
       const elapsed = j.started_at ? Math.max(0, (nowMs - Date.parse(j.started_at)) / 1000) : 0;
-      return `<div class="block ${p}" data-job-id="${esc(j.id)}" data-after="${esc(j.after_job_id||'')}" style="flex:${weight} 1 160px">
+      const label = cleanName(j);
+      return `<div class="block ${p}" data-job-id="${esc(j.id)}" data-after="${esc(j.after_job_id||'')}" style="flex:${cores} 1 0%">
         <div class="block-top">
-          <span class="block-kind" title="${esc(j.command)}">${esc(j.kind || j.id)}</span>
+          <span class="block-kind" title="${esc(j.command)}">${esc(label)}</span>
           <span class="prio ${p}">${p}</span>
         </div>
         <div class="block-meta"><span>${cores}c · ${fmtMem(mem)}</span><span>${fmtDur(elapsed)}</span></div>
-        ${j.after_job_id ? `<span class="chain-tag">after ${esc(j.after_job_id.slice(-8))}</span>` : ''}
       </div>`;
     }).join('');
 
-    const body = (pastHTML || runHTML) ? (pastHTML + runHTML) : `<div class="tl-empty">Idle</div>`;
+    const idleCores = Math.max(0, totalCores - usedCores);
+    const spacer = (mRun.length && idleCores > 0) ? `<div class="tl-spacer" style="flex:${idleCores} 1 0%"></div>` : '';
+    const body = mRun.length ? (runHTML + spacer) : `<div class="tl-empty">Idle</div>`;
+
+    const fadeHTML = mFading.length ? `<div class="fading-row">${mFading.map(j => {
+      const ageMs = Math.max(0, nowMs - Date.parse(j.ended_at));
+      const op = Math.max(0.15, (1 - ageMs / 6000)).toFixed(2);
+      const cls = j.state === 'failed' ? 'failed' : '';
+      return `<span class="fade-pill ${cls}" style="opacity:${op}">${esc(cleanName(j))} · ${esc(j.state)}</span>`;
+    }).join('')}</div>` : '';
+
     return `<section class="lane">
       <div class="lane-head">
         <div class="lane-id">
@@ -420,6 +458,7 @@ function render(st) {
         </div>
       </div>
       <div class="timeline">${body}</div>
+      ${fadeHTML}
     </section>`;
   }).join('');
 
@@ -429,13 +468,14 @@ function render(st) {
     const cores = (j.needs && j.needs.cores) || 1;
     const mem = (j.needs && j.needs.mem_mb) || 512;
     const waited = j.created_at ? Math.max(0, (nowMs - Date.parse(j.created_at)) / 1000) : 0;
+    const why = j.wait_reason || (j.after_job_id ? ('after ' + j.after_job_id.slice(-8)) : 'waiting');
     return `<div class="q-item ${p}" data-job-id="${esc(j.id)}" data-after="${esc(j.after_job_id||'')}">
       <div class="block-top">
-        <span class="block-kind">${esc(j.kind || j.id)}</span>
+        <span class="block-kind">${esc(cleanName(j))}</span>
         <span class="prio ${p}">${p}</span>
       </div>
       <div class="block-meta"><span>${cores}c · ${fmtMem(mem)}</span><span>wait ${fmtDur(waited)}</span></div>
-      ${j.after_job_id ? `<span class="chain-tag">after ${esc(j.after_job_id.slice(-8))}</span>` : ''}
+      <span class="chain-tag">${esc(why)}</span>
     </div>`;
   }).join('') : `<div class="tl-empty">Queue empty</div>`;
 

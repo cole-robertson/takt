@@ -318,6 +318,8 @@ func runSubmit(stateDir string, args []string, block bool) {
 		Inputs:       inputs,
 		Artifacts:    artifacts,
 		AfterJobID:   *afterJob,
+		Detached:     !block,
+		SubmitterPID: os.Getpid(),
 		Needs: model.Needs{
 			Cores:     *cores,
 			MemMB:     parseMemMB(*mem),
@@ -495,6 +497,13 @@ func runStatus(stateDir string, args []string) {
 	}
 	fmt.Printf("\nRunning (%d), Queued (%d), Cache hits (24h): %d, Dedupe hits: %d\n",
 		len(st.Running), len(st.Queued), st.CacheHits, st.DedupeHits)
+	for _, q := range st.Queued {
+		reason := q.WaitReason
+		if reason == "" {
+			reason = "waiting"
+		}
+		fmt.Printf("  queued %-24s %-16s %dc/%dMB  (%s)\n", q.ID, q.Kind, q.Needs.Cores, q.Needs.MemMB, reason)
+	}
 	fmt.Printf("Submit-to-result (24h): median %.1fs, p90 %.1fs\n", st.MedianSubmitSec, st.P90SubmitSec)
 	if len(st.WasteHours) > 0 {
 		fmt.Printf("Wasted machine-hours (24h):")
