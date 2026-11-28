@@ -1,0 +1,6 @@
+[prepare]
+command = "go build ./..."
+inputs  = ["go.mod"]
+
+[secrets]
+SIGNING_SECRET = { from_file = ".signing.key" }

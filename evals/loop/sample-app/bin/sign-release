@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Verifies SIGNING_SECRET arrived in process env only (never on disk) and prints its SHA-256 prefix.
+set -euo pipefail
+if [ -f .signing.key ]; then
+  echo "FAIL: .signing.key must not exist on worker disk" >&2
+  exit 1
+fi
+if [ -z "${SIGNING_SECRET:-}" ]; then
+  echo "FAIL: SIGNING_SECRET is not set in environment" >&2
+  exit 1
+fi
+SIG=$(printf '%s' "$SIGNING_SECRET" | sha256sum | cut -c1-12)
+echo "SIGNED_RELEASE_OK sha256_prefix=${SIG}"
