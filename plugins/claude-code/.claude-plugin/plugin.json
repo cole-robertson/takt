@@ -1,0 +1,13 @@
+{
+  "name": "takt",
+  "version": "0.1.0",
+  "description": "Agent-native job scheduler across your machines (MCP server + Takt skill).",
+  "author": {
+    "name": "Carmine Paolino",
+    "url": "https://paolino.me"
+  },
+  "homepage": "https://takt.now",
+  "repository": "https://github.com/crmne/takt",
+  "license": "MIT",
+  "keywords": ["scheduler", "ci", "mcp", "ssh", "agents"]
+}

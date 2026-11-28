@@ -61,6 +61,8 @@ func main() {
 		runCancel(stateDir, args)
 	case "pull":
 		runPull(stateDir, args)
+	case "skill":
+		runSkill(args)
 	case "status":
 		runStatus(stateDir, args)
 	case "mcp":
@@ -90,6 +92,7 @@ Commands:
   takt submit [flags] -- <cmd>  Submit a job and print its ID immediately
   takt wait <job-id>            Block until a job finishes
   takt pull <job-id>            Fetch and apply a job's code result commit
+  takt skill install [flags]    Install the version-matched Takt skill for your coding agents
   takt logs <job-id>            Print a job's output log
   takt cancel <job-id>          Cancel a queued or running job
   takt status [--json]          Show fleet status, latency, and wasted machine-hours
@@ -556,4 +559,27 @@ func runPull(stateDir string, args []string) {
 		fatal(err)
 	}
 	fmt.Printf("Pulled code result %s from job %s into %s\n", j.ResultCommit[:9], j.ID, repoRoot)
+}
+
+func runSkill(args []string) {
+	if len(args) == 0 {
+		fatal(fmt.Errorf("usage: takt skill <install [--agents claude,codex,cursor,all]|print>"))
+	}
+	switch args[0] {
+	case "print":
+		fmt.Print(install.EmbeddedSkillMarkdown)
+	case "install":
+		fs := flag.NewFlagSet("skill install", flag.ExitOnError)
+		agents := fs.String("agents", "all", "Comma-separated agents: claude, codex, cursor, agents, or all")
+		_ = fs.Parse(args[1:])
+		written, err := install.InstallSkill("", []string{*agents})
+		if err != nil {
+			fatal(err)
+		}
+		for _, p := range written {
+			fmt.Printf("Installed Takt skill: %s\n", p)
+		}
+	default:
+		fatal(fmt.Errorf("unknown skill subcommand %q (use install or print)", args[0]))
+	}
 }

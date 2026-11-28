@@ -1,0 +1,46 @@
+package install
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestInstallSkillTargets(t *testing.T) {
+	home := t.TempDir()
+	written, err := InstallSkill(home, []string{"claude,codex", "cursor"})
+	if err != nil {
+		t.Fatalf("InstallSkill: %v", err)
+	}
+	if len(written) != 3 {
+		t.Fatalf("expected 3 files, got %v", written)
+	}
+	for _, p := range written {
+		b, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatalf("read %s: %v", p, err)
+		}
+		if string(b) != EmbeddedSkillMarkdown {
+			t.Fatalf("content mismatch in %s", p)
+		}
+		if !strings.Contains(string(b), "takt pull") || !strings.Contains(string(b), "--env") {
+			t.Fatalf("skill missing expected guidance in %s", p)
+		}
+	}
+
+	if _, err := InstallSkill(home, []string{"bogus"}); err == nil {
+		t.Fatalf("expected error for unknown agent")
+	}
+}
+
+func TestClaudePluginSkillMatchesEmbedded(t *testing.T) {
+	pluginSkill := filepath.Join("..", "..", "plugins", "claude-code", "skills", "takt", "SKILL.md")
+	b, err := os.ReadFile(pluginSkill)
+	if err != nil {
+		t.Fatalf("read plugin skill: %v", err)
+	}
+	if string(b) != EmbeddedSkillMarkdown {
+		t.Fatalf("plugins/claude-code/skills/takt/SKILL.md drifted from internal/install/SKILL.md")
+	}
+}

@@ -95,11 +95,36 @@ Check fleet utilization, latency, and wasted machine-hours:
 takt status
 ```
 
-## 4. Connect your coding agents via MCP
+## 4. Connect your coding agents (skill and MCP)
+
+Takt embeds its version-matched skill (`SKILL.md`) inside the binary so your agents always match the Takt release you run.
+
+### Claude Code (plugin or CLI)
+
+The repository includes a Claude Code plugin at `plugins/claude-code` that bundles both the `takt mcp` server and the Takt skill in one install:
 
 ```sh
+claude --plugin-dir /path/to/takt/plugins/claude-code
+```
+
+Or install the skill and MCP server directly:
+
+```sh
+takt skill install --agents claude
 claude mcp add takt -- ~/.local/bin/takt mcp
+```
+
+### Codex
+
+```sh
+takt skill install --agents codex
 codex mcp add takt -- ~/.local/bin/takt mcp
+```
+
+### Cursor and other agents
+
+```sh
+takt skill install --agents claude,codex,cursor
 ```
 
 Every MCP tool description includes the rule: *Takt queues work across your machines; it never vetoes a task.* Agents submit heavy builds and tests instead of running them inside their session or skipping verification when a machine is busy.

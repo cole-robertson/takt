@@ -1,0 +1,63 @@
+---
+name: takt
+description: Run heavy builds, tests, browsers, renders, and evals through Takt across your machines instead of locally in the agent session.
+license: MIT
+metadata:
+  version: "0.1.0"
+---
+
+# Work with Takt
+
+Takt is a pure job runner across your machines (Linux, macOS, Windows). It queues work and never vetoes a task: a busy machine means wait for your result, never skip verification.
+
+## Send heavy work to Takt, not your session
+
+Never run full test suites, compilers, browsers, video renders, or evals directly inside your session. Hand them to `takt run` (or the `takt` MCP `submit` tool) with realistic `--mem` and `--cores`:
+
+```sh
+# Full test suite (realistic size: 8 cores, 14 GB)
+takt run --cores 8 --mem 14G -- bin/ci
+
+# Unit tests with a branch database (plain env var via --env)
+takt run --cores 4 --mem 4G --env TEST_DATABASE=app_test_fix -- bin/rails test
+
+# Quick lint or single check
+takt run --cores 2 --mem 2G -- bin/rubocop
+```
+
+Pass `--feature local` only when the job needs this machine's local services, hardware (GPU, attached device), or a dev server. Leave it off when the repository has a `takt.toml` so Takt can place the job on any idle machine.
+
+## Chain jobs and bring results back
+
+Every job takes a clean git snapshot of your code (plus any `--input` files) and returns a code commit if code changed (plus any `--artifact` files):
+
+```sh
+# 1. Generate or render on whichever machine fits, bringing back a binary artifact
+JOB=$(takt submit --cores 4 --mem 8G --input clip.mov --artifact 'renders/*.mp4' -- ./render.sh | awk '{print $1}')
+
+# 2. Chain tests onto that job's result commit (stops automatically if JOB fails)
+takt run --after "$JOB" --cores 4 --mem 4G -- bin/rails test
+
+# 3. Apply code changes from a job into your branch only when you want them
+takt pull "$JOB"
+```
+
+## Secrets vs plain environment variables
+
+- **Secrets** (`RAILS_MASTER_KEY`, API tokens) belong in `[secrets]` in `takt.toml` (`from_env` or `from_file`). Takt seals them to the chosen worker's public key and injects them only into the job's process environment; they never touch disk, logs, or SQLite.
+- **Plain values** (`TEST_DATABASE`, `CI_PART`, `RAILS_ENV`) go on the command line with repeatable `--env NAME` or `--env NAME=VALUE` (or `env` on MCP `submit`). Takt never forwards your whole shell environment.
+
+## Never poll
+
+Do not loop on `takt status` asking "done yet?". Use `takt run` or `takt wait <job-id>` (which block until completion), or MCP `submit` (which returns inline for commands under 10 seconds and pushes completion otherwise).
+
+## Land with plain Git
+
+Takt never touches `main` or GitHub. Land your branch with plain Git:
+
+```sh
+takt pull "$JOB"                # if a job produced code changes you want
+git fetch origin main && git rebase origin/main
+takt run --cores 8 --mem 14G -- bin/ci
+git push origin HEAD:main       # if rejected because main moved, rebase and repeat
+```

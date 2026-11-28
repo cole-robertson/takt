@@ -10,22 +10,6 @@ import (
 	taktssh "takt.now/takt/internal/ssh"
 )
 
-const skillMarkdown = `---
-name: takt
-description: Run heavy builds, tests, and benchmarks through Takt across your machines instead of locally in the agent session.
----
-
-# Takt
-
-Never run heavy builds, full test suites, or benchmarks directly in your session.
-Submit them through Takt (via the ` + "`takt`" + ` MCP tools or ` + "`takt run`" + `).
-
-Rules:
-- Takt queues work across your machines; it never vetoes a task. A busy machine means wait for your result, never skip verification.
-- Declare what the job needs (` + "`cores`" + `, ` + "`mem_mb`" + `, ` + "`features`" + `) and its priority (` + "`ship`" + `, ` + "`check`" + `, ` + "`explore`" + `, ` + "`idle`" + `).
-- Give split checks a shared ` + "`group_id`" + ` with ` + "`fail_fast: true`" + `, and repeated branch checks a ` + "`supersede_key`" + ` so stale runs stop early.
-`
-
 // Init sets up the SSH key, coordinator service, skill file, and prints reachable SSH hosts.
 func Init(binPath string) error {
 	home, err := os.UserHomeDir()
@@ -63,12 +47,10 @@ func Init(binPath string) error {
 		fmt.Printf("Service auto-install not yet supported on %s; run `takt serve` manually.\n", runtime.GOOS)
 	}
 
-	// 3. Install agent skill.
-	skillDir := filepath.Join(home, ".agents", "skills", "takt")
-	if err := os.MkdirAll(skillDir, 0o755); err == nil {
-		skillPath := filepath.Join(skillDir, "SKILL.md")
-		if err := os.WriteFile(skillPath, []byte(skillMarkdown), 0o644); err == nil {
-			fmt.Printf("Installed Takt agent skill: %s\n", skillPath)
+	// 3. Install embedded agent skill for all coding agents.
+	if written, err := InstallSkill(home, []string{"all"}); err == nil {
+		for _, p := range written {
+			fmt.Printf("Installed Takt agent skill: %s\n", p)
 		}
 	}
 

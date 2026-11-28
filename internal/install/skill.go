@@ -1,0 +1,77 @@
+package install
+
+import (
+	_ "embed"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+//go:embed SKILL.md
+var EmbeddedSkillMarkdown string
+
+// SkillTargets maps agent names to the directory where they discover skills.
+var SkillTargets = map[string]string{
+	"agents": ".agents/skills/takt",
+	"claude": ".claude/skills/takt",
+	"codex":  ".codex/skills/takt",
+	"cursor": ".cursor/skills/takt",
+}
+
+// InstallSkill writes the embedded SKILL.md to each requested agent's skill directory
+// under homeDir (defaults to os.UserHomeDir). Passing empty or ["all"] installs to all targets.
+func InstallSkill(homeDir string, agents []string) ([]string, error) {
+	if homeDir == "" {
+		var err error
+		homeDir, err = os.UserHomeDir()
+		if err != nil {
+			return nil, err
+		}
+	}
+	var chosen []string
+	if len(agents) == 0 {
+		chosen = []string{"agents", "claude", "codex", "cursor"}
+	} else {
+		seen := map[string]bool{}
+		for _, raw := range agents {
+			for _, part := range strings.Split(raw, ",") {
+				a := strings.ToLower(strings.TrimSpace(part))
+				if a == "" {
+					continue
+				}
+				if a == "all" {
+					for _, k := range []string{"agents", "claude", "codex", "cursor"} {
+						if !seen[k] {
+							seen[k] = true
+							chosen = append(chosen, k)
+						}
+					}
+					continue
+				}
+				if _, ok := SkillTargets[a]; !ok {
+					return nil, fmt.Errorf("unknown agent %q (use claude, codex, cursor, agents, or all)", a)
+				}
+				if !seen[a] {
+					seen[a] = true
+					chosen = append(chosen, a)
+				}
+			}
+		}
+	}
+
+	var written []string
+	for _, agent := range chosen {
+		rel := SkillTargets[agent]
+		dir := filepath.Join(homeDir, rel)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return written, err
+		}
+		dst := filepath.Join(dir, "SKILL.md")
+		if err := os.WriteFile(dst, []byte(EmbeddedSkillMarkdown), 0o644); err != nil {
+			return written, err
+		}
+		written = append(written, dst)
+	}
+	return written, nil
+}
