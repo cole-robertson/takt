@@ -3,7 +3,6 @@
 package worker
 
 import (
-	"context"
 	"encoding/json"
 	"math"
 	"os"
@@ -399,32 +398,18 @@ func probeLinuxSensors(t *model.MachineTelemetry, gpus []model.GPU) {
 }
 
 func probeDarwinCPUAndLoad(t *model.MachineTelemetry) {
-	if out, err := exec.Command("sysctl", "-n", "vm.loadavg").Output(); err == nil {
-		s := strings.Trim(strings.TrimSpace(string(out)), "{}")
-		fields := strings.Fields(s)
-		if len(fields) >= 3 {
-			t.Load1, _ = strconv.ParseFloat(fields[0], 64)
-			t.Load5, _ = strconv.ParseFloat(fields[1], 64)
-			t.Load15, _ = strconv.ParseFloat(fields[2], 64)
-		}
+	if l1, l5, l15, ok := sysctlLoadAvg(); ok {
+		t.Load1 = math.Round(l1*100) / 100
+		t.Load5 = math.Round(l5*100) / 100
+		t.Load15 = math.Round(l15*100) / 100
 	}
-	if out, err := exec.Command("sysctl", "-n", "kern.boottime").Output(); err == nil {
-		s := string(out)
-		if idx := strings.Index(s, "sec = "); idx >= 0 {
-			rest := s[idx+6:]
-			if comma := strings.Index(rest, ","); comma > 0 {
-				if sec, err := strconv.ParseInt(strings.TrimSpace(rest[:comma]), 10, 64); err == nil && sec > 0 {
-					t.UptimeSec = time.Now().Unix() - sec
-				}
-			}
-		}
+	if boot, ok := sysctlBootTime(); ok {
+		t.UptimeSec = time.Now().Unix() - boot.Unix()
 	}
-	if out, err := exec.Command("ps", "-A", "-o", "%cpu").Output(); err == nil {
+	if rows, err := psSnapshot(); err == nil {
 		var sum float64
-		for _, line := range strings.Split(string(out), "\n")[1:] {
-			if v, err := strconv.ParseFloat(strings.TrimSpace(line), 64); err == nil {
-				sum += v
-			}
+		for _, r := range rows {
+			sum += r.CPUPct
 		}
 		if cores := float64(runtime.NumCPU()); cores > 0 {
 			total := clampPct(sum / cores)
@@ -443,31 +428,14 @@ func probeDarwinMem(t *model.MachineTelemetry, memTotalMB, memAvailMB int) {
 		t.MemAppsMB = used
 		t.MemFreeMB = memAvailMB
 	}
-	if out, err := exec.Command("sysctl", "-n", "vm.swapusage").Output(); err == nil {
-		// e.g. "total = 2048.00M  used = 512.00M  free = 1536.00M"
-		s := string(out)
-		parseM := func(key string) int {
-			idx := strings.Index(s, key)
-			if idx < 0 {
-				return 0
-			}
-			fields := strings.Fields(s[idx+len(key):])
-			if len(fields) == 0 {
-				return 0
-			}
-			val := strings.TrimSuffix(fields[0], "M")
-			f, _ := strconv.ParseFloat(val, 64)
-			return int(f)
-		}
-		t.SwapTotalMB = parseM("total = ")
-		t.SwapUsedMB = parseM("used = ")
+	if total, used, ok := sysctlSwapMB(); ok {
+		t.SwapTotalMB = total
+		t.SwapUsedMB = used
 	}
 }
 
 func probeDarwinDiskNet(t *model.MachineTelemetry, cur *probeCounters, prev probeCounters, validDelta bool, dtSec float64) {
-	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
-	defer cancel()
-	if out, err := exec.CommandContext(ctx, "netstat", "-ibn").Output(); err == nil {
+	if out, err := liveOutput("netstat", "-ibn"); err == nil {
 		var rx, tx uint64
 		seen := map[string]bool{}
 		for _, line := range strings.Split(string(out), "\n")[1:] {
@@ -495,9 +463,7 @@ func probeDarwinDiskNet(t *model.MachineTelemetry, cur *probeCounters, prev prob
 }
 
 func probeTopProcesses(cores int) (topCPU, topMem []model.ProcStat) {
-	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, "ps", "-eo", "comm,%cpu,rss").Output()
+	rows, err := psSnapshot()
 	if err != nil {
 		return nil, nil
 	}
@@ -510,17 +476,8 @@ func probeTopProcesses(cores int) (topCPU, topMem []model.ProcStat) {
 		rssKB int64
 	}
 	byName := map[string]*agg{}
-	for _, line := range strings.Split(string(out), "\n")[1:] {
-		fields := strings.Fields(line)
-		if len(fields) < 3 {
-			continue
-		}
-		rss, err1 := strconv.ParseInt(fields[len(fields)-1], 10, 64)
-		cpu, err2 := strconv.ParseFloat(fields[len(fields)-2], 64)
-		if err1 != nil || err2 != nil {
-			continue
-		}
-		name := filepath.Base(strings.Join(fields[:len(fields)-2], " "))
+	for _, r := range rows {
+		name := filepath.Base(r.Comm)
 		if name == "" || name == "ps" || strings.HasPrefix(name, "[") {
 			continue
 		}
@@ -530,8 +487,8 @@ func probeTopProcesses(cores int) (topCPU, topMem []model.ProcStat) {
 			byName[name] = a
 		}
 		a.count++
-		a.cpu += cpu / float64(cores)
-		a.rssKB += rss
+		a.cpu += r.CPUPct / float64(cores)
+		a.rssKB += r.RSSKB
 	}
 	var all []model.ProcStat
 	for name, a := range byName {

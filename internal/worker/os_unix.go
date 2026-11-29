@@ -71,19 +71,19 @@ func probeCPUAndLoad() (cpuPct float64, load1 float64) {
 		return
 	}
 	if runtime.GOOS == "darwin" {
-		if out, err := exec.Command("sysctl", "-n", "vm.loadavg").Output(); err == nil {
+		if l1, _, _, ok := sysctlLoadAvg(); ok {
+			load1 = l1
+		} else if out, err := exec.Command("sysctl", "-n", "vm.loadavg").Output(); err == nil {
 			s := strings.Trim(strings.TrimSpace(string(out)), "{}")
 			fields := strings.Fields(s)
 			if len(fields) >= 1 {
 				load1, _ = strconv.ParseFloat(fields[0], 64)
 			}
 		}
-		if out, err := exec.Command("ps", "-A", "-o", "%cpu").Output(); err == nil {
+		if rows, err := psSnapshot(); err == nil {
 			var sum float64
-			for _, line := range strings.Split(string(out), "\n")[1:] {
-				if v, err := strconv.ParseFloat(strings.TrimSpace(line), 64); err == nil {
-					sum += v
-				}
+			for _, r := range rows {
+				sum += r.CPUPct
 			}
 			if cores := float64(runtime.NumCPU()); cores > 0 {
 				cpuPct = sum / cores
@@ -127,11 +127,13 @@ func probeMemory() (totalMB, availMB int, psi float64) {
 		return
 	}
 	if runtime.GOOS == "darwin" {
-		if out, err := exec.Command("sysctl", "-n", "hw.memsize").Output(); err == nil {
+		if b, ok := sysctlMemSize(); ok {
+			totalMB = int(b / (1024 * 1024))
+		} else if out, err := exec.Command("sysctl", "-n", "hw.memsize").Output(); err == nil {
 			b, _ := strconv.ParseInt(strings.TrimSpace(string(out)), 10, 64)
 			totalMB = int(b / (1024 * 1024))
 		}
-		if out, err := exec.Command("vm_stat").Output(); err == nil {
+		if out, err := liveOutput("vm_stat"); err == nil {
 			var pageSize, free, inactive, spec, purge int64
 			for _, line := range strings.Split(string(out), "\n") {
 				if strings.Contains(line, "page size of") {
@@ -161,7 +163,7 @@ func probeMemory() (totalMB, availMB int, psi float64) {
 		}
 		// macOS memory_pressure accounts for reclaimable file-backed cache like the kernel does.
 		if totalMB > 0 {
-			if out, err := exec.Command("memory_pressure").Output(); err == nil {
+			if out, err := liveOutput("memory_pressure"); err == nil {
 				if pct := parseDarwinMemoryPressurePct(string(out)); pct > 0 {
 					mpAvail := totalMB * pct / 100
 					if mpAvail > availMB {
@@ -181,24 +183,16 @@ func probeMemory() (totalMB, availMB int, psi float64) {
 }
 
 func probeAgentSessionRSSMB() int {
-	out, err := exec.Command("ps", "-A", "-o", "comm=,rss=").Output()
+	rows, err := psSnapshot()
 	if err != nil {
 		return 0
 	}
 	var kb int64
-	for _, line := range strings.Split(string(out), "\n") {
-		fields := strings.Fields(line)
-		if len(fields) < 2 {
-			continue
-		}
-		rss, err := strconv.ParseInt(fields[len(fields)-1], 10, 64)
-		if err != nil {
-			continue
-		}
-		name := strings.ToLower(filepath.Base(strings.Join(fields[:len(fields)-1], " ")))
+	for _, r := range rows {
+		name := strings.ToLower(filepath.Base(r.Comm))
 		for _, k := range []string{"claude", "codex", "agy", "antigravity", "herdr", "cursor-agent", "gemini", "copilot", "opencode", "grok"} {
 			if name == k || strings.HasPrefix(name, k+"-") {
-				kb += rss
+				kb += r.RSSKB
 				break
 			}
 		}

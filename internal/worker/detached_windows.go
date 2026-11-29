@@ -59,3 +59,8 @@ func isDetachedRunnerAlive(dir, _ string, _ int) bool {
 	p, err := os.FindProcess(pid)
 	return err == nil && p != nil
 }
+
+// detachProcess starts cmd detached from the SSH session's console.
+func detachProcess(cmd *exec.Cmd) {
+	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: createNewProcessGroup | detachedProcess}
+}

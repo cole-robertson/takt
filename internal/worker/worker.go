@@ -78,11 +78,17 @@ func Probe(name, sshHost string) model.Machine {
 		Online:      true,
 		LastProbeAt: time.Now(),
 	}
-	m.CPUUsePct, m.Load1 = probeCPUAndLoad()
-	m.MemTotalMB, m.MemAvailMB, m.MemPSI = probeMemory()
-	m.FreeDiskGB = probeFreeDiskGB()
-	m.GPUs = probeGPUs()
-	m.Telemetry = probeTelemetry(m.MemTotalMB, m.MemAvailMB, m.GPUs)
+	prof := newProbeProfiler()
+	if runtime.GOOS == "darwin" {
+		prefetchLive([][]string{append([]string{"ps"}, psSnapshotArgs...), {"vm_stat"}, {"memory_pressure"}, {"netstat", "-ibn"}})
+	} else if runtime.GOOS == "linux" {
+		prefetchLive([][]string{append([]string{"ps"}, psSnapshotArgs...)})
+	}
+	prof.step("cpu_load", func() { m.CPUUsePct, m.Load1 = probeCPUAndLoad() })
+	prof.step("memory", func() { m.MemTotalMB, m.MemAvailMB, m.MemPSI = probeMemory() })
+	prof.step("disk", func() { m.FreeDiskGB = probeFreeDiskGB() })
+	prof.step("gpus", func() { m.GPUs = probeGPUs() })
+	prof.step("telemetry", func() { m.Telemetry = probeTelemetry(m.MemTotalMB, m.MemAvailMB, m.GPUs) })
 	if m.Telemetry != nil {
 		if m.Telemetry.CPUUserPct+m.Telemetry.CPUSysPct > 0 {
 			m.CPUUsePct = m.Telemetry.CPUUserPct + m.Telemetry.CPUSysPct
@@ -91,23 +97,52 @@ func Probe(name, sshHost string) model.Machine {
 			m.Load1 = m.Telemetry.Load1
 		}
 	}
-	m.Features = probeFeatures()
-	if m.Docker = ProbeDocker(); m.Docker != nil {
-		m.Features = append(m.Features, "docker")
-	}
+	prof.step("static", func() {
+		sp := loadStaticProbe()
+		m.Features = append([]string(nil), sp.Features...)
+		m.Tools = append([]string(nil), sp.Tools...)
+		m.PkgManager = sp.PkgManager
+		m.Docker = sp.Docker
+	})
 	if len(m.GPUs) > 0 {
 		m.Features = append(m.Features, "gpu", "cuda", "nvenc")
 	}
-	m.Features = appendServiceFeatures(m.Features)
-	m.Tools = probeTools(m.Features)
-	m.PkgManager = probePkgManager()
 	if sshHost == "local" {
 		m.Features = append(m.Features, "local")
 	}
 	if pub, err := secrets.EnsureWorkerKey(""); err == nil {
 		m.PubKey = pub
 	}
+	prof.done()
 	return m
+}
+
+// probeProfiler prints per-step probe durations to stderr when
+// TAKT_PROBE_PROFILE=1, so a slow heartbeat can be traced on the worker.
+type probeProfiler struct {
+	on    bool
+	start time.Time
+	steps []string
+}
+
+func newProbeProfiler() *probeProfiler {
+	return &probeProfiler{on: os.Getenv("TAKT_PROBE_PROFILE") == "1", start: time.Now()}
+}
+
+func (p *probeProfiler) step(name string, fn func()) {
+	if !p.on {
+		fn()
+		return
+	}
+	t0 := time.Now()
+	fn()
+	p.steps = append(p.steps, fmt.Sprintf("%s=%dms", name, time.Since(t0).Milliseconds()))
+}
+
+func (p *probeProfiler) done() {
+	if p.on {
+		fmt.Fprintf(os.Stderr, "probe profile: total=%dms %s\n", time.Since(p.start).Milliseconds(), strings.Join(p.steps, " "))
+	}
 }
 
 func appendServiceFeatures(features []string) []string {
@@ -402,6 +437,9 @@ func RunExec(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 }
 
 func probeGPUs() []model.GPU {
+	if runtime.GOOS == "darwin" {
+		return nil // no NVIDIA driver on macOS; skip the PATH search for nvidia-smi
+	}
 	out, err := exec.Command("nvidia-smi", "--query-gpu=name,memory.total,memory.used,utilization.gpu,temperature.gpu,power.draw,fan.speed", "--format=csv,noheader,nounits").Output()
 	if err != nil {
 		return nil
@@ -595,6 +633,9 @@ func RunCLI(args []string) int {
 		b, _ := json.Marshal(res)
 		fmt.Fprintf(os.Stderr, "\n__TAKT_RESULT__%s\n", string(b))
 		return res.ExitCode
+	case "refresh-probe-cache":
+		RefreshStaticProbe()
+		return 0
 	case "check-tools":
 		found := CheckTools(args[1:])
 		_ = json.NewEncoder(os.Stdout).Encode(found)

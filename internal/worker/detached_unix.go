@@ -144,3 +144,8 @@ func isDetachedRunnerAlive(dir, jobID string, attempt int) bool {
 	}
 	return syscall.Kill(pid, 0) == nil
 }
+
+// detachProcess starts cmd in a session of its own so it outlives the SSH session.
+func detachProcess(cmd *exec.Cmd) {
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+}
