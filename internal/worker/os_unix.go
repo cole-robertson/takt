@@ -230,9 +230,11 @@ func probeFreeDiskGB() int {
 func probeFeatures() []string {
 	feats := []string{runtime.GOOS, runtime.GOARCH}
 	probes := map[string]string{
-		"kvm":           "test -w /dev/kvm",
-		"xcode":         "xcode-select -p >/dev/null 2>&1",
-		"ios-simulator": "xcrun simctl list devices >/dev/null 2>&1",
+		"kvm":   "test -w /dev/kvm",
+		"xcode": "xcode-select -p >/dev/null 2>&1",
+		// xcrun on a Mac without developer tools opens Apple's installer
+		// dialog, so only ask it once xcode-select knows a developer directory.
+		"ios-simulator": "xcode-select -p >/dev/null 2>&1 && xcrun simctl list devices >/dev/null 2>&1",
 		"ruby":          "command -v ruby >/dev/null 2>&1 || test -x \"$HOME/.local/share/mise/shims/ruby\"",
 		"go":            "command -v go >/dev/null 2>&1",
 		"node":          "command -v node >/dev/null 2>&1 || test -x \"$HOME/.local/share/mise/shims/node\"",
