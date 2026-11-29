@@ -72,6 +72,9 @@ func fitsDocker(m model.Machine, j model.Job, n model.Needs) bool {
 	if j.Container.GPU && !m.Docker.GPU {
 		return false
 	}
+	if len(j.Container.Compose) > 0 && !m.Docker.Compose {
+		return false
+	}
 	minCores := (n.Cores + 1) / 2
 	if m.Docker.CPUs > 0 && m.Docker.CPUs < minCores {
 		return false
@@ -161,6 +164,8 @@ func ExplainRefusal(m model.Machine, u MachineUsage, j model.Job, n model.Needs,
 			return "no Docker daemon"
 		case j.Container.GPU && !m.Docker.GPU:
 			return "Docker has no GPU runtime"
+		case len(j.Container.Compose) > 0 && !m.Docker.Compose:
+			return "no docker compose for sidecars"
 		default:
 			return fmt.Sprintf("Docker VM too small (%dc/%dMB)", m.Docker.CPUs, m.Docker.MemMB)
 		}

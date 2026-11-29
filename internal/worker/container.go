@@ -96,6 +96,9 @@ func ProbeDocker() *model.DockerEngine {
 	if len(f) == 4 && strings.Contains(f[3], "nvidia") {
 		e.GPU = true
 	}
+	if _, err := docker(ctx, "compose", "version", "--short"); err == nil {
+		e.Compose = true
+	}
 	return e
 }
 
@@ -261,11 +264,20 @@ func ensureImage(ctx context.Context, repoRoot, repoID string, c *model.Containe
 		if c.Image == "" {
 			return "", fmt.Errorf("no image to run")
 		}
-		if _, err := docker(ctx, "image", "inspect", "--format", "{{.Id}}", c.Image); err == nil {
-			return c.Image, nil
+		// A cached image of another architecture would run emulated: pull the native one.
+		daemon, _ := docker(ctx, "info", "--format", "{{.OSType}}/{{.Architecture}}")
+		platform := normalizePlatform(daemon)
+		if have, err := docker(ctx, "image", "inspect", "--format", "{{.Os}}/{{.Architecture}}", c.Image); err == nil {
+			if platform == "" || normalizePlatform(have) == platform {
+				return c.Image, nil
+			}
 		}
 		fmt.Fprintf(out, "takt: pulling %s\n", c.Image)
-		if err := dockerStream(ctx, out, "pull", c.Image); err != nil {
+		pull := []string{"pull", "--quiet"}
+		if platform != "" {
+			pull = append(pull, "--platform", platform)
+		}
+		if err := dockerStream(ctx, out, append(pull, c.Image)...); err != nil {
 			return "", fmt.Errorf("pull %s: %w", c.Image, err)
 		}
 		return c.Image, nil

@@ -354,3 +354,29 @@ func TestJobWithoutSnapshotNeverPlacedOnRemoteMachine(t *testing.T) {
 		t.Fatalf("job with snapshot should fit remote machine")
 	}
 }
+
+func TestContainerJobsNeedFittingDocker(t *testing.T) {
+	now := time.Now()
+	n := model.Needs{Cores: 8, MemMB: 12288}
+	j := model.Job{Container: &model.Container{Compose: []string{"c.yaml"}}}
+	mac := model.Machine{Name: "mini", Online: true, Cores: 10, MemTotalMB: 16384, MemAvailMB: 14000,
+		Docker: &model.DockerEngine{CPUs: 6, MemMB: 7923, Compose: true}}
+	if MachineFitsStatic(mac, j, n, now) {
+		t.Fatal("12G job fit an 8G Docker VM")
+	}
+	n.MemMB = 4096
+	if !MachineFitsStatic(mac, j, n, now) {
+		t.Fatal("4G job refused by the VM")
+	}
+	mac.Docker.Compose = false
+	if MachineFitsStatic(mac, j, n, now) || ExplainRefusal(mac, MachineUsage{}, j, n, nil, now) != "no docker compose for sidecars" {
+		t.Fatal("compose job placed without compose")
+	}
+	mac.Docker = nil
+	if MachineFitsStatic(mac, j, n, now) {
+		t.Fatal("container job placed without Docker")
+	}
+	if !MachineFitsStatic(mac, model.Job{}, n, now) {
+		t.Fatal("host job refused")
+	}
+}

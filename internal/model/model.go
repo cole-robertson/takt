@@ -96,7 +96,8 @@ type DockerEngine struct {
 	Platform string `json:"platform"` // e.g. linux/arm64
 	CPUs     int    `json:"cpus"`
 	MemMB    int    `json:"mem_mb"`
-	GPU      bool   `json:"gpu,omitempty"` // nvidia runtime available
+	GPU      bool   `json:"gpu,omitempty"`     // nvidia runtime available
+	Compose  bool   `json:"compose,omitempty"` // docker compose plugin, for sidecars
 }
 
 // Constraints are machine-side policies limiting what a host will accept.
