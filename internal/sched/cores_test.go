@@ -71,3 +71,14 @@ func TestAsksNoMachineWillEverHaveAreRefused(t *testing.T) {
 		t.Fatalf("no machine can run it at all is another error: %q", why)
 	}
 }
+
+func TestStockMacTakesNoJobsUntilTartVMs(t *testing.T) {
+	mac := model.Machine{Name: "mac-mini", OS: "darwin", Link: true, Online: true, Cores: 10, MemTotalMB: 16384, MemAvailMB: 14000, Features: []string{"darwin", "ruby"}}
+	job := model.Job{Needs: model.Needs{Cores: 1, MemMB: 512}}
+	if MachineFitsStatic(mac, job, job.Needs, time.Now()) {
+		t.Fatal("a stock Mac took a host job")
+	}
+	if why := ExplainRefusal(mac, MachineUsage{}, job, job.Needs, nil, time.Now()); !strings.Contains(why, "Tart") {
+		t.Fatalf("reason %q", why)
+	}
+}

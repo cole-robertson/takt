@@ -27,9 +27,8 @@ for f in takt-linux-amd64 takt-linux-arm64 takt-darwin-arm64; do
   cp dist/$f ~/.local/share/takt/bin/$f.new && mv ~/.local/share/takt/bin/$f.new ~/.local/share/takt/bin/$f
 done
 
-echo "Deploying worker binaries to zenbook and flow..."
+echo "Deploying the worker binary to zenbook (joined machines update themselves)..."
 ssh -o ConnectTimeout=5 -i ~/.ssh/takt_ed25519 zenbook.local 'sh -c "cat > \"\$HOME/.local/bin/takt.new\" && chmod 755 \"\$HOME/.local/bin/takt.new\" && mv \"\$HOME/.local/bin/takt.new\" \"\$HOME/.local/bin/takt\""' < dist/takt-linux-amd64 || echo "warning: zenbook unreachable (skipped)"
-ssh -o ConnectTimeout=5 -i ~/.ssh/takt_ed25519 flow.local 'sh -c "cat > \"\$HOME/.local/bin/takt.new\" && chmod 755 \"\$HOME/.local/bin/takt.new\" && mv \"\$HOME/.local/bin/takt.new\" \"\$HOME/.local/bin/takt\""' < dist/takt-linux-amd64 || echo "warning: flow unreachable (skipped)"
 
 cp dist/takt-linux-amd64 ~/.local/bin/takt.new
 chmod 755 ~/.local/bin/takt.new

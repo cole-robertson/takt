@@ -158,6 +158,9 @@ type MachineUsage struct {
 // ExplainRefusal returns the exact admission check that prevented j from starting on m right now,
 // or "" if j fits on m. Mirrors MachineFitsStatic, MachineFitsNow, and nomination checks.
 func ExplainRefusal(m model.Machine, u MachineUsage, j model.Job, n model.Needs, nom *Nomination, now time.Time) string {
+	if WaitsForVMs(m) {
+		return "a stock Mac; it runs jobs once macOS jobs run in Tart VMs"
+	}
 	if !m.Online {
 		return "offline"
 	}
@@ -422,6 +425,9 @@ func MachineFitsStatic(m model.Machine, j model.Job, n model.Needs, now time.Tim
 	if j.SnapshotRef == "" && j.WorkDir != "" && m.SSHHost != "local" && m.Name != "local" {
 		return false
 	}
+	if WaitsForVMs(m) {
+		return false
+	}
 	if !featuresFit(m, n) {
 		return false
 	}
@@ -447,6 +453,14 @@ func MachineFitsStatic(m model.Machine, j model.Job, n model.Needs, now time.Tim
 		return false
 	}
 	return true
+}
+
+// WaitsForVMs says whether m is a Mac joined the v2 way, which stays stock
+// (no Homebrew, Docker or Xcode) and runs jobs only in Tart VMs. Until that
+// runner exists it takes no jobs: host jobs placed there failed for want of
+// the tools a host-prepared Mac had.
+func WaitsForVMs(m model.Machine) bool {
+	return m.Link && m.OS == "darwin"
 }
 
 // featuresFit says whether m has every feature n needs and refuses none of them.
