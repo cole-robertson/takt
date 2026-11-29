@@ -15,7 +15,7 @@ description: Complete command-line and Model Context Protocol tool reference for
 takt init
 ```
 
-Generates `~/.ssh/takt_ed25519` if missing, installs and starts the coordinator user service (`systemd --user` on Linux, `launchd` on macOS), installs `~/.agents/skills/takt/SKILL.md`, and lists hosts from `~/.ssh/config`.
+Inside a git repository, says how its jobs run (its devcontainer or Dockerfile, or the host). Outside one, `takt setup` generates `~/.ssh/takt_ed25519` if missing, installs and starts the coordinator user service (`systemd --user` on Linux, `launchd` on macOS), installs `~/.agents/skills/takt/SKILL.md`, and lists hosts from `~/.ssh/config`.
 
 ```sh
 takt serve

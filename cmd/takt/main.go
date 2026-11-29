@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"takt.now/takt/internal/config"
+	"takt.now/takt/internal/container"
 	"takt.now/takt/internal/coord"
 	"takt.now/takt/internal/gitship"
 	"takt.now/takt/internal/install"
@@ -147,7 +148,7 @@ func runProjectInit(args []string) {
 	dir := fs.String("dir", "", "Repository directory (defaults to current working directory)")
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage: takt init [--dir DIR]")
-		fmt.Fprintln(os.Stderr, "Create a starter takt.toml at the root of this git repository (detects Cargo, Nix, Go, Ruby, Node, Python).")
+		fmt.Fprintln(os.Stderr, "Say how Takt runs this repository: in its devcontainer or Dockerfile, or on the host.")
 		fmt.Fprintln(os.Stderr, "For machine setup (SSH key, coordinator service, takt protect, skills), run: takt setup")
 		fs.PrintDefaults()
 	}
@@ -160,15 +161,24 @@ func runProjectInit(args []string) {
 	if err != nil || root == "" {
 		fatal(fmt.Errorf("takt init must be run inside a git repository (for machine setup, use: takt setup)"))
 	}
-	p, created, summary, err := config.InitProject(root)
+	image, dockerfile := "", ""
+	cfg, _, _ := config.FindAndLoad(root)
+	if cfg != nil {
+		image, dockerfile = cfg.Image, cfg.Dockerfile
+	}
+	spec, err := container.Detect(root, image, dockerfile)
 	if err != nil {
 		fatal(err)
 	}
-	if !created {
-		fmt.Printf("%s already exists\n", p)
-		return
+	detected := ""
+	if spec != nil {
+		detected = spec.Source
+		if cfg.HasHostSetup() && (detected == "Dockerfile" || detected == "Containerfile") {
+			fmt.Printf("%s: has a %s, but takt.toml's requires and [prepare] keep jobs on the host; remove them to run in it\n", filepath.Base(root), detected)
+			return
+		}
 	}
-	fmt.Printf("Created %s (%s)\n", p, summary)
+	fmt.Println(config.InitProject(root, detected))
 }
 
 func runMachineSetup(args []string) {
