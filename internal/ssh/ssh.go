@@ -344,6 +344,48 @@ func (p *Pool) Probe(ctx context.Context, name, target string) (model.Machine, e
 	return m, nil
 }
 
+// StartDetachedJob starts a detached job on target that survives SSH disconnect and coordinator restarts.
+func (p *Pool) StartDetachedJob(ctx context.Context, target string, req worker.ExecRequest) error {
+	reqBytes, _ := json.Marshal(req)
+	var stderr bytes.Buffer
+	var err error
+	if p.isWindows(target) {
+		b64 := base64.StdEncoding.EncodeToString(reqBytes)
+		cmd := fmt.Sprintf(`& "$env:USERPROFILE\.local\bin\takt.exe" worker start --b64 %s`, b64)
+		err = p.Run(ctx, target, cmd, nil, io.Discard, &stderr)
+	} else {
+		cmd := "sh -c '\"$HOME/.local/bin/takt\" worker start'"
+		err = p.Run(ctx, target, cmd, bytes.NewReader(reqBytes), io.Discard, &stderr)
+	}
+	if err != nil {
+		return fmt.Errorf("start detached on %s: %w (%s)", target, err, strings.TrimSpace(stderr.String()))
+	}
+	return nil
+}
+
+// AttachJob attaches to a detached job on target starting at byte offset and streams stdout to out.
+func (p *Pool) AttachJob(ctx context.Context, target, jobID string, attempt int, offset int64, out io.Writer) worker.ExecResult {
+	var stderr bytes.Buffer
+	var err error
+	if p.isWindows(target) {
+		cmd := fmt.Sprintf(`& "$env:USERPROFILE\.local\bin\takt.exe" worker attach %s %d %d`, jobID, attempt, offset)
+		err = p.Run(ctx, target, cmd, nil, out, &stderr)
+	} else {
+		cmd := fmt.Sprintf("sh -c '\"$HOME/.local/bin/takt\" worker attach %q %d %d'", jobID, attempt, offset)
+		err = p.Run(ctx, target, cmd, nil, out, &stderr)
+	}
+	if res, ok := worker.ParseResultMarker(stderr.String()); ok {
+		return res
+	}
+	if err != nil {
+		if exitErr, ok := err.(*gossh.ExitError); ok {
+			return worker.ExecResult{ExitCode: exitErr.ExitStatus()}
+		}
+		return worker.ExecResult{ExitCode: 1, InfraError: "ssh: " + err.Error()}
+	}
+	return worker.ExecResult{ExitCode: 0}
+}
+
 // ExecJob runs `takt worker exec` on target and streams stdout to out.
 func (p *Pool) ExecJob(ctx context.Context, target string, req worker.ExecRequest, out io.Writer) worker.ExecResult {
 	reqBytes, _ := json.Marshal(req)

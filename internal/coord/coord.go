@@ -193,9 +193,61 @@ func (c *Coordinator) recordTelemetry(m model.Machine) {
 }
 
 func (c *Coordinator) Close() {
+	c.mu.Lock()
+	c.stopping = true
+	cancels := make([]context.CancelFunc, 0, len(c.cancels))
+	for _, fn := range c.cancels {
+		cancels = append(cancels, fn)
+	}
+	c.mu.Unlock()
+	for _, fn := range cancels {
+		fn()
+	}
 	close(c.stopCh)
 	c.sshPool.Close()
 	_ = c.store.Close()
+}
+
+func (c *Coordinator) isStopping() bool {
+	c.mu.Lock()
+	s := c.stopping
+	c.mu.Unlock()
+	return s
+}
+
+func useLocalDetached() bool {
+	if os.Getenv("TAKT_WORKER_BIN") != "" {
+		return true
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return false
+	}
+	return !strings.HasSuffix(exe, ".test")
+}
+
+// reattachRunningJobs resumes log streaming and result collection for any jobs
+// left in StateRunning across a coordinator restart.
+func (c *Coordinator) reattachRunningJobs() {
+	running, err := c.store.ListJobsByStates(model.StateRunning)
+	if err != nil || len(running) == 0 {
+		return
+	}
+	for _, j := range running {
+		m, ok, _ := c.store.GetMachine(j.Machine)
+		if !ok {
+			continue
+		}
+		var offset int64
+		if st, err := os.Stat(j.LogPath); err == nil {
+			offset = st.Size()
+		}
+		capMem := j.Needs.MemMB
+		if capMem <= 0 {
+			capMem = 512
+		}
+		go c.attachAndFinish(j, m, offset, capMem)
+	}
 }
 
 func (c *Coordinator) triggerTick() {
@@ -205,8 +257,9 @@ func (c *Coordinator) triggerTick() {
 	}
 }
 
-// StartLoops runs the background scheduler and periodic machine prober.
+// StartLoops runs the background scheduler, reattaches running jobs, and starts the machine prober.
 func (c *Coordinator) StartLoops() {
+	c.reattachRunningJobs()
 	go func() {
 		t := time.NewTicker(2 * time.Second)
 		defer t.Stop()
@@ -707,22 +760,82 @@ func (c *Coordinator) runJob(j model.Job, m model.Machine) {
 		req.RemoteGitURL = filepath.Join(c.stateDir, "repos", j.RepoID+".git")
 	}
 
-	var res worker.ExecResult
 	if m.SSHHost == "local" {
-		res = worker.RunExec(ctx, req, logFile)
-	} else {
-		c.sshPool.SetTargetOS(m.SSHHost, m.OS)
-		if j.SnapshotRef != "" && j.RepoID != "" {
-			if err := c.shipBundleOverSSH(ctx, m, j); err != nil {
-				c.handleInfraFailure(j, m, "ship git bundle: "+err.Error(), 0)
+		if useLocalDetached() {
+			if err := worker.StartDetached(req); err != nil {
+				c.handleInfraFailure(j, m, "start detached local: "+err.Error(), 0)
 				return
 			}
-			// Remote worker fetches from its local mirror (already populated by shipBundleOverSSH).
-			req.RemoteGitURL = ""
+			_ = logFile.Close()
+			c.attachAndFinish(j, m, 0, capMem)
+			return
 		}
-		res = c.sshPool.ExecJob(ctx, m.SSHHost, req, logFile)
+		res := worker.RunExec(ctx, req, logFile)
+		c.completeJobExecution(ctx, j, m, res, capMem, logFile)
+		return
 	}
 
+	c.sshPool.SetTargetOS(m.SSHHost, m.OS)
+	if j.SnapshotRef != "" && j.RepoID != "" {
+		if err := c.shipBundleOverSSH(ctx, m, j); err != nil {
+			c.handleInfraFailure(j, m, "ship git bundle: "+err.Error(), 0)
+			return
+		}
+		// Remote worker fetches from its local mirror (already populated by shipBundleOverSSH).
+		req.RemoteGitURL = ""
+	}
+	if err := c.sshPool.StartDetachedJob(ctx, m.SSHHost, req); err != nil {
+		c.handleInfraFailure(j, m, err.Error(), 0)
+		return
+	}
+	_ = logFile.Close()
+	c.attachAndFinish(j, m, 0, capMem)
+}
+
+func (c *Coordinator) attachAndFinish(j model.Job, m model.Machine, offset int64, capMem int) {
+	ctx, cancel := context.WithCancel(context.Background())
+	c.mu.Lock()
+	c.cancels[j.ID] = cancel
+	c.mu.Unlock()
+	defer func() {
+		cancel()
+		c.mu.Lock()
+		delete(c.cancels, j.ID)
+		c.mu.Unlock()
+	}()
+
+	logFile, err := os.OpenFile(j.LogPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		if !c.isStopping() {
+			c.finishJob(j.ID, model.StateLost, 1, 0, 0, 0, "open log: "+err.Error(), "infra", m)
+		}
+		return
+	}
+	defer logFile.Close()
+
+	var res worker.ExecResult
+	if m.SSHHost == "local" {
+		var ok bool
+		res, ok = worker.Attach(ctx, j.ID, j.Retries, offset, logFile)
+		if !ok {
+			// Context cancelled (coordinator shutting down for restart or job cancelled externally).
+			return
+		}
+	} else {
+		c.sshPool.SetTargetOS(m.SSHHost, m.OS)
+		res = c.sshPool.AttachJob(ctx, m.SSHHost, j.ID, j.Retries, offset, logFile)
+		if c.isStopping() {
+			// Leave StateRunning in SQLite so the next coordinator reattaches on startup.
+			return
+		}
+	}
+	c.completeJobExecution(ctx, j, m, res, capMem, logFile)
+}
+
+func (c *Coordinator) completeJobExecution(ctx context.Context, j model.Job, m model.Machine, res worker.ExecResult, capMem int, logFile *os.File) {
+	if c.isStopping() {
+		return
+	}
 	// If cancelled or preempted externally, do not overwrite state.
 	cur, ok, _ := c.store.GetJob(j.ID)
 	if !ok || cur.State != model.StateRunning {

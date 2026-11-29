@@ -370,6 +370,48 @@ func RunCLI(args []string) int {
 		b, _ := json.Marshal(res)
 		fmt.Fprintf(os.Stderr, "\n__TAKT_RESULT__%s\n", string(b))
 		return res.ExitCode
+	case "start":
+		var req ExecRequest
+		var raw []byte
+		var err error
+		if len(args) >= 3 && args[1] == "--b64" {
+			raw, err = base64.StdEncoding.DecodeString(args[2])
+		} else {
+			raw, err = io.ReadAll(os.Stdin)
+		}
+		raw = bytes.TrimPrefix(bytes.TrimSpace(raw), []byte{0xEF, 0xBB, 0xBF})
+		if err != nil || json.Unmarshal(raw, &req) != nil {
+			fmt.Fprintln(os.Stderr, "worker start: invalid JSON request on stdin")
+			return 2
+		}
+		if err := StartDetached(req); err != nil {
+			fmt.Fprintf(os.Stderr, "worker start: %v\n", err)
+			return 1
+		}
+		return 0
+	case "run-detached":
+		if len(args) < 2 {
+			fmt.Fprintln(os.Stderr, "worker run-detached: missing job dir")
+			return 2
+		}
+		return RunDetached(args[1])
+	case "attach":
+		if len(args) < 3 {
+			fmt.Fprintln(os.Stderr, "usage: takt worker attach <job-id> <attempt> [offset]")
+			return 2
+		}
+		attempt, _ := strconv.Atoi(args[2])
+		var offset int64
+		if len(args) >= 4 {
+			offset, _ = strconv.ParseInt(args[3], 10, 64)
+		}
+		res, ok := Attach(context.Background(), args[1], attempt, offset, os.Stdout)
+		if !ok {
+			return 130
+		}
+		b, _ := json.Marshal(res)
+		fmt.Fprintf(os.Stderr, "\n__TAKT_RESULT__%s\n", string(b))
+		return res.ExitCode
 	case "freeze":
 		if len(args) < 2 || Freeze(args[1]) != nil {
 			return 1
