@@ -141,7 +141,8 @@ func appendServiceFeatures(features []string) []string {
 
 var probedToolBinaries = []string{
 	"mutool", "pdftoppm", "vips", "ffmpeg", "magick", "soffice", "tesseract", "gs",
-	"gitleaks", "shellcheck", "python3", "uv", "psql", "pg_ctl", "git", "go", "ruby", "node", "docker",
+	"gitleaks", "shellcheck", "python3", "uv", "psql", "pg_ctl", "git", "go", "ruby", "bundle",
+	"node", "npm", "pnpm", "bun", "cargo", "rustc", "nix", "gradle", "xcodebuild", "docker",
 }
 
 func probeTools(features []string) []string {
@@ -151,6 +152,9 @@ func probeTools(features []string) []string {
 		"/usr/local/bin",
 		"/usr/bin",
 		filepath.Join(home, ".local", "share", "mise", "shims"),
+		filepath.Join(home, ".cargo", "bin"),
+		filepath.Join(home, ".nix-profile", "bin"),
+		"/nix/var/nix/profiles/default/bin",
 	}
 	hasBin := func(name string) bool {
 		if _, err := exec.LookPath(name); err == nil {
@@ -237,6 +241,19 @@ func RunExec(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 			return ExecResult{ExitCode: 1, InfraError: "git checkout: " + err.Error()}
 		}
 		req.WorkDir = workDir
+		// Give Rust snapshot builds a persistent per-worker incremental target cache
+		// (using /mnt/scratch-disk when available, like mbx on chalk, otherwise ~/.cache/takt).
+		if _, err := os.Stat(filepath.Join(workDir, "Cargo.toml")); err == nil && !hasEnvKey(req.Env, "CARGO_TARGET_DIR") && os.Getenv("CARGO_TARGET_DIR") == "" {
+			cargoDir := filepath.Join(gitship.WorkerCacheDir(), "cargo-target", req.RepoID)
+			if st, serr := os.Stat("/mnt/scratch-disk"); serr == nil && st.IsDir() {
+				scratchDir := filepath.Join("/mnt/scratch-disk", "takt-cargo", req.RepoID)
+				if os.MkdirAll(scratchDir, 0o755) == nil {
+					cargoDir = scratchDir
+				}
+			}
+			_ = os.MkdirAll(cargoDir, 0o755)
+			req.Env = append(req.Env, "CARGO_TARGET_DIR="+cargoDir)
+		}
 		if req.PrepareCmd != "" {
 			stampDir := filepath.Join(gitship.WorkerCacheDir(), "prepared")
 			stampFile := filepath.Join(stampDir, fmt.Sprintf("%s-%s", req.RepoID, req.EnvHash))
@@ -309,6 +326,16 @@ func probeGPUs() []model.GPU {
 		})
 	}
 	return gpus
+}
+
+func hasEnvKey(env []string, key string) bool {
+	prefix := key + "="
+	for _, kv := range env {
+		if strings.HasPrefix(kv, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 func formatMemCap(mb int) string {

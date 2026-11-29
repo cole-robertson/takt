@@ -37,7 +37,7 @@ Always pass `--name` as a clear human title (e.g. `"Chat with Work: tests (no br
 
 Every finished job reports what it actually used next to what was asked (`used 3.1G of 14G asked, 5.2 of 8 cores, 7m12s on flow`) and warns when a job consistently over-asks. For repeated jobs with a consistent `--name`, you can omit `--mem` and `--cores` and Takt sizes from recent history (p95 + margin); for new jobs, pass a realistic size and read the usage report to tune it.
 
-Pass `--feature local` only when the job needs this machine's local services, hardware (GPU, attached device), or a dev server. Leave it off when the repository has a `takt.toml` so Takt can place the job on any idle machine.
+Never pass `--feature local` except when the job genuinely needs this machine's local services, hardware (GPU, attached device), or a dev server you will browse. A missing `takt.toml` is **not** a reason to pin local: any git repository ships automatically to any idle machine that has the required tools (`cargo`, `nix`, `go`, `node`, `ruby`, detected from the command or listed in `requires`). Run `takt init` in a repo to generate a starter `takt.toml` with `[prepare]` and `requires`.
 
 ## Chain jobs and bring results back
 
