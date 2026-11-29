@@ -1488,7 +1488,8 @@ function render(st) {
     const mRun = running.filter(j => j.machine === m.name);
     const offAt = !m.online ? fmtHHMM(m.offline_since) : '';
     const waitLogin = !m.online && m.filevault && m.shut_down_at && !m.shut_down_at.startsWith('0001');
-    const offLabel = !m.online ? (waitLogin ? `waiting for login since ${fmtHHMM(m.shut_down_at)}` : (offAt ? `offline since ${offAt}` : 'offline')) : '';
+    const asleep = m.asleep_since && !m.asleep_since.startsWith('0001');
+    const offLabel = !m.online ? (asleep ? `asleep since ${fmtHHMM(m.asleep_since)}` : waitLogin ? `waiting for login since ${fmtHHMM(m.shut_down_at)}` : (offAt ? `offline since ${offAt}` : 'offline')) : '';
 
     laneEl.querySelector('.lane-head').innerHTML = `
       <div class="lane-id">

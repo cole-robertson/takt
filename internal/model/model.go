@@ -3,6 +3,7 @@ package model
 import (
 	"fmt"
 	"strings"
+	"takt.now/takt/internal/power"
 	"time"
 )
 
@@ -123,6 +124,9 @@ type Machine struct {
 	Link          bool              `json:"link,omitempty"`         // joined with takt join-command: reached over its own link, not SSH
 	Version       string            `json:"version,omitempty"`      // the takt build its worker runs
 	FileVault     bool              `json:"filevault,omitempty"`    // macOS disk encryption on: after a reboot, nothing runs until someone logs in
+	Power         *power.Info       `json:"power,omitempty"`        // whether it can sleep and be woken over the network
+	AsleepSince   time.Time         `json:"asleep_since,omitempty"` // Takt put it to sleep; a magic packet wakes it
+	AutoSleep     bool              `json:"auto_sleep,omitempty"`   // sleep it when idle, wake it when work needs it
 	ShutDownAt    time.Time         `json:"shut_down_at,omitempty"` // its worker said the system was shutting down
 	OS            string            `json:"os"`
 	Arch          string            `json:"arch"`
@@ -251,6 +255,11 @@ func (m Machine) HasWarmEnv(envHash string) bool {
 		}
 	}
 	return false
+}
+
+// Asleep says whether Takt put m to sleep and it hasn't woken since.
+func (m Machine) Asleep() bool {
+	return !m.AsleepSince.IsZero()
 }
 
 // WaitingForLogin says whether m is a FileVault Mac that shut down and

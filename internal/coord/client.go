@@ -176,6 +176,25 @@ func (c *Client) RemoveMachine(ctx context.Context, name string) error {
 	return c.doJSON(ctx, "DELETE", "/machines/"+url.PathEscape(name), nil, nil)
 }
 
+// Sleep puts a machine to sleep.
+func (c *Client) Sleep(ctx context.Context, name string) error {
+	return c.doJSON(ctx, "POST", "/machines/"+url.PathEscape(name)+"/sleep", nil, nil)
+}
+
+// Wake wakes a machine and returns how long it took to come back.
+func (c *Client) Wake(ctx context.Context, name string) (time.Duration, error) {
+	var out struct {
+		TookSec float64 `json:"took_sec"`
+	}
+	err := c.doJSON(ctx, "POST", "/machines/"+url.PathEscape(name)+"/wake", nil, &out)
+	return time.Duration(out.TookSec * float64(time.Second)), err
+}
+
+// SetAutoSleep turns a machine's auto-sleep on or off.
+func (c *Client) SetAutoSleep(ctx context.Context, name string, on bool) error {
+	return c.doJSON(ctx, "POST", "/machines/"+url.PathEscape(name)+"/settings", map[string]bool{"auto_sleep": on}, nil)
+}
+
 func (c *Client) Drain(ctx context.Context) error {
 	return c.doJSON(ctx, "POST", "/drain", nil, nil)
 }

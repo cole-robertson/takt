@@ -89,6 +89,10 @@ type Coordinator struct {
 	linkCert          tls.Certificate
 	linkPin           string
 	linkPort          string
+	wokeAt            map[string]time.Time    // when Takt last sent a machine a wake packet
+	lastBusy          map[string]time.Time    // when a machine last ran a job, for auto-sleep
+	sleepFn           func(name string) error // tests replace Sleep and Wake in the power tick
+	wakeFn            func(ctx context.Context, name string) (time.Duration, error)
 	mu                sync.Mutex
 	nominations       map[string]sched.Nomination
 	cancels           map[string]context.CancelFunc
@@ -466,6 +470,9 @@ func (c *Coordinator) probeAllMachines() {
 			updated.CooldownUntil = m.CooldownUntil
 			updated.WarmEnvs = m.WarmEnvs
 			updated.ShutDownAt = m.ShutDownAt
+			if cur, ok, _ := c.store.GetMachine(m.Name); ok {
+				updated.AsleepSince, updated.AutoSleep = cur.AsleepSince, cur.AutoSleep
+			}
 			if updated.Version == "" {
 				updated.Version = m.Version
 			}
@@ -555,6 +562,9 @@ func (c *Coordinator) probeRemoteMachine(m model.Machine) {
 		updated.CooldownUntil = m.CooldownUntil
 		updated.WarmEnvs = m.WarmEnvs
 		updated.ShutDownAt = m.ShutDownAt
+		if cur, ok, _ := c.store.GetMachine(m.Name); ok {
+			updated.AsleepSince, updated.AutoSleep = cur.AsleepSince, cur.AutoSleep
+		}
 		updated.Online = true
 		updated.OfflineSince = time.Time{}
 		updated.LastProbeAt = now
@@ -976,6 +986,17 @@ func (c *Coordinator) scheduleTick() {
 			}{j, machineByName[act.Machine]})
 		}
 	}
+	started := map[string]bool{}
+	for _, l := range toLaunch {
+		started[l.job.ID] = true
+	}
+	var unplaced []model.Job
+	for _, j := range realQueued {
+		if !started[j.ID] {
+			unplaced = append(unplaced, j)
+		}
+	}
+	c.powerTickLocked(machines, running, unplaced, history, now)
 	c.mu.Unlock()
 
 	for _, item := range toLaunch {
@@ -1763,6 +1784,28 @@ func (c *Coordinator) routes() http.Handler {
 	mux.HandleFunc("POST /join-command", withVersion(func(w http.ResponseWriter, r *http.Request) {
 		line, err := c.JoinCommand()
 		writeJSON(w, map[string]string{"line": line}, err)
+	}))
+	mux.HandleFunc("POST /machines/{name}/sleep", withVersion(func(w http.ResponseWriter, r *http.Request) {
+		err := c.Sleep(r.PathValue("name"))
+		writeJSON(w, map[string]string{"asleep": r.PathValue("name")}, err)
+	}))
+	mux.HandleFunc("POST /machines/{name}/wake", withVersion(func(w http.ResponseWriter, r *http.Request) {
+		took, err := c.Wake(r.Context(), r.PathValue("name"))
+		writeJSON(w, map[string]any{"awake": r.PathValue("name"), "took_sec": took.Seconds()}, err)
+	}))
+	mux.HandleFunc("POST /machines/{name}/settings", withVersion(func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			AutoSleep *bool `json:"auto_sleep"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+			http.Error(w, err.Error(), 400)
+			return
+		}
+		var err error
+		if in.AutoSleep != nil {
+			err = c.SetAutoSleep(r.PathValue("name"), *in.AutoSleep)
+		}
+		writeJSON(w, map[string]string{"machine": r.PathValue("name")}, err)
 	}))
 	mux.HandleFunc("DELETE /machines/{name}", withVersion(func(w http.ResponseWriter, r *http.Request) {
 		err := c.RemoveMachine(r.PathValue("name"))

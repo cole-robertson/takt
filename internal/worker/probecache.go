@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"takt.now/takt/internal/power"
 	"time"
 
 	"takt.now/takt/internal/model"
@@ -34,6 +35,7 @@ type staticProbe struct {
 	Tools      []string            `json:"tools"`
 	PkgManager string              `json:"pkg_manager"`
 	Docker     *model.DockerEngine `json:"docker,omitempty"`
+	Power      *power.Info         `json:"power,omitempty"`
 }
 
 func staticProbeCachePath() string {
@@ -76,6 +78,7 @@ func computeStaticProbe() staticProbe {
 		Features:   features,
 		Tools:      probeTools(features),
 		PkgManager: probePkgManager(),
+		Power:      power.Detect(),
 	}
 }
 

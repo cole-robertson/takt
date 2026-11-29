@@ -1,0 +1,232 @@
+package coord
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+	"time"
+
+	"takt.now/takt/internal/model"
+	"takt.now/takt/internal/power"
+	"takt.now/takt/internal/sched"
+)
+
+// Takt can put a machine to sleep and wake it with a magic packet, when the
+// machine reports it can be woken (power.Info). With auto-sleep on, a machine
+// that has been idle for AutoSleepAfter with nothing queued it could run goes
+// to sleep, and a queued job no awake machine can take wakes it.
+
+const (
+	// AutoSleepAfter is how long a machine with auto-sleep on stays idle first.
+	AutoSleepAfter = 30 * time.Minute
+	// WakeTimeout is how long Wake waits for the worker to dial back in.
+	WakeTimeout = 3 * time.Minute
+	// rewakeAfter keeps auto-wake from sending packets every tick.
+	rewakeAfter = 5 * time.Minute
+)
+
+// Sleep puts a machine to sleep now.
+func (c *Coordinator) Sleep(name string) error {
+	m, ok, err := c.store.GetMachine(name)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("no machine named %q", name)
+	}
+	if name == "local" || m.SSHHost == "local" {
+		return errors.New("the coordinator's own machine never sleeps: every other machine needs it")
+	}
+	if m.Asleep() {
+		return fmt.Errorf("%s is already asleep (since %s)", name, m.AsleepSince.Local().Format("15:04"))
+	}
+	if !m.Online || !m.Link || !c.hub.Connected(name) {
+		return fmt.Errorf("%s isn't connected, so Takt can't put it to sleep", name)
+	}
+	if !m.Power.Ready() {
+		return fmt.Errorf("Takt won't put %s to sleep: %s", name, m.Power.WhyNot())
+	}
+	if n := c.runningOn(name); n > 0 {
+		return fmt.Errorf("%s is running %d job(s); it sleeps once they finish", name, n)
+	}
+	m.AsleepSince = time.Now()
+	if err := c.store.UpsertMachine(m); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	var stderr strings.Builder
+	code, err := c.hub.Exec(ctx, name, []string{"sleep"}, nil, nil, &stderr)
+	if err != nil || code != 0 {
+		m.AsleepSince = time.Time{}
+		_ = c.store.UpsertMachine(m)
+		if err == nil {
+			err = errors.New(strings.TrimSpace(stderr.String()))
+		}
+		return fmt.Errorf("%s didn't go to sleep: %v", name, err)
+	}
+	fmt.Fprintf(os.Stderr, "takt: put %s to sleep\n", name)
+	c.triggerTick()
+	return nil
+}
+
+// Wake sends a machine the magic packet and waits for its worker to dial back in.
+func (c *Coordinator) Wake(ctx context.Context, name string) (time.Duration, error) {
+	m, ok, err := c.store.GetMachine(name)
+	if err != nil {
+		return 0, err
+	}
+	if !ok {
+		return 0, fmt.Errorf("no machine named %q", name)
+	}
+	if c.hub.Connected(name) && !m.Asleep() {
+		return 0, nil // already awake
+	}
+	if m.Power != nil && !m.Power.Wakeable {
+		return 0, fmt.Errorf("%s can't be woken over the network: %s. Fix: %s", name, m.Power.Reason, m.Power.Fix)
+	}
+	if m.Power == nil || m.Power.MAC == "" {
+		return 0, fmt.Errorf("%s never reported a network address to wake it at", name)
+	}
+	start := time.Now()
+	c.mu.Lock()
+	if c.wokeAt == nil {
+		c.wokeAt = map[string]time.Time{}
+	}
+	c.wokeAt[name] = start
+	c.mu.Unlock()
+	send := func() error { return power.Wake(m.Power.MAC, m.Power.Broadcast, "255.255.255.255") }
+	if err := send(); err != nil {
+		return 0, fmt.Errorf("sending the wake packet: %w", err)
+	}
+	fmt.Fprintf(os.Stderr, "takt: waking %s (%s)\n", name, m.Power.MAC)
+	deadline := time.Now().Add(WakeTimeout)
+	resend := time.Now().Add(15 * time.Second)
+	for time.Now().Before(deadline) {
+		if c.hub.Connected(name) {
+			return time.Since(start), nil
+		}
+		if time.Now().After(resend) {
+			_ = send() // a packet can be lost; a sleeping machine never answers
+			resend = time.Now().Add(15 * time.Second)
+		}
+		select {
+		case <-ctx.Done():
+			return 0, ctx.Err()
+		case <-time.After(time.Second):
+		}
+	}
+	return 0, fmt.Errorf("%s didn't come back within %s after the wake packet", name, WakeTimeout)
+}
+
+// SetAutoSleep turns auto-sleep on or off for a machine.
+func (c *Coordinator) SetAutoSleep(name string, on bool) error {
+	m, ok, err := c.store.GetMachine(name)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("no machine named %q", name)
+	}
+	if on && (name == "local" || m.SSHHost == "local") {
+		return errors.New("the coordinator's own machine never sleeps")
+	}
+	if on && !m.Power.Ready() {
+		return fmt.Errorf("Takt can't sleep and wake %s yet: %s", name, m.Power.WhyNot())
+	}
+	m.AutoSleep = on
+	return c.store.UpsertMachine(m)
+}
+
+func (c *Coordinator) runningOn(name string) int {
+	running, _ := c.store.ListJobsByStates(model.StateRunning)
+	n := 0
+	for _, j := range running {
+		if j.Machine == name {
+			n++
+		}
+	}
+	return n
+}
+
+// powerTick runs from each scheduling tick: it notes which machines are busy,
+// wakes asleep machines that queued work needs, and puts idle auto-sleep
+// machines to sleep. It never blocks the tick.
+func (c *Coordinator) powerTickLocked(machines []model.Machine, running, unplaced []model.Job, history map[string]model.HistoryStats, now time.Time) {
+	if c.lastBusy == nil {
+		c.lastBusy = map[string]time.Time{}
+	}
+	busy := map[string]bool{}
+	for _, j := range running {
+		busy[j.Machine] = true
+		c.lastBusy[j.Machine] = now
+	}
+	for _, m := range machines {
+		if _, ok := c.lastBusy[m.Name]; !ok {
+			c.lastBusy[m.Name] = now // idle time counts from when the coordinator first saw it
+		}
+	}
+	// Wake: a queued job no awake machine took this tick, that an asleep one could run.
+	for _, m := range machines {
+		if !m.Asleep() || m.Power == nil || !m.Power.Wakeable {
+			continue
+		}
+		if t, ok := c.wokeAt[m.Name]; ok && now.Sub(t) < rewakeAfter {
+			continue
+		}
+		awake := m
+		awake.Online, awake.AsleepSince = true, time.Time{}
+		for _, j := range unplaced {
+			if sched.MachineFitsStatic(awake, j, sched.EffectiveNeeds(j, history), now) {
+				name := m.Name
+				if c.wokeAt == nil {
+					c.wokeAt = map[string]time.Time{}
+				}
+				c.wokeAt[name] = now
+				fmt.Fprintf(os.Stderr, "takt: waking %s for queued job %s\n", name, j.ID)
+				wake := c.Wake
+				if c.wakeFn != nil {
+					wake = c.wakeFn
+				}
+				go func() {
+					if _, err := wake(context.Background(), name); err != nil {
+						fmt.Fprintf(os.Stderr, "takt: %v\n", err)
+					}
+				}()
+				break
+			}
+		}
+	}
+	// Sleep: auto-sleep machines idle long enough with nothing queued they could run.
+	for _, m := range machines {
+		if !m.AutoSleep || m.Asleep() || !m.Online || busy[m.Name] || !m.Power.Ready() || m.Name == "local" {
+			continue
+		}
+		if now.Sub(c.lastBusy[m.Name]) < AutoSleepAfter {
+			continue
+		}
+		wanted := false
+		for _, j := range unplaced {
+			if sched.MachineFitsStatic(m, j, sched.EffectiveNeeds(j, history), now) {
+				wanted = true
+				break
+			}
+		}
+		if wanted {
+			continue
+		}
+		name := m.Name
+		c.lastBusy[name] = now // one attempt per idle period
+		sleep := c.Sleep
+		if c.sleepFn != nil {
+			sleep = c.sleepFn
+		}
+		go func() {
+			if err := sleep(name); err != nil {
+				fmt.Fprintf(os.Stderr, "takt: auto-sleep: %v\n", err)
+			}
+		}()
+	}
+}

@@ -30,7 +30,7 @@ import (
 var LinkCommands = map[string]bool{
 	"probe": true, "start": true, "attach": true, "freeze": true, "thaw": true, "stop": true,
 	"reap": true, "check-tools": true, "receive-bundle": true, "collect-artifacts": true,
-	"fetch-canary": true, "version": true,
+	"fetch-canary": true, "version": true, "sleep": true,
 }
 
 const serviceName = "takt-worker"
@@ -211,6 +211,7 @@ func runServe() int {
 			}
 		}()
 	}
+	go keepAwake(ctx)
 	hello := link.Hello{Machine: cfg.Name, Version: model.BuildVersion, OS: runtime.GOOS, Arch: runtime.GOARCH}
 	logf := func(f string, a ...any) { fmt.Fprintf(os.Stderr, f+"\n", a...) }
 	logf("takt worker: %s connecting to %s", cfg.Name, cfg.URL)

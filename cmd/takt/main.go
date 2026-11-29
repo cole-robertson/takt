@@ -54,6 +54,26 @@ func main() {
 		fmt.Println("Run this on the machine to join it (or: ssh <host> '<line>'). The token works once.")
 		fmt.Println()
 		fmt.Println(line)
+	case "sleep":
+		if len(args) != 1 {
+			fatal(fmt.Errorf("usage: takt sleep <machine>"))
+		}
+		if err := coord.NewClient(stateDir).Sleep(context.Background(), args[0]); err != nil {
+			fatal(err)
+		}
+		fmt.Printf("takt: %s is going to sleep; takt wake %s brings it back\n", args[0], args[0])
+	case "wake":
+		if len(args) != 1 {
+			fatal(fmt.Errorf("usage: takt wake <machine>"))
+		}
+		fmt.Printf("takt: waking %s…\n", args[0])
+		took, err := coord.NewClient(stateDir).Wake(context.Background(), args[0])
+		if err != nil {
+			fatal(err)
+		}
+		fmt.Printf("takt: %s is awake (%s)\n", args[0], took.Round(time.Second))
+	case "machine":
+		runMachineSet(stateDir, args)
 	case "remove":
 		if len(args) != 1 {
 			fatal(fmt.Errorf("usage: takt remove <machine>"))
@@ -126,6 +146,8 @@ Commands:
   takt mcp                      Run the stdio MCP server
   takt join-command             Print a one-line command that joins a machine as a worker
   takt remove <machine>         Remove a machine; its worker uninstalls itself
+  takt sleep|wake <machine>     Put a machine to sleep, or wake it with a magic packet
+  takt machine set <m> --auto-sleep on|off   Sleep it when idle, wake it when work needs it
   takt worker <serve|join|...>  The worker service and the subcommands the coordinator runs`)
 }
 
@@ -229,7 +251,9 @@ func runMachines(stateDir string) {
 		label := displayMachineName(m)
 		state := "online"
 		if !m.Online {
-			if m.WaitingForLogin() {
+			if m.Asleep() {
+				state = "asleep since " + m.AsleepSince.Local().Format("15:04")
+			} else if m.WaitingForLogin() {
 				state = "waiting for login since " + m.ShutDownAt.Local().Format("15:04")
 			} else if !m.OfflineSince.IsZero() {
 				state = "offline since " + m.OfflineSince.Local().Format("15:04")
@@ -545,7 +569,9 @@ func runStatus(stateDir string, args []string) {
 		label := displayMachineName(m.Machine)
 		state := "online"
 		if !m.Online {
-			if m.WaitingForLogin() {
+			if m.Asleep() {
+				state = "asleep since " + m.AsleepSince.Local().Format("15:04")
+			} else if m.WaitingForLogin() {
 				state = "waiting for login since " + m.ShutDownAt.Local().Format("15:04")
 			} else if !m.OfflineSince.IsZero() {
 				state = "offline since " + m.OfflineSince.Local().Format("15:04")
@@ -761,4 +787,21 @@ func runSkill(args []string) {
 	default:
 		fatal(fmt.Errorf("unknown skill subcommand %q (use install or print)", args[0]))
 	}
+}
+
+func runMachineSet(stateDir string, args []string) {
+	if len(args) < 2 || args[0] != "set" {
+		fatal(fmt.Errorf("usage: takt machine set <machine> --auto-sleep on|off"))
+	}
+	name := args[1]
+	fs := flag.NewFlagSet("machine set", flag.ExitOnError)
+	auto := fs.String("auto-sleep", "", "on or off: sleep it when idle for 30 minutes, wake it when queued work needs it")
+	_ = fs.Parse(args[2:])
+	if *auto != "on" && *auto != "off" {
+		fatal(fmt.Errorf("--auto-sleep takes on or off"))
+	}
+	if err := coord.NewClient(stateDir).SetAutoSleep(context.Background(), name, *auto == "on"); err != nil {
+		fatal(err)
+	}
+	fmt.Printf("takt: auto-sleep %s for %s\n", *auto, name)
 }

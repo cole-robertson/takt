@@ -47,6 +47,10 @@ type LogsInput struct {
 	Lines int    `json:"lines,omitempty" jsonschema:"Number of trailing lines to return (default 100)"`
 }
 
+type MachineInput struct {
+	Machine string `json:"machine" jsonschema:"the machine's name, as takt status shows it"`
+}
+
 type CancelInput struct {
 	JobID   string `json:"job_id,omitempty" jsonschema:"Job ID to cancel"`
 	GroupID string `json:"group_id,omitempty" jsonschema:"Group ID to cancel all jobs in"`
@@ -210,6 +214,27 @@ func ServeStdio(ctx context.Context, stateDir string) error {
 		return &mcp.CallToolResult{
 			Content: []mcp.Content{&mcp.TextContent{Text: "cancelled job " + in.JobID}},
 		}, nil, nil
+	})
+
+	mcp.AddTool(srv, &mcp.Tool{
+		Name:        "sleep",
+		Description: "Put a Takt machine to sleep (only one that reports it can be woken over the network, and only when it runs no jobs). Takt wakes it again for queued work, or call wake.",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in MachineInput) (*mcp.CallToolResult, any, error) {
+		if err := client.Sleep(ctx, in.Machine); err != nil {
+			return nil, nil, err
+		}
+		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: in.Machine + " is going to sleep"}}}, nil, nil
+	})
+
+	mcp.AddTool(srv, &mcp.Tool{
+		Name:        "wake",
+		Description: "Wake a sleeping Takt machine with a magic packet and wait (up to 3 minutes) until its worker is back.",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in MachineInput) (*mcp.CallToolResult, any, error) {
+		took, err := client.Wake(ctx, in.Machine)
+		if err != nil {
+			return nil, nil, err
+		}
+		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: fmt.Sprintf("%s is awake (%s)", in.Machine, took.Round(time.Second))}}}, nil, nil
 	})
 
 	mcp.AddTool(srv, &mcp.Tool{

@@ -163,6 +163,9 @@ type MachineUsage struct {
 // ExplainRefusal returns the exact admission check that prevented j from starting on m right now,
 // or "" if j fits on m. Mirrors MachineFitsStatic, MachineFitsNow, and nomination checks.
 func ExplainRefusal(m model.Machine, u MachineUsage, j model.Job, n model.Needs, nom *Nomination, now time.Time) string {
+	if m.Asleep() {
+		return "asleep since " + m.AsleepSince.Local().Format("15:04") + "; Takt wakes it when work needs it"
+	}
 	if WaitsForVMs(m) {
 		return "a stock Mac; it runs jobs once macOS jobs run in Tart VMs"
 	}
@@ -422,7 +425,7 @@ func OverAskHint(j model.Job, history map[string]model.HistoryStats) string {
 
 // MachineFitsStatic checks constraints that do not depend on currently running jobs.
 func MachineFitsStatic(m model.Machine, j model.Job, n model.Needs, now time.Time) bool {
-	if !m.Online {
+	if !m.Online || m.Asleep() {
 		return false
 	}
 	if !m.CooldownUntil.IsZero() && now.Before(m.CooldownUntil) {

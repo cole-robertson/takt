@@ -117,6 +117,7 @@ func Probe(name, sshHost string) model.Machine {
 		m.Tools = append([]string(nil), sp.Tools...)
 		m.PkgManager = sp.PkgManager
 		m.Docker = sp.Docker
+		m.Power = sp.Power
 	})
 	if len(m.GPUs) > 0 {
 		m.Features = append(m.Features, "gpu", "cuda", "nvenc")
@@ -616,6 +617,8 @@ func RunCLI(args []string) int {
 	switch args[0] {
 	case "join":
 		return runJoin(args[1:])
+	case "sleep":
+		return runSleep()
 	case "version":
 		fmt.Println(model.BuildVersion)
 		return 0

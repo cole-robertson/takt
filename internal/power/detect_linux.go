@@ -1,0 +1,108 @@
+package power
+
+import (
+	"bufio"
+	"context"
+	"fmt"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+// Detect reports whether this Linux machine can sleep and be woken.
+func Detect() *Info {
+	info := &Info{}
+	ifname := defaultRouteIface()
+	if ifname == "" {
+		info.Reason = "no default route"
+		info.Fix = "connect it to the LAN"
+	} else {
+		info.Iface = ifname
+		if iface, err := net.InterfaceByName(ifname); err == nil {
+			info.MAC = iface.HardwareAddr.String()
+			info.Broadcast = broadcastOf(iface)
+		}
+		detectLinuxWake(info, ifname)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "busctl", "call", "org.freedesktop.login1", "/org/freedesktop/login1",
+		"org.freedesktop.login1.Manager", "CanSuspend").Output()
+	if err == nil && LogindCanSuspend(string(out)) == "yes" {
+		info.CanSuspend = true
+	} else {
+		info.SuspendFix = PolkitSuspendRule(os.Getenv("USER"))
+	}
+	return info
+}
+
+func detectLinuxWake(info *Info, ifname string) {
+	if _, err := os.Stat(filepath.Join("/sys/class/net", ifname, "wireless")); err == nil {
+		info.Reason = ifname + " is Wi-Fi, and waking over Wi-Fi rarely works"
+		info.Fix = "connect it with an Ethernet cable"
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	magic, known := false, false
+	if out, err := exec.CommandContext(ctx, "ethtool", ifname).Output(); err == nil {
+		magic, known = EthtoolMagic(string(out))
+	}
+	conn := ""
+	if out, err := exec.CommandContext(ctx, "nmcli", "-t", "-f", "NAME,DEVICE", "connection", "show", "--active").Output(); err == nil {
+		conn = NMConnection(string(out), ifname)
+	}
+	if !known && conn != "" {
+		if out, err := exec.CommandContext(ctx, "nmcli", "-g", "802-3-ethernet.wake-on-lan", "connection", "show", conn).Output(); err == nil {
+			magic = NMMagic(string(out))
+		}
+	}
+	wakeupPath := filepath.Join("/sys/class/net", ifname, "device/power/wakeup")
+	wakeup, _ := os.ReadFile(wakeupPath)
+	deviceWakes := strings.TrimSpace(string(wakeup)) == "enabled"
+
+	var reasons, fixes []string
+	if !magic {
+		reasons = append(reasons, "Wake-on-LAN is off on "+ifname)
+		if conn != "" {
+			fixes = append(fixes, fmt.Sprintf("sudo nmcli connection modify %q 802-3-ethernet.wake-on-lan magic && sudo nmcli connection up %q", conn, conn))
+		} else {
+			fixes = append(fixes, fmt.Sprintf("sudo ethtool -s %s wol g", ifname))
+		}
+	}
+	if !deviceWakes {
+		reasons = append(reasons, ifname+"'s device may not wake the machine")
+		fixes = append(fixes, fmt.Sprintf(`sudo tee /etc/udev/rules.d/81-takt-wake.rules >/dev/null <<'EOF'
+ACTION=="add", SUBSYSTEM=="net", KERNEL=="%s", ATTR{device/power/wakeup}="enabled"
+EOF
+echo enabled | sudo tee %s`, ifname, wakeupPath))
+	}
+	if len(reasons) == 0 {
+		info.Wakeable = info.MAC != ""
+		if !info.Wakeable {
+			info.Reason, info.Fix = ifname+" has no hardware address", "use a wired Ethernet interface"
+		}
+		return
+	}
+	info.Reason = strings.Join(reasons, "; ")
+	info.Fix = strings.Join(fixes, "\n")
+}
+
+func defaultRouteIface() string {
+	f, err := os.Open("/proc/net/route")
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		fields := strings.Fields(sc.Text())
+		if len(fields) > 2 && fields[1] == "00000000" && fields[0] != "lo" {
+			return fields[0]
+		}
+	}
+	return ""
+}

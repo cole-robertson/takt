@@ -318,6 +318,10 @@ func (c *Coordinator) linkConnected(name string, hello link.Hello) {
 	m.SSHHost = ""
 	m.Version = hello.Version
 	m.ShutDownAt = time.Time{}
+	if m.Asleep() {
+		fmt.Fprintf(os.Stderr, "takt: %s woke up (asleep since %s)\n", name, m.AsleepSince.Local().Format("15:04"))
+	}
+	m.AsleepSince = time.Time{}
 	_ = c.store.UpsertMachine(m)
 	c.mu.Lock()
 	if _, ok := c.hbState[name]; !ok {
