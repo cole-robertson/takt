@@ -203,9 +203,13 @@ func LearnedNeeds(j model.Job, history map[string]model.HistoryStats) (learnedMe
 			p95Cores = h.P95Cores
 		}
 	}
-	if p95Mem > 0 {
-		// p95 + 25% margin, rounded up to nearest 512 MB (min 512 MB).
-		withMargin := int(float64(p95Mem)*1.25) + 511
+	baseMem := p95Mem
+	if maxMemMB > baseMem {
+		baseMem = maxMemMB
+	}
+	if baseMem > 0 {
+		// Never shrink below observed peak + 25% margin, rounded up to nearest 512 MB (min 512 MB).
+		withMargin := int(float64(baseMem)*1.25) + 511
 		learnedMemMB = (withMargin / 512) * 512
 		if learnedMemMB < 512 {
 			learnedMemMB = 512

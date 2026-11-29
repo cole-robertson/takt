@@ -287,4 +287,20 @@ func TestLearnedSizingAndOverAskHint(t *testing.T) {
 	if hint == "" {
 		t.Fatalf("expected OverAskHint for 14G vs 3.1G peak")
 	}
+
+	// Never shrink learned size below observed peak + 25% margin even when p95 is lower.
+	spiky := map[string]model.HistoryStats{
+		"rest\x00local": {
+			Project:   "chatwithwork",
+			Kind:      "rest",
+			Machine:   "local",
+			Samples:   10,
+			P95MemMB:  3000,
+			PeakMemMB: 6144,
+		},
+	}
+	effSpiky := EffectiveNeeds(model.Job{ID: "j3", Project: "chatwithwork", Kind: "rest", Needs: model.Needs{Cores: 6, MemMB: 14336}}, spiky)
+	if effSpiky.MemMB < 7680 {
+		t.Fatalf("learned size shrank below observed peak 6144 + 25%% margin: got %dMB", effSpiky.MemMB)
+	}
 }

@@ -771,11 +771,60 @@ func (c *Coordinator) runJob(j model.Job, m model.Machine) {
 		c.finishJob(j.ID, model.StateDone, 0, res.PeakMemMB, res.AvgCPUCores, res.PeakCPUCores, "", "", m)
 		return
 	}
+	if strings.HasPrefix(res.FailReason, "killed: memory cap ") {
+		c.handleMemoryCapOOM(cur, m, capMem, res.PeakMemMB, res.FailReason)
+		return
+	}
 	failReason := res.FailReason
 	if failReason == "" {
 		failReason = fmt.Sprintf("exit %d", res.ExitCode)
 	}
 	c.finishJob(j.ID, model.StateFailed, res.ExitCode, res.PeakMemMB, res.AvgCPUCores, res.PeakCPUCores, failReason, "", m)
+}
+
+func (c *Coordinator) handleMemoryCapOOM(j model.Job, m model.Machine, capMemMB, peakMemMB int, reason string) {
+	now := time.Now()
+	dur := now.Sub(j.StartedAt).Seconds()
+	observed := peakMemMB
+	if capMemMB > observed {
+		observed = capMemMB
+	}
+	// Record observed peak into history as infra so learned sizing immediately raises above it.
+	_ = c.store.RecordHistoryFull(j.Project, j.Kind, m.Name, dur, observed, 0, 0, "infra", now)
+
+	// Compute 1.5x cap (rounded up to 512 MB), bounded by what fits on the largest online machine.
+	bumped := ((int(float64(observed)*1.5) + 511) / 512) * 512
+	if bumped < observed+512 {
+		bumped = observed + 512
+	}
+	machines, _ := c.store.ListMachines()
+	maxFit := 0
+	for _, cand := range machines {
+		if !cand.Online {
+			continue
+		}
+		avail := cand.MemTotalMB - sched.DefaultMemHeadroomMB
+		if avail > maxFit {
+			maxFit = avail
+		}
+	}
+	if maxFit > 0 && bumped > maxFit {
+		bumped = (maxFit / 512) * 512
+	}
+
+	if j.Retries == 0 && bumped > capMemMB {
+		j.Retries++
+		j.Needs.MemMB = bumped
+		j.State = model.StateQueued
+		j.Machine = ""
+		j.PeakMemMB = observed
+		j.WasteCause = "infra"
+		j.Reason = fmt.Sprintf("retrying with %dM RAM after %s", bumped, reason)
+		_ = c.store.SaveJob(j)
+		c.triggerTick()
+		return
+	}
+	c.finishJob(j.ID, model.StateLost, 137, observed, 0, 0, reason, "infra", m)
 }
 
 func (c *Coordinator) handleInfraFailure(j model.Job, m model.Machine, reason string, peakMemMB int) {
