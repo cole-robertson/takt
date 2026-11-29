@@ -201,12 +201,44 @@ func runServe() int {
 	logf := func(f string, a ...any) { fmt.Fprintf(os.Stderr, f+"\n", a...) }
 	logf("takt worker: %s connecting to %s", cfg.Name, cfg.URL)
 	err = link.Serve(ctx, cfg, hello, link.ExecHandler(exe, LinkCommands), logf)
+	if ctx.Err() != nil && systemShuttingDown() {
+		sayGoodbye(cfg)
+	}
 	if errors.Is(err, link.ErrRevoked) {
 		logf("takt worker: %s was removed from Takt; uninstalling", cfg.Name)
 		uninstall(exe)
 		return 0
 	}
 	return 0
+}
+
+// systemShuttingDown says whether the system, not just this service, is
+// going down (launchd stops agents at logout and shutdown).
+func systemShuttingDown() bool {
+	switch runtime.GOOS {
+	case "darwin":
+		// launchd stops agents at shutdown and logout; a reinstall stops one
+		// too, but reconnects within seconds, which clears the goodbye.
+		return true
+	case "linux":
+		out, _ := exec.Command("systemctl", "is-system-running").Output()
+		return strings.TrimSpace(string(out)) == "stopping"
+	}
+	return false
+}
+
+// sayGoodbye tells the coordinator the system is shutting down, so a
+// FileVault Mac shows as waiting for login rather than lost.
+func sayGoodbye(cfg link.WorkerConfig) {
+	client := &http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{TLSClientConfig: link.TLSConfigPinned(cfg.Pin),
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			return (&net.Dialer{Timeout: 2 * time.Second}).DialContext(ctx, link.Network(addr), link.ResolveLocal(ctx, addr))
+		}}}
+	req, _ := http.NewRequest(http.MethodPost, strings.TrimRight(cfg.URL, "/")+"/worker/bye", nil)
+	req.Header.Set("Authorization", "Bearer "+cfg.Token)
+	if resp, err := client.Do(req); err == nil {
+		resp.Body.Close()
+	}
 }
 
 // selfUpdate replaces this binary with the coordinator's build when they

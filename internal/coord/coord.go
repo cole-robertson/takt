@@ -466,6 +466,7 @@ func (c *Coordinator) probeAllMachines() {
 			updated.ConsecInfra = m.ConsecInfra
 			updated.CooldownUntil = m.CooldownUntil
 			updated.WarmEnvs = m.WarmEnvs
+			updated.ShutDownAt = m.ShutDownAt
 			if updated.Version == "" {
 				updated.Version = m.Version
 			}
@@ -554,6 +555,7 @@ func (c *Coordinator) probeRemoteMachine(m model.Machine) {
 		updated.ConsecInfra = m.ConsecInfra
 		updated.CooldownUntil = m.CooldownUntil
 		updated.WarmEnvs = m.WarmEnvs
+		updated.ShutDownAt = m.ShutDownAt
 		updated.Online = true
 		updated.OfflineSince = time.Time{}
 		updated.LastProbeAt = now

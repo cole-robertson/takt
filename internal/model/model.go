@@ -119,9 +119,11 @@ type Constraints struct {
 type Machine struct {
 	Name          string            `json:"name"`
 	Hostname      string            `json:"hostname,omitempty"`
-	SSHHost       string            `json:"ssh_host"`          // "local" for coordinator host
-	Link          bool              `json:"link,omitempty"`    // joined with takt join-command: reached over its own link, not SSH
-	Version       string            `json:"version,omitempty"` // the takt build its worker runs
+	SSHHost       string            `json:"ssh_host"`               // "local" for coordinator host
+	Link          bool              `json:"link,omitempty"`         // joined with takt join-command: reached over its own link, not SSH
+	Version       string            `json:"version,omitempty"`      // the takt build its worker runs
+	FileVault     bool              `json:"filevault,omitempty"`    // macOS disk encryption on: after a reboot, nothing runs until someone logs in
+	ShutDownAt    time.Time         `json:"shut_down_at,omitempty"` // its worker said the system was shutting down
 	OS            string            `json:"os"`
 	Arch          string            `json:"arch"`
 	Cores         int               `json:"cores"`
@@ -249,6 +251,12 @@ func (m Machine) HasWarmEnv(envHash string) bool {
 		}
 	}
 	return false
+}
+
+// WaitingForLogin says whether m is a FileVault Mac that shut down and
+// hasn't come back: it runs nothing until someone logs in.
+func (m Machine) WaitingForLogin() bool {
+	return !m.Online && m.FileVault && !m.ShutDownAt.IsZero()
 }
 
 func (m Machine) EffectiveCores() int {

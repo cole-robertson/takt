@@ -85,6 +85,10 @@ func Probe(name, sshHost string) model.Machine {
 		Cores:       runtime.NumCPU(),
 		Online:      true,
 		LastProbeAt: time.Now(),
+		Version:     model.BuildVersion,
+	}
+	if runtime.GOOS == "darwin" {
+		m.FileVault = exec.Command("fdesetup", "isactive").Run() == nil
 	}
 	prof := newProbeProfiler()
 	if runtime.GOOS == "darwin" {

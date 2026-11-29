@@ -229,7 +229,9 @@ func runMachines(stateDir string) {
 		label := displayMachineName(m)
 		state := "online"
 		if !m.Online {
-			if !m.OfflineSince.IsZero() {
+			if m.WaitingForLogin() {
+				state = "waiting for login since " + m.ShutDownAt.Local().Format("15:04")
+			} else if !m.OfflineSince.IsZero() {
 				state = "offline since " + m.OfflineSince.Local().Format("15:04")
 			} else {
 				state = "offline"
@@ -541,7 +543,9 @@ func runStatus(stateDir string, args []string) {
 		label := displayMachineName(m.Machine)
 		state := "online"
 		if !m.Online {
-			if !m.OfflineSince.IsZero() {
+			if m.WaitingForLogin() {
+				state = "waiting for login since " + m.ShutDownAt.Local().Format("15:04")
+			} else if !m.OfflineSince.IsZero() {
 				state = "offline since " + m.OfflineSince.Local().Format("15:04")
 			} else {
 				state = "offline"

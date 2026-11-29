@@ -57,3 +57,19 @@ func TestUnusedJoinTokensExpireAndFailedSetupsForgetTheirs(t *testing.T) {
 		t.Fatal("an expired unused token still joined")
 	}
 }
+
+func TestOnlyAJoinedTokenCanSayGoodbye(t *testing.T) {
+	ts := &tokenStore{path: filepath.Join(t.TempDir(), "tokens.json")}
+	unused, _ := ts.mint()
+	if ts.machineFor(unused) != "" {
+		t.Fatal("an unused token named a machine")
+	}
+	joined, _ := ts.mint()
+	_, _ = ts.auth(joined, link.Hello{Machine: "mac-mini"})
+	if ts.machineFor(joined) != "mac-mini" {
+		t.Fatal("a joined token didn't name its machine")
+	}
+	if _, err := ts.auth(unused, link.Hello{Machine: "x"}); err != nil {
+		t.Fatalf("machineFor bound the unused token: %v", err)
+	}
+}

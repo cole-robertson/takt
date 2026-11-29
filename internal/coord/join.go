@@ -145,6 +145,19 @@ func (t *tokenStore) auth(tok string, hello link.Hello) (string, error) {
 	return "", errors.New("unknown token: run takt join-command on the coordinator for a new join line")
 }
 
+// machineFor returns the machine a joined, unrevoked token belongs to.
+func (t *tokenStore) machineFor(tok string) string {
+	h := hashToken(tok)
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for _, x := range t.load() {
+		if x.Hash == h && !x.Revoked {
+			return x.Machine
+		}
+	}
+	return ""
+}
+
 // revoke revokes every token of a machine.
 func (t *tokenStore) revoke(name string) bool {
 	t.mu.Lock()
@@ -232,6 +245,7 @@ func (c *Coordinator) ServeLink(ctx context.Context, addr string) error {
 		fmt.Fprintln(w, model.BuildVersion)
 	})
 	mux.HandleFunc("GET /bin/{file}", c.serveBinary)
+	mux.HandleFunc("POST /worker/bye", c.workerBye)
 	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 15 * time.Second}
 	go func() {
 		<-ctx.Done()
@@ -277,6 +291,21 @@ func (c *Coordinator) serveBinary(w http.ResponseWriter, r *http.Request) {
 	http.ServeFile(w, r, filepath.Join(BinDir(), file))
 }
 
+// workerBye records that a worker's system is shutting down.
+func (c *Coordinator) workerBye(w http.ResponseWriter, r *http.Request) {
+	name := c.tokens.machineFor(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
+	if name == "" {
+		http.Error(w, "unknown machine", http.StatusUnauthorized)
+		return
+	}
+	if m, ok, _ := c.store.GetMachine(name); ok {
+		m.ShutDownAt = time.Now()
+		_ = c.store.UpsertMachine(m)
+		fmt.Fprintf(os.Stderr, "takt: %s is shutting down\n", name)
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // linkConnected registers a worker that dialed in and probes it at once.
 func (c *Coordinator) linkConnected(name string, hello link.Hello) {
 	m, ok, _ := c.store.GetMachine(name)
@@ -286,6 +315,7 @@ func (c *Coordinator) linkConnected(name string, hello link.Hello) {
 	m.Link = true
 	m.SSHHost = ""
 	m.Version = hello.Version
+	m.ShutDownAt = time.Time{}
 	_ = c.store.UpsertMachine(m)
 	c.mu.Lock()
 	if _, ok := c.hbState[name]; !ok {
