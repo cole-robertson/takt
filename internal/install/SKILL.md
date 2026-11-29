@@ -64,3 +64,7 @@ git fetch origin main && git rebase origin/main
 takt run --cores 8 --mem 14G -- bin/ci
 git push origin HEAD:main       # if rejected because main moved, rebase and repeat
 ```
+
+## Required system tools (`takt doctor`)
+
+Projects can list required CLI binaries in `takt.toml` (`requires = ["mutool", "pdftoppm", "vips", "chrome"]`). Workers report which tools they have, Takt never places jobs on a machine missing one, and missing-tool failures count as infrastructure. Run `takt doctor [machine]` to see missing tools and the exact install command per OS (`takt doctor --fix` installs via Homebrew on macOS without sudo; elsewhere it prints the one install command for a human or an allowed agent). Everything without root stays in `[prepare]`.
