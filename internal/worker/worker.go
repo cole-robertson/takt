@@ -394,8 +394,10 @@ func RunExec(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 			cargoDir := filepath.Join(gitship.WorkerCacheDir(), "cargo-target", req.RepoID)
 			if st, serr := os.Stat("/mnt/scratch-disk"); serr == nil && st.IsDir() {
 				scratchDir := filepath.Join("/mnt/scratch-disk", "takt-cargo", req.RepoID)
+				evictScratch(out)
 				if os.MkdirAll(scratchDir, 0o755) == nil {
 					cargoDir = scratchDir
+					touchCache(scratchDir)
 				}
 			}
 			_ = os.MkdirAll(cargoDir, 0o755)

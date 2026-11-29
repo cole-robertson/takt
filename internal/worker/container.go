@@ -345,6 +345,7 @@ func cacheMounts(ctx context.Context, repoRoot, repoID, image, home string, env 
 		if scratch != "" {
 			src := filepath.Join(scratch, name)
 			_ = os.MkdirAll(src, 0o755)
+			touchCache(src)
 			return "type=bind,src=" + src + ",dst=" + dst
 		}
 		return "type=volume,src=takt-" + base + "-" + name + ",dst=" + dst
@@ -622,6 +623,7 @@ func runInContainer(ctx context.Context, req ExecRequest, repoRoot string, out i
 			}
 		}
 	}
+	evictScratch(out)
 	user := resolveJobUser(ctx, image, c.User, out)
 	if user.Root {
 		fmt.Fprintf(out, "takt: running in %s as root\n", image)
