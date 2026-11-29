@@ -1254,8 +1254,8 @@ func (c *Coordinator) handleMemoryCapOOM(j model.Job, m model.Machine, capMemMB,
 	if capMemMB > observed {
 		observed = capMemMB
 	}
-	// Record observed peak into history as infra so learned sizing immediately raises above it.
-	_ = c.store.RecordHistoryFull(j.Project, j.Kind, m.Name, dur, observed, 0, 0, "infra", now)
+	// Record the observed peak as an OOM so learned sizing immediately raises above it.
+	_ = c.store.RecordHistoryFull(j.Project, j.Kind, m.Name, dur, observed, 0, 0, "oom", now)
 
 	// Compute 1.5x cap (rounded up to 512 MB), bounded by what fits on the largest online machine.
 	bumped := ((int(float64(observed)*1.5) + 511) / 512) * 512

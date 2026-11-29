@@ -12,7 +12,7 @@ Most projects need no `takt.toml`. Linux jobs run in the project's own container
 1. `.devcontainer/devcontainer.json` (or `.devcontainer.json`): its `image`, its `build` (`dockerfile`, `context`, `target`, `args`), or its `dockerComposeFile` and `service`, whose other services (or `runServices`) start beside the job as sidecars.
 2. A root `Dockerfile` (or `Containerfile`).
 
-Takt builds the image once per machine, named after the project and a hash of the Dockerfile, its lockfiles and the files it copies, and rebuilds only when those change. The checkout is mounted at its own path; package and build caches (cargo registry and target, Gradle, npm, pnpm, yarn, pip, uv, Go, ccache) persist in per-project volumes. Each job gets its memory cap, a CPU weight from its cores, and the GPU when it asks for one.
+Takt builds the image once per machine, named after the project and a hash of the Dockerfile, its lockfiles and the files it copies, and rebuilds only when those change. The checkout is mounted at its own path; package and build caches (cargo registry, Gradle, npm, pnpm, yarn, pip, uv, Go, ccache) persist in per-project volumes, and a Rust target directory per image, so a new image never reuses stale build output. A job that names no `--mem` starts at 2 GB and then sizes from its kind's history, which only passing runs, memory-cap kills and failures that ran at least 10 seconds teach. Each job gets its memory cap, a CPU weight from its cores, and the GPU when it asks for one.
 
 Jobs that need macOS or Xcode (`darwin`, `xcode`), Windows, this machine's services (`local`), or `--host` run on the host instead.
 

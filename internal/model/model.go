@@ -410,7 +410,8 @@ type HistoryStats struct {
 	Project    string  `json:"project,omitempty"`
 	Kind       string  `json:"kind"`
 	Machine    string  `json:"machine"`
-	Samples    int     `json:"samples"`
+	Samples    int     `json:"samples"`             // passing runs (durations)
+	SizeRuns   int     `json:"size_runs,omitempty"` // runs that teach sizing (see store.TeachesSizing)
 	P50Sec     float64 `json:"p50_sec"`
 	P80Sec     float64 `json:"p80_sec"`
 	PeakMemMB  int     `json:"peak_mem_mb"`

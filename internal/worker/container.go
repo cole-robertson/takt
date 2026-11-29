@@ -378,7 +378,16 @@ func cacheMounts(ctx context.Context, repoRoot, repoID, image string, env map[st
 	set("GOCACHE", "/takt-cache/go/build")
 	set("BUNDLE_USER_CACHE", "/takt-cache/bundler")
 	if _, err := os.Stat(filepath.Join(repoRoot, "Cargo.toml")); err == nil {
-		set("CARGO_TARGET_DIR", "/takt-cache/cargo-target")
+		// Build output belongs to one image: a new toolchain or system library
+		// with an old target dir keeps stale build-script results (a failed
+		// CMake configure survived an image change), so each image gets its own.
+		if _, ok := env["CARGO_TARGET_DIR"]; !ok {
+			id := imageID(ctx, image)
+			name := "cargo-target-" + id
+			mounts = append(mounts, mount(name, "/takt-target"))
+			env["CARGO_TARGET_DIR"] = "/takt-target"
+			pruneTargetCaches(scratch, base, name)
+		}
 		cargoHome := imageEnv(ctx, image, "CARGO_HOME")
 		if cargoHome == "" {
 			home := imageEnv(ctx, image, "HOME")
@@ -390,6 +399,64 @@ func cacheMounts(ctx context.Context, repoRoot, repoID, image string, env map[st
 		mounts = append(mounts, mount("cargo-registry", cargoHome+"/registry"), mount("cargo-git", cargoHome+"/git"))
 	}
 	return mounts
+}
+
+// imageID is the short id of an image, naming caches that belong to it.
+func imageID(ctx context.Context, image string) string {
+	out, err := docker(ctx, "image", "inspect", "--format", "{{.Id}}", image)
+	if err != nil {
+		return lowerName(image)
+	}
+	id := strings.TrimPrefix(out, "sha256:")
+	if len(id) > 12 {
+		id = id[:12]
+	}
+	return id
+}
+
+// pruneTargetCaches keeps the three newest per-image cargo target caches of a
+// project (the current one always), so older images' build output goes.
+func pruneTargetCaches(scratch, base, current string) {
+	type entry struct {
+		name string
+		at   time.Time
+	}
+	var all []entry
+	prefix := "cargo-target-"
+	if scratch != "" {
+		dirs, _ := os.ReadDir(scratch)
+		for _, d := range dirs {
+			if info, err := d.Info(); err == nil && d.IsDir() && strings.HasPrefix(d.Name(), prefix) {
+				all = append(all, entry{d.Name(), info.ModTime()})
+			}
+		}
+	} else {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		out, _ := docker(ctx, "volume", "ls", "-q", "--filter", "name=takt-"+base+"-"+prefix)
+		for _, v := range strings.Fields(out) {
+			created, _ := docker(ctx, "volume", "inspect", "--format", "{{.CreatedAt}}", v)
+			at, _ := time.Parse(time.RFC3339, created)
+			all = append(all, entry{strings.TrimPrefix(v, "takt-"+base+"-"), at})
+		}
+	}
+	sort.Slice(all, func(i, j int) bool { return all[i].at.After(all[j].at) })
+	kept := 0
+	for _, e := range all {
+		if e.name == current {
+			continue
+		}
+		if kept++; kept < 3 {
+			continue
+		}
+		if scratch != "" {
+			_ = os.RemoveAll(filepath.Join(scratch, e.name))
+		} else {
+			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+			_, _ = docker(ctx, "volume", "rm", "takt-"+base+"-"+e.name) // refused while in use
+			cancel()
+		}
+	}
 }
 
 func imageEnv(ctx context.Context, image, key string) string {

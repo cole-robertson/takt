@@ -125,3 +125,22 @@ func TestContainerStartsComposeSidecars(t *testing.T) {
 		t.Fatal("sidecar project left behind")
 	}
 }
+
+func TestCargoTargetIsPerImage(t *testing.T) {
+	dir := dockerTest(t)
+	_ = os.WriteFile(filepath.Join(dir, "Cargo.toml"), []byte("[package]\nname=\"x\"\n"), 0o644)
+	env := map[string]string{}
+	mounts := cacheMounts(context.Background(), dir, "takt-test-cargo", "alpine:3.20", env)
+	if env["CARGO_TARGET_DIR"] != "/takt-target" {
+		t.Fatalf("env %v", env)
+	}
+	found := false
+	for _, m := range mounts {
+		if strings.Contains(m, "cargo-target-") && strings.Contains(m, "dst=/takt-target") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("no per-image target mount in %v", mounts)
+	}
+}

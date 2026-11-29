@@ -65,6 +65,13 @@ func InDockerVM(m model.Machine, j model.Job) bool {
 	return j.Container != nil && m.OS == "darwin" && m.Docker != nil
 }
 
+// DefaultMemMB sizes a job that asked for nothing and has no history; MinLearnedMemMB
+// is the least a learned size goes to, so a run of tiny jobs never strands a real one.
+const (
+	DefaultMemMB    = 2048
+	MinLearnedMemMB = 1024
+)
+
 // fitsDocker checks a container job against the machine's Docker engine,
 // which on macOS is a VM smaller than the machine.
 func fitsDocker(m model.Machine, j model.Job, n model.Needs) bool {
@@ -267,7 +274,7 @@ func LearnedNeeds(j model.Job, history map[string]model.HistoryStats) (learnedMe
 		if j.Project != "" && h.Project != "" && h.Project != j.Project {
 			continue
 		}
-		samples += h.Samples
+		samples += h.SizeRuns
 		if h.PeakMemMB > maxMemMB {
 			maxMemMB = h.PeakMemMB
 		}
@@ -290,8 +297,8 @@ func LearnedNeeds(j model.Job, history map[string]model.HistoryStats) (learnedMe
 		// Never shrink below observed peak + 25% margin, rounded up to nearest 512 MB (min 512 MB).
 		withMargin := int(float64(baseMem)*1.25) + 511
 		learnedMemMB = (withMargin / 512) * 512
-		if learnedMemMB < 512 {
-			learnedMemMB = 512
+		if learnedMemMB < MinLearnedMemMB {
+			learnedMemMB = MinLearnedMemMB
 		}
 	}
 	if p95Cores > 0 {
@@ -324,7 +331,7 @@ func EffectiveNeeds(j model.Job, history map[string]model.HistoryStats) model.Ne
 		if learnedMem > 0 {
 			n.MemMB = learnedMem
 		} else {
-			n.MemMB = 512
+			n.MemMB = DefaultMemMB
 		}
 	} else if learnedMem > 0 && ((samples >= 2 && n.MemMB > learnedMem*2) || (samples >= 3 && learnedMem < n.MemMB)) {
 		// Use learned size for admission when ask exceeds learned p95 by >2x (or >=3 runs)

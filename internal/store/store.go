@@ -265,6 +265,20 @@ func (s *Store) RecordHistoryFull(project, kind, machine string, durationSec flo
 	return err
 }
 
+// TeachesSizing says whether a run's peak memory and cores should size later
+// runs of its kind: passing runs, memory-cap kills, and failures that ran at
+// least 10 seconds. A run that failed sooner (a typo, a missing file) or for
+// an infrastructure reason never got to the real work.
+func TeachesSizing(outcome string, durationSec float64) bool {
+	switch outcome {
+	case "done", "oom":
+		return true
+	case "failed":
+		return durationSec >= 10
+	}
+	return false
+}
+
 func (s *Store) LoadHistoryStats() (map[string]model.HistoryStats, error) {
 	rows, err := s.db.Query(
 		`SELECT project, kind, machine, duration_sec, peak_mem_mb, avg_cpu_cores, peak_cpu_cores, outcome FROM job_history ORDER BY recorded_at DESC LIMIT 2000`,
@@ -280,7 +294,7 @@ func (s *Store) LoadHistoryStats() (map[string]model.HistoryStats, error) {
 		mems                   []float64
 		cores                  []float64
 		peakMem                int
-		pass, infra            int
+		pass, infra, sized     int
 	}
 	buckets := map[string]*bucket{}
 	for rows.Next() {
@@ -302,21 +316,24 @@ func (s *Store) LoadHistoryStats() (map[string]model.HistoryStats, error) {
 		if outcome == "done" {
 			b.durs = append(b.durs, dur)
 			b.pass++
+		} else if outcome == "infra" || outcome == "oom" {
+			b.infra++
+		}
+		if TeachesSizing(outcome, dur) {
+			b.sized++
 			if peak > 0 {
 				b.mems = append(b.mems, float64(peak))
+			}
+			if peak > b.peakMem {
+				b.peakMem = peak
 			}
 			cVal := peakC
 			if cVal <= 0 {
 				cVal = avgC
 			}
-			if cVal > 0 {
+			if cVal > 0 && outcome != "oom" {
 				b.cores = append(b.cores, cVal)
 			}
-		} else if outcome == "infra" {
-			b.infra++
-		}
-		if peak > b.peakMem {
-			b.peakMem = peak
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -333,6 +350,7 @@ func (s *Store) LoadHistoryStats() (map[string]model.HistoryStats, error) {
 			Kind:       b.kind,
 			Machine:    b.machine,
 			Samples:    len(b.durs),
+			SizeRuns:   b.sized,
 			P50Sec:     percentile(b.durs, 0.50),
 			P80Sec:     percentile(b.durs, 0.80),
 			PeakMemMB:  b.peakMem,
