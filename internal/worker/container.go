@@ -333,7 +333,7 @@ func lockFile(path string) func() {
 // cacheMounts gives every project warm package and build caches that live
 // beside the image, never inside the checkout: named volumes, or directories
 // on /mnt/scratch-disk where it exists (so builds never fill a root disk).
-func cacheMounts(ctx context.Context, repoRoot, repoID, image, home string, env map[string]string) []string {
+func cacheMounts(ctx context.Context, repoRoot, repoID, image, home string, mbx bool, env map[string]string) []string {
 	base := lowerName(repoID)
 	scratch := ""
 	if runtime.GOOS == "linux" {
@@ -372,7 +372,8 @@ func cacheMounts(ctx context.Context, repoRoot, repoID, image, home string, env 
 		// Build output belongs to one image: a new toolchain or system library
 		// with an old target dir keeps stale build-script results (a failed
 		// CMake configure survived an image change), so each image gets its own.
-		if _, ok := env["CARGO_TARGET_DIR"]; !ok {
+		// mbx keys its cache by toolchain and inputs itself, so it needs none.
+		if _, ok := env["CARGO_TARGET_DIR"]; !ok && !mbx {
 			id := imageID(ctx, image)
 			name := "cargo-target-" + id
 			mounts = append(mounts, mount(name, "/takt-target"))
@@ -636,11 +637,16 @@ func runInContainer(ctx context.Context, req ExecRequest, repoRoot string, out i
 	if user.Home != "" {
 		env["HOME"] = user.Home
 	}
-	mounts := cacheMounts(ctx, repoRoot, project, image, user.Home, env)
+	var mbxMounts []string
+	if _, err := os.Stat(filepath.Join(repoRoot, "Cargo.toml")); err == nil && !user.Root {
+		mbxMounts = mbxContainer(ctx, image, env, out)
+	}
+	mounts := cacheMounts(ctx, repoRoot, project, image, user.Home, len(mbxMounts) > 0, env)
 	mounts = append(mounts, imageVolumeMounts(lowerName(project), imageVolumes(ctx, image), mounts, repoRoot, req.WorkDir)...)
 	if !user.Root {
 		ownCaches(ctx, image, mounts, user.UID, user.GID, out)
 	}
+	mounts = append(mounts, mbxMounts...) // mbx's own cache: never chowned or evicted by Takt
 	image = user.Image
 	for _, kv := range req.Env {
 		if k, v, ok := strings.Cut(kv, "="); ok {

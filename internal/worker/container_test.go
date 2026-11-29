@@ -130,7 +130,7 @@ func TestCargoTargetIsPerImage(t *testing.T) {
 	dir := dockerTest(t)
 	_ = os.WriteFile(filepath.Join(dir, "Cargo.toml"), []byte("[package]\nname=\"x\"\n"), 0o644)
 	env := map[string]string{}
-	mounts := cacheMounts(context.Background(), dir, "takt-test-cargo", "alpine:3.20", "", env)
+	mounts := cacheMounts(context.Background(), dir, "takt-test-cargo", "alpine:3.20", "", false, env)
 	if env["CARGO_TARGET_DIR"] != "/takt-target" {
 		t.Fatalf("env %v", env)
 	}

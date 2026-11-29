@@ -390,7 +390,18 @@ func RunExec(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 		}
 		// Give Rust snapshot builds a persistent per-worker incremental target cache
 		// (using /mnt/scratch-disk when available, like mbx on chalk, otherwise ~/.cache/takt).
-		if _, err := os.Stat(filepath.Join(workDir, "Cargo.toml")); err == nil && !hasEnvKey(req.Env, "CARGO_TARGET_DIR") && os.Getenv("CARGO_TARGET_DIR") == "" {
+		hasCargo := false
+		if _, err := os.Stat(filepath.Join(workDir, "Cargo.toml")); err == nil {
+			hasCargo = true
+		}
+		if hasCargo && !hasEnvKey(req.Env, "PATH") && !hasEnvKey(req.Env, "CARGO_TARGET_DIR") && os.Getenv("CARGO_TARGET_DIR") == "" {
+			if mbxPath := mbxHostPath(ctx, os.Getenv("PATH")); mbxPath != "" {
+				// mbx manages target/ in its shared, budgeted cache.
+				req.Env = append(req.Env, "PATH="+mbxPath)
+				hasCargo = false
+			}
+		}
+		if hasCargo && !hasEnvKey(req.Env, "CARGO_TARGET_DIR") && os.Getenv("CARGO_TARGET_DIR") == "" {
 			cargoDir := filepath.Join(gitship.WorkerCacheDir(), "cargo-target", req.RepoID)
 			if st, serr := os.Stat("/mnt/scratch-disk"); serr == nil && st.IsDir() {
 				scratchDir := filepath.Join("/mnt/scratch-disk", "takt-cargo", req.RepoID)
