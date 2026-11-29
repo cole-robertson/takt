@@ -1331,6 +1331,7 @@ function whereItRuns(j, m) {
   if (j.container) {
     return (m.os === 'darwin' && m.docker) ? 'container in Docker VM' : 'container';
   }
+  if (j.here) return 'here, in checkout';
   if (!j.snapshot_ref && j.work_dir) return 'host, in checkout';
   return 'host';
 }

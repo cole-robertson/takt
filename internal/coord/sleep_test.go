@@ -100,3 +100,34 @@ func TestSleepRefusesWithTheFix(t *testing.T) {
 		t.Fatalf("wake an unwakeable Mac: %v", err)
 	}
 }
+
+func TestAWakePacketIsSentFromTheSleepersNetwork(t *testing.T) {
+	on := func(string) bool { return true }
+	pw := func(bcast string) *power.Info {
+		return &power.Info{Wakeable: true, MAC: "30:c5:99:a8:ed:44", Broadcast: bcast}
+	}
+	home := model.Machine{Name: "flow", Link: true, Power: pw("192.168.8.255")}
+	away := model.Machine{Name: "office-pc", Link: true, Power: pw("10.0.0.255")}
+	buddy := model.Machine{Name: "office-mac", Link: true, Online: true, Power: pw("10.0.0.255")}
+	machines := []model.Machine{home, away, buddy}
+
+	if r, err := wakeSender(home, "192.168.8.255", machines, on); err != nil || r != "" {
+		t.Fatalf("same network should be the coordinator: %q %v", r, err)
+	}
+	if r, err := wakeSender(away, "192.168.8.255", machines, on); err != nil || r != "office-mac" {
+		t.Fatalf("another network should relay: %q %v", r, err)
+	}
+	if _, err := wakeSender(away, "192.168.8.255", []model.Machine{home, away}, on); err == nil || !strings.Contains(err.Error(), "no awake machine there") {
+		t.Fatalf("nobody to relay: %v", err)
+	}
+}
+
+func TestTailscaleNamesComeFromItsStatus(t *testing.T) {
+	got := parseTailscaleStatus([]byte(`{"BackendState":"Running","Self":{"DNSName":"chalk.tail1234.ts.net.","TailscaleIPs":["100.101.102.103","fd7a:115c::1"]}}`))
+	if len(got) != 2 || got[0] != "chalk.tail1234.ts.net" || got[1] != "100.101.102.103" {
+		t.Fatalf("%v", got)
+	}
+	if got := parseTailscaleStatus([]byte(`{"BackendState":"Stopped"}`)); got != nil {
+		t.Fatalf("stopped: %v", got)
+	}
+}

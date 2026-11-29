@@ -313,7 +313,9 @@ type Job struct {
 	Canary        string            `json:"canary,omitempty"`       // run with this staged takt build (deploy canary)
 	SubmitterPID  int               `json:"submitter_pid,omitempty"`
 	WaitReason    string            `json:"wait_reason,omitempty"`  // Populated live in Status() for queued jobs
-	PinSource     string            `json:"pin_source,omitempty"`   // Why machine/feature constraints were set (e.g. "--feature local, set by the submitter")
+	Here          bool              `json:"here,omitempty"`         // --here: runs on the submitting machine, in its working directory as it is
+	PinMachine    string            `json:"pin_machine,omitempty"`  // operator-only: Takt's own tools (the canary) run a job on one machine
+	PinSource     string            `json:"pin_source,omitempty"`   // Why machine/feature constraints were set (e.g. "--here, set by the submitter")
 	Project       string            `json:"project,omitempty"`      // Repo or folder basename (e.g. "chatwithwork")
 	RequestedBy   string            `json:"requested_by,omitempty"` // Requesting agent/session (e.g. "Claude Code (w1:pBV)", "Antigravity")
 	SecretNames   []string          `json:"secret_names,omitempty"`

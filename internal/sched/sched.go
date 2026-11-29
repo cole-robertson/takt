@@ -620,7 +620,7 @@ func ScoreMachine(m model.Machine, u usage, j model.Job, history map[string]mode
 	}
 
 	// Keep local (interactive workstation) slightly less preferred than equally-idle remote workers
-	// unless --feature local was explicitly requested.
+	// unless the job runs --here.
 	if m.SSHHost == "local" || m.Name == "local" {
 		score -= 8.0
 	}

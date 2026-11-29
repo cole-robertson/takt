@@ -5,6 +5,8 @@
 set -eu
 
 URL='[[.URL]]'
+# Every address the coordinator answers at; the worker tries them in order.
+URLS='[[.URLs]]'
 PIN='[[.Pin]]'
 TOKEN=''
 NAME=''
@@ -50,6 +52,6 @@ if [ "$os" = darwin ] && ! command -v tart >/dev/null 2>&1 && [ ! -x "$bin/tart"
 fi
 
 if [ -n "$NAME" ]; then
-  exec "$bin/takt" worker join --url "$URL" --pin "$PIN" --token "$TOKEN" --name "$NAME"
+  exec "$bin/takt" worker join --url "$URL" --urls "$URLS" --pin "$PIN" --token "$TOKEN" --name "$NAME"
 fi
-exec "$bin/takt" worker join --url "$URL" --pin "$PIN" --token "$TOKEN"
+exec "$bin/takt" worker join --url "$URL" --urls "$URLS" --pin "$PIN" --token "$TOKEN"

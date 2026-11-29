@@ -13,8 +13,10 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"takt.now/takt/internal/worker"
@@ -177,12 +179,86 @@ func (t *tokenStore) revoke(name string) bool {
 
 // linkHost is the name workers reach the coordinator by.
 func linkHost() string {
+	return linkHosts()[0]
+}
+
+// linkHosts are every name and address workers can reach the coordinator
+// at, best first: TAKT_LINK_HOSTS (or TAKT_LINK_HOST) when set, else its
+// .local name and, when Tailscale is up, its Tailscale name and address, so
+// a machine off the LAN still finds it. The pinned key makes any of them
+// safe to use.
+func linkHosts() []string {
+	if v := os.Getenv("TAKT_LINK_HOSTS"); v != "" {
+		return splitHosts(v)
+	}
 	if h := os.Getenv("TAKT_LINK_HOST"); h != "" {
-		return h
+		return []string{h}
 	}
 	h, _ := os.Hostname()
-	h = strings.TrimSuffix(h, ".local")
-	return h + ".local"
+	hosts := []string{strings.TrimSuffix(h, ".local") + ".local"}
+	return append(hosts, tailscaleHosts()...)
+}
+
+func splitHosts(v string) []string {
+	var out []string
+	for _, h := range strings.Split(v, ",") {
+		if h = strings.TrimSpace(h); h != "" && !slices.Contains(out, h) {
+			out = append(out, h)
+		}
+	}
+	return out
+}
+
+// tailscaleHosts are this machine's Tailscale name and IPv4 address when
+// Tailscale is running, else none.
+func tailscaleHosts() []string {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "tailscale", "status", "--json").Output()
+	if err != nil {
+		return nil
+	}
+	return parseTailscaleStatus(out)
+}
+
+func parseTailscaleStatus(data []byte) []string {
+	var st struct {
+		BackendState string
+		Self         struct {
+			DNSName      string
+			TailscaleIPs []string
+		}
+	}
+	if json.Unmarshal(data, &st) != nil || st.BackendState != "Running" {
+		return nil
+	}
+	var hosts []string
+	if n := strings.TrimSuffix(st.Self.DNSName, "."); n != "" {
+		hosts = append(hosts, n)
+	}
+	for _, ip := range st.Self.TailscaleIPs {
+		if a := net.ParseIP(ip); a != nil && a.To4() != nil {
+			hosts = append(hosts, ip)
+			break
+		}
+	}
+	return hosts
+}
+
+// linkURLs are the coordinator's addresses as worker URLs, first the one a
+// request came in on.
+func (c *Coordinator) linkURLs(first string) []string {
+	var urls []string
+	if first != "" {
+		urls = append(urls, "https://"+first)
+	}
+	for _, h := range linkHosts() {
+		u := "https://" + net.JoinHostPort(h, c.linkPort)
+		if !slices.Contains(urls, u) {
+			urls = append(urls, u)
+		}
+	}
+	return urls
 }
 
 // JoinCommand mints a token and returns the line that joins a machine.
@@ -269,6 +345,7 @@ func (c *Coordinator) serveInstaller(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/x-shellscript")
 	_ = tmpl.Execute(w, map[string]string{
 		"URL":     "https://" + r.Host,
+		"URLs":    strings.Join(c.linkURLs(r.Host), ","),
 		"Pin":     c.linkPin,
 		"Version": model.BuildVersion,
 	})

@@ -165,10 +165,13 @@ func (c *Client) CancelGroup(ctx context.Context, groupID string) error {
 }
 
 // JoinCommand asks the coordinator for a line that joins a machine.
-func (c *Client) JoinCommand(ctx context.Context) (string, error) {
-	var out map[string]string
+func (c *Client) JoinCommand(ctx context.Context) (string, []string, error) {
+	var out struct {
+		Line  string   `json:"line"`
+		Hosts []string `json:"hosts"`
+	}
 	err := c.doJSON(ctx, "POST", "/join-command", nil, &out)
-	return out["line"], err
+	return out.Line, out.Hosts, err
 }
 
 // RemoveMachine forgets a machine and revokes its tokens.

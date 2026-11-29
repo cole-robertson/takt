@@ -29,8 +29,8 @@ func localPinWarning(project, imageSource string, machines []model.MachineStatus
 	if len(idle) == 0 {
 		return ""
 	}
-	return fmt.Sprintf("takt: pinned to this machine by --feature local, but %s runs in its container (%s) and %s %s idle. "+
-		"Drop --feature local unless the job needs this checkout's running services (a dev server, the local database, a browser against the local app).",
+	return fmt.Sprintf("takt: running here (--here), but %s runs in its container (%s) and %s %s idle. "+
+		"Drop --here unless the job needs this checkout's running services (a dev server, the local database, a browser against the local app).",
 		project, imageSource, strings.Join(idle, ", "), map[bool]string{true: "is", false: "are"}[len(idle) == 1])
 }
 

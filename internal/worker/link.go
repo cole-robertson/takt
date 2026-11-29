@@ -16,6 +16,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -30,7 +31,7 @@ import (
 var LinkCommands = map[string]bool{
 	"probe": true, "start": true, "attach": true, "freeze": true, "thaw": true, "stop": true,
 	"reap": true, "check-tools": true, "receive-bundle": true, "collect-artifacts": true,
-	"fetch-canary": true, "version": true, "sleep": true,
+	"fetch-canary": true, "version": true, "sleep": true, "send-wake": true,
 }
 
 const serviceName = "takt-worker"
@@ -68,6 +69,7 @@ func defaultMachineName() string {
 func runJoin(args []string) int {
 	fs := flag.NewFlagSet("join", flag.ContinueOnError)
 	url := fs.String("url", "", "Coordinator URL, e.g. https://chalk.local:7743")
+	urls := fs.String("urls", "", "Every address the coordinator answers at, comma-separated, best first")
 	token := fs.String("token", "", "Join token from takt join-command")
 	pin := fs.String("pin", "", "Coordinator key pin, sha256//…")
 	name := fs.String("name", defaultMachineName(), "This machine's name in Takt")
@@ -79,6 +81,14 @@ func runJoin(args []string) int {
 		return 2
 	}
 	cfg := link.WorkerConfig{URL: *url, Token: *token, Pin: *pin, Name: *name}
+	for _, u := range strings.Split(*urls, ",") {
+		if u = strings.TrimSpace(u); u != "" && !slices.Contains(cfg.URLs, u) {
+			cfg.URLs = append(cfg.URLs, u)
+		}
+	}
+	if len(cfg.URLs) > 0 && !slices.Contains(cfg.URLs, cfg.URL) {
+		cfg.URLs = append([]string{cfg.URL}, cfg.URLs...)
+	}
 	data, _ := json.MarshalIndent(cfg, "", "  ")
 	path := linkConfigPath()
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
@@ -214,7 +224,18 @@ func runServe() int {
 	go keepAwake(ctx)
 	hello := link.Hello{Machine: cfg.Name, Version: model.BuildVersion, OS: runtime.GOOS, Arch: runtime.GOARCH}
 	logf := func(f string, a ...any) { fmt.Fprintf(os.Stderr, f+"\n", a...) }
-	logf("takt worker: %s connecting to %s", cfg.Name, cfg.URL)
+	cfg.OnLink = func(url string) {
+		// Remember the address that worked, so the next start tries it first.
+		if url == cfg.URL {
+			return
+		}
+		saved := cfg
+		saved.URL = url
+		if data, err := json.MarshalIndent(saved, "", "  "); err == nil {
+			_ = os.WriteFile(linkConfigPath(), data, 0o600)
+		}
+	}
+	logf("takt worker: %s connecting to %s", cfg.Name, strings.Join(cfg.Addresses(), ", "))
 	err = link.Serve(ctx, cfg, hello, link.ExecHandler(exe, LinkCommands), logf)
 	if ctx.Err() != nil && systemShuttingDown() {
 		sayGoodbye(cfg)

@@ -653,6 +653,9 @@ func (c *Coordinator) Submit(j model.Job) (model.Job, error) {
 	if j.Kind == "" {
 		j.Kind = normalizeKind(j.Command)
 	}
+	if err := placeByNeeds(&j); err != nil {
+		return j, err
+	}
 	// Needs left at 0 mean "size me": sched.EffectiveNeeds learns them from
 	// history or uses its defaults. Filling them in here made every unsized
 	// job look like an explicit 1 core / 512M ask.
@@ -1514,6 +1517,7 @@ func (c *Coordinator) Unpin(jobID string) (model.Job, error) {
 	}
 	j.Needs.Features = filtered
 	j.PinSource = ""
+	j.Here = false
 	c.mu.Unlock()
 
 	if j.SnapshotRef == "" {
@@ -1783,7 +1787,7 @@ func (c *Coordinator) routes() http.Handler {
 	}))
 	mux.HandleFunc("POST /join-command", withVersion(func(w http.ResponseWriter, r *http.Request) {
 		line, err := c.JoinCommand()
-		writeJSON(w, map[string]string{"line": line}, err)
+		writeJSON(w, map[string]any{"line": line, "hosts": linkHosts()}, err)
 	}))
 	mux.HandleFunc("POST /machines/{name}/sleep", withVersion(func(w http.ResponseWriter, r *http.Request) {
 		err := c.Sleep(r.PathValue("name"))
@@ -1992,7 +1996,7 @@ func explainRefusals(j model.Job, n model.Needs, machines []model.MachineStatus,
 	}
 	if len(featMatch) == 0 {
 		if len(n.Features) > 0 {
-			return "needs " + strings.Join(n.Features, ",") + " (no online machine)"
+			return describeNeeds(n.Features) + " (no online machine)"
 		}
 		return "no online machine"
 	}
@@ -2010,7 +2014,7 @@ func explainRefusals(j model.Job, n model.Needs, machines []model.MachineStatus,
 		reasons = append(reasons, m.Name+": "+r)
 	}
 	if len(featMatch) == 1 && len(n.Features) > 0 {
-		return "needs " + strings.Join(n.Features, ",") + " (" + reasons[0] + ")"
+		return describeNeeds(n.Features) + " (" + reasons[0] + ")"
 	}
 	if len(reasons) <= 2 {
 		return strings.Join(reasons, "; ")

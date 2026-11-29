@@ -78,7 +78,7 @@ func TestWorkerDialsInAndRunsCommands(t *testing.T) {
 	// A wrong pin is refused before any token is sent.
 	bad := cfg
 	bad.Pin = "sha256//AAAA"
-	if err := serveOnce(ctx, bad, Hello{Machine: "flow"}, handler); err == nil || !strings.Contains(err.Error(), "doesn't match the pinned") {
+	if err := serveOnce(ctx, bad, Hello{Machine: "flow"}, handler, nil); err == nil || !strings.Contains(err.Error(), "doesn't match the pinned") {
 		t.Fatalf("wrong pin: %v", err)
 	}
 
@@ -122,5 +122,41 @@ func TestAWorkerThatCantConnectGivesUpForAFreshStart(t *testing.T) {
 	}
 	if time.Since(start) > 20*time.Second {
 		t.Fatalf("took %s to give up", time.Since(start))
+	}
+}
+
+func TestAWorkerFallsBackToTheNextAddressAndRemembersIt(t *testing.T) {
+	cert, pin, err := LoadOrCreateCert(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	connected := make(chan string, 1)
+	hub := &Hub{Auth: func(string, Hello) (string, error) { return "w", nil }, OnConnect: func(n string, _ Hello) { connected <- n }}
+	ln, _ := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{Certificates: []tls.Certificate{cert}})
+	mux := http.NewServeMux()
+	mux.Handle(ConnectPath, hub)
+	go (&http.Server{Handler: mux}).Serve(ln)
+	defer ln.Close()
+	dead, _ := net.Listen("tcp", "127.0.0.1:0")
+	deadURL := "https://" + dead.Addr().String()
+	dead.Close()
+	good := "https://" + ln.Addr().String()
+
+	remembered := make(chan string, 1)
+	cfg := WorkerConfig{URL: deadURL, URLs: []string{deadURL, good}, Token: "t", Pin: pin, Name: "w",
+		OnLink: func(u string) { remembered <- u }}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go Serve(ctx, cfg, Hello{Machine: "w"}, http.NotFoundHandler(), t.Logf)
+	select {
+	case <-connected:
+	case <-time.After(10 * time.Second):
+		t.Fatal("never fell back to the address that answers")
+	}
+	if u := <-remembered; u != good {
+		t.Fatalf("remembered %q", u)
+	}
+	if got := (WorkerConfig{URL: "a"}).Addresses(); len(got) != 1 || got[0] != "a" {
+		t.Fatalf("an old config's addresses: %v", got)
 	}
 }

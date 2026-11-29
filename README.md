@@ -35,7 +35,7 @@ takt machines
 takt run --name "myapp: tests" -- bin/test
 ```
 
-The job runs in the project's own container (its `.devcontainer/` or `Dockerfile`) on whichever machine fits. Add `--feature local` only when the job needs this checkout's running services (a dev server, the local database, a browser against the local app): it pins the job to this machine while the others idle.
+The job runs in the project's own container (its `.devcontainer/` or `Dockerfile`) on whichever machine fits. Never name a machine: describe what the job needs (`--feature darwin`, `--feature gpu`) and Takt places it. Add `--here` only when the job needs this machine's running services (a dev server, the local database, a browser against the local app) or an attached device: it runs in your checkout on this machine while the others idle.
 
 ## Build from source
 

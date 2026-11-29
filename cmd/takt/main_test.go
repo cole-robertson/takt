@@ -45,7 +45,7 @@ func TestLocalPinWarningNamesIdleMachines(t *testing.T) {
 		{Machine: model.Machine{Name: "off", SSHHost: "off.local", Docker: &model.DockerEngine{}}},
 	}
 	w := localPinWarning("chatwithwork", ".devcontainer/devcontainer.json", ms)
-	if !strings.Contains(w, "flow is idle") || strings.Contains(w, "busy") || strings.Contains(w, "chalk") || !strings.Contains(w, "Drop --feature local unless") {
+	if !strings.Contains(w, "flow is idle") || strings.Contains(w, "busy") || strings.Contains(w, "chalk") || !strings.Contains(w, "Drop --here unless") {
 		t.Fatalf("warning = %q", w)
 	}
 	if localPinWarning("x", "", ms) != "" {

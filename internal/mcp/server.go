@@ -25,7 +25,8 @@ type SubmitInput struct {
 	Cores        int      `json:"cores,omitempty" jsonschema:"CPU cores needed (default 1)"`
 	MemMB        int      `json:"mem_mb,omitempty" jsonschema:"RAM needed in MB (default 512)"`
 	GPUMemMB     int      `json:"gpu_mem_mb,omitempty" jsonschema:"GPU VRAM needed in MB"`
-	Features     []string `json:"features,omitempty" jsonschema:"Required machine features, e.g. darwin or xcode for Mac builds (host), cuda for a GPU; local only when the job needs this checkout's running services (dev server, local database), never by default"`
+	Features     []string `json:"features,omitempty" jsonschema:"What the job needs, never a machine: e.g. darwin (macOS VM), xcode or ios-simulator, gpu or cuda, arm64 or amd64. Leave empty by default: jobs go wherever there is room"`
+	Here         bool     `json:"here,omitempty" jsonschema:"Run on this machine in the working directory as it is. Only for this machine's running services (a dev server you look at, the local database, a browser against the local app) or attached devices; never for tests or builds"`
 	Exclusive    bool     `json:"exclusive,omitempty" jsonschema:"Run alone on the machine (for benchmarks)"`
 	Priority     string   `json:"priority,omitempty" jsonschema:"Priority class: P0 (urgent/ship), P1 (check, default), P2 (explore), or P3 (idle)"`
 	GroupID      string   `json:"group_id,omitempty" jsonschema:"Shared group ID for related jobs"`
@@ -68,7 +69,7 @@ func ServeStdio(ctx context.Context, stateDir string) error {
 
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "submit",
-		Description: "Queue a command on the best fitting machine. Linux jobs run in the project's own container (its devcontainer or Dockerfile); darwin, xcode and windows features run on the host. Leave features empty by default; local pins to the coordinator's machine and is only for jobs that need its running services. Returns immediately with the final result if it finishes within 10s, otherwise returns job_id and state. " + queueNeverVetoes,
+		Description: "Queue a command; Takt places it wherever there is room by what it needs, never on a named machine. Linux jobs run in the project's own container (its devcontainer or Dockerfile); darwin and xcode jobs run in a fresh macOS VM. Leave features empty by default. Use here only for this machine's running services or attached devices. Returns immediately with the final result if it finishes within 10s, otherwise returns job_id and state. " + queueNeverVetoes,
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in SubmitInput) (*mcp.CallToolResult, any, error) {
 		prio, err := model.ParsePriority(in.Priority)
 		if err != nil {
@@ -78,9 +79,12 @@ func ServeStdio(ctx context.Context, stateDir string) error {
 		if effectiveKind == "" {
 			effectiveKind = in.Name
 		}
+		here := in.Here || hasFeature(in.Features, "local")
 		pinSource := ""
-		if len(in.Features) > 0 {
-			pinSource = "--feature " + strings.Join(in.Features, ",") + ", set by the submitter"
+		if here {
+			pinSource = "here, set by the submitter"
+		} else if len(in.Features) > 0 {
+			pinSource = "needs " + strings.Join(in.Features, ",") + ", set by the submitter"
 		}
 		requester := "MCP"
 		if req != nil && req.Session != nil {
@@ -107,6 +111,7 @@ func ServeStdio(ctx context.Context, stateDir string) error {
 			SupersedeKey: in.SupersedeKey,
 			NoCache:      in.NoCache,
 			TimeoutSec:   in.TimeoutSec,
+			Here:         here,
 			Needs: model.Needs{
 				Cores:     in.Cores,
 				MemMB:     in.MemMB,
@@ -115,7 +120,7 @@ func ServeStdio(ctx context.Context, stateDir string) error {
 				Exclusive: in.Exclusive,
 			},
 		}
-		if !hasFeature(in.Features, "local") {
+		if !here {
 			machines, _ := client.Machines(ctx)
 			sealed, err := coord.ShipProject(stateDir, machines, &job, in.Host)
 			if err != nil {

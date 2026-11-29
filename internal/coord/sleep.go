@@ -73,6 +73,25 @@ func (c *Coordinator) Sleep(name string) error {
 }
 
 // Wake sends a machine the magic packet and waits for its worker to dial back in.
+// wakeSender picks who sends a machine's wake packet: the coordinator when
+// the sleeper is on its network ("" means the coordinator), else an awake
+// joined machine on the sleeper's network, since a magic packet is a LAN
+// broadcast. With none there, nobody can wake it.
+func wakeSender(target model.Machine, coordBroadcast string, machines []model.Machine, connected func(string) bool) (string, error) {
+	if target.Power == nil || target.Power.Broadcast == "" || coordBroadcast == "" || target.Power.Broadcast == coordBroadcast {
+		return "", nil
+	}
+	for _, m := range machines {
+		if m.Name == target.Name || !m.Link || m.Asleep() || m.Power == nil || m.Power.Broadcast != target.Power.Broadcast {
+			continue
+		}
+		if connected(m.Name) {
+			return m.Name, nil
+		}
+	}
+	return "", fmt.Errorf("%s is on another network (%s) and no awake machine there can send its wake packet; wake it by hand or keep one machine on that network awake", target.Name, target.Power.Broadcast)
+}
+
 func (c *Coordinator) Wake(ctx context.Context, name string) (time.Duration, error) {
 	m, ok, err := c.store.GetMachine(name)
 	if err != nil {
@@ -97,7 +116,31 @@ func (c *Coordinator) Wake(ctx context.Context, name string) (time.Duration, err
 	}
 	c.wokeAt[name] = start
 	c.mu.Unlock()
+	all, _ := c.store.ListMachines()
+	coordBroadcast := ""
+	for _, x := range all {
+		if (x.Name == "local" || x.SSHHost == "local") && x.Power != nil {
+			coordBroadcast = x.Power.Broadcast
+		}
+	}
+	relay, err := wakeSender(m, coordBroadcast, all, c.hub.Connected)
+	if err != nil {
+		return 0, err
+	}
 	send := func() error { return power.Wake(m.Power.MAC, m.Power.Broadcast, "255.255.255.255") }
+	if relay != "" {
+		// A magic packet doesn't cross routers or Tailscale: a machine on
+		// the sleeper's own network sends it.
+		send = func() error {
+			var stderr strings.Builder
+			code, err := c.hub.Exec(ctx, relay, []string{"send-wake", m.Power.MAC, m.Power.Broadcast}, nil, nil, &stderr)
+			if err == nil && code != 0 {
+				err = fmt.Errorf("%s couldn't send it: %s", relay, strings.TrimSpace(stderr.String()))
+			}
+			return err
+		}
+		fmt.Fprintf(os.Stderr, "takt: %s sends the wake packet for %s from its network\n", relay, name)
+	}
 	if err := send(); err != nil {
 		return 0, fmt.Errorf("sending the wake packet: %w", err)
 	}

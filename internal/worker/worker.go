@@ -16,6 +16,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"takt.now/takt/internal/power"
 	"time"
 
 	"takt.now/takt/internal/gitship"
@@ -617,6 +618,17 @@ func RunCLI(args []string) int {
 	switch args[0] {
 	case "join":
 		return runJoin(args[1:])
+	case "send-wake":
+		// Wake a machine on this machine's network for the coordinator.
+		if len(args) != 3 {
+			fmt.Fprintln(os.Stderr, "usage: takt worker send-wake <mac> <broadcast>")
+			return 2
+		}
+		if err := power.Wake(args[1], args[2], "255.255.255.255"); err != nil {
+			fmt.Fprintln(os.Stderr, "takt worker send-wake:", err)
+			return 1
+		}
+		return 0
 	case "sleep":
 		return runSleep()
 	case "version":

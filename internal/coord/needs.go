@@ -1,0 +1,57 @@
+package coord
+
+import (
+	"errors"
+	"strings"
+
+	"takt.now/takt/internal/model"
+)
+
+// ErrPinnedToMachine refuses a job that names a machine instead of what it
+// needs: agents that could pin always did, and the other machines idled.
+var ErrPinnedToMachine = errors.New("Takt places jobs by what they need; ask for a capability like darwin or gpu instead of a machine (or --here for this machine's running services)")
+
+// placeByNeeds turns a submission into needs Takt can place: it refuses
+// machine pins, makes --here (and its old spelling, the local feature) run on
+// the submitting machine, and turns an operator pin (Takt's own canary) into
+// the internal machine pin.
+func placeByNeeds(j *model.Job) error {
+	var feats []string
+	for _, f := range j.Needs.Features {
+		switch {
+		case strings.HasPrefix(f, "on:"):
+			return ErrPinnedToMachine
+		case f == "local":
+			j.Here = true
+		default:
+			feats = append(feats, f)
+		}
+	}
+	if j.Here {
+		// Every submitter runs where the coordinator does: the CLI and MCP
+		// reach it over its local socket. "local" is that machine's feature.
+		feats = append(feats, "local")
+	}
+	if j.PinMachine != "" {
+		feats = append(feats, "on:"+j.PinMachine)
+	}
+	j.Needs.Features = feats
+	return nil
+}
+
+// describeNeeds words a job's needs for its wait reason: --here and an
+// operator pin read as what they are, not as features.
+func describeNeeds(features []string) string {
+	var parts []string
+	for _, f := range features {
+		switch {
+		case f == "local":
+			parts = append(parts, "runs here")
+		case strings.HasPrefix(f, "on:"):
+			parts = append(parts, "pinned to "+strings.TrimPrefix(f, "on:")+" by the operator")
+		default:
+			parts = append(parts, "needs "+f)
+		}
+	}
+	return strings.Join(parts, ", ")
+}

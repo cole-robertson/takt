@@ -50,7 +50,8 @@ takt submit [flags] -- <command>
 | `--cores` | `1` | CPU cores reserved |
 | `--mem` | `512M` | RAM reserved (e.g. `512M`, `8G`, `14G`) |
 | `--gpu-mem` | `0` | GPU VRAM reserved in MB |
-| `--feature` | `""` | Comma-separated required features: `darwin`, `xcode`, `windows` or `local` run on the host, `cuda` asks for a GPU, `on:<machine>` pins one machine |
+| `--feature` | `""` | What the job needs, never a machine: `darwin` (fresh macOS VM), `xcode` or `ios-simulator`, `cuda` or `gpu`, `arm64` or `amd64`. A machine name is refused |
+| `--here` | `false` | Run on this machine in the working directory as it is, only for this machine's running services (dev server, local database, a browser against the local app) or attached devices. `--local` and `--feature local` are old spellings |
 | `--host` | `false` | Run on a worker's host instead of the project's container |
 | `--exclusive` | `false` | Require the machine to be completely idle |
 | `--kind` | normalized cmd | Job kind key for learned speed and peak-RAM history |

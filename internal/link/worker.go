@@ -22,10 +22,17 @@ import (
 // WorkerConfig is what a worker needs to reach its coordinator; the join
 // line writes it once.
 type WorkerConfig struct {
-	URL   string `json:"url"`   // https://chalk.local:7743
-	Token string `json:"token"` // minted by takt join-command
-	Pin   string `json:"pin"`   // sha256//… of the coordinator's key
-	Name  string `json:"name"`  // the machine's name in Takt
+	URL string `json:"url"` // https://chalk.local:7743: the address that last worked
+	// URLs are every address the coordinator can be reached at (its .local
+	// name, its Tailscale name and address): a worker off the LAN still
+	// finds it. Configs from before list only URL.
+	URLs  []string `json:"urls,omitempty"`
+	Token string   `json:"token"` // minted by takt join-command
+	Pin   string   `json:"pin"`   // sha256//… of the coordinator's key
+	Name  string   `json:"name"`  // the machine's name in Takt
+
+	// OnLink is told the address a link came up on, to remember it.
+	OnLink func(url string) `json:"-"`
 }
 
 // RestartAfter is how long a worker keeps failing to reach the coordinator
@@ -37,29 +44,60 @@ var RestartAfter = 3 * time.Minute
 // ErrStuck means the worker gave up dialing so that a fresh process can.
 var ErrStuck = errors.New("couldn't reach the coordinator for a while; restarting")
 
+// Addresses lists where to reach the coordinator, best first.
+func (c WorkerConfig) Addresses() []string {
+	if len(c.URLs) > 0 {
+		return c.URLs
+	}
+	return []string{c.URL}
+}
+
 // Serve keeps the worker connected: it dials, serves the coordinator's
 // requests until the link drops, and dials again with backoff. It returns
 // when ctx ends, or ErrRevoked when the coordinator removed this machine.
 func Serve(ctx context.Context, cfg WorkerConfig, hello Hello, handler http.Handler, logf func(string, ...any)) error {
 	backoff := time.Second
-	failingSince := time.Time{}
+	var failingSince time.Time
+	addrs := cfg.Addresses()
+	cur := 0
+	for i, a := range addrs {
+		if a == cfg.URL {
+			cur = i // start with the address that last worked
+		}
+	}
+	tried := 0
 	for {
 		started := time.Now()
-		err := serveOnce(ctx, cfg, hello, handler)
+		try := cfg
+		try.URL = addrs[cur]
+		up := false
+		err := serveOnce(ctx, try, hello, handler, func() {
+			up = true
+			if cfg.OnLink != nil {
+				cfg.OnLink(try.URL)
+			}
+		})
 		if errors.Is(err, ErrRevoked) || ctx.Err() != nil {
 			return err
 		}
-		if time.Since(started) > time.Minute {
-			backoff = time.Second
-			failingSince = time.Time{}
+		if up {
+			// It was linked, then dropped: dial the same address again soon.
+			backoff, failingSince, tried = time.Second, time.Time{}, 0
+		} else {
+			if failingSince.IsZero() {
+				failingSince = started
+			}
+			if time.Since(failingSince) > RestartAfter {
+				return fmt.Errorf("%w: %v", ErrStuck, err)
+			}
+			cur = (cur + 1) % len(addrs)
+			if tried++; tried < len(addrs) {
+				logf("takt worker: %s didn't answer (%v); trying %s", try.URL, err, addrs[cur])
+				continue // the next address at once; back off once all failed
+			}
+			tried = 0
 		}
-		if failingSince.IsZero() {
-			failingSince = started
-		}
-		if time.Since(failingSince) > RestartAfter {
-			return fmt.Errorf("%w: %v", ErrStuck, err)
-		}
-		logf("takt worker: link to %s lost (%v); dialing again in %s", cfg.URL, err, backoff)
+		logf("takt worker: link to %s lost (%v); dialing again in %s", try.URL, err, backoff)
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
@@ -71,7 +109,7 @@ func Serve(ctx context.Context, cfg WorkerConfig, hello Hello, handler http.Hand
 	}
 }
 
-func serveOnce(ctx context.Context, cfg WorkerConfig, hello Hello, handler http.Handler) error {
+func serveOnce(ctx context.Context, cfg WorkerConfig, hello Hello, handler http.Handler, onUp func()) error {
 	u, err := url.Parse(cfg.URL)
 	if err != nil {
 		return err
@@ -116,6 +154,9 @@ func serveOnce(ctx context.Context, cfg WorkerConfig, hello Hello, handler http.
 		return fmt.Errorf("coordinator refused the link: %s %s", resp.Status, strings.TrimSpace(string(buf[:n])))
 	}
 	_ = conn.SetDeadline(time.Time{})
+	if onUp != nil {
+		onUp()
+	}
 	done := make(chan struct{})
 	go func() {
 		select {

@@ -47,13 +47,17 @@ func main() {
 	case "machines":
 		runMachines(stateDir)
 	case "join-command":
-		line, err := coord.NewClient(stateDir).JoinCommand(context.Background())
+		line, hosts, err := coord.NewClient(stateDir).JoinCommand(context.Background())
 		if err != nil {
 			fatal(err)
 		}
 		fmt.Println("Run this on the machine to join it (or: ssh <host> '<line>'). The token works once.")
 		fmt.Println()
 		fmt.Println(line)
+		if len(hosts) > 1 {
+			fmt.Println()
+			fmt.Printf("Off this network, replace %s with %s. The worker tries every address.\n", hosts[0], strings.Join(hosts[1:], " or "))
+		}
 	case "sleep":
 		if len(args) != 1 {
 			fatal(fmt.Errorf("usage: takt sleep <machine>"))
@@ -141,7 +145,7 @@ Commands:
   takt skill install [flags]    Install the version-matched Takt skill for your coding agents
   takt logs <job-id>            Print a job's output log
   takt cancel <job-id>          Cancel a queued or running job
-  takt unpin <job-id|--all>     Drop --feature local from queued job(s) and ship to any worker
+  takt unpin <job-id|--all>     Move queued --here job(s) to any worker that fits
   takt status [--json]          Show fleet status, latency, and wasted machine-hours
   takt mcp                      Run the stdio MCP server
   takt join-command             Print a one-line command that joins a machine as a worker
@@ -274,7 +278,8 @@ func runSubmit(stateDir string, args []string, block bool) {
 	cores := fs.Int("cores", 0, "CPU cores needed (omit to auto-size from history, default 1)")
 	mem := fs.String("mem", "", "RAM needed (e.g. 512M, 4G; omit to auto-size from history, default 512M)")
 	gpuMem := fs.Int("gpu-mem", 0, "GPU VRAM needed in MB")
-	features := fs.String("feature", "", "Comma-separated required features")
+	features := fs.String("feature", "", "What the job needs, comma-separated, never a machine: darwin (macOS VM), xcode, ios-simulator, gpu, cuda, arm64, amd64. Leave it out by default")
+	here := fs.Bool("here", false, "Run on this machine, in the working directory as it is: only for this machine's running services (a dev server you look at, the local database, a browser against the local app) or attached devices")
 	exclusive := fs.Bool("exclusive", false, "Require machine to be idle")
 	kind := fs.String("kind", "", "Job kind/name for history and dashboard")
 	jobName := fs.String("name", "", "Job name (alias of --kind)")
@@ -285,7 +290,13 @@ func runSubmit(stateDir string, args []string, block bool) {
 	noCache := fs.Bool("no-cache", false, "Bypass pass cache and dedupe")
 	canary := fs.String("canary", "", "Run with this staged takt build (deploy canary; implies --no-cache)")
 	timeoutSec := fs.Int("timeout", 3600, "Timeout in seconds")
-	forceLocal := fs.Bool("local", false, "Run on this machine, on the host, from the working directory as it is")
+	forceLocal := fs.Bool("local", false, "Old spelling of --here")
+	// Takt's own tools (the deploy canary) run a job on one machine on
+	// purpose; agents never see this, and place by needs instead.
+	var pinMachine *string
+	if os.Getenv("TAKT_OPERATOR") == "1" {
+		pinMachine = fs.String("machine", "", "Operator only: run on this machine (Takt's own canary)")
+	}
 	hostMode := fs.Bool("host", false, "Run on a worker's host instead of the project's container")
 	afterJob := fs.String("after", "", "Start from this earlier job's result commit")
 	var inputs, artifacts, envSpecs stringListFlag
@@ -310,22 +321,36 @@ func runSubmit(stateDir string, args []string, block bool) {
 		}
 	}
 	var featList []string
-	hasLocalFeature := *forceLocal
-	pinSource := ""
+	hasLocalFeature := *here || *forceLocal
+	if *forceLocal {
+		fmt.Fprintln(os.Stderr, "takt: --local is now --here")
+	}
 	if *features != "" {
 		for _, f := range strings.Split(*features, ",") {
-			if f = strings.TrimSpace(f); f != "" {
+			f = strings.TrimSpace(f)
+			switch {
+			case f == "":
+			case strings.HasPrefix(f, "on:"):
+				fatal(coord.ErrPinnedToMachine)
+			case f == "local":
+				fmt.Fprintln(os.Stderr, "takt: --feature local is now --here")
+				hasLocalFeature = true
+			default:
 				featList = append(featList, f)
-				if f == "local" {
-					hasLocalFeature = true
-				}
 			}
 		}
-		if len(featList) > 0 {
-			pinSource = "--feature " + strings.Join(featList, ",") + ", set by the submitter"
-		}
-	} else if *forceLocal {
-		pinSource = "--local, set by the submitter"
+	}
+	pinSource := ""
+	switch {
+	case hasLocalFeature:
+		pinSource = "--here, set by the submitter"
+	case len(featList) > 0:
+		pinSource = "needs " + strings.Join(featList, ",") + ", set by the submitter"
+	}
+	operatorPin := ""
+	if pinMachine != nil && *pinMachine != "" {
+		operatorPin = *pinMachine
+		pinSource = "--machine " + operatorPin + " (operator)"
 	}
 
 	commandStr := joinCommandArgs(cmdParts)
@@ -344,6 +369,8 @@ func runSubmit(stateDir string, args []string, block bool) {
 		Env:          resolvedEnv,
 		Kind:         effectiveKind,
 		PinSource:    pinSource,
+		Here:         hasLocalFeature,
+		PinMachine:   operatorPin,
 		Project:      project,
 		RequestedBy:  detectRequester(),
 		Priority:     prio,
@@ -496,7 +523,7 @@ func runUnpin(stateDir string, args []string) {
 	all := fs.Bool("all", false, "Unpin all queued jobs pinned to local whose repo is a git repository")
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage: takt unpin <job-id> | takt unpin --all")
-		fmt.Fprintln(os.Stderr, "Remove --feature local from queued job(s) and snapshot their git repo so they can run on any eligible worker.")
+		fmt.Fprintln(os.Stderr, "Take --here off queued job(s) and snapshot their git repo so they can run on any eligible worker.")
 	}
 	_ = fs.Parse(args)
 	client := coord.NewClient(stateDir)
@@ -596,6 +623,18 @@ func runStatus(stateDir string, args []string) {
 			size = fmt.Sprintf("%dc/%dMB", q.Needs.Cores, q.Needs.MemMB)
 		}
 		fmt.Printf("  queued %-24s %-16s %s  (%s)\n", q.ID, q.Kind, size, reason)
+	}
+	var here []model.Job
+	for _, r := range st.Running {
+		if r.Here {
+			here = append(here, r)
+		}
+	}
+	if len(here) > 0 {
+		fmt.Printf("Here (%d): run on this machine in their checkout, never moved\n", len(here))
+		for _, h := range here {
+			fmt.Printf("  here   %-24s %s\n", h.ID, h.Kind)
+		}
 	}
 	fmt.Printf("Submit-to-result (24h): median %.1fs, p90 %.1fs\n", st.MedianSubmitSec, st.P90SubmitSec)
 	if len(st.WasteHours) > 0 {

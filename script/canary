@@ -65,12 +65,22 @@ while IFS= read -r line; do
     repo:*) dir=$PROJ/${project#repo:} ;;
     fixture:*) dir=$PROJ/fixture-${project#fixture:} ;;
   esac
-  feats="on:$machine"
-  [ -n "$features" ] && feats="$feats,$features"
+  # The canary runs a job on each machine on purpose: the operator-only
+  # --machine (agents place by needs). A live client from before it existed
+  # still pins the old way.
+  pin=()
+  if TAKT_OPERATOR=1 "$TAKT" submit -h 2>&1 | grep -q -- '-machine'; then
+    pin=(--machine "$machine")
+    [ -n "$features" ] && pin+=(--feature "$features")
+  else
+    feats="on:$machine"
+    [ -n "$features" ] && feats="$feats,$features"
+    pin=(--feature "$feats")
+  fi
   envargs=()
   for kv in $env; do envargs+=(--env "$kv"); done
-  id=$(cd "$dir" && "$TAKT" submit --canary "$VER" --priority P0 --name "takt canary $VER: $name on $machine" \
-    --feature "$feats" --mem "$mem" --cores "$cores" --timeout 900 "${envargs[@]}" -- sh -c "$cmd" | awk '{print $1; exit}')
+  id=$(cd "$dir" && TAKT_OPERATOR=1 "$TAKT" submit --canary "$VER" --priority P0 --name "takt canary $VER: $name on $machine" \
+    "${pin[@]}" --mem "$mem" --cores "$cores" --timeout 900 "${envargs[@]}" -- sh -c "$cmd" | awk '{print $1; exit}')
   printf '%s\t%s\t%s\t%s\n' "$name" "$machine" "$id" "submitted" >> "$RUN/jobs"
 done < "$JOBS"
 
