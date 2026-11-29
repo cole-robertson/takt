@@ -19,11 +19,7 @@ func workerExecutable() (string, error) {
 	return os.Executable()
 }
 
-func spawnDetachedRunner(dir, jobID string, attempt int, sealedSecrets string) error {
-	exe, err := workerExecutable()
-	if err != nil {
-		return err
-	}
+func spawnDetachedRunner(exe, dir, jobID string, attempt int, sealedSecrets string) error {
 	if hasSystemdUser() {
 		unit := fmt.Sprintf("takt-runner-%s-r%d", sanitizeUnit(jobID), attempt)
 		args := []string{

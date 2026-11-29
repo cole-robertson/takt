@@ -27,7 +27,8 @@ import (
 type ExecRequest struct {
 	JobID         string           `json:"job_id"`
 	Attempt       int              `json:"attempt,omitempty"`
-	Features      []string         `json:"features,omitempty"` // what the job asked for (picks a macOS VM image)
+	Features      []string         `json:"features,omitempty"`       // what the job asked for (picks a macOS VM image)
+	CanaryVersion string           `json:"canary_version,omitempty"` // run with this staged build (deploy canary)
 	Command       string           `json:"command"`
 	WorkDir       string           `json:"work_dir,omitempty"`
 	WorkSubdir    string           `json:"work_subdir,omitempty"`
@@ -615,6 +616,19 @@ func RunCLI(args []string) int {
 	switch args[0] {
 	case "join":
 		return runJoin(args[1:])
+	case "version":
+		fmt.Println(model.BuildVersion)
+		return 0
+	case "fetch-canary":
+		if len(args) != 2 {
+			fmt.Fprintln(os.Stderr, "usage: takt worker fetch-canary <version>")
+			return 2
+		}
+		if err := FetchCanary(args[1]); err != nil {
+			fmt.Fprintln(os.Stderr, "takt worker fetch-canary:", err)
+			return 1
+		}
+		return 0
 	case "vm-container":
 		return runVMContainer()
 	case "serve":

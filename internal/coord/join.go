@@ -17,6 +17,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"takt.now/takt/internal/worker"
 	"text/template"
 	"time"
 
@@ -245,6 +246,7 @@ func (c *Coordinator) ServeLink(ctx context.Context, addr string) error {
 		fmt.Fprintln(w, model.BuildVersion)
 	})
 	mux.HandleFunc("GET /bin/{file}", c.serveBinary)
+	mux.HandleFunc("GET /bin/canary/{file}", c.serveCanaryBinary)
 	mux.HandleFunc("POST /worker/bye", c.workerBye)
 	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 15 * time.Second}
 	go func() {
@@ -334,4 +336,37 @@ func (c *Coordinator) linkDisconnected(name string) {
 	if m, ok, _ := c.store.GetMachine(name); ok {
 		go c.probeRemoteMachine(m)
 	}
+}
+
+// serveCanaryBinary serves a build deploy-local staged for its canary,
+// labelled with the version written beside it.
+func (c *Coordinator) serveCanaryBinary(w http.ResponseWriter, r *http.Request) {
+	file := r.PathValue("file")
+	if !binaryName.MatchString(file) {
+		http.NotFound(w, r)
+		return
+	}
+	v, err := os.ReadFile(filepath.Join(worker.CanaryStagingDir(), "VERSION"))
+	if err != nil {
+		http.Error(w, "no canary build is staged", http.StatusNotFound)
+		return
+	}
+	w.Header().Set("X-Takt-Canary-Version", strings.TrimSpace(string(v)))
+	http.ServeFile(w, r, filepath.Join(worker.CanaryStagingDir(), file))
+}
+
+// fetchCanary puts the staged build on the machine a canary job runs on.
+func (c *Coordinator) fetchCanary(ctx context.Context, m model.Machine, version string) error {
+	if m.SSHHost == "local" || m.Name == "local" {
+		return worker.FetchCanary(version)
+	}
+	var stderr strings.Builder
+	code, err := c.hub.Exec(ctx, m.Name, []string{"fetch-canary", version}, nil, nil, &stderr)
+	if err != nil {
+		return err
+	}
+	if code != 0 {
+		return fmt.Errorf("%s", strings.TrimSpace(stderr.String()))
+	}
+	return nil
 }

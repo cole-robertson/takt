@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Single atomic deploy path for Takt on this fleet:
-# runs tests, builds versioned binaries, drains and restarts takt.service,
+# runs tests, builds versioned binaries, runs them on real jobs on every
+# machine type first (script/canary), then restarts takt.service,
 # publishes worker binaries that joined machines update themselves to, and verifies Coordinator == Client version.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -19,6 +20,24 @@ mkdir -p dist
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags "$LDFLAGS" -o dist/takt-linux-amd64 ./cmd/takt
 CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -ldflags "$LDFLAGS" -o dist/takt-darwin-arm64 ./cmd/takt
 CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -ldflags "$LDFLAGS" -o dist/takt-linux-arm64 ./cmd/takt
+
+# Stage the build beside the live one and run real jobs with it on every
+# machine type (script/canary). Only if they all pass does it go live.
+CANARY=~/.local/share/takt/bin/canary
+mkdir -p "$CANARY"
+for f in takt-linux-amd64 takt-linux-arm64 takt-darwin-arm64; do
+  cp dist/$f "$CANARY/$f.new" && mv "$CANARY/$f.new" "$CANARY/$f"
+done
+echo "$VER" > "$CANARY/VERSION"
+if [ "${TAKT_SKIP_CANARY:-}" = 1 ]; then
+  echo "WARNING: TAKT_SKIP_CANARY=1: deploying ${VER} without running it on real jobs first" >&2
+else
+  echo "Running the canary with ${VER} (script/canary)..."
+  if ! TAKT_CANARY_CLIENT="$PWD/dist/takt-linux-amd64" script/canary "$VER"; then
+    echo "ERROR: the canary failed; ${VER} is not deployed and everything stays on $(~/.local/bin/takt status | head -1)" >&2
+    exit 1
+  fi
+fi
 
 # The coordinator serves these to joined workers, which update themselves to
 # its build within a few minutes (takt join-command machines).

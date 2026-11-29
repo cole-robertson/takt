@@ -57,7 +57,14 @@ func StartDetached(req ExecRequest) error {
 		return err
 	}
 	_ = f.Close()
-	return spawnDetachedRunner(dir, req.JobID, req.Attempt, sealed)
+	exe, err := workerExecutable()
+	if req.CanaryVersion != "" {
+		exe, err = canaryExecutable(req.CanaryVersion)
+	}
+	if err != nil {
+		return err
+	}
+	return spawnDetachedRunner(exe, dir, req.JobID, req.Attempt, sealed)
 }
 
 // RunDetached executes a previously started job directory and writes result.json atomically.

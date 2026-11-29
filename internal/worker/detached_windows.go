@@ -22,11 +22,7 @@ func workerExecutable() (string, error) {
 	return os.Executable()
 }
 
-func spawnDetachedRunner(dir, jobID string, attempt int, sealedSecrets string) error {
-	exe, err := workerExecutable()
-	if err != nil {
-		return err
-	}
+func spawnDetachedRunner(exe, dir, jobID string, attempt int, sealedSecrets string) error {
 	cmd := exec.Command(exe, "worker", "run-detached", dir)
 	cmd.SysProcAttr = &syscall.SysProcAttr{
 		CreationFlags: createNewProcessGroup | detachedProcess,

@@ -93,12 +93,16 @@ func runContainerInLinuxVM(ctx context.Context, req ExecRequest, repoRoot string
 		touchLinuxVMActive()
 	}()
 	touchLinuxVMActive()
-	if err := ensureLinuxVMRunning(ctx, out); err != nil {
+	if err := ensureLinuxVMRunning(ctx, out, req.CanaryVersion != ""); err != nil {
 		return ExecResult{ExitCode: 1, InfraError: "Linux VM: " + err.Error()}
+	}
+	vmBin := vmTaktBin
+	if req.CanaryVersion != "" {
+		vmBin = vmTaktBin + "-canary" // never replaces the VM's live takt
 	}
 	req.SealedSecrets = "" // already opened into req.Env; it travels on stdin only
 	payload, _ := json.Marshal(vmJobRequest{Request: req, RepoRoot: repoRoot, ObjectsDir: req.objectsDir})
-	cmd := exec.CommandContext(ctx, tartBin(), "exec", "-i", LinuxVMName, vmTaktBin, "worker", "vm-container")
+	cmd := exec.CommandContext(ctx, tartBin(), "exec", "-i", LinuxVMName, vmBin, "worker", "vm-container")
 	cmd.Stdin = strings.NewReader(string(payload))
 	cmd.Stdout = out
 	var stderr strings.Builder
@@ -138,7 +142,7 @@ func touchLinuxVMActive() {
 
 // ensureLinuxVMRunning creates the VM once, boots it if it's down, and makes
 // sure the shared cache, Docker, and a takt matching this one are in it.
-func ensureLinuxVMRunning(ctx context.Context, out io.Writer) error {
+func ensureLinuxVMRunning(ctx context.Context, out io.Writer, canary bool) error {
 	_ = os.MkdirAll(linuxVMStateDir(), 0o755)
 	unlock := lockFile(filepath.Join(linuxVMStateDir(), "boot.lock"))
 	defer unlock()
@@ -167,7 +171,7 @@ func ensureLinuxVMRunning(ctx context.Context, out io.Writer) error {
 			time.Sleep(2 * time.Second)
 		}
 	}
-	return provisionLinuxVM(ctx, out)
+	return provisionLinuxVM(ctx, out, canary)
 }
 
 func linuxVMExists(ctx context.Context) bool {
@@ -227,7 +231,7 @@ func stopLinuxVM() {
 // provisionLinuxVM mounts the shared cache at the Mac's own path, points
 // the coordinator's name at its address, and installs Docker and this
 // takt build when they're missing. It's quick when all is in place.
-func provisionLinuxVM(ctx context.Context, out io.Writer) error {
+func provisionLinuxVM(ctx context.Context, out io.Writer, canary bool) error {
 	cache := gitship.WorkerCacheDir()
 	var hostsLine string
 	if cfg, err := loadLinkConfig(); err == nil {
@@ -241,14 +245,20 @@ func provisionLinuxVM(ctx context.Context, out io.Writer) error {
 	if o, err := vmExec(ctx, LinuxVMName, script); err != nil {
 		return fmt.Errorf("provisioning: %v %s", err, lastLines(o, 3))
 	}
-	if o, _ := vmExec(ctx, LinuxVMName, "cat /usr/local/lib/takt.version 2>/dev/null"); strings.TrimSpace(o) != model.BuildVersion {
+	// A canary runner is the staged build: it installs itself beside the
+	// VM's live takt, from the staged folder, never over it.
+	bin, versionFile, binPath := vmTaktBin, "/usr/local/lib/takt.version", "/bin/"
+	if canary {
+		bin, versionFile, binPath = vmTaktBin+"-canary", "/usr/local/lib/takt-canary.version", "/bin/canary/"
+	}
+	if o, _ := vmExec(ctx, LinuxVMName, "cat "+versionFile+" 2>/dev/null"); strings.TrimSpace(o) != model.BuildVersion {
 		cfg, err := loadLinkConfig()
 		if err != nil {
 			return err
 		}
 		fmt.Fprintf(out, "takt: installing takt %s in the Linux VM\n", model.BuildVersion)
-		get := fmt.Sprintf("set -e; curl -fsSk --pinnedpubkey %s -o /tmp/takt.new %s/bin/takt-linux-%s; sudo install -m 755 /tmp/takt.new %s; echo %s | sudo tee /usr/local/lib/takt.version >/dev/null",
-			shellQuote(cfg.Pin), strings.TrimRight(cfg.URL, "/"), runtime.GOARCH, vmTaktBin, shellQuote(model.BuildVersion))
+		get := fmt.Sprintf("set -e; curl -fsSk --pinnedpubkey %s -o /tmp/takt.new %s%stakt-linux-%s; sudo install -m 755 /tmp/takt.new %s; echo %s | sudo tee %s >/dev/null",
+			shellQuote(cfg.Pin), strings.TrimRight(cfg.URL, "/"), binPath, runtime.GOARCH, bin, shellQuote(model.BuildVersion), versionFile)
 		if o, err := vmExec(ctx, LinuxVMName, get); err != nil {
 			return fmt.Errorf("installing takt: %v %s", err, lastLines(o, 3))
 		}

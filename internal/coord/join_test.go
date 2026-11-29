@@ -2,12 +2,15 @@ package coord
 
 import (
 	"errors"
+	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"takt.now/takt/internal/link"
+	"takt.now/takt/internal/worker"
 )
 
 func TestJoinTokensBindRejoinAndRevoke(t *testing.T) {
@@ -71,5 +74,30 @@ func TestOnlyAJoinedTokenCanSayGoodbye(t *testing.T) {
 	}
 	if _, err := ts.auth(unused, link.Hello{Machine: "x"}); err != nil {
 		t.Fatalf("machineFor bound the unused token: %v", err)
+	}
+}
+
+func TestCanaryBuildsAreServedWithTheirVersion(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	c, err := New(Config{StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest("GET", "/bin/canary/takt-linux-amd64", nil)
+	req.SetPathValue("file", "takt-linux-amd64")
+	c.serveCanaryBinary(rec, req)
+	if rec.Code != 404 {
+		t.Fatalf("served a canary with nothing staged: %d", rec.Code)
+	}
+	dir := worker.CanaryStagingDir()
+	_ = os.MkdirAll(dir, 0o755)
+	_ = os.WriteFile(filepath.Join(dir, "VERSION"), []byte("0.1.0+abc1234\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(dir, "takt-linux-amd64"), []byte("bin"), 0o755)
+	rec = httptest.NewRecorder()
+	c.serveCanaryBinary(rec, req)
+	if rec.Code != 200 || rec.Header().Get("X-Takt-Canary-Version") != "0.1.0+abc1234" || rec.Body.String() != "bin" {
+		t.Fatalf("got %d %q %q", rec.Code, rec.Header().Get("X-Takt-Canary-Version"), rec.Body.String())
 	}
 }

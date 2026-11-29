@@ -259,6 +259,7 @@ func runSubmit(stateDir string, args []string, block bool) {
 	failFast := fs.Bool("fail-fast", false, "Cancel group siblings on failure")
 	supersede := fs.String("supersede", "", "Supersede key")
 	noCache := fs.Bool("no-cache", false, "Bypass pass cache and dedupe")
+	canary := fs.String("canary", "", "Run with this staged takt build (deploy canary; implies --no-cache)")
 	timeoutSec := fs.Int("timeout", 3600, "Timeout in seconds")
 	forceLocal := fs.Bool("local", false, "Run on this machine, on the host, from the working directory as it is")
 	hostMode := fs.Bool("host", false, "Run on a worker's host instead of the project's container")
@@ -325,7 +326,8 @@ func runSubmit(stateDir string, args []string, block bool) {
 		GroupID:      *groupID,
 		FailFast:     *failFast,
 		SupersedeKey: *supersede,
-		NoCache:      *noCache,
+		NoCache:      *noCache || *canary != "",
+		Canary:       *canary,
 		TimeoutSec:   *timeoutSec,
 		Inputs:       inputs,
 		Artifacts:    artifacts,

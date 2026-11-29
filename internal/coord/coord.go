@@ -656,7 +656,7 @@ func (c *Coordinator) Submit(j model.Job) (model.Job, error) {
 		feats := strings.Join(j.Needs.Features, ",")
 		envs := strings.Join(j.Env, "\x01")
 		inputs := strings.Join(j.Inputs, "\x01")
-		sum := sha256.Sum256([]byte(j.Command + "\x00" + j.GitCommit + "\x00" + j.EnvHash + "\x00" + feats + "\x00" + envs + "\x00" + inputs))
+		sum := sha256.Sum256([]byte(j.Command + "\x00" + j.GitCommit + "\x00" + j.EnvHash + "\x00" + j.Canary + "\x00" + feats + "\x00" + envs + "\x00" + inputs))
 		j.DedupeKey = hex.EncodeToString(sum[:8])
 	}
 	if machines, err := c.store.ListMachines(); err == nil {
@@ -1066,9 +1066,20 @@ func (c *Coordinator) runJob(j model.Job, m model.Machine) {
 		PrepareCmd:    j.PrepareCmd,
 		EnvHash:       j.EnvHash,
 		Container:     j.Container,
+		CanaryVersion: j.Canary,
 	}
 	if j.RepoID != "" {
 		req.RemoteGitURL = filepath.Join(c.stateDir, "repos", j.RepoID+".git")
+	}
+	if j.Canary != "" {
+		// The staged build runs this job; without it the job must fail, never
+		// quietly run the live build.
+		if err := c.fetchCanary(ctx, m, j.Canary); err != nil {
+			_, _ = fmt.Fprintf(logFile, "takt: canary build %s on %s: %v\n", j.Canary, m.Name, err)
+			c.finishJob(j.ID, model.StateFailed, 1, 0, 0, 0, "canary build unavailable: "+err.Error(), "", m)
+			return
+		}
+		_, _ = fmt.Fprintf(logFile, "takt: canary: this job runs with takt %s\n", j.Canary)
 	}
 
 	if m.SSHHost == "local" {

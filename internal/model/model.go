@@ -301,6 +301,7 @@ type Job struct {
 	Artifacts     []string          `json:"artifacts,omitempty"`
 	AfterJobID    string            `json:"after_job_id,omitempty"` // Chain: start from this job's result commit
 	Detached      bool              `json:"detached,omitempty"`     // True for `takt submit`; false for waiting `takt run`
+	Canary        string            `json:"canary,omitempty"`       // run with this staged takt build (deploy canary)
 	SubmitterPID  int               `json:"submitter_pid,omitempty"`
 	WaitReason    string            `json:"wait_reason,omitempty"`  // Populated live in Status() for queued jobs
 	PinSource     string            `json:"pin_source,omitempty"`   // Why machine/feature constraints were set (e.g. "--feature local, set by the submitter")

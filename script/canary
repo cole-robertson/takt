@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+# Runs the jobs in script/canary.jobs with a staged takt build on every
+# machine type, before deploy-local switches that build live. Exits non-zero
+# naming each failed job; jobs on offline machines are skipped.
+#
+#   script/canary <version>        (the version deploy-local staged)
+set -euo pipefail
+VER=${1:?usage: script/canary <version>}
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+JOBS=$ROOT/script/canary.jobs
+PROJ=${TAKT_CANARY_PROJECTS:-$HOME/.cache/takt-canary/projects}
+TAKT=${TAKT_CANARY_CLIENT:-takt}
+RUN=$(mktemp -d)
+trap 'rm -rf "$RUN"' EXIT
+mkdir -p "$PROJ"
+start=$(date +%s)
+
+trim() { local s=$1; s=${s#"${s%%[![:space:]]*}"}; printf '%s' "${s%"${s##*[![:space:]]}"}"; }
+
+# Keep each project clone at its ref; a clone never touches the source repo.
+while read -r kw name src ref; do
+  [ "$kw" = repo ] || continue
+  src=${src/#\~/$HOME}
+  dir=$PROJ/$name
+  if [ ! -d "$dir/.git" ]; then
+    git init -q "$dir"
+  fi
+  if ! git -C "$dir" fetch -q --force "$src" "+$ref:refs/canary/head" 2>"$RUN/fetch.err"; then
+    echo "canary: could not fetch $name ($ref): $(tail -1 "$RUN/fetch.err")" >&2
+    exit 1
+  fi
+  git -C "$dir" -c advice.detachedHead=false checkout -q --force refs/canary/head
+  git -C "$dir" clean -qfdx
+done < <(grep -E '^repo ' "$JOBS")
+
+# Fixtures become small repos of their own.
+for fx in "$ROOT"/script/canary-fixtures/*/; do
+  name=$(basename "$fx")
+  dir=$PROJ/fixture-$name
+  rm -rf "$dir" && mkdir -p "$dir" && cp -a "$fx". "$dir"/
+  git -C "$dir" init -q && git -C "$dir" add -A
+  git -C "$dir" -c user.name=takt -c user.email=takt@localhost -c commit.gpgsign=false commit -qm "canary fixture"
+done
+
+online=$("$TAKT" status --json | python3 -c 'import json,sys; print(" ".join(m["name"] for m in json.load(sys.stdin)["machines"] if m["online"]))')
+
+n=0
+: > "$RUN/jobs"
+while IFS= read -r line; do
+  case "$line" in ''|'#'*|repo\ *) continue ;; esac
+  IFS='|' read -r name machine project features mem cores env cmd <<<"$line"
+  name=$(trim "$name"); machine=$(trim "$machine"); project=$(trim "$project")
+  features=$(trim "$features"); mem=$(trim "$mem"); cores=$(trim "$cores"); env=$(trim "$env"); cmd=$(trim "$cmd")
+  n=$((n+1))
+  if ! grep -qw -- "$machine" <<<"$online"; then
+    printf '%s\t%s\t%s\t%s\n' "$name" "$machine" "-" "skipped (offline)" >> "$RUN/jobs"
+    continue
+  fi
+  case "$project" in
+    repo:*) dir=$PROJ/${project#repo:} ;;
+    fixture:*) dir=$PROJ/fixture-${project#fixture:} ;;
+  esac
+  feats="on:$machine"
+  [ -n "$features" ] && feats="$feats,$features"
+  envargs=()
+  for kv in $env; do envargs+=(--env "$kv"); done
+  id=$(cd "$dir" && "$TAKT" submit --canary "$VER" --priority P0 --name "takt canary $VER: $name on $machine" \
+    --feature "$feats" --mem "$mem" --cores "$cores" --timeout 900 "${envargs[@]}" -- sh -c "$cmd" | awk '{print $1; exit}')
+  printf '%s\t%s\t%s\t%s\n' "$name" "$machine" "$id" "submitted" >> "$RUN/jobs"
+done < "$JOBS"
+
+# Wait for all of them at once.
+while IFS=$'\t' read -r name machine id state; do
+  [ "$id" = "-" ] && continue
+  ( "$TAKT" wait "$id" > "$RUN/$id.wait" 2>&1 || true ) &
+done < "$RUN/jobs"
+wait
+
+failed=0
+printf '\n%-24s %-10s %-26s %s\n' JOB MACHINE ID RESULT
+while IFS=$'\t' read -r name machine id state; do
+  if [ "$id" = "-" ]; then
+    printf '%-24s %-10s %-26s %s\n' "$name" "$machine" "-" "$state"
+    continue
+  fi
+  res=$(tail -1 "$RUN/$id.wait" | sed -E "s/^$id //")
+  if grep -q ' done exit=0' "$RUN/$id.wait"; then
+    printf '%-24s %-10s %-26s %s\n' "$name" "$machine" "$id" "ok  ${res#done exit=0 }"
+  else
+    failed=$((failed+1))
+    printf '%-24s %-10s %-26s %s\n' "$name" "$machine" "$id" "FAILED  $res"
+  fi
+done < "$RUN/jobs"
+printf '\ncanary %s: %d jobs, %d failed, %ds\n' "$VER" "$n" "$failed" "$(( $(date +%s) - start ))"
+if [ "$failed" -gt 0 ]; then
+  echo "canary: see each failed job with: takt logs <id>" >&2
+  exit 1
+fi

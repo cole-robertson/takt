@@ -1,0 +1,120 @@
+package worker
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"strings"
+	"time"
+
+	"takt.now/takt/internal/gitship"
+	"takt.now/takt/internal/link"
+)
+
+// A canary job runs with a staged takt build before it goes live: the
+// worker spawns the job's runner from the staged binary, so everything the
+// runner does (containers, users, sidecars, the Mac's VMs) is the new code,
+// while the live worker and coordinator keep running the old one. The
+// coordinator serves staged builds at /bin/canary/takt-<os>-<arch>.
+
+var canaryVersion = regexp.MustCompile(`^[0-9A-Za-z.+_-]{1,64}$`)
+
+// CanaryStagingDir is where deploy-local stages builds on the coordinator.
+func CanaryStagingDir() string {
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".local", "share", "takt", "bin", "canary")
+}
+
+// CanaryBinary is where a worker keeps a fetched staged build.
+func CanaryBinary(version string) string {
+	return filepath.Join(gitship.WorkerCacheDir(), "canary", "takt-"+version)
+}
+
+// canaryExecutable is the binary a canary job's runner uses, or an error
+// when the staged build isn't here (a canary must never fall back to live).
+func canaryExecutable(version string) (string, error) {
+	if !canaryVersion.MatchString(version) {
+		return "", fmt.Errorf("bad canary version %q", version)
+	}
+	p := CanaryBinary(version)
+	if st, err := os.Stat(p); err != nil || st.Mode()&0o111 == 0 {
+		return "", fmt.Errorf("canary build %s isn't on this machine", version)
+	}
+	return p, nil
+}
+
+// FetchCanary puts the staged build of version in this machine's cache:
+// copied from the staging folder on the coordinator's own machine,
+// downloaded over the link everywhere else. It checks the build says it is
+// that version before keeping it.
+func FetchCanary(version string) error {
+	if !canaryVersion.MatchString(version) {
+		return fmt.Errorf("bad canary version %q", version)
+	}
+	dst := CanaryBinary(version)
+	if _, err := os.Stat(dst); err == nil {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return err
+	}
+	tmp := dst + ".tmp"
+	name := "takt-" + runtime.GOOS + "-" + runtime.GOARCH
+	if src, err := os.Open(filepath.Join(CanaryStagingDir(), name)); err == nil {
+		err = writeExecutable(tmp, src)
+		src.Close()
+		if err != nil {
+			return err
+		}
+	} else {
+		cfg, err := loadLinkConfig()
+		if err != nil {
+			return err
+		}
+		client := &http.Client{Timeout: 3 * time.Minute, Transport: &http.Transport{
+			TLSClientConfig: link.TLSConfigPinned(cfg.Pin),
+			DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+				return (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, link.Network(addr), link.ResolveLocal(ctx, addr))
+			},
+		}}
+		resp, err := client.Get(strings.TrimRight(cfg.URL, "/") + "/bin/canary/" + name)
+		if err != nil {
+			return err
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			return fmt.Errorf("coordinator has no staged %s: %s", name, resp.Status)
+		}
+		if got := resp.Header.Get("X-Takt-Canary-Version"); got != version {
+			return fmt.Errorf("coordinator staged %q, not %q", got, version)
+		}
+		if err := writeExecutable(tmp, resp.Body); err != nil {
+			return err
+		}
+	}
+	out, err := exec.Command(tmp, "worker", "version").Output()
+	if err != nil || strings.TrimSpace(string(out)) != version {
+		_ = os.Remove(tmp)
+		return fmt.Errorf("staged build says %q, not %q", strings.TrimSpace(string(out)), version)
+	}
+	return os.Rename(tmp, dst)
+}
+
+func writeExecutable(path string, r io.Reader) error {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o755)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(f, r); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
+}

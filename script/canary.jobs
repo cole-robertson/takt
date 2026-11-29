@@ -1,0 +1,34 @@
+# The jobs script/canary runs with a staged takt build before deploy-local
+# switches it live. One job per line, fields separated by " | ":
+#   name | machine | project | features | mem | cores | env | command
+# A project is "repo:NAME" (a clone script/canary keeps at the ref in the
+# repos list below) or "fixture:NAME" (script/canary-fixtures/NAME). Jobs on
+# machines that are offline are skipped, not failed.
+#
+# repo NAME SOURCE REFSPEC
+repo chatwithwork  ~/Work/chatwithwork                  refs/remotes/origin/main
+repo ruby_llm      https://github.com/crmne/ruby_llm.git refs/pull/1881/head
+repo fastframe     ~/Code/fastframe                     refs/remotes/origin/main
+
+# Chat with Work (chatwithwork-e6's picks): boot and DB, a model test with the
+# code sandbox, a system test with Chrome, Puma and the db sidecar.
+cww boot+model+system | local    | repo:chatwithwork |        | 8G | 4 | TEST_DATABASE=cww_canary | bin/rails db:test:prepare && bin/rails runner -e test 'puts ActiveRecord::Base.connection.select_value("select 1")' && bin/rails test test/models/disposable_email_domain_test.rb test/models/code_execution_test.rb && bin/rails test test/system/sign_in_test.rb:12
+cww boot+model+system | flow     | repo:chatwithwork |        | 8G | 4 | TEST_DATABASE=cww_canary | bin/rails db:test:prepare && bin/rails runner -e test 'puts ActiveRecord::Base.connection.select_value("select 1")' && bin/rails test test/models/disposable_email_domain_test.rb test/models/code_execution_test.rb && bin/rails test test/system/sign_in_test.rb:12
+cww boot+model+system | mac-mini | repo:chatwithwork |        | 7G | 4 | TEST_DATABASE=cww_canary | bin/rails db:test:prepare && bin/rails runner -e test 'puts ActiveRecord::Base.connection.select_value("select 1")' && bin/rails test test/models/disposable_email_domain_test.rb test/models/code_execution_test.rb && bin/rails test test/system/sign_in_test.rb:12
+
+# RubyLLM: the Bubblewrap sandbox spec from its ci stage, required to run.
+rubyllm sandbox spec  | local    | repo:ruby_llm     |        | 4G | 2 | RUBYLLM_REQUIRE_SANDBOX=true SKIP_COVERAGE=true | bundle exec rspec spec/ruby_llm/sandbox_spec.rb
+rubyllm sandbox spec  | mac-mini | repo:ruby_llm     |        | 4G | 2 | RUBYLLM_REQUIRE_SANDBOX=true SKIP_COVERAGE=true | bundle exec rspec spec/ruby_llm/sandbox_spec.rb
+
+# fastframe: a crate check and a Windows cross clippy, through mbx.
+fastframe check+xwin  | flow     | repo:fastframe    |        | 6G | 4 |  | cargo check -p fastframe-dirs && cargo xwin clippy -p fastframe-dirs --target x86_64-pc-windows-msvc
+
+# Bubblewrap as the job's user on every Linux machine type.
+sandbox probe         | local    | fixture:sandbox   |        | 1G | 1 |  | id -u && bwrap --unshare-all --ro-bind / / --proc /proc --dev /dev true
+sandbox probe         | flow     | fixture:sandbox   |        | 1G | 1 |  | id -u && bwrap --unshare-all --ro-bind / / --proc /proc --dev /dev true
+sandbox probe         | zenbook  | fixture:sandbox   |        | 1G | 1 |  | id -u && bwrap --unshare-all --ro-bind / / --proc /proc --dev /dev true
+sandbox probe         | mac-mini | fixture:sandbox   |        | 1G | 1 |  | id -u && bwrap --unshare-all --ro-bind / / --proc /proc --dev /dev true
+
+# The GPU in a container on flow, and a macOS VM build on the Mac.
+gpu probe             | flow     | fixture:gpu       |        | 1G | 1 |  | nvidia-smi -L
+macos vm build        | mac-mini | fixture:macos     | darwin | 4G | 2 |  | sw_vers && cc main.c -o main && ./main && echo built

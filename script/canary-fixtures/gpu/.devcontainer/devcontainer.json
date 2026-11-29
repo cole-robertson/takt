@@ -1,0 +1,5 @@
+// Takt's canary GPU probe: a CUDA base image with the GPU passed through.
+{
+  "image": "nvidia/cuda:12.6.3-base-ubuntu24.04",
+  "hostRequirements": { "gpu": true }
+}
