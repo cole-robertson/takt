@@ -52,3 +52,23 @@ func TestFetchCanaryKeepsOnlyTheVersionItWasAskedFor(t *testing.T) {
 		t.Fatalf("got %q %v", p, err)
 	}
 }
+
+func TestCanaryJobsFetchingAtOnceAllGetTheBuild(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	staged := filepath.Join(CanaryStagingDir(), "takt-"+runtime.GOOS+"-"+runtime.GOARCH)
+	fakeBuild(t, staged, "0.1.0+abc1234")
+	errs := make(chan error, 8)
+	for i := 0; i < 8; i++ {
+		go func() { errs <- FetchCanary("0.1.0+abc1234") }()
+	}
+	for i := 0; i < 8; i++ {
+		if err := <-errs; err != nil {
+			t.Fatalf("a concurrent fetch failed: %v", err)
+		}
+	}
+	left, _ := filepath.Glob(CanaryBinary("0.1.0+abc1234") + ".*.tmp")
+	if len(left) != 0 {
+		t.Fatalf("temporary files left: %v", left)
+	}
+}

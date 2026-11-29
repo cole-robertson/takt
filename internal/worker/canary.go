@@ -65,7 +65,15 @@ func FetchCanary(version string) error {
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return err
 	}
-	tmp := dst + ".tmp"
+	// Several canary jobs on one machine fetch at once: each writes its own
+	// temporary file, and whichever finishes first puts the build in place.
+	f, err := os.CreateTemp(filepath.Dir(dst), filepath.Base(dst)+".*.tmp")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	f.Close()
+	defer os.Remove(tmp)
 	name := "takt-" + runtime.GOOS + "-" + runtime.GOARCH
 	if src, err := os.Open(filepath.Join(CanaryStagingDir(), name)); err == nil {
 		err = writeExecutable(tmp, src)
@@ -104,7 +112,13 @@ func FetchCanary(version string) error {
 		_ = os.Remove(tmp)
 		return fmt.Errorf("staged build says %q, not %q", strings.TrimSpace(string(out)), version)
 	}
-	return os.Rename(tmp, dst)
+	if err := os.Rename(tmp, dst); err != nil {
+		if _, serr := os.Stat(dst); serr == nil {
+			return nil // another job put the same build in place first
+		}
+		return err
+	}
+	return nil
 }
 
 func writeExecutable(path string, r io.Reader) error {
@@ -116,5 +130,8 @@ func writeExecutable(path string, r io.Reader) error {
 		f.Close()
 		return err
 	}
-	return f.Close()
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return os.Chmod(path, 0o755) // a file made by os.CreateTemp starts at 0600
 }
