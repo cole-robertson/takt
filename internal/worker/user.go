@@ -78,7 +78,9 @@ func resolveJobUser(ctx context.Context, image, want string, out io.Writer) jobU
 		}
 		return jobUser{Image: img, Home: jobHome, UID: uid, GID: gid, Args: append([]string{
 			"--user", fmt.Sprintf("%d:%d", uid, gid),
-			"--mount", "type=tmpfs,dst=" + jobHome + ",tmpfs-mode=1777",
+			// exec: build scripts load libraries they download into the cache
+			// (ONNX Runtime's libwebgpu_dawn.so); Docker's tmpfs is noexec.
+			"--tmpfs", jobHome + ":exec,mode=1777",
 		}, sandboxArgs()...)}
 	}
 	if want == "" || isRootUser(want) {

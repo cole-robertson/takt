@@ -368,6 +368,10 @@ func cacheMounts(ctx context.Context, repoRoot, repoID, image, home string, mbx 
 	set("GOMODCACHE", "/takt-cache/go/mod")
 	set("GOCACHE", "/takt-cache/go/build")
 	set("BUNDLE_USER_CACHE", "/takt-cache/bundler")
+	// Anything else a build caches under ~/.cache (downloaded libraries,
+	// toolchains) persists per project too: a fresh HOME lost it every job,
+	// and Rust builds cached by mbx kept symlinks into the lost copy.
+	set("XDG_CACHE_HOME", "/takt-cache/xdg")
 	if _, err := os.Stat(filepath.Join(repoRoot, "Cargo.toml")); err == nil {
 		// Build output belongs to one image: a new toolchain or system library
 		// with an old target dir keeps stale build-script results (a failed

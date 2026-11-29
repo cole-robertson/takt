@@ -44,11 +44,11 @@ func TestRootImageRunsAsTheWorkersUser(t *testing.T) {
 	dir := dockerTest(t)
 	uid, _ := hostIDs()
 	res, out := runTestJob(t, dir, &model.Container{Image: "alpine:3.20"},
-		`id -u; echo "who=$(whoami)"; touch "$HOME/x" && echo home-ok; mkdir ro && chmod 555 ro && (touch ro/f 2>/dev/null && echo ro-written || echo ro-refused); touch /takt-cache/x && echo cache-ok`)
+		`id -u; echo "who=$(whoami)"; touch "$HOME/x" && echo home-ok; printf '#!/bin/sh\necho exec-ok\n' > "$HOME/run.sh" && chmod +x "$HOME/run.sh" && "$HOME/run.sh"; echo "xdg=$XDG_CACHE_HOME"; mkdir ro && chmod 555 ro && (touch ro/f 2>/dev/null && echo ro-written || echo ro-refused); touch /takt-cache/x && echo cache-ok`)
 	if res.ExitCode != 0 {
 		t.Fatalf("exit %d: %s", res.ExitCode, out)
 	}
-	for _, want := range []string{fmt.Sprintf("\n%d\n", uid), "who=takt", "home-ok", "ro-refused", "cache-ok"} {
+	for _, want := range []string{fmt.Sprintf("\n%d\n", uid), "who=takt", "home-ok", "exec-ok", "xdg=/takt-cache/xdg", "ro-refused", "cache-ok"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("missing %q in:\n%s", want, out)
 		}
