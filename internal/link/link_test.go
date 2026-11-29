@@ -106,3 +106,21 @@ func TestMain(m *testing.M) {
 	}
 	os.Exit(m.Run())
 }
+
+func TestAWorkerThatCantConnectGivesUpForAFreshStart(t *testing.T) {
+	old := RestartAfter
+	RestartAfter = 2 * time.Second
+	defer func() { RestartAfter = old }()
+	ln, _ := net.Listen("tcp", "127.0.0.1:0")
+	addr := ln.Addr().String()
+	ln.Close() // nothing listens: every dial fails
+	cfg := WorkerConfig{URL: "https://" + addr, Token: "t", Pin: "sha256//x", Name: "w"}
+	start := time.Now()
+	err := Serve(context.Background(), cfg, Hello{Machine: "w"}, http.NotFoundHandler(), t.Logf)
+	if !errors.Is(err, ErrStuck) {
+		t.Fatalf("got %v, want ErrStuck", err)
+	}
+	if time.Since(start) > 20*time.Second {
+		t.Fatalf("took %s to give up", time.Since(start))
+	}
+}

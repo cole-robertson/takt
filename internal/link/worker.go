@@ -28,11 +28,21 @@ type WorkerConfig struct {
 	Name  string `json:"name"`  // the machine's name in Takt
 }
 
+// RestartAfter is how long a worker keeps failing to reach the coordinator
+// before it exits for its service manager to start it afresh. After the Mac
+// moved from a USB adapter to its built-in Ethernet, its running worker timed
+// out on every dial while a new process connected at once.
+var RestartAfter = 3 * time.Minute
+
+// ErrStuck means the worker gave up dialing so that a fresh process can.
+var ErrStuck = errors.New("couldn't reach the coordinator for a while; restarting")
+
 // Serve keeps the worker connected: it dials, serves the coordinator's
 // requests until the link drops, and dials again with backoff. It returns
 // when ctx ends, or ErrRevoked when the coordinator removed this machine.
 func Serve(ctx context.Context, cfg WorkerConfig, hello Hello, handler http.Handler, logf func(string, ...any)) error {
 	backoff := time.Second
+	failingSince := time.Time{}
 	for {
 		started := time.Now()
 		err := serveOnce(ctx, cfg, hello, handler)
@@ -41,6 +51,13 @@ func Serve(ctx context.Context, cfg WorkerConfig, hello Hello, handler http.Hand
 		}
 		if time.Since(started) > time.Minute {
 			backoff = time.Second
+			failingSince = time.Time{}
+		}
+		if failingSince.IsZero() {
+			failingSince = started
+		}
+		if time.Since(failingSince) > RestartAfter {
+			return fmt.Errorf("%w: %v", ErrStuck, err)
 		}
 		logf("takt worker: link to %s lost (%v); dialing again in %s", cfg.URL, err, backoff)
 		select {

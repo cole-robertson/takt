@@ -219,6 +219,10 @@ func runServe() int {
 	if ctx.Err() != nil && systemShuttingDown() {
 		sayGoodbye(cfg)
 	}
+	if errors.Is(err, link.ErrStuck) {
+		logf("takt worker: %v", err)
+		return 1 // the service manager starts a fresh worker
+	}
 	if errors.Is(err, link.ErrRevoked) {
 		logf("takt worker: %s was removed from Takt; uninstalling", cfg.Name)
 		uninstall(exe)
