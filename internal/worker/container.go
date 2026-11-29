@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -633,6 +634,32 @@ func runInContainer(ctx context.Context, req ExecRequest, repoRoot string, out i
 		case <-runCtx.Done():
 		}
 	}()
+	// A process killed at the memory cap leaves the rest of the job running
+	// without it (test runners wait forever on a dead worker, a browser tab
+	// crashes): stop the whole job then, so it retries with more memory.
+	var oomHit atomic.Bool
+	go func() {
+		t := time.NewTicker(5 * time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-runCtx.Done():
+				return
+			case <-t.C:
+				ictx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				oom, err := docker(ictx, "inspect", "--format", "{{.State.OOMKilled}}", id)
+				cancel()
+				if err == nil && oom == "true" && req.MemMB > 0 {
+					oomHit.Store(true)
+					fmt.Fprintf(out, "\ntakt: a process hit the memory cap %s; stopping the job\n", formatMemCap(req.MemMB))
+					kctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+					_, _ = docker(kctx, "kill", id)
+					cancel()
+					return
+				}
+			}
+		}
+	}()
 	runErr := dockerStream(context.Background(), out, "start", "-a", id)
 	stopKill()
 	peakMB, avgCores, peakCores := stats.stop(time.Since(start))
@@ -645,7 +672,7 @@ func runInContainer(ctx context.Context, req ExecRequest, repoRoot string, out i
 	f := strings.Fields(state)
 	if len(f) == 2 {
 		res.ExitCode, _ = strconv.Atoi(f[0])
-		if f[1] == "true" && req.MemMB > 0 {
+		if (f[1] == "true" || oomHit.Load()) && req.MemMB > 0 {
 			res.ExitCode = 137
 			if res.PeakMemMB < req.MemMB {
 				res.PeakMemMB = req.MemMB // the kernel only kills at the cap
