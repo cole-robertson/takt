@@ -47,6 +47,8 @@ type ExecRequest struct {
 	// trackDir is the detached attempt's runtime directory, where the
 	// watcher records every process of the job's tree (never serialized).
 	trackDir string
+	// objectsDir is the mirror's objects a container checkout borrows (never serialized).
+	objectsDir string
 }
 
 // ExecResult is the final status of a worker execution.
@@ -340,6 +342,9 @@ func RunExec(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 	var prepCached bool
 	var baselineStatus string
 	if req.SnapshotRef != "" && req.RepoID != "" {
+		if req.Container != nil {
+			return runContainerJob(ctx, req, wrappedOut)
+		}
 		workDir, err := gitship.WorkerCheckout("", req.RepoID, req.RemoteGitURL, req.SnapshotRef, req.JobID)
 		if err != nil {
 			return ExecResult{ExitCode: 1, InfraError: "git checkout: " + err.Error()}
@@ -350,15 +355,6 @@ func RunExec(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 			if !filepath.IsAbs(cleanSub) && !strings.HasPrefix(cleanSub, "..") {
 				req.WorkDir = filepath.Join(workDir, cleanSub)
 			}
-		}
-		if req.Container != nil {
-			res := runInContainer(ctx, req, workDir, wrappedOut)
-			if res.ExitCode == 0 && req.ResultRef != "" && req.RemoteGitURL != "" {
-				if sha, err := gitship.WorkerCommitResultSince(req.WorkDir, req.RemoteGitURL, req.ResultRef, ""); err == nil && sha != "" {
-					res.ResultCommit = sha
-				}
-			}
-			return res
 		}
 		// Trust all Takt snapshot worktrees in mise (snapshots come from the submitter's trusted repo).
 		worktreesDir := filepath.Join(gitship.WorkerCacheDir(), "worktrees")
@@ -434,6 +430,30 @@ func RunExec(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 	res.PrepareCached = prepCached
 	if res.ExitCode == 0 && req.ResultRef != "" && req.RemoteGitURL != "" && req.WorkDir != "" {
 		if sha, err := gitship.WorkerCommitResultSince(req.WorkDir, req.RemoteGitURL, req.ResultRef, baselineStatus); err == nil && sha != "" {
+			res.ResultCommit = sha
+		}
+	}
+	return res
+}
+
+// runContainerJob checks the snapshot out as a repository of its own and
+// runs the job in the project's container, then pushes any code it changed.
+func runContainerJob(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
+	repoRoot, objects, err := gitship.WorkerClone("", req.RepoID, req.RemoteGitURL, req.SnapshotRef, req.JobID)
+	if err != nil {
+		return ExecResult{ExitCode: 1, InfraError: "git checkout: " + err.Error()}
+	}
+	req.WorkDir = repoRoot
+	if req.WorkSubdir != "" {
+		if sub := filepath.Clean(req.WorkSubdir); !filepath.IsAbs(sub) && !strings.HasPrefix(sub, "..") {
+			req.WorkDir = filepath.Join(repoRoot, sub)
+		}
+	}
+	req.objectsDir = objects
+	baseline := gitship.WorktreeStatus(repoRoot)
+	res := runInContainer(ctx, req, repoRoot, out)
+	if res.ExitCode == 0 && req.ResultRef != "" && req.RemoteGitURL != "" {
+		if sha, err := gitship.WorkerCommitResultSince(repoRoot, req.RemoteGitURL, req.ResultRef, baseline); err == nil && sha != "" {
 			res.ResultCommit = sha
 		}
 	}

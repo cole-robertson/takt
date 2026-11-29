@@ -380,3 +380,20 @@ func TestContainerJobsNeedFittingDocker(t *testing.T) {
 		t.Fatal("host job refused")
 	}
 }
+
+func TestDockerVMJobsAdmitOnTheVMsMemory(t *testing.T) {
+	now := time.Now()
+	mac := model.Machine{Name: "mini", OS: "darwin", Online: true, Cores: 10, MemTotalMB: 16384, MemAvailMB: 6000,
+		Docker: &model.DockerEngine{CPUs: 6, MemMB: 7923, Compose: true}}
+	n := model.Needs{Cores: 4, MemMB: 7000}
+	job := model.Job{Container: &model.Container{Dockerfile: "Dockerfile"}}
+	if !MachineFitsNow(mac, usage{}, job, n, now) {
+		t.Fatal("container job refused on the host's free memory")
+	}
+	if MachineFitsNow(mac, usage{vmMemMB: 2000}, job, n, now) {
+		t.Fatal("VM over-committed")
+	}
+	if MachineFitsNow(mac, usage{}, model.Job{}, n, now) {
+		t.Fatal("host job admitted past the host's free memory")
+	}
+}

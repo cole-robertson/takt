@@ -1595,6 +1595,9 @@ func (c *Coordinator) Status() (model.StatusSummary, error) {
 				u.Jobs++
 				u.Cores += n.Cores
 				u.MemMB += n.MemMB
+				if sched.InDockerVM(m, r) {
+					u.VMMemMB += n.MemMB
+				}
 				u.GPUMemMB += n.GPUMemMB
 				if n.Exclusive {
 					u.Exclusive = true

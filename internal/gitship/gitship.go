@@ -185,6 +185,57 @@ func WorkerCheckout(cacheBase, repoID, remoteURL, refName, jobID string) (string
 	return workDir, nil
 }
 
+// WorkerClone checks refName out for jobID like WorkerCheckout, but as a
+// repository of its own that borrows the mirror's objects (alternates), so a
+// container can run any git command in it, git lfs install included, without
+// touching the mirror. It returns the checkout and the mirror's objects
+// directory, which the container needs to see (read-only is enough).
+func WorkerClone(cacheBase, repoID, remoteURL, refName, jobID string) (workDir, objectsDir string, err error) {
+	if cacheBase == "" {
+		cacheBase = WorkerCacheDir()
+	}
+	mirrorDir := filepath.Join(cacheBase, "mirrors", repoID+".git")
+	if _, err := os.Stat(filepath.Join(mirrorDir, "HEAD")); os.IsNotExist(err) {
+		if err := os.MkdirAll(mirrorDir, 0o755); err != nil {
+			return "", "", err
+		}
+		if err := runGitEnv(mirrorDir, os.Environ(), "init", "--bare", "-q"); err != nil {
+			return "", "", fmt.Errorf("init worker mirror: %w", err)
+		}
+	}
+	env := append(os.Environ(), "GIT_LFS_SKIP_SMUDGE=1")
+	if remoteURL != "" {
+		if err := runGitEnv(mirrorDir, env, "fetch", "--force", "-q", remoteURL, refName+":"+refName); err != nil {
+			return "", "", fmt.Errorf("fetch %s: %w", refName, err)
+		}
+	}
+	sha, err := outputGitEnv(mirrorDir, env, "rev-parse", "--verify", refName+"^{commit}")
+	if err != nil {
+		return "", "", fmt.Errorf("resolve %s: %w", refName, err)
+	}
+	sha = strings.TrimSpace(sha)
+	objectsDir = filepath.Join(mirrorDir, "objects")
+	workDir = filepath.Join(cacheBase, "worktrees", repoID, jobID)
+	_ = os.RemoveAll(workDir)
+	if err := os.MkdirAll(workDir, 0o755); err != nil {
+		return "", "", err
+	}
+	if err := runGitEnv(workDir, env, "init", "-q"); err != nil {
+		return "", "", fmt.Errorf("init checkout: %w", err)
+	}
+	alt := filepath.Join(workDir, ".git", "objects", "info", "alternates")
+	if err := os.WriteFile(alt, []byte(objectsDir+"\n"), 0o644); err != nil {
+		return "", "", err
+	}
+	if err := runGitEnv(workDir, env,
+		"-c", "filter.lfs.process=", "-c", "filter.lfs.smudge=", "-c", "filter.lfs.clean=", "-c", "filter.lfs.required=false",
+		"checkout", "-q", "--detach", sha,
+	); err != nil {
+		return "", "", fmt.Errorf("checkout: %w", err)
+	}
+	return workDir, objectsDir, nil
+}
+
 // WorktreeStatus returns trimmed porcelain git status for workDir.
 func WorktreeStatus(workDir string) string {
 	out, err := outputGitEnv(workDir, os.Environ(), "status", "--porcelain")

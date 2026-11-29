@@ -134,3 +134,60 @@ func TestPushSnapshotSkipsHooksAndResultIgnoresPrepareBaseline(t *testing.T) {
 		t.Fatalf("expected empty result commit when job made no changes beyond [prepare], got %s", resSHA)
 	}
 }
+
+func TestWorkerCloneKeepsGitStateOutOfTheMirror(t *testing.T) {
+	root := t.TempDir()
+	repo := filepath.Join(root, "repo")
+	bare := filepath.Join(root, "bare.git")
+	cache := filepath.Join(root, "cache")
+	git := func(dir string, args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	_ = os.MkdirAll(repo, 0o755)
+	git(repo, "init", "-q")
+	_ = os.WriteFile(filepath.Join(repo, "app.txt"), []byte("v1\n"), 0o644)
+	git(repo, "add", "-A")
+	git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "v1")
+	snap, err := SnapshotCommit(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := PushSnapshot(repo, bare, "refs/takt/job-1", snap); err != nil {
+		t.Fatal(err)
+	}
+	workDir, objects, err := WorkerClone(cache, "r", bare, "refs/takt/job-1", "job-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(workDir, "app.txt")); string(got) != "v1\n" {
+		t.Fatalf("checkout: %q", got)
+	}
+	if st, err := os.Stat(filepath.Join(workDir, ".git")); err != nil || !st.IsDir() {
+		t.Fatal("checkout has no .git of its own")
+	}
+	// What a container does in it stays in it.
+	_ = os.WriteFile(filepath.Join(workDir, ".git", "hooks", "post-checkout"), []byte("#!/bin/sh\nexit 2\n"), 0o755)
+	git(workDir, "config", "filter.lfs.required", "true")
+	git(workDir, "update-ref", "refs/remotes/origin/main", "HEAD")
+	mirror := filepath.Join(cache, "mirrors", "r.git")
+	if _, err := os.Stat(filepath.Join(mirror, "hooks", "post-checkout")); err == nil {
+		t.Fatal("hook reached the mirror")
+	}
+	if out, _ := exec.Command("git", "config", "--file", filepath.Join(mirror, "config"), "--get", "filter.lfs.required").Output(); len(out) > 0 {
+		t.Fatal("config reached the mirror")
+	}
+	if objects != filepath.Join(mirror, "objects") {
+		t.Fatalf("objects %s", objects)
+	}
+	// A second job checks out again cleanly.
+	if _, _, err := WorkerClone(cache, "r", bare, "refs/takt/job-1", "job-2"); err != nil {
+		t.Fatal(err)
+	}
+}

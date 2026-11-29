@@ -60,6 +60,11 @@ type Action struct {
 	ExpectedAt   time.Time
 }
 
+// InDockerVM reports a container job on a machine whose Docker runs in a VM (macOS, colima).
+func InDockerVM(m model.Machine, j model.Job) bool {
+	return j.Container != nil && m.OS == "darwin" && m.Docker != nil
+}
+
 // fitsDocker checks a container job against the machine's Docker engine,
 // which on macOS is a VM smaller than the machine.
 func fitsDocker(m model.Machine, j model.Job, n model.Needs) bool {
@@ -107,6 +112,7 @@ func memHeadroomMB(m model.Machine) int {
 type usage struct {
 	cores     int
 	memMB     int
+	vmMemMB   int // reserved by container jobs in a Docker VM (macOS)
 	gpuMemMB  int
 	jobs      int
 	exclusive bool
@@ -116,6 +122,7 @@ type usage struct {
 type MachineUsage struct {
 	Cores     int
 	MemMB     int
+	VMMemMB   int // reserved by container jobs in the machine's Docker VM
 	GPUMemMB  int
 	Jobs      int
 	Exclusive bool
@@ -204,7 +211,11 @@ func ExplainRefusal(m model.Machine, u MachineUsage, j model.Job, n model.Needs,
 		return fmt.Sprintf("reserved RAM full (%d/%dMB)", u.MemMB, m.MemTotalMB)
 	}
 	headroom := memHeadroomMB(m)
-	if m.MemAvailMB > 0 && m.MemAvailMB < n.MemMB+headroom {
+	if InDockerVM(m, j) {
+		if m.Docker.MemMB > 0 && m.Docker.MemMB-u.VMMemMB < n.MemMB {
+			return fmt.Sprintf("Docker VM memory full (%d/%dMB)", u.VMMemMB, m.Docker.MemMB)
+		}
+	} else if m.MemAvailMB > 0 && m.MemAvailMB < n.MemMB+headroom {
 		return fmt.Sprintf("low free RAM (%dMB avail < %dMB asked + %dMB headroom)", m.MemAvailMB, n.MemMB, headroom)
 	}
 	if m.MemPSI >= MaxMemPSI {
@@ -412,7 +423,12 @@ func MachineFitsNow(m model.Machine, u usage, j model.Job, n model.Needs, now ti
 		return false
 	}
 	// Live memory floor: never place if actual MemAvailable cannot cover the job + headroom.
-	if m.MemAvailMB > 0 && m.MemAvailMB < n.MemMB+memHeadroomMB(m) {
+	// A container job in a Docker VM uses the VM's memory, which the host already counts as taken.
+	if InDockerVM(m, j) {
+		if m.Docker.MemMB > 0 && m.Docker.MemMB-u.vmMemMB < n.MemMB {
+			return false
+		}
+	} else if m.MemAvailMB > 0 && m.MemAvailMB < n.MemMB+memHeadroomMB(m) {
 		return false
 	}
 	if m.MemPSI >= MaxMemPSI {
@@ -510,6 +526,9 @@ func Plan(snap Snapshot) []Action {
 		n := EffectiveNeeds(r, snap.History)
 		u.cores += n.Cores
 		u.memMB += n.MemMB
+		if InDockerVM(machines[r.Machine], r) {
+			u.vmMemMB += n.MemMB
+		}
 		u.gpuMemMB += n.GPUMemMB
 		u.jobs++
 		if n.Exclusive {
@@ -606,6 +625,9 @@ func Plan(snap Snapshot) []Action {
 			u := used[best.m.Name]
 			u.cores += best.grantedCores
 			u.memMB += n.MemMB
+			if InDockerVM(best.m, j) {
+				u.vmMemMB += n.MemMB
+			}
 			u.gpuMemMB += n.GPUMemMB
 			u.jobs++
 			if n.Exclusive {

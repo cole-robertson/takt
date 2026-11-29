@@ -504,12 +504,9 @@ func runInContainer(ctx context.Context, req ExecRequest, repoRoot string, out i
 	if req.MemMB > 0 {
 		args = append(args, "--memory", fmt.Sprintf("%dm", req.MemMB), "--memory-swap", fmt.Sprintf("%dm", req.MemMB))
 	}
-	// The worktree's .git points into the worker's mirror; mount it so git works.
-	if req.RepoID != "" {
-		mirror := filepath.Join(gitship.WorkerCacheDir(), "mirrors", req.RepoID+".git")
-		if _, err := os.Stat(mirror); err == nil {
-			args = append(args, "-v", mirror+":"+mirror)
-		}
+	// The checkout borrows the mirror's objects; the container only reads them.
+	if req.objectsDir != "" {
+		args = append(args, "-v", req.objectsDir+":"+req.objectsDir+":ro")
 	}
 	for _, m := range mounts {
 		args = append(args, "--mount", m)
