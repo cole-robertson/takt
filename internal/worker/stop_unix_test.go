@@ -116,6 +116,12 @@ func TestReapStopsOnlyForgottenAttempts(t *testing.T) {
 	oldBases := cgroupBases
 	cgroupBases = func() []string { return nil } // never look at this machine's real scopes
 	defer func() { cgroupBases = oldBases }()
+	// Nor its real containers: with them, every test run stopped the Takt
+	// job containers and sidecars running on the machine (a Chat with Work
+	// shard lost its Postgres mid-run).
+	oldContainers := ReapContainers
+	ReapContainers = nil
+	defer func() { ReapContainers = oldContainers }()
 
 	start := func(job string) (string, int) {
 		dir := JobRuntimeDir(job, 0)
