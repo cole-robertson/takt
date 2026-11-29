@@ -25,7 +25,7 @@ type SubmitInput struct {
 	Cores        int      `json:"cores,omitempty" jsonschema:"CPU cores needed (default 1)"`
 	MemMB        int      `json:"mem_mb,omitempty" jsonschema:"RAM needed in MB (default 512)"`
 	GPUMemMB     int      `json:"gpu_mem_mb,omitempty" jsonschema:"GPU VRAM needed in MB"`
-	Features     []string `json:"features,omitempty" jsonschema:"Required machine features, e.g. darwin or xcode for Mac builds (host), local for this machine's services, cuda for a GPU"`
+	Features     []string `json:"features,omitempty" jsonschema:"Required machine features, e.g. darwin or xcode for Mac builds (host), cuda for a GPU; local only when the job needs this checkout's running services (dev server, local database), never by default"`
 	Exclusive    bool     `json:"exclusive,omitempty" jsonschema:"Run alone on the machine (for benchmarks)"`
 	Priority     string   `json:"priority,omitempty" jsonschema:"Priority class: P0 (urgent/ship), P1 (check, default), P2 (explore), or P3 (idle)"`
 	GroupID      string   `json:"group_id,omitempty" jsonschema:"Shared group ID for related jobs"`
@@ -64,7 +64,7 @@ func ServeStdio(ctx context.Context, stateDir string) error {
 
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "submit",
-		Description: "Queue a command on the best fitting machine. Linux jobs run in the project's own container (its devcontainer or Dockerfile); darwin, xcode, windows and local features run on the host. Returns immediately with the final result if it finishes within 10s, otherwise returns job_id and state. " + queueNeverVetoes,
+		Description: "Queue a command on the best fitting machine. Linux jobs run in the project's own container (its devcontainer or Dockerfile); darwin, xcode and windows features run on the host. Leave features empty by default; local pins to the coordinator's machine and is only for jobs that need its running services. Returns immediately with the final result if it finishes within 10s, otherwise returns job_id and state. " + queueNeverVetoes,
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in SubmitInput) (*mcp.CallToolResult, any, error) {
 		prio, err := model.ParsePriority(in.Priority)
 		if err != nil {

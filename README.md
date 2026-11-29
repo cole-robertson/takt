@@ -29,9 +29,17 @@ takt add --name laptop --deny-features browser laptop.local
 takt machines
 ```
 
+## Run jobs
+
+```sh
+takt run --name "myapp: tests" -- bin/test
+```
+
+The job runs in the project's own container (its `.devcontainer/` or `Dockerfile`) on whichever machine fits. Add `--feature local` only when the job needs this checkout's running services (a dev server, the local database, a browser against the local app): it pins the job to this machine while the others idle.
+
 ## Build from source
 
 ```sh
-go test ./...
+script/check   # gofmt, vet and build for Linux, macOS and Windows, then go test
 CGO_ENABLED=0 go build -o ~/.local/bin/takt ./cmd/takt
 ```

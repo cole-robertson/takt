@@ -427,6 +427,11 @@ func runSubmit(stateDir string, args []string, block bool) {
 	// Ship any git repo to any eligible worker, in the project's own container
 	// by default (its Dockerfile, devcontainer or takt.toml image).
 	client := coord.NewClient(stateDir)
+	if hasLocalFeature {
+		if w := warnLocalPin(client, *cwd, project); w != "" {
+			fmt.Fprintln(os.Stderr, w)
+		}
+	}
 	if !hasLocalFeature {
 		machines, _ := client.Machines(context.Background())
 		sealed, shipErr := coord.ShipProject(stateDir, machines, &jobReq, *hostMode)

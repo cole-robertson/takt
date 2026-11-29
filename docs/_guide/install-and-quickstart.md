@@ -79,11 +79,11 @@ Run a command and block for output:
 takt run --feature darwin --cwd /tmp -- 'hostname && uname -sm'
 ```
 
-Submit two halves in a fail-fast group (pass `--feature local` when the job reads from a local checkout):
+Submit two halves in a fail-fast group (Takt ships the checkout to whichever machines fit):
 
 ```sh
-UNIT=$(takt submit --priority check --cores 4 --mem 4G --feature local --group check-1 --fail-fast -- go test ./... | awk '{print $1}')
-LINT=$(takt submit --priority check --cores 2 --mem 1G --feature local --group check-1 --fail-fast -- golangci-lint run | awk '{print $1}')
+UNIT=$(takt submit --priority check --cores 4 --mem 4G --group check-1 --fail-fast -- go test ./... | awk '{print $1}')
+LINT=$(takt submit --priority check --cores 2 --mem 1G --group check-1 --fail-fast -- golangci-lint run | awk '{print $1}')
 takt wait "$UNIT" &
 takt wait "$LINT" &
 wait

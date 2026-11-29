@@ -3,7 +3,7 @@ name: takt
 description: Run heavy builds, tests, browsers, renders, and evals through Takt across your machines instead of locally in the agent session.
 license: MIT
 metadata:
-  version: "0.2.0"
+  version: "0.2.1"
 ---
 
 # Work with Takt
@@ -25,9 +25,13 @@ Repeated jobs with the same `--name` can drop `--mem` and `--cores`: Takt sizes 
 
 ## Where it runs
 
-- **Linux jobs run in the project's own container.** Takt finds the image itself: a `.devcontainer/`, else a root `Dockerfile`. It builds the image once per machine and rebuilds when the Dockerfile or a lockfile changes. Sidecars (Postgres, Redis) come from the devcontainer's compose file. Package and build caches (cargo, Gradle, npm, ccache, Go) persist per project.
-- **The host** runs jobs that need macOS or Xcode (`--feature darwin`), Windows (`--feature windows`), this machine's own services or a dev server (`--feature local`), or `--host`. Host mode needs the tools on the machine already.
+**Default: no `--feature` at all.** The job runs in the project's own container on whichever machine fits, so every machine helps. Tests, builds, lint and evals need nothing more, even when they use a database: the container brings its sidecars.
+
+- **Linux jobs run in the project's own container.** Takt finds the image itself: a `.devcontainer/`, else a root `Dockerfile`. It builds the image once per machine and rebuilds when the Dockerfile or a lockfile changes. Sidecars (Postgres, Redis) come from the devcontainer's compose file and count toward the job's memory. Package and build caches (cargo, Gradle, npm, ccache, Go) and the image's own VOLUMEs persist per project.
+- **`--feature local` only for this checkout's running services:** a job that talks to the dev server you started, the local development database, or a browser against the app running here. It pins the job to this one machine while the others idle, so never add it out of habit, for tests, or because the code is here (Takt ships the code). `takt run` warns when a pinned job's project has a container and other machines are idle.
+- **The host** runs jobs that need macOS or Xcode (`--feature darwin`), Windows (`--feature windows`), or `--host`. Host mode needs the tools on the machine already.
 - A GPU: `--gpu-mem 8000` or `--feature cuda`, and the container gets the GPU.
+- A request bigger than any fitting machine runs with the most that machine can give, and the result says so.
 
 When the project has no Dockerfile or devcontainer, add one (the tools only, the checkout is mounted at run time) rather than install things on machines. When detection is ambiguous, `takt.toml` takes one line: `dockerfile = "ci/Dockerfile"` or `image = "ruby:3.4"`.
 
