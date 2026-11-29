@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 )
 
 // RepoRoot returns the git top-level directory for dir.
@@ -82,7 +83,20 @@ func SnapshotCommit(repoRoot string) (string, error) {
 }
 
 // PushSnapshot pushes commitSHA to bareRepoPath at refName (creating the bare repo if needed).
+// Uses an advisory flock around bare repo creation so parallel `takt run` calls in a fresh
+// repo never race on `git init --bare`.
 func PushSnapshot(repoRoot, bareRepoPath, refName, commitSHA string) error {
+	if err := os.MkdirAll(filepath.Dir(bareRepoPath), 0o755); err != nil {
+		return err
+	}
+	lockFile, err := os.OpenFile(bareRepoPath+".lock", os.O_CREATE|os.O_RDWR, 0o644)
+	if err == nil {
+		_ = syscall.Flock(int(lockFile.Fd()), syscall.LOCK_EX)
+		defer func() {
+			_ = syscall.Flock(int(lockFile.Fd()), syscall.LOCK_UN)
+			_ = lockFile.Close()
+		}()
+	}
 	if _, err := os.Stat(filepath.Join(bareRepoPath, "HEAD")); os.IsNotExist(err) {
 		if err := os.MkdirAll(bareRepoPath, 0o755); err != nil {
 			return err

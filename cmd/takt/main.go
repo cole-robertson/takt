@@ -369,32 +369,33 @@ func runSubmit(stateDir string, args []string, block bool) {
 				}
 				bareRepo := filepath.Join(sd, "repos", repoID+".git")
 				snapRef := fmt.Sprintf("refs/takt/snap-%d", time.Now().UnixNano())
-				if pushErr := gitship.PushSnapshot(repoRoot, bareRepo, snapRef, snapSHA); pushErr == nil {
-					jobReq.GitRepo = repoRoot
-					jobReq.RepoID = repoID
-					jobReq.SnapshotRef = snapRef
-					jobReq.ResultRef = snapRef + "-result"
-					jobReq.GitCommit = snapSHA
-					jobReq.PrepareCmd = cfg.Prepare.Command
-					jobReq.EnvHash, _ = cfg.PrepareInputsHash(repoRoot)
-					if plainSecrets, secErr := cfg.ResolveSecrets(repoRoot); secErr == nil && len(plainSecrets) > 0 {
-						names := make([]string, 0, len(plainSecrets))
-						for k := range plainSecrets {
-							names = append(names, k)
-						}
-						sort.Strings(names)
-						jobReq.SecretNames = names
-						if machines, mErr := client.Machines(context.Background()); mErr == nil {
-							sealed := map[string]string{}
-							for _, m := range machines {
-								if m.PubKey != "" {
-									if ct, sErr := secrets.Seal(m.PubKey, plainSecrets); sErr == nil && ct != "" {
-										sealed[m.Name] = ct
-									}
+				if pushErr := gitship.PushSnapshot(repoRoot, bareRepo, snapRef, snapSHA); pushErr != nil {
+					fatal(fmt.Errorf("ship git snapshot: %w", pushErr))
+				}
+				jobReq.GitRepo = repoRoot
+				jobReq.RepoID = repoID
+				jobReq.SnapshotRef = snapRef
+				jobReq.ResultRef = snapRef + "-result"
+				jobReq.GitCommit = snapSHA
+				jobReq.PrepareCmd = cfg.Prepare.Command
+				jobReq.EnvHash, _ = cfg.PrepareInputsHash(repoRoot)
+				if plainSecrets, secErr := cfg.ResolveSecrets(repoRoot); secErr == nil && len(plainSecrets) > 0 {
+					names := make([]string, 0, len(plainSecrets))
+					for k := range plainSecrets {
+						names = append(names, k)
+					}
+					sort.Strings(names)
+					jobReq.SecretNames = names
+					if machines, mErr := client.Machines(context.Background()); mErr == nil {
+						sealed := map[string]string{}
+						for _, m := range machines {
+							if m.PubKey != "" {
+								if ct, sErr := secrets.Seal(m.PubKey, plainSecrets); sErr == nil && ct != "" {
+									sealed[m.Name] = ct
 								}
 							}
-							jobReq.SealedSecrets = sealed
 						}
+						jobReq.SealedSecrets = sealed
 					}
 				}
 			}
