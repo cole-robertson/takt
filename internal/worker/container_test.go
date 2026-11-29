@@ -180,3 +180,12 @@ func TestPageCacheIsNotUsage(t *testing.T) {
 		t.Fatalf("page cache counted as usage: %dMB", res.PeakMemMB)
 	}
 }
+
+func TestImageVolumeMountsKeepDeclaredVolumesPerProject(t *testing.T) {
+	taken := []string{"type=volume,src=takt-p-cache,dst=/takt-cache", "type=bind,src=/x,dst=/root/.cargo/registry"}
+	got := imageVolumeMounts("p", []string{"/xwin-cache", "/work/repo", "/work", "/work/repo/tmp", "/takt-cache", "/root/.cargo/registry/", "relative", "/"}, taken, "/work/repo", "/work/repo/sub")
+	want := []string{"type=volume,src=takt-p-vol-xwin-cache,dst=/xwin-cache"}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+}

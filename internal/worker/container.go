@@ -395,6 +395,60 @@ func cacheMounts(ctx context.Context, repoRoot, repoID, image string, env map[st
 	return mounts
 }
 
+// imageVolumes lists the paths an image declares as VOLUME.
+func imageVolumes(ctx context.Context, image string) []string {
+	out, err := docker(ctx, "image", "inspect", "--format", "{{json .Config.Volumes}}", image)
+	if err != nil {
+		return nil
+	}
+	var vols map[string]struct{}
+	_ = json.Unmarshal([]byte(out), &vols)
+	paths := make([]string, 0, len(vols))
+	for p := range vols {
+		paths = append(paths, p)
+	}
+	sort.Strings(paths)
+	return paths
+}
+
+// imageVolumeMounts keeps each VOLUME an image declares (a downloaded SDK,
+// a cache) in a named volume of the project's on this machine, so it lasts
+// between jobs instead of starting empty in an anonymous volume every run.
+// A named volume starts as a copy of what the image put there. Paths that
+// are, or hold, the checkout or the working directory stay the checkout's,
+// and paths another mount already covers are left alone.
+func imageVolumeMounts(base string, volumes, taken []string, repoRoot, workDir string) []string {
+	within := func(p, dir string) bool {
+		if dir == "" {
+			return false
+		}
+		rel, err := filepath.Rel(dir, p)
+		return err == nil && rel != ".." && !strings.HasPrefix(rel, "../")
+	}
+	used := map[string]bool{}
+	for _, m := range taken {
+		for _, part := range strings.Split(m, ",") {
+			if dst, ok := strings.CutPrefix(part, "dst="); ok {
+				used[filepath.Clean(dst)] = true
+			}
+		}
+	}
+	var mounts []string
+	for _, v := range volumes {
+		p := filepath.Clean(v)
+		if !filepath.IsAbs(p) || p == "/" || used[p] {
+			continue
+		}
+		if within(p, repoRoot) || within(repoRoot, p) || within(p, workDir) || within(workDir, p) {
+			continue
+		}
+		name := "takt-" + base + "-vol" + lowerName(p)
+		mounts = append(mounts, "type=volume,src="+name+",dst="+p)
+		used[p] = true
+	}
+	return mounts
+}
+
 // imageID is the short id of an image, naming caches that belong to it.
 func imageID(ctx context.Context, image string) string {
 	out, err := docker(ctx, "image", "inspect", "--format", "{{.Id}}", image)
@@ -533,6 +587,7 @@ func runInContainer(ctx context.Context, req ExecRequest, repoRoot string, out i
 		env[k] = v
 	}
 	mounts := cacheMounts(ctx, repoRoot, project, image, env)
+	mounts = append(mounts, imageVolumeMounts(lowerName(project), imageVolumes(ctx, image), mounts, repoRoot, req.WorkDir)...)
 	for _, kv := range req.Env {
 		if k, v, ok := strings.Cut(kv, "="); ok {
 			env[k] = v
