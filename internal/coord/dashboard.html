@@ -882,7 +882,6 @@ const fmtHHMMSS = (iso) => {
 // idleNote says why an idle machine may still not take work.
 function idleNote(m) {
   if (m.link && m.os === 'darwin' && !m.docker && !(m.features || []).includes('macos-vm')) return 'Idle: a stock Mac takes jobs once its VM images are downloaded';
-  if (m.link && m.os === 'darwin') return 'Idle: macOS jobs and Linux containers start VMs here on demand';
   if (m.os === 'linux' && !m.docker) return 'Idle: no Docker here, so it takes only host jobs';
   return 'Idle';
 }
