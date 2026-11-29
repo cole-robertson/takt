@@ -313,6 +313,7 @@ type Job struct {
 	TriedMachines []string          `json:"tried_machines,omitempty"`
 	PeakMemMB     int               `json:"peak_mem_mb,omitempty"`
 	ReservedMemMB int               `json:"reserved_mem_mb,omitempty"`
+	ReservedCores int               `json:"reserved_cores,omitempty"`
 	AvgCPUCores   float64           `json:"avg_cpu_cores,omitempty"`
 	PeakCPUCores  float64           `json:"peak_cpu_cores,omitempty"`
 	ShipSec       float64           `json:"ship_sec,omitempty"`
@@ -339,12 +340,17 @@ func (j Job) UsageSummary() string {
 			} else {
 				parts = append(parts, fmt.Sprintf("used %s of %s asked", fmtMemShort(j.PeakMemMB), fmtMemShort(j.Needs.MemMB)))
 			}
+		} else if j.ReservedMemMB > 0 {
+			parts = append(parts, fmt.Sprintf("used %s of %s reserved", fmtMemShort(j.PeakMemMB), fmtMemShort(j.ReservedMemMB)))
 		} else {
 			parts = append(parts, fmt.Sprintf("used %s RAM", fmtMemShort(j.PeakMemMB)))
 		}
 	}
 	if j.AvgCPUCores > 0 || j.PeakCPUCores > 0 {
 		asked := j.Needs.Cores
+		if j.ReservedCores > asked {
+			asked = j.ReservedCores
+		}
 		if asked <= 0 {
 			asked = 1
 		}

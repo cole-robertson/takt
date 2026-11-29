@@ -326,6 +326,10 @@ func EffectiveNeeds(j model.Job, history map[string]model.HistoryStats) model.Ne
 		}
 	} else if learnedCores > 0 && ((samples >= 2 && n.Cores > learnedCores*2) || (samples >= 3 && learnedCores < n.Cores)) {
 		n.Cores = learnedCores
+	} else if learnedCores > n.Cores && samples >= 1 {
+		// CPU is a weight, not a cap, so a job can use more than it asked:
+		// reserve what it really uses, or the machine is overcommitted unseen.
+		n.Cores = learnedCores
 	}
 	if n.MemMB <= 0 {
 		if learnedMem > 0 {

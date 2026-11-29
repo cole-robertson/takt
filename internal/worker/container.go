@@ -779,14 +779,13 @@ func watchContainer(id string) *containerStats {
 						continue
 					}
 				}
-				peak := readIntFile(filepath.Join(cg, "memory.peak"))
-				if peak == 0 {
-					peak = readIntFile(filepath.Join(cg, "memory.current"))
-				}
+				// The working set, not memory.peak: a build fills its cap with
+				// page cache, and learning that would grow every next cap.
+				ws := cgroupWorkingSetMB(cg)
 				usec := readCPUStatUsec(filepath.Join(cg, "cpu.stat"))
 				s.mu.Lock()
-				if mb := int(peak / (1024 * 1024)); mb > s.peakMB {
-					s.peakMB = mb
+				if ws > s.peakMB {
+					s.peakMB = ws
 				}
 				if usec > 0 {
 					if prevUsec > 0 && usec > prevUsec {

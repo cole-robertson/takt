@@ -1,0 +1,49 @@
+package coord
+
+import (
+	"testing"
+	"time"
+
+	"takt.now/takt/internal/model"
+	"takt.now/takt/internal/sched"
+)
+
+// zapfast's "full checks before push" was submitted unsized, stored as an
+// explicit 1 core / 512M, and so reserved one core while it used 7.5.
+func TestUnsizedJobsStayUnsizedAndReserveWhatHistoryShows(t *testing.T) {
+	c, err := New(Config{StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	now := time.Now()
+	for _, r := range []struct {
+		dur     float64
+		peak    int
+		avg, pk float64
+		outcome string
+	}{{0.2, 40, 0, 0, "failed"}, {504, 11341, 7.5, 11.0, "done"}, {621, 13170, 7.4, 10.5, "done"}} {
+		_ = c.store.RecordHistoryFull("zapfast", "ZapFast: full checks before push", "flow", r.dur, r.peak, r.avg, r.pk, r.outcome, now)
+	}
+	j, err := c.Submit(model.Job{Command: "true", Kind: "ZapFast: full checks before push", Project: "zapfast", Needs: model.Needs{Features: []string{"on:none"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if j.Needs.Cores != 0 || j.Needs.MemMB != 0 {
+		t.Fatalf("Submit filled in a size: %+v", j.Needs)
+	}
+	hist, _ := c.store.LoadHistoryStats()
+	eff := sched.EffectiveNeeds(j, hist)
+	if eff.MemMB < 13170 || eff.Cores < 11 {
+		t.Fatalf("reserved %dc/%dMB for a job that used up to 11 cores and 13.2G", eff.Cores, eff.MemMB)
+	}
+	// An explicit ask below what it uses is raised too.
+	j.Needs = model.Needs{Cores: 1, MemMB: 512}
+	if eff := sched.EffectiveNeeds(j, hist); eff.MemMB < 13170 || eff.Cores < 11 {
+		t.Fatalf("explicit under-ask reserved %dc/%dMB", eff.Cores, eff.MemMB)
+	}
+	// Nothing known: the defaults, not 512M.
+	if eff := sched.EffectiveNeeds(model.Job{Kind: "new thing"}, hist); eff.MemMB != sched.DefaultMemMB || eff.Cores != 1 {
+		t.Fatalf("unknown job got %dc/%dMB", eff.Cores, eff.MemMB)
+	}
+}

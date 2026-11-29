@@ -639,7 +639,11 @@ func runStatus(stateDir string, args []string) {
 		if reason == "" {
 			reason = "waiting"
 		}
-		fmt.Printf("  queued %-24s %-16s %dc/%dMB  (%s)\n", q.ID, q.Kind, q.Needs.Cores, q.Needs.MemMB, reason)
+		size := "auto-sized"
+		if q.Needs.Cores > 0 || q.Needs.MemMB > 0 {
+			size = fmt.Sprintf("%dc/%dMB", q.Needs.Cores, q.Needs.MemMB)
+		}
+		fmt.Printf("  queued %-24s %-16s %s  (%s)\n", q.ID, q.Kind, size, reason)
 	}
 	fmt.Printf("Submit-to-result (24h): median %.1fs, p90 %.1fs\n", st.MedianSubmitSec, st.P90SubmitSec)
 	if len(st.WasteHours) > 0 {

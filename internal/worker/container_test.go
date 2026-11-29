@@ -157,3 +157,26 @@ func TestContainerStopsWhenAChildHitsTheCap(t *testing.T) {
 		t.Fatalf("got exit %d %q after %s: %s", res.ExitCode, res.FailReason, time.Since(t0), out.String())
 	}
 }
+
+func TestPageCacheIsNotUsage(t *testing.T) {
+	dockerTest(t)
+	// On disk, not /tmp: files on a tmpfs really are memory.
+	home, _ := os.UserHomeDir()
+	_ = os.MkdirAll(filepath.Join(home, ".cache"), 0o755)
+	dir, err := os.MkdirTemp(filepath.Join(home, ".cache"), "takt-pagecache-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	var out bytes.Buffer
+	// Write and read 400 MB of files under a 256 MB cap: cache, not need.
+	res := runInContainer(context.Background(), ExecRequest{JobID: "cache-" + time.Now().Format("150405.000"),
+		Command: `for i in 1 2 3 4; do head -c 100000000 /dev/urandom > f$i; done; cat f* > /dev/null; sleep 2; rm f*`,
+		WorkDir: dir, MemMB: 256, RepoID: "takt-test", Container: &model.Container{Image: "alpine:3.20"}}, dir, &out)
+	if res.ExitCode != 0 {
+		t.Fatalf("exit %d %q: %s", res.ExitCode, res.FailReason, out.String())
+	}
+	if res.PeakMemMB > 128 {
+		t.Fatalf("page cache counted as usage: %dMB", res.PeakMemMB)
+	}
+}

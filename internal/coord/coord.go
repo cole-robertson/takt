@@ -263,8 +263,11 @@ func (c *Coordinator) reattachRunningJobs() {
 				offset = st.Size()
 			}
 			capMem := j.Needs.MemMB
+			if j.ReservedMemMB > capMem {
+				capMem = j.ReservedMemMB
+			}
 			if capMem <= 0 {
-				capMem = 512
+				capMem = sched.DefaultMemMB
 			}
 			reattached[j.ID] = true
 			go c.attachAndFinish(j, m, offset, capMem)
@@ -294,8 +297,11 @@ func (c *Coordinator) reattachRunningJobs() {
 				offset = st.Size()
 			}
 			capMem := j.Needs.MemMB
+			if j.ReservedMemMB > capMem {
+				capMem = j.ReservedMemMB
+			}
 			if capMem <= 0 {
-				capMem = 512
+				capMem = sched.DefaultMemMB
 			}
 			reattached[j.ID] = true
 			go c.attachAndFinish(j, local, offset, capMem)
@@ -630,12 +636,9 @@ func (c *Coordinator) Submit(j model.Job) (model.Job, error) {
 	if j.Kind == "" {
 		j.Kind = normalizeKind(j.Command)
 	}
-	if j.Needs.Cores <= 0 {
-		j.Needs.Cores = 1
-	}
-	if j.Needs.MemMB <= 0 {
-		j.Needs.MemMB = 512
-	}
+	// Needs left at 0 mean "size me": sched.EffectiveNeeds learns them from
+	// history or uses its defaults. Filling them in here made every unsized
+	// job look like an explicit 1 core / 512M ask.
 	if j.TimeoutSec <= 0 {
 		j.TimeoutSec = DefaultTimeout
 	}
@@ -1025,8 +1028,9 @@ func (c *Coordinator) runJob(j model.Job, m model.Machine) {
 
 	history, _ := c.store.LoadHistoryStats()
 	eff := sched.EffectiveNeeds(j, history)
-	if eff.MemMB != j.ReservedMemMB {
+	if eff.MemMB != j.ReservedMemMB || eff.Cores != j.ReservedCores {
 		j.ReservedMemMB = eff.MemMB
+		j.ReservedCores = eff.Cores
 		_ = c.store.SaveJob(j)
 	}
 	capCores := j.Needs.Cores

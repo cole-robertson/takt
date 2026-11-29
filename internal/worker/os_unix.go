@@ -366,6 +366,9 @@ func Exec(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 				return
 			case now := <-t.C:
 				if usedSystemd {
+					if ws := cgroupWorkingSetMB(cgroupPath(unit)); ws > peakWatchMB {
+						peakWatchMB = ws
+					}
 					if usec := readCgroupCPUUsec(unit); usec > 0 {
 						if prevUsec > 0 && usec > prevUsec {
 							dt := now.Sub(prevAt).Seconds()
@@ -422,7 +425,9 @@ func Exec(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 		res.PeakMemMB = peakWatchMB
 	}
 	if usedSystemd {
-		if peak := readCgroupPeakMB(unit); peak > res.PeakMemMB {
+		// memory.peak counts page cache a build fills its cap with; the sampled
+		// working set is what the job needs. Fall back to it for short jobs.
+		if peak := readCgroupPeakMB(unit); peakWatchMB == 0 && peak > res.PeakMemMB {
 			res.PeakMemMB = peak
 		}
 		if usec := readCgroupCPUUsec(unit); usec > 0 {
@@ -518,6 +523,28 @@ func cgroupPath(unit string) string {
 		return nested
 	}
 	return fmt.Sprintf("/sys/fs/cgroup/user.slice/user-%d.slice/user@%d.service/takt-jobs.slice/%s.scope", uid, uid, unit)
+}
+
+// cgroupWorkingSetMB is a cgroup's memory minus its inactive file cache,
+// the memory it can't give back (what docker stats reports as usage).
+func cgroupWorkingSetMB(dir string) int {
+	cur, err := os.ReadFile(filepath.Join(dir, "memory.current"))
+	if err != nil {
+		return 0
+	}
+	used, _ := strconv.ParseInt(strings.TrimSpace(string(cur)), 10, 64)
+	if stat, err := os.ReadFile(filepath.Join(dir, "memory.stat")); err == nil {
+		for _, line := range strings.Split(string(stat), "\n") {
+			if v, ok := strings.CutPrefix(line, "inactive_file "); ok {
+				n, _ := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
+				if n < used {
+					used -= n
+				}
+				break
+			}
+		}
+	}
+	return int(used / (1024 * 1024))
 }
 
 func readCgroupPeakMB(unit string) int {
