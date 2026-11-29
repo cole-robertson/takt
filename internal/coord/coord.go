@@ -22,7 +22,6 @@ import (
 
 	"takt.now/takt/internal/model"
 	"takt.now/takt/internal/sched"
-	taktssh "takt.now/takt/internal/ssh"
 	"takt.now/takt/internal/store"
 	"takt.now/takt/internal/worker"
 )
@@ -49,7 +48,6 @@ var defaultInfraPatterns = []string{
 
 type Config struct {
 	StateDir          string
-	KeyPath           string
 	HeartbeatInterval time.Duration                                                     // Optional override (default 5s)
 	OfflineThreshold  time.Duration                                                     // Optional override (default 12s)
 	ProbeFn           func(ctx context.Context, m model.Machine) (model.Machine, error) // Optional test hook
@@ -86,7 +84,6 @@ type Coordinator struct {
 	stateDir          string
 	logsDir           string
 	store             *store.Store
-	sshPool           *taktssh.Pool
 	hub               *link.Hub
 	tokens            *tokenStore
 	linkCert          tls.Certificate
@@ -147,7 +144,6 @@ func New(cfg Config) (*Coordinator, error) {
 		stateDir:          cfg.StateDir,
 		logsDir:           logsDir,
 		store:             st,
-		sshPool:           taktssh.NewPool(cfg.KeyPath),
 		nominations:       map[string]sched.Nomination{},
 		cancels:           map[string]context.CancelFunc{},
 		waiters:           map[string][]chan model.Job{},
@@ -241,7 +237,6 @@ func (c *Coordinator) Close() {
 		fn()
 	}
 	close(c.stopCh)
-	c.sshPool.Close()
 	_ = c.store.Close()
 }
 
@@ -567,19 +562,9 @@ func (c *Coordinator) probeRemoteMachine(m model.Machine) {
 		return
 	}
 
-	if taktssh.IsSlow(err) {
-		// The SSH session was open and the host answered keepalives, so it is
-		// reachable, only busy. Keep its last numbers and never call it offline.
-		c.mu.Lock()
-		if hb, ok := c.hbState[m.Name]; ok {
-			hb.lastSeen = now
-			hb.missed = 0
-			hb.nextRetryAt = time.Time{}
-			hb.retryBackoff = OfflineRetryBase
-		}
-		c.mu.Unlock()
-		// An offline machine comes back only with a full answer, so the
-		// scheduler never places work on numbers from before it went away.
+	if m.Link && c.hub.Connected(m.Name) {
+		// Its link is up, so it is reachable, only slow to answer (busy).
+		// Keep its last numbers and never call it offline.
 		return
 	}
 
@@ -618,9 +603,6 @@ func (c *Coordinator) probeRemoteMachine(m model.Machine) {
 	}
 	m.LastProbeAt = now
 	_ = c.store.UpsertMachine(m)
-	if !m.Link {
-		c.sshPool.Drop(m.SSHHost)
-	}
 
 	if wasOnline {
 		c.failRunningJobsOnOfflineMachine(m)

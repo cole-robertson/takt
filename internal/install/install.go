@@ -8,10 +8,9 @@ import (
 	"runtime"
 
 	"takt.now/takt/internal/protect"
-	taktssh "takt.now/takt/internal/ssh"
 )
 
-// Init sets up the SSH key, coordinator service, skill file, and prints reachable SSH hosts.
+// Init sets up the coordinator service and skill files, and says how to join other machines.
 func Init(binPath string) error {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -21,20 +20,7 @@ func Init(binPath string) error {
 		binPath = filepath.Join(home, ".local", "bin", "takt")
 	}
 
-	// 1. Dedicated SSH key.
-	keyPath := taktssh.DefaultKeyPath()
-	pub, created, err := taktssh.EnsureKey(keyPath)
-	if err != nil {
-		return fmt.Errorf("ssh key: %w", err)
-	}
-	if created {
-		fmt.Printf("Created dedicated SSH key: %s\n", keyPath)
-	} else {
-		fmt.Printf("Using existing SSH key: %s\n", keyPath)
-	}
-	fmt.Printf("Public key: %s\n", pub)
-
-	// 2. Install coordinator service (systemd on Linux, launchd on macOS).
+	// 1. Install coordinator service (systemd on Linux, launchd on macOS).
 	switch runtime.GOOS {
 	case "linux":
 		if err := installSystemd(home, binPath); err != nil {
@@ -48,26 +34,19 @@ func Init(binPath string) error {
 		fmt.Printf("Service auto-install not yet supported on %s; run `takt serve` manually.\n", runtime.GOOS)
 	}
 
-	// 3. Install embedded agent skill for all coding agents.
+	// 2. Install embedded agent skill for all coding agents.
 	if written, err := InstallSkill(home, []string{"all"}); err == nil {
 		for _, p := range written {
 			fmt.Printf("Installed Takt agent skill: %s\n", p)
 		}
 	}
 
-	// 4. Print MCP config snippet for detected agents.
+	// 3. Print MCP config snippet for detected agents.
 	fmt.Println("\nAdd Takt MCP server to your coding agents:")
 	fmt.Printf("  Claude Code: claude mcp add takt -- %s mcp\n", binPath)
 	fmt.Printf("  Codex:       codex mcp add takt -- %s mcp\n", binPath)
 
-	// 5. List SSH hosts from ~/.ssh/config.
-	hosts := taktssh.ListSSHConfigHosts()
-	if len(hosts) > 0 {
-		fmt.Println("\nSSH hosts found in ~/.ssh/config (add any with `takt add <host>`):")
-		for _, h := range hosts {
-			fmt.Printf("  - %s\n", h)
-		}
-	}
+	fmt.Println("\nJoin your other machines: run `takt join-command` and run the line it prints on each (ssh <host> '<line>' works).")
 	return nil
 }
 

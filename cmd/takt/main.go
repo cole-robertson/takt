@@ -21,7 +21,6 @@ import (
 	"takt.now/takt/internal/install"
 	mcpserver "takt.now/takt/internal/mcp"
 	"takt.now/takt/internal/model"
-	taktssh "takt.now/takt/internal/ssh"
 	"takt.now/takt/internal/worker"
 )
 
@@ -44,7 +43,7 @@ func main() {
 	case "setup":
 		runMachineSetup(args)
 	case "add":
-		runAdd(stateDir, args)
+		fatal(fmt.Errorf("takt add is gone: run takt join-command and run the line it prints on the machine (ssh <host> '<line>' works)"))
 	case "machines":
 		runMachines(stateDir)
 	case "join-command":
@@ -219,117 +218,6 @@ func runMachineSetup(args []string) {
 	if err := install.Init(exe); err != nil {
 		fatal(err)
 	}
-}
-
-func runAdd(stateDir string, args []string) {
-	fs := flag.NewFlagSet("add", flag.ExitOnError)
-	name := fs.String("name", "", "Machine name (defaults to host)")
-	binDir := fs.String("bin-dir", "", "Directory with cross-compiled takt-<os>-<arch> binaries")
-	denyFeats := fs.String("deny-features", "", "Comma-separated features this machine refuses (e.g. browser)")
-	maxCores := fs.Int("max-cores", 0, "Cap cores used on this machine")
-	minPrio := fs.String("min-priority", "", "Minimum priority class accepted (P0, P1, P2, P3; aliases: ship, check, explore, idle)")
-	noDeploy := fs.Bool("no-deploy", false, "Skip copying the takt binary")
-	_ = fs.Parse(args)
-
-	if fs.NArg() < 1 {
-		fatal(fmt.Errorf("usage: takt add <ssh-host> [--name NAME] [--bin-dir DIR]"))
-	}
-	host := fs.Arg(0)
-	if *name == "" {
-		*name = strings.Split(host, ".")[0]
-		if at := strings.LastIndex(*name, "@"); at >= 0 {
-			*name = (*name)[at+1:]
-		}
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-
-	var m model.Machine
-	var err error
-	if host == "local" {
-		m = worker.Probe(*name, "local")
-	} else {
-		if _, _, kerr := taktssh.EnsureKey(""); kerr != nil {
-			fatal(fmt.Errorf("ensure takt ssh key: %w", kerr))
-		}
-		pool := taktssh.NewPool("")
-		defer pool.Close()
-
-		// Verify Takt's key works; if rejected, install ~/.ssh/takt_ed25519.pub once via system ssh.
-		goos, goarch, osErr := pool.RemoteOSArch(ctx, host)
-		if osErr != nil && taktssh.IsAuthError(osErr) {
-			fmt.Printf("Installing Takt SSH key on %s via system ssh...\n", host)
-			if ierr := taktssh.InstallKey(ctx, "", host); ierr != nil {
-				fatal(ierr)
-			}
-			goos, goarch, osErr = pool.RemoteOSArch(ctx, host)
-		}
-		if !*noDeploy {
-			if osErr != nil {
-				fatal(fmt.Errorf("detect remote OS/arch on %s: %w", host, osErr))
-			}
-			binPath := findBinary(*binDir, goos, goarch)
-			if binPath == "" {
-				fatal(fmt.Errorf("no binary found for %s/%s (build with GOOS=%s GOARCH=%s or pass --bin-dir)", goos, goarch, goos, goarch))
-			}
-			fmt.Printf("Deploying %s (%s/%s) to %s...\n", filepath.Base(binPath), goos, goarch, host)
-			if err := pool.DeployBinary(ctx, host, binPath); err != nil {
-				fatal(err)
-			}
-		}
-		m, err = pool.Probe(ctx, *name, host)
-		if err != nil {
-			fatal(err)
-		}
-	}
-
-	if *denyFeats != "" {
-		for _, f := range strings.Split(*denyFeats, ",") {
-			if f = strings.TrimSpace(f); f != "" {
-				m.Constraints.DenyFeatures = append(m.Constraints.DenyFeatures, f)
-			}
-		}
-	}
-	if *maxCores > 0 {
-		m.Constraints.MaxCores = *maxCores
-	}
-	if *minPrio != "" {
-		p, err := model.ParsePriority(*minPrio)
-		if err != nil {
-			fatal(err)
-		}
-		m.Constraints.MinPriority = p
-	}
-
-	client := coord.NewClient(stateDir)
-	if err := client.AddMachine(ctx, m); err != nil {
-		fatal(err)
-	}
-	fmt.Printf("Added %s (%s/%s, %d cores, %d MB RAM, %d MB avail, features: %s)\n",
-		m.Name, m.OS, m.Arch, m.Cores, m.MemTotalMB, m.MemAvailMB, strings.Join(m.Features, ","))
-	protectAfterAdd(m)
-	doctorAfterAdd(m)
-}
-
-func findBinary(binDir, goos, goarch string) string {
-	candidates := []string{}
-	if binDir != "" {
-		candidates = append(candidates, filepath.Join(binDir, fmt.Sprintf("takt-%s-%s", goos, goarch)))
-	}
-	if exe, err := os.Executable(); err == nil {
-		dir := filepath.Dir(exe)
-		candidates = append(candidates, filepath.Join(dir, fmt.Sprintf("takt-%s-%s", goos, goarch)))
-		if goos == runtime.GOOS && goarch == runtime.GOARCH {
-			candidates = append(candidates, exe)
-		}
-	}
-	for _, p := range candidates {
-		if _, err := os.Stat(p); err == nil {
-			return p
-		}
-	}
-	return ""
 }
 
 func runMachines(stateDir string) {

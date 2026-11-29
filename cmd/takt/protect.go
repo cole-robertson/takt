@@ -1,15 +1,11 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
-	"os/exec"
-	"time"
 
-	"takt.now/takt/internal/model"
 	"takt.now/takt/internal/protect"
 )
 
@@ -53,23 +49,5 @@ func runAgent(args []string) {
 	}
 	if err := protect.RunAgent(*name, *memHigh, *memMax, cmdArgs); err != nil {
 		fatal(err)
-	}
-}
-
-func protectAfterAdd(m model.Machine) {
-	if m.OS != "linux" {
-		return
-	}
-	if m.SSHHost == "" || m.SSHHost == "local" {
-		if res, err := protect.EnsureSlices(""); err == nil && res.Message != "" {
-			fmt.Println("takt protect:", res.Message)
-		}
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, "ssh", m.SSHHost, "$HOME/.local/bin/takt protect").CombinedOutput()
-	if err == nil && len(out) > 0 {
-		fmt.Printf("takt protect (%s): %s", m.Name, string(out))
 	}
 }

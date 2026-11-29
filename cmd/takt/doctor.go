@@ -7,13 +7,11 @@ import (
 	"os"
 	"os/exec"
 	"strings"
-	"time"
 
 	"takt.now/takt/internal/config"
 	"takt.now/takt/internal/coord"
 	"takt.now/takt/internal/model"
 	"takt.now/takt/internal/pkgmap"
-	taktssh "takt.now/takt/internal/ssh"
 	"takt.now/takt/internal/worker"
 )
 
@@ -109,18 +107,6 @@ func checkAndReportMachine(m model.Machine, required []string, fix bool) bool {
 			for _, t := range worker.CheckTools(missing) {
 				live[t] = true
 			}
-		} else {
-			pool := taktssh.NewPool("")
-			pool.SetTargetOS(m.SSHHost, m.OS)
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			if res, err := pool.CheckTools(ctx, m.SSHHost, missing); err == nil {
-				live = map[string]bool{}
-				for _, t := range res {
-					live[t] = true
-				}
-			}
-			cancel()
-			pool.Close()
 		}
 		if len(live) > 0 {
 			var stillMissing []string
@@ -151,8 +137,8 @@ func checkAndReportMachine(m model.Machine, required []string, fix bool) bool {
 		return false
 	}
 
-	if m.SSHHost != "" && m.SSHHost != "local" {
-		fmt.Printf("    install on %s: ssh %s %q\n", m.Name, m.SSHHost, cmdLine)
+	if m.SSHHost != "local" && m.Name != "local" {
+		fmt.Printf("    install on %s: %s\n", m.Name, cmdLine)
 	} else {
 		fmt.Printf("    install: %s\n", cmdLine)
 	}
@@ -173,26 +159,11 @@ func runBrewInstall(m model.Machine, formulae, casks []string) error {
 	full := strings.Join(cmds, " && ")
 	ctx := context.Background()
 	var c *exec.Cmd
-	if m.SSHHost == "" || m.SSHHost == "local" {
-		c = exec.CommandContext(ctx, "sh", "-c", full)
-	} else {
-		c = exec.CommandContext(ctx, "ssh", m.SSHHost, "PATH=/opt/homebrew/bin:/usr/local/bin:$PATH "+full)
+	if m.SSHHost != "local" && m.Name != "local" {
+		return fmt.Errorf("run it on %s: %s", m.Name, full)
 	}
+	c = exec.CommandContext(ctx, "sh", "-c", full)
 	c.Stdout = os.Stdout
 	c.Stderr = os.Stderr
 	return c.Run()
-}
-
-// doctorAfterAdd runs a quick check on a newly added machine if takt.toml declares requires.
-func doctorAfterAdd(m model.Machine) {
-	cwd, err := os.Getwd()
-	if err != nil {
-		return
-	}
-	cfg, _, err := config.FindAndLoad(cwd)
-	if err != nil || cfg == nil || len(cfg.Requires) == 0 {
-		return
-	}
-	fmt.Printf("Checking takt.toml requires (%d tools) on %s:\n", len(cfg.Requires), m.Name)
-	checkAndReportMachine(m, cfg.Requires, false)
 }
