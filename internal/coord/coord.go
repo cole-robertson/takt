@@ -1681,6 +1681,7 @@ func (c *Coordinator) Status() (model.StatusSummary, error) {
 			m.History = h
 		}
 		item := model.MachineStatus{Machine: m}
+		item.State = m.MachineState()
 		var u sched.MachineUsage
 		for _, r := range running {
 			if r.Machine == m.Name {

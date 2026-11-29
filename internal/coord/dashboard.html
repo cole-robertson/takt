@@ -220,6 +220,45 @@ header {
 .lane-titles { display: inline-flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); flex-shrink: 0; }
 .dot.offline { background: var(--red); }
+.dot.warn { background: var(--amber); }
+.dot.asleep { background: var(--muted); }
+.warn-tag, .asleep-tag {
+  font: 500 11px/1.15 "JetBrains Mono", monospace;
+  padding: 2px 6px;
+  border-radius: 4px;
+  white-space: nowrap;
+}
+.warn-tag { color: var(--amber); background: var(--amber-soft); }
+.asleep-tag { color: var(--muted); background: color-mix(in srgb, var(--muted) 14%, transparent); }
+.wake-btn {
+  font: 600 11px/1 "JetBrains Mono", monospace;
+  padding: 4px 9px;
+  border-radius: 5px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+}
+.wake-btn:hover { border-color: var(--muted); }
+.wake-btn:disabled { opacity: 0.6; cursor: default; }
+.ready-list { display: grid; gap: 6px; margin: 2px 0 8px; }
+.ready-list:empty { display: none; }
+.ready-item {
+  display: grid;
+  gap: 4px;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--amber);
+  border-radius: 6px;
+  font: 500 12px/1.4 "JetBrains Mono", monospace;
+  min-width: 0;
+}
+.ready-item.note { border-left-color: var(--line); color: var(--muted); }
+.ready-item .ri-what { font-weight: 600; }
+.ready-item .ri-detail { color: var(--muted); overflow-wrap: anywhere; }
+.ready-item .ri-fix { font-size: 11px; color: var(--text); background: var(--amber-soft); padding: 4px 6px; border-radius: 4px; overflow-wrap: anywhere; white-space: pre-wrap; }
+.ready-item .ri-bar { height: 4px; border-radius: 2px; background: var(--line); overflow: hidden; }
+.ready-item .ri-bar > i { display: block; height: 100%; background: var(--amber); }
 .lane-name { font: 700 16px/1.15 "Space Grotesk", sans-serif; }
 .os-tag {
   font: 500 11.5px/1.15 "JetBrains Mono", monospace;
@@ -879,12 +918,29 @@ const fmtHHMMSS = (iso) => {
   if (isNaN(d.getTime()) || d.getFullYear() < 2000) return '';
   return String(d.getHours()).padStart(2,'0') + ':' + String(d.getMinutes()).padStart(2,'0') + ':' + String(d.getSeconds()).padStart(2,'0');
 };
-// idleNote says why an idle machine may still not take work.
-function idleNote(m) {
-  if (m.link && m.os === 'darwin' && !m.docker && !(m.features || []).includes('macos-vm')) return 'Idle: a stock Mac takes jobs once its VM images are downloaded';
-  if (m.os === 'linux' && !m.docker) return 'Idle: no Docker here, so it takes only host jobs';
-  return 'Idle';
+// renderReadyItem shows something a machine still needs: a download with
+// its progress, or a setup step with the command that does it.
+function renderReadyItem(r) {
+  const bar = r.percent ? `<div class="ri-bar"><i style="width:${Math.min(100, Math.max(0, r.percent))}%"></i></div>` : '';
+  const fix = r.fix ? `<div class="ri-fix">${esc(r.fix)}</div>` : '';
+  const note = r.blocking ? '' : ' note';
+  const after = r.blocking ? '' : ' (only the jobs that need it wait)';
+  return `<div class="ready-item${note}"><div><span class="ri-what">${esc(r.what)}</span> <span class="ri-detail">${esc(r.detail)}${esc(after)}</span></div>${bar}${fix}</div>`;
 }
+// Wake an asleep machine from the dashboard.
+document.addEventListener('click', async (e) => {
+  const btn = e.target.closest('.wake-btn');
+  if (!btn) return;
+  btn.disabled = true;
+  btn.textContent = 'Waking…';
+  try {
+    const res = await fetch('/api/wake', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Takt': '1' }, body: JSON.stringify({ machine: btn.dataset.wake }) });
+    const out = await res.json().catch(() => ({}));
+    btn.textContent = res.ok ? `Awake (${out.seconds}s)` : (out.error || 'Wake failed');
+  } catch (err) {
+    btn.textContent = 'Wake failed';
+  }
+}, true);
 const esc = (s) => String(s||'').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const dirBase = (p) => {
   if (!p) return '';
@@ -1474,7 +1530,7 @@ function render(st) {
       laneEl = document.createElement('section');
       laneEl.className = 'lane';
       laneEl.setAttribute('data-machine', m.name);
-      laneEl.innerHTML = `<div class="lane-head"></div><div class="lane-stats"></div><div class="oma-drawer"></div><div class="alloc"></div><div class="jobrows"></div><div class="exit-row"></div>`;
+      laneEl.innerHTML = `<div class="lane-head"></div><div class="ready-list"></div><div class="lane-stats"></div><div class="oma-drawer"></div><div class="alloc"></div><div class="jobrows"></div><div class="exit-row"></div>`;
       laneEl.querySelector('.lane-stats').addEventListener('click', () => {
         if (expandedStats.has(m.name)) expandedStats.delete(m.name);
         else expandedStats.add(m.name);
@@ -1489,17 +1545,32 @@ function render(st) {
     const offAt = !m.online ? fmtHHMM(m.offline_since) : '';
     const waitLogin = !m.online && m.filevault && m.shut_down_at && !m.shut_down_at.startsWith('0001');
     const asleep = m.asleep_since && !m.asleep_since.startsWith('0001');
-    const offLabel = !m.online ? (asleep ? `asleep since ${fmtHHMM(m.asleep_since)}` : waitLogin ? `waiting for login since ${fmtHHMM(m.shut_down_at)}` : (offAt ? `offline since ${offAt}` : 'offline')) : '';
+    const offLabel = !m.online && !asleep ? (waitLogin ? `waiting for login since ${fmtHHMM(m.shut_down_at)}` : (offAt ? `offline since ${offAt}` : 'offline')) : '';
+    const st = m.state || (m.online ? 'ready' : 'offline');
+    const dotClass = st === 'ready' ? '' : (st === 'getting ready' || st === 'needs setup') ? 'warn' : st === 'asleep' ? 'asleep' : 'offline';
+    const stateTag = (st === 'getting ready' || st === 'needs setup')
+      ? `<span class="warn-tag">${esc(st)}</span>`
+      : st === 'asleep'
+        ? `<span class="asleep-tag">asleep since ${esc(fmtHHMM(m.asleep_since))}</span><button class="wake-btn" type="button" data-wake="${esc(m.name)}">Wake</button>`
+        : '';
 
     laneEl.querySelector('.lane-head').innerHTML = `
       <div class="lane-id">
-        <span class="dot ${m.online ? '' : 'offline'}"></span>
+        <span class="dot ${dotClass}"></span>
         <span class="lane-titles">
           <span class="lane-name">${esc(machineLabel(m))}</span>
           <span class="os-tag">${esc(m.os)}/${esc(m.arch)}</span>
-          ${offLabel ? `<span class="offline-tag">${esc(offLabel)}</span>` : ''}
+          ${offLabel ? `<span class="offline-tag">${esc(offLabel)}</span>` : ''}${stateTag}
         </span>
       </div>`;
+
+    let readyEl = laneEl.querySelector('.ready-list');
+    if (!readyEl) {
+      readyEl = document.createElement('div');
+      readyEl.className = 'ready-list';
+      laneEl.querySelector('.lane-head').after(readyEl);
+    }
+    readyEl.innerHTML = m.online ? (m.readiness || []).map(renderReadyItem).join('') : '';
 
     const statsEl = laneEl.querySelector('.lane-stats');
     statsEl.classList.toggle('stale', !m.online);
@@ -1515,7 +1586,7 @@ function render(st) {
     allocEl.innerHTML = (m.online || rows.length) ? renderAlloc(m, rows) : '';
     laneEl.querySelector('.jobrows').innerHTML = rows.length
       ? rows.map(renderJobRow).join('')
-      : (m.online ? `<div class="tl-empty">${esc(idleNote(m))}</div>` : ''); // the head already says since when it is offline
+      : (m.online ? `<div class="tl-empty">${st === 'ready' ? 'Idle' : 'Takes no jobs until it is ready'}</div>` : ''); // the head already says since when it is offline
   });
 
   existingLanes.forEach((el, name) => { if (!seenMachines.has(name)) el.remove(); });

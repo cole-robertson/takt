@@ -126,6 +126,8 @@ type Machine struct {
 	FileVault     bool              `json:"filevault,omitempty"`    // macOS disk encryption on: after a reboot, nothing runs until someone logs in
 	Power         *power.Info       `json:"power,omitempty"`        // whether it can sleep and be woken over the network
 	AsleepSince   time.Time         `json:"asleep_since,omitempty"` // Takt put it to sleep; a magic packet wakes it
+	Readiness     []ReadyItem       `json:"readiness,omitempty"`    // what it still needs before it takes some or all jobs
+	State         string            `json:"state,omitempty"`        // filled in for status: see MachineState
 	AutoSleep     bool              `json:"auto_sleep,omitempty"`   // sleep it when idle, wake it when work needs it
 	ShutDownAt    time.Time         `json:"shut_down_at,omitempty"` // its worker said the system was shutting down
 	OS            string            `json:"os"`
@@ -255,6 +257,60 @@ func (m Machine) HasWarmEnv(envHash string) bool {
 		}
 	}
 	return false
+}
+
+// ReadyItem is something a machine still needs before it takes some jobs:
+// an image downloading, Docker not running. A blocking item keeps it from
+// the jobs it serves; others (the Xcode image while the base image is in)
+// only hold the jobs that need them.
+type ReadyItem struct {
+	What     string `json:"what"`
+	Detail   string `json:"detail"`
+	Fix      string `json:"fix,omitempty"`     // a command someone runs once; set when it needs setup
+	Percent  int    `json:"percent,omitempty"` // download progress, 0-100
+	Blocking bool   `json:"blocking,omitempty"`
+}
+
+// Machine states, as takt status and the dashboard show them.
+const (
+	StateReady        = "ready"
+	StateGettingReady = "getting ready"
+	StateNeedsSetup   = "needs setup"
+	StateAsleep       = "asleep"
+	StateWaitingLogin = "waiting for login"
+	StateOffline      = "offline"
+)
+
+// MachineState is what m is doing: ready for jobs, getting ready (a
+// download), needing setup (someone runs a fix), asleep, waiting for a
+// login (FileVault) or offline.
+func (m Machine) MachineState() string {
+	switch {
+	case m.Asleep():
+		return StateAsleep
+	case m.WaitingForLogin():
+		return StateWaitingLogin
+	case !m.Online:
+		return StateOffline
+	}
+	setup, getting := false, false
+	for _, r := range m.Readiness {
+		if !r.Blocking {
+			continue
+		}
+		if r.Fix != "" {
+			setup = true
+		} else {
+			getting = true
+		}
+	}
+	switch {
+	case setup:
+		return StateNeedsSetup
+	case getting:
+		return StateGettingReady
+	}
+	return StateReady
 }
 
 // Asleep says whether Takt put m to sleep and it hasn't woken since.

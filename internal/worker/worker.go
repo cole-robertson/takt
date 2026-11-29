@@ -120,6 +120,7 @@ func Probe(name, sshHost string) model.Machine {
 		m.Docker = sp.Docker
 		m.Power = sp.Power
 	})
+	prof.step("readiness", func() { m.Readiness = readiness(m) })
 	if len(m.GPUs) > 0 {
 		m.Features = append(m.Features, "gpu", "cuda", "nvenc")
 	}

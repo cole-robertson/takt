@@ -222,6 +222,7 @@ func runServe() int {
 		}()
 	}
 	go keepAwake(ctx)
+	go keepMacImages(ctx) // a Mac downloads the VM images it runs jobs in
 	hello := link.Hello{Machine: cfg.Name, Version: model.BuildVersion, OS: runtime.GOOS, Arch: runtime.GOARCH}
 	logf := func(f string, a ...any) { fmt.Fprintf(os.Stderr, f+"\n", a...) }
 	cfg.OnLink = func(url string) {

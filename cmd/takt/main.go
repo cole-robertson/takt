@@ -266,9 +266,18 @@ func runMachines(stateDir string) {
 			}
 		} else if time.Now().Before(m.CooldownUntil) {
 			state = "cooldown"
+		} else if st := m.MachineState(); st != model.StateReady {
+			state = st
 		}
 		fmt.Printf("%-18s %-20s %s/%-6s %2d cores  %5d/%5d MB avail  features=%s\n",
 			label, state, m.OS, m.Arch, m.EffectiveCores(), m.MemAvailMB, m.MemTotalMB, strings.Join(m.Features, ","))
+		for _, r := range m.Readiness {
+			line := "    · " + r.What + ": " + r.Detail
+			if r.Fix != "" {
+				line += " (fix: " + r.Fix + ")"
+			}
+			fmt.Println(line)
+		}
 	}
 }
 
@@ -607,9 +616,18 @@ func runStatus(stateDir string, args []string) {
 			}
 		} else if time.Now().Before(m.CooldownUntil) {
 			state = "cooldown"
+		} else if st := m.MachineState(); st != model.StateReady {
+			state = st
 		}
 		fmt.Printf("  %-18s %-20s cores=%d/%d  mem_res=%dMB  mem_avail=%dMB  running=%d\n",
 			label, state, m.ReservedCores, m.EffectiveCores(), m.ReservedMemMB, m.MemAvailMB, m.RunningJobs)
+		for _, r := range m.Readiness {
+			line := "      · " + r.What + ": " + r.Detail
+			if r.Fix != "" {
+				line += " (fix: " + r.Fix + ")"
+			}
+			fmt.Println(line)
+		}
 	}
 	fmt.Printf("\nRunning (%d), Queued (%d), Cache hits (24h): %d, Dedupe hits: %d\n",
 		len(st.Running), len(st.Queued), st.CacheHits, st.DedupeHits)

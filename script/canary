@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs the jobs in script/canary.jobs with a staged takt build on every
 # machine type, before deploy-local switches that build live. Exits non-zero
-# naming each failed job; jobs on offline machines are skipped.
+# naming each failed job; jobs on machines that are offline or not ready are skipped.
 #
 #   script/canary <version>        (the version deploy-local staged)
 set -euo pipefail
@@ -47,7 +47,7 @@ for fx in "$ROOT"/script/canary-fixtures/*/; do
   git -C "$dir" -c user.name=takt -c user.email=takt@localhost -c commit.gpgsign=false commit -qm "canary fixture"
 done
 
-online=$("$TAKT" status --json | python3 -c 'import json,sys; print(" ".join(m["name"] for m in json.load(sys.stdin)["machines"] if m["online"]))')
+online=$("$TAKT" status --json | python3 -c 'import json,sys; print(" ".join(m["name"] for m in json.load(sys.stdin)["machines"] if m["online"] and m.get("state", "ready") == "ready"))')
 
 n=0
 : > "$RUN/jobs"
@@ -58,7 +58,7 @@ while IFS= read -r line; do
   features=$(trim "$features"); mem=$(trim "$mem"); cores=$(trim "$cores"); env=$(trim "$env"); cmd=$(trim "$cmd")
   n=$((n+1))
   if ! grep -qw -- "$machine" <<<"$online"; then
-    printf '%s\t%s\t%s\t%s\n' "$name" "$machine" "-" "skipped (offline)" >> "$RUN/jobs"
+    printf '%s\t%s\t%s\t%s\n' "$name" "$machine" "-" "skipped (offline or not ready)" >> "$RUN/jobs"
     continue
   fi
   case "$project" in

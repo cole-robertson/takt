@@ -27,6 +27,35 @@ func (c *Coordinator) WebHandler() http.Handler {
 		st, err := c.Status()
 		writeJSON(w, st, err)
 	})
+	// Wake is the one thing the dashboard changes. It answers only this
+	// machine, and only requests with a header a cross-site form or image
+	// can't send, so another site open in the browser can't trigger it.
+	mux.HandleFunc("POST /api/wake", func(w http.ResponseWriter, r *http.Request) {
+		host, _, _ := net.SplitHostPort(r.RemoteAddr)
+		if ip := net.ParseIP(host); ip == nil || !ip.IsLoopback() || r.Header.Get("X-Takt") != "1" {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"error":"waking works only from this machine's dashboard"}`))
+			return
+		}
+		var req struct {
+			Machine string `json:"machine"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Machine == "" {
+			http.Error(w, `{"error":"which machine?"}`, http.StatusBadRequest)
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 4*time.Minute)
+		defer cancel()
+		took, err := c.Wake(ctx, req.Machine)
+		if err != nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusConflict)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, map[string]any{"machine": req.Machine, "seconds": int(took.Seconds())}, nil)
+	})
 	mux.HandleFunc("GET /events", func(w http.ResponseWriter, r *http.Request) {
 		flusher, ok := w.(http.Flusher)
 		if !ok {

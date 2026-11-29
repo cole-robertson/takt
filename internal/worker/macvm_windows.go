@@ -11,6 +11,10 @@ func macVMReady() bool { return false }
 
 func macImagePulled(string) bool { return false }
 
+func readiness(model.Machine) []model.ReadyItem { return nil }
+
+func keepMacImages(context.Context) {}
+
 func linuxVMAvailable() bool             { return false }
 func linuxVMDocker() *model.DockerEngine { return nil }
 func stopIdleLinuxVM()                   {}
