@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"takt.now/takt/internal/container"
+	"takt.now/takt/internal/filelock"
 	"takt.now/takt/internal/gitship"
 	"takt.now/takt/internal/model"
 )
@@ -329,16 +330,8 @@ func pruneImages(tag string) {
 }
 
 func lockFile(path string) func() {
-	_ = os.MkdirAll(filepath.Dir(path), 0o755)
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o644)
-	if err != nil {
-		return func() {}
-	}
-	_ = syscall.Flock(int(f.Fd()), syscall.LOCK_EX)
-	return func() {
-		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
-		_ = f.Close()
-	}
+	unlock, _ := filelock.Lock(path)
+	return unlock
 }
 
 // cacheMounts gives every project warm package and build caches that live

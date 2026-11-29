@@ -9,7 +9,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"syscall"
+
+	"takt.now/takt/internal/filelock"
 )
 
 // RepoRoot returns the git top-level directory for dir.
@@ -115,13 +116,8 @@ func PushSnapshot(repoRoot, bareRepoPath, refName, commitSHA string) error {
 	if err := os.MkdirAll(filepath.Dir(bareRepoPath), 0o755); err != nil {
 		return err
 	}
-	lockFile, err := os.OpenFile(bareRepoPath+".lock", os.O_CREATE|os.O_RDWR, 0o644)
-	if err == nil {
-		_ = syscall.Flock(int(lockFile.Fd()), syscall.LOCK_EX)
-		defer func() {
-			_ = syscall.Flock(int(lockFile.Fd()), syscall.LOCK_UN)
-			_ = lockFile.Close()
-		}()
+	if unlock, err := filelock.Lock(bareRepoPath + ".lock"); err == nil {
+		defer unlock()
 	}
 	if _, err := os.Stat(filepath.Join(bareRepoPath, "HEAD")); os.IsNotExist(err) {
 		if err := os.MkdirAll(bareRepoPath, 0o755); err != nil {
