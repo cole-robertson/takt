@@ -38,16 +38,8 @@ type ActionKind string
 
 const (
 	ActionStart    ActionKind = "start"
-	ActionPreempt  ActionKind = "preempt"
 	ActionNominate ActionKind = "nominate"
 	ActionCancel   ActionKind = "cancel"
-)
-
-type PreemptMode string
-
-const (
-	PreemptFreeze PreemptMode = "freeze" // Linux cgroup.freeze + memory.reclaim or SIGSTOP
-	PreemptKill   PreemptMode = "kill"   // Stop and requeue when RAM cannot be reclaimed
 )
 
 type Action struct {
@@ -58,7 +50,6 @@ type Action struct {
 	ClampMemMB   int // Set when the job asked more memory than any eligible machine can give
 	ClampNote    string
 	Reason       string
-	PreemptMode  PreemptMode
 	ExpectedAt   time.Time
 }
 
@@ -735,32 +726,9 @@ func Plan(snap Snapshot) []Action {
 			continue
 		}
 
-		// 2. No machine fits now. For ship (or aged check), try preemption with least-work-lost victim scoring.
+		// 2. No machine fits now. Nothing running is ever frozen or evicted
+		// for it: frozen jobs were never thawed and hung until their timeout.
 		agedCheck := j.Priority == model.PriorityCheck && now.Sub(j.CreatedAt) >= AgingStep
-		if j.Priority == model.PriorityShip || agedCheck {
-			if machineName, victims, mode := selectPreemption(snap.Machines, runningByMachine, used, j, n, snap.History, now); machineName != "" {
-				// Nominate machine atomically so nothing steals the freed slot.
-				nom := Nomination{JobID: j.ID, Machine: machineName, ExpectedStartAt: now.Add(5 * time.Second)}
-				nominations[machineName] = nom
-				actions = append(actions, Action{
-					Kind:       ActionNominate,
-					JobID:      j.ID,
-					Machine:    machineName,
-					ExpectedAt: nom.ExpectedStartAt,
-				})
-				for _, v := range victims {
-					actions = append(actions, Action{
-						Kind:        ActionPreempt,
-						JobID:       v.ID,
-						Machine:     machineName,
-						PreemptMode: mode,
-						Reason:      "preempted for " + j.Priority.String() + " job " + j.ID,
-					})
-				}
-				continue
-			}
-		}
-
 		// 3. Only nominate for ship priority or aged jobs so a newly queued big check job
 		// never causes head-of-line blocking for smaller jobs that fit right now.
 		if j.Priority == model.PriorityShip || agedCheck {
@@ -779,80 +747,6 @@ func Plan(snap Snapshot) []Action {
 	}
 
 	return actions
-}
-
-// selectPreemption picks the machine where evicting/freezing lower-priority preemptible jobs
-// frees enough resources while destroying the least elapsed work.
-func selectPreemption(
-	machines []model.Machine,
-	runningByMachine map[string][]model.Job,
-	used map[string]usage,
-	j model.Job,
-	n model.Needs,
-	history map[string]model.HistoryStats,
-	now time.Time,
-) (string, []model.Job, PreemptMode) {
-	bestMachine := ""
-	var bestVictims []model.Job
-	bestLoss := time.Duration(1<<63 - 1)
-	bestMode := PreemptFreeze
-
-	for _, m := range machines {
-		if !MachineFitsStatic(m, j, n, now) {
-			continue
-		}
-		var eligible []model.Job
-		for _, r := range runningByMachine[m.Name] {
-			if r.Preemptible && r.Priority < j.Priority {
-				eligible = append(eligible, r)
-			}
-		}
-		if len(eligible) == 0 {
-			continue
-		}
-		// Sort victims by lowest priority first, then least elapsed work invested (newest first).
-		sort.Slice(eligible, func(a, b int) bool {
-			if eligible[a].Priority != eligible[b].Priority {
-				return eligible[a].Priority < eligible[b].Priority
-			}
-			return eligible[a].StartedAt.After(eligible[b].StartedAt)
-		})
-
-		u := used[m.Name]
-		var chosen []model.Job
-		var loss time.Duration
-		for _, v := range eligible {
-			vn := EffectiveNeeds(v, history)
-			u.cores -= vn.Cores
-			u.memMB -= vn.MemMB
-			u.gpuMemMB -= vn.GPUMemMB
-			u.jobs--
-			if u.jobs == 0 {
-				u.exclusive = false
-			}
-			chosen = append(chosen, v)
-			if !v.StartedAt.IsZero() && now.After(v.StartedAt) {
-				loss += now.Sub(v.StartedAt)
-			}
-			if m.EffectiveCores()-u.cores >= n.Cores &&
-				(m.MemTotalMB == 0 || m.MemTotalMB-u.memMB >= n.MemMB) &&
-				(n.GPUMemMB == 0 || m.TotalGPUMemMB()-u.gpuMemMB >= n.GPUMemMB) &&
-				(!n.Exclusive || u.jobs == 0) {
-				mode := PreemptFreeze
-				if m.OS != "linux" && m.MemAvailMB > 0 && m.MemAvailMB < n.MemMB+DefaultMemHeadroomMB {
-					mode = PreemptKill
-				}
-				if loss < bestLoss || (loss == bestLoss && m.Name < bestMachine) {
-					bestLoss = loss
-					bestMachine = m.Name
-					bestVictims = chosen
-					bestMode = mode
-				}
-				break
-			}
-		}
-	}
-	return bestMachine, bestVictims, bestMode
 }
 
 func estimateNextFree(

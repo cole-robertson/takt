@@ -960,8 +960,6 @@ func (c *Coordinator) scheduleTick() {
 				Machine:         act.Machine,
 				ExpectedStartAt: act.ExpectedAt,
 			}
-		case sched.ActionPreempt:
-			c.preemptLocked(act.JobID, act.Machine, act.PreemptMode, act.Reason, machineByName[act.Machine])
 		case sched.ActionStart:
 			j, ok, _ := c.store.GetJob(act.JobID)
 			if !ok || j.State != model.StateQueued {
@@ -991,33 +989,6 @@ func (c *Coordinator) scheduleTick() {
 	for _, item := range toLaunch {
 		go c.runJob(item.job, item.m)
 	}
-}
-
-func (c *Coordinator) preemptLocked(jobID, machineName string, mode sched.PreemptMode, reason string, m model.Machine) {
-	if cancel, ok := c.cancels[jobID]; ok {
-		cancel()
-		delete(c.cancels, jobID)
-	}
-	j, ok, _ := c.store.GetJob(jobID)
-	if !ok || j.State.Terminal() {
-		return
-	}
-	if mode == sched.PreemptFreeze && m.OS == "linux" {
-		if m.SSHHost == "local" {
-			_ = worker.Freeze(jobID)
-		} else {
-			go func() {
-				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-				defer cancel()
-				_ = c.remoteFor(m).FreezeJob(ctx, jobID)
-			}()
-		}
-	}
-	// Requeue the preempted job so it resumes or runs on another free machine.
-	j.State = model.StateQueued
-	j.Machine = ""
-	j.Reason = reason
-	_ = c.store.SaveJob(j)
 }
 
 // MinOwnMemMB is the least a clamped job's own container is capped at.

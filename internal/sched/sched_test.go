@@ -75,7 +75,7 @@ func TestMemAvailableFloorAndLearnedPeakRAM(t *testing.T) {
 	}
 }
 
-func TestPreemptionLeastWorkLostAndNomination(t *testing.T) {
+func TestShipWaitsForCapacityWithoutFreezingRunningJobs(t *testing.T) {
 	now := time.Now()
 	machines := []model.Machine{
 		{Name: "chalk", OS: "linux", Cores: 8, MemTotalMB: 32768, MemAvailMB: 16000, Online: true},
@@ -84,31 +84,10 @@ func TestPreemptionLeastWorkLostAndNomination(t *testing.T) {
 		{ID: "old-check", Machine: "chalk", Priority: model.PriorityCheck, State: model.StateRunning, Preemptible: true, Needs: model.Needs{Cores: 4, MemMB: 4096}, StartedAt: now.Add(-8 * time.Minute)},
 		{ID: "new-check", Machine: "chalk", Priority: model.PriorityCheck, State: model.StateRunning, Preemptible: true, Needs: model.Needs{Cores: 4, MemMB: 4096}, StartedAt: now.Add(-30 * time.Second)},
 	}
-	ship := model.Job{
-		ID: "ship-1", Priority: model.PriorityShip, State: model.StateQueued,
-		Needs: model.Needs{Cores: 4, MemMB: 4096}, CreatedAt: now,
-	}
-
+	ship := model.Job{ID: "ship-1", Priority: model.PriorityShip, State: model.StateQueued, Needs: model.Needs{Cores: 6, MemMB: 30000}, CreatedAt: now}
 	actions := Plan(Snapshot{Now: now, Machines: machines, Running: running, Queued: []model.Job{ship}})
-	var nominated, preempted string
-	var mode PreemptMode
-	for _, a := range actions {
-		if a.Kind == ActionNominate {
-			nominated = a.JobID
-		}
-		if a.Kind == ActionPreempt {
-			preempted = a.JobID
-			mode = a.PreemptMode
-		}
-	}
-	if nominated != "ship-1" {
-		t.Fatalf("expected nomination for ship-1, got %+v", actions)
-	}
-	if preempted != "new-check" {
-		t.Fatalf("expected least-work-lost victim new-check, got %q (%+v)", preempted, actions)
-	}
-	if mode != PreemptFreeze {
-		t.Fatalf("expected freeze mode on linux, got %s", mode)
+	if len(actions) != 1 || actions[0].Kind != ActionNominate || actions[0].JobID != "ship-1" {
+		t.Fatalf("a P0 job that doesn't fit should only reserve the next free machine, got %+v", actions)
 	}
 }
 
