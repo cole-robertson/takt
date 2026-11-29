@@ -358,6 +358,9 @@ func RunExec(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 				req.WorkDir = filepath.Join(workDir, cleanSub)
 			}
 		}
+		if macVMReady() {
+			return runInMacVM(ctx, req, workDir, wrappedOut)
+		}
 		// Trust all Takt snapshot worktrees in mise (snapshots come from the submitter's trusted repo).
 		worktreesDir := filepath.Join(gitship.WorkerCacheDir(), "worktrees")
 		if existing := os.Getenv("MISE_TRUSTED_CONFIG_PATHS"); existing != "" {

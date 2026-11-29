@@ -122,6 +122,9 @@ func TestReapStopsOnlyForgottenAttempts(t *testing.T) {
 	oldContainers := ReapContainers
 	ReapContainers = nil
 	defer func() { ReapContainers = oldContainers }()
+	oldVMs := ReapMacVMs
+	ReapMacVMs = nil
+	defer func() { ReapMacVMs = oldVMs }()
 
 	start := func(job string) (string, int) {
 		dir := JobRuntimeDir(job, 0)

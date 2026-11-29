@@ -207,8 +207,14 @@ func ExplainRefusal(m model.Machine, u MachineUsage, j model.Job, n model.Needs,
 			return dockerTooSmall(m, j, n)
 		}
 	}
+	if takesOnlyMacJobs(m) && !asksForMac(n) {
+		return "takes only macOS jobs (its Linux VM is a machine of its own)"
+	}
+	if takesOnlyMacJobs(m) && u.Jobs >= MaxMacVMs {
+		return "runs two macOS VMs already, the most Apple allows"
+	}
 	for _, tool := range n.RequiredTools {
-		if !m.HasTool(tool) {
+		if !m.HasTool(tool) && !takesOnlyMacJobs(m) {
 			if hint := pkgmap.Hint(tool, m.OS, m.PkgManager); hint != "" {
 				return fmt.Sprintf("lacks %s (%s)", tool, hint)
 			}
@@ -435,7 +441,7 @@ func MachineFitsStatic(m model.Machine, j model.Job, n model.Needs, now time.Tim
 		return false
 	}
 	for _, tool := range n.RequiredTools {
-		if !m.HasTool(tool) {
+		if !m.HasTool(tool) && !takesOnlyMacJobs(m) { // a VM brings its own tools
 			return false
 		}
 	}
@@ -460,12 +466,37 @@ func MachineFitsStatic(m model.Machine, j model.Job, n model.Needs, now time.Tim
 // runner exists it takes no jobs: host jobs placed there failed for want of
 // the tools a host-prepared Mac had.
 func WaitsForVMs(m model.Machine) bool {
-	return m.Link && m.OS == "darwin"
+	return m.Link && m.OS == "darwin" && !m.HasFeature("macos-vm")
+}
+
+// macVMFeatures are needs a Mac running jobs in Tart VMs meets inside the
+// VM (the image has Xcode and its simulators), not on its stock host.
+var macVMFeatures = map[string]bool{"darwin": true, "macos": true, "xcode": true, "ios-simulator": true}
+
+// takesOnlyMacJobs says whether m runs jobs only in macOS VMs: its Linux
+// work goes to its Linux VM, a worker of its own.
+func takesOnlyMacJobs(m model.Machine) bool {
+	return m.OS == "darwin" && m.HasFeature("macos-vm")
+}
+
+func asksForMac(n model.Needs) bool {
+	for _, f := range n.Features {
+		if f == "darwin" || f == "macos" || f == "xcode" || f == "ios-simulator" {
+			return true
+		}
+	}
+	return false
 }
 
 // featuresFit says whether m has every feature n needs and refuses none of them.
 func featuresFit(m model.Machine, n model.Needs) bool {
+	if takesOnlyMacJobs(m) && !asksForMac(n) {
+		return false
+	}
 	for _, req := range n.Features {
+		if takesOnlyMacJobs(m) && macVMFeatures[req] {
+			continue
+		}
 		if !m.HasFeature(req) {
 			return false
 		}
@@ -477,6 +508,9 @@ func featuresFit(m model.Machine, n model.Needs) bool {
 	}
 	return true
 }
+
+// MaxMacVMs is how many macOS VMs one Mac may run at once.
+const MaxMacVMs = 2
 
 // CPUOvercommit is how far past its cores a machine's reservations may go
 // while its real CPU use stays under MaxCPUUsePct. Cores are a weight, not a
@@ -510,6 +544,9 @@ func MachineFitsNow(m model.Machine, u usage, j model.Job, n model.Needs, now ti
 	}
 	if !coresFit(m, u, n) {
 		return false
+	}
+	if takesOnlyMacJobs(m) && u.jobs >= MaxMacVMs {
+		return false // Apple's licence allows two macOS VMs per Mac
 	}
 	if m.MemTotalMB > 0 && m.MemTotalMB-u.memMB < n.MemMB {
 		return false

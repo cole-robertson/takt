@@ -390,6 +390,9 @@ func Reap(keep map[string]bool, grace time.Duration) ReapResult {
 	if ReapContainers != nil {
 		ReapContainers(keepJobs)
 	}
+	if ReapMacVMs != nil {
+		ReapMacVMs(keepJobs)
+	}
 	return res
 }
 

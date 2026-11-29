@@ -1,0 +1,186 @@
+//go:build !windows
+
+package worker
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"time"
+)
+
+// macOS jobs run like GitHub's hosted Mac runners: each in a fresh VM cloned
+// from an image that has Xcode, deleted afterwards. The job's checkout is
+// shared into the VM, so its results and artifacts land where the worker
+// reads them. Apple allows two macOS VMs per Mac at a time.
+
+// MacOSVMImage is the Tart image macOS jobs run in.
+var MacOSVMImage = "ghcr.io/cirruslabs/macos-tahoe-xcode:latest"
+
+// MaxMacVMs is how many macOS VMs Apple's licence lets one Mac run at once.
+const MaxMacVMs = 2
+
+const macVMShare = "/Volumes/My Shared Files/work"
+
+// macVMReady says whether this Mac can run macOS jobs in VMs: Tart is
+// installed and the image is downloaded.
+func macVMReady() bool {
+	if runtime.GOOS != "darwin" || tartBin() == "" {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	out, err := tart(ctx, "list", "--source", "oci", "--quiet")
+	if err != nil {
+		return false
+	}
+	for _, l := range strings.Fields(out) {
+		if l == MacOSVMImage || strings.HasPrefix(l, strings.TrimSuffix(MacOSVMImage, ":latest")+"@") {
+			return true
+		}
+	}
+	return false
+}
+
+// runInMacVM runs a job's prepare step and command in a fresh macOS VM.
+func runInMacVM(ctx context.Context, req ExecRequest, checkout string, out io.Writer) ExecResult {
+	vm := fmt.Sprintf("takt-%s-r%d", sanitizeUnit(req.JobID), req.Attempt)
+	start := time.Now()
+	_, _ = tart(context.Background(), "delete", vm) // left by an earlier try of this attempt
+	fmt.Fprintf(out, "takt: starting a macOS VM from %s\n", MacOSVMImage)
+	if _, err := tart(ctx, "clone", MacOSVMImage, vm); err != nil {
+		return ExecResult{ExitCode: 1, InfraError: "macOS VM: " + err.Error()}
+	}
+	defer func() {
+		dctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		_, _ = tart(dctx, "stop", vm)
+		_, _ = tart(dctx, "delete", vm)
+	}()
+	cpus, mem := req.Cores, req.MemMB
+	if cpus < 2 {
+		cpus = 2
+	}
+	if mem < 4096 {
+		mem = 4096
+	}
+	if _, err := tart(ctx, "set", vm, "--cpu", fmt.Sprint(cpus), "--memory", fmt.Sprint(mem)); err != nil {
+		return ExecResult{ExitCode: 1, InfraError: "macOS VM: " + err.Error()}
+	}
+	run := exec.Command(tartBin(), "run", "--no-graphics", "--dir=work:"+checkout, vm)
+	if err := run.Start(); err != nil {
+		return ExecResult{ExitCode: 1, InfraError: "macOS VM: " + err.Error()}
+	}
+	defer func() {
+		_ = run.Process.Signal(os.Interrupt)
+		done := make(chan struct{})
+		go func() { _ = run.Wait(); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(30 * time.Second):
+			_ = run.Process.Kill()
+		}
+	}()
+	deadline := time.Now().Add(5 * time.Minute)
+	for {
+		ectx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		_, err := tart(ectx, "exec", vm, "true")
+		cancel()
+		if err == nil {
+			break
+		}
+		if ctx.Err() != nil {
+			return ExecResult{ExitCode: 124, InfraError: "timeout"}
+		}
+		if time.Now().After(deadline) {
+			return ExecResult{ExitCode: 1, InfraError: "macOS VM didn't boot within 5 minutes: " + err.Error()}
+		}
+		time.Sleep(2 * time.Second)
+	}
+	prepSec := time.Since(start).Seconds()
+	fmt.Fprintf(out, "takt: running in a macOS VM (%d cores, %s)\n", cpus, formatMemCap(mem))
+
+	dir := macVMShare
+	if rel, err := filepath.Rel(checkout, req.WorkDir); err == nil && rel != "." && !strings.HasPrefix(rel, "..") {
+		dir = macVMShare + "/" + filepath.ToSlash(rel)
+	}
+	var script strings.Builder
+	script.WriteString("set -e\n")
+	for _, kv := range req.Env {
+		if k, v, ok := strings.Cut(kv, "="); ok && validEnvName(k) {
+			fmt.Fprintf(&script, "export %s=%s\n", k, shellQuote(v))
+		}
+	}
+	fmt.Fprintf(&script, "cd %s\n", shellQuote(dir))
+	if req.PrepareCmd != "" {
+		fmt.Fprintf(&script, "%s\n", req.PrepareCmd)
+	}
+	script.WriteString("set +e\n")
+	fmt.Fprintf(&script, "%s\n", req.Command)
+	// The script goes on stdin so secrets never show in a process list.
+	ex := exec.CommandContext(ctx, tartBin(), "exec", "-i", vm, "/bin/bash", "-l", "-s")
+	ex.Stdin = strings.NewReader(script.String())
+	ex.Stdout = out
+	ex.Stderr = out
+	err := ex.Run()
+	res := ExecResult{PrepareSec: prepSec}
+	if ctx.Err() == context.DeadlineExceeded {
+		return ExecResult{ExitCode: 124, InfraError: "timeout", PrepareSec: prepSec}
+	}
+	if err != nil {
+		if ee, ok := err.(*exec.ExitError); ok {
+			res.ExitCode = ee.ExitCode()
+			return res
+		}
+		res.ExitCode = 1
+		res.InfraError = "macOS VM: " + err.Error()
+	}
+	return res
+}
+
+func validEnvName(k string) bool {
+	if k == "" {
+		return false
+	}
+	for i, c := range k {
+		if !(c == '_' || c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || i > 0 && c >= '0' && c <= '9') {
+			return false
+		}
+	}
+	return true
+}
+
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// ReapMacVMs deletes macOS job VMs of jobs the coordinator no longer runs
+// (a cancelled job's VM). Tests set it to nil.
+var ReapMacVMs = func(keep map[string]bool) {
+	if runtime.GOOS != "darwin" || tartBin() == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	out, err := tart(ctx, "list", "--source", "local", "--quiet")
+	if err != nil {
+		return
+	}
+	for _, name := range strings.Fields(out) {
+		rest, ok := strings.CutPrefix(name, "takt-")
+		if !ok {
+			continue
+		}
+		i := strings.LastIndex(rest, "-r")
+		if i <= 0 || keep[rest[:i]] || !coordinatorJobID.MatchString(rest[:i]) {
+			continue
+		}
+		_, _ = tart(ctx, "stop", name)
+		_, _ = tart(ctx, "delete", name)
+	}
+}
