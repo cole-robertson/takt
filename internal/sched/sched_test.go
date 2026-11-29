@@ -399,3 +399,29 @@ func TestDockerVMJobsAdmitOnTheVMsMemory(t *testing.T) {
 		t.Fatal("host job admitted past the host's free memory")
 	}
 }
+
+// Only a Docker that really is a VM is called one: on a Linux box the engine is
+// the host, so the reason names the machine's own limit.
+func TestDockerRefusalNamesTheVMOnlyWhenThereIsOne(t *testing.T) {
+	now := time.Now()
+	j := model.Job{Container: &model.Container{}}
+	flow := model.Machine{Name: "flow", OS: "linux", Online: true, Cores: 12, MemTotalMB: 32768, MemAvailMB: 30000,
+		Docker: &model.DockerEngine{CPUs: 12, MemMB: 31736}}
+	if got := ExplainRefusal(flow, MachineUsage{}, j, model.Needs{Cores: 2, MemMB: 40960}, nil, now); got != "Docker has 31 GB memory, needs 40 GB" {
+		t.Fatalf("linux docker memory reason = %q", got)
+	}
+	if got := ExplainRefusal(flow, MachineUsage{}, j, model.Needs{Cores: 32, MemMB: 4096}, nil, now); got != "Docker has 12 cores, needs 16" {
+		t.Fatalf("linux docker cores reason = %q", got)
+	}
+	mac := model.Machine{Name: "mini", OS: "darwin", Online: true, Cores: 10, MemTotalMB: 16384, MemAvailMB: 14000,
+		Docker: &model.DockerEngine{CPUs: 6, MemMB: 7923}}
+	if got := ExplainRefusal(mac, MachineUsage{}, j, model.Needs{Cores: 2, MemMB: 12288}, nil, now); got != "Docker VM has 7.7 GB memory, needs 12 GB" {
+		t.Fatalf("mac docker VM reason = %q", got)
+	}
+	if got := ExplainRefusal(flow, MachineUsage{Cores: 10, Jobs: 2}, j, model.Needs{Cores: 8, MemMB: 4096}, nil, now); got != "2 of 12 cores free, needs 4" {
+		t.Fatalf("cores reason = %q", got)
+	}
+	if got := ExplainRefusal(flow, MachineUsage{Cores: 2, MemMB: 28672, Jobs: 2}, j, model.Needs{Cores: 2, MemMB: 8192}, nil, now); got != "4 GB of 32 GB memory unreserved, needs 8 GB" {
+		t.Fatalf("memory reason = %q", got)
+	}
+}

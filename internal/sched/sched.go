@@ -99,6 +99,33 @@ func fitsDocker(m model.Machine, j model.Job, n model.Needs) bool {
 	return true
 }
 
+// dockerTooSmall says which of the Docker engine's limits a container job
+// exceeds. Only a Docker that runs in a VM (macOS) is called a VM: on Linux the
+// engine is the host itself, so the limit is the machine's.
+func dockerTooSmall(m model.Machine, j model.Job, n model.Needs) string {
+	engine := "Docker"
+	if InDockerVM(m, j) {
+		engine = "Docker VM"
+	}
+	minCores := (n.Cores + 1) / 2
+	if m.Docker.CPUs > 0 && m.Docker.CPUs < minCores {
+		return fmt.Sprintf("%s has %d cores, needs %d", engine, m.Docker.CPUs, minCores)
+	}
+	return fmt.Sprintf("%s has %s memory, needs %s", engine, fmtGB(m.Docker.MemMB), fmtGB(n.MemMB))
+}
+
+// fmtGB writes megabytes as gigabytes for people: "31 GB", "1.5 GB", "512 MB".
+func fmtGB(mb int) string {
+	switch {
+	case mb < 1024:
+		return fmt.Sprintf("%d MB", mb)
+	case mb < 10*1024 && mb%1024 != 0:
+		return fmt.Sprintf("%.1f GB", float64(mb)/1024)
+	default:
+		return fmt.Sprintf("%.0f GB", float64(mb)/1024)
+	}
+}
+
 func memHeadroomMB(m model.Machine) int {
 	// macOS probeMemory() already reserves 1.5 GB desktop floor + active agent RSS;
 	// keep only a small 512 MB buffer here so we don't double-count the desktop reserve.
@@ -183,7 +210,7 @@ func ExplainRefusal(m model.Machine, u MachineUsage, j model.Job, n model.Needs,
 		case len(j.Container.Compose) > 0 && !m.Docker.Compose:
 			return "no docker compose for sidecars"
 		default:
-			return fmt.Sprintf("Docker VM too small (%dc/%dMB)", m.Docker.CPUs, m.Docker.MemMB)
+			return dockerTooSmall(m, j, n)
 		}
 	}
 	for _, tool := range n.RequiredTools {
@@ -213,16 +240,16 @@ func ExplainRefusal(m model.Machine, u MachineUsage, j model.Job, n model.Needs,
 	if n.Exclusive && u.Jobs > 0 {
 		return "waiting for idle machine (exclusive)"
 	}
-	if m.EffectiveCores()-u.Cores < minElasticCores {
-		return fmt.Sprintf("cores full (%d/%d)", u.Cores, m.EffectiveCores())
+	if free := m.EffectiveCores() - u.Cores; free < minElasticCores {
+		return fmt.Sprintf("%d of %d cores free, needs %d", max(free, 0), m.EffectiveCores(), minElasticCores)
 	}
-	if m.MemTotalMB > 0 && m.MemTotalMB-u.MemMB < n.MemMB {
-		return fmt.Sprintf("reserved RAM full (%d/%dMB)", u.MemMB, m.MemTotalMB)
+	if free := m.MemTotalMB - u.MemMB; m.MemTotalMB > 0 && free < n.MemMB {
+		return fmt.Sprintf("%s of %s memory unreserved, needs %s", fmtGB(max(free, 0)), fmtGB(m.MemTotalMB), fmtGB(n.MemMB))
 	}
 	headroom := memHeadroomMB(m)
 	if InDockerVM(m, j) {
 		if m.Docker.MemMB > 0 && m.Docker.MemMB-u.VMMemMB < n.MemMB {
-			return fmt.Sprintf("Docker VM memory full (%d/%dMB)", u.VMMemMB, m.Docker.MemMB)
+			return fmt.Sprintf("Docker VM has %s of %s memory free, needs %s", fmtGB(max(m.Docker.MemMB-u.VMMemMB, 0)), fmtGB(m.Docker.MemMB), fmtGB(n.MemMB))
 		}
 	} else if m.MemAvailMB > 0 && m.MemAvailMB < n.MemMB+headroom {
 		return fmt.Sprintf("low free RAM (%dMB avail < %dMB asked + %dMB headroom)", m.MemAvailMB, n.MemMB, headroom)
