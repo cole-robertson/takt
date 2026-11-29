@@ -801,6 +801,7 @@ func (c *Coordinator) runJob(j model.Job, m model.Machine) {
 		Attempt:       j.Retries,
 		Command:       j.Command,
 		WorkDir:       j.WorkDir,
+		WorkSubdir:    j.WorkSubdir,
 		Cores:         capCores,
 		MemMB:         capMem,
 		Priority:      j.Priority,

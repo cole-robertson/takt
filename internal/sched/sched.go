@@ -100,6 +100,9 @@ func ExplainRefusal(m model.Machine, u MachineUsage, j model.Job, n model.Needs,
 			return "already tried after infra failure"
 		}
 	}
+	if j.SnapshotRef == "" && j.WorkDir != "" && m.SSHHost != "local" && m.Name != "local" {
+		return "no git snapshot (local checkout only)"
+	}
 	for _, req := range n.Features {
 		if !m.HasFeature(req) {
 			return "missing feature " + req
@@ -292,6 +295,9 @@ func MachineFitsStatic(m model.Machine, j model.Job, n model.Needs, now time.Tim
 		if tried == m.Name {
 			return false
 		}
+	}
+	if j.SnapshotRef == "" && j.WorkDir != "" && m.SSHHost != "local" && m.Name != "local" {
+		return false
 	}
 	for _, req := range n.Features {
 		if !m.HasFeature(req) {

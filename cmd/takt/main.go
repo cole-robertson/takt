@@ -41,17 +41,9 @@ func main() {
 	case "serve":
 		runServe(stateDir, args)
 	case "init":
-		exe, _ := os.Executable()
-		if err := install.Init(exe); err != nil {
-			fatal(err)
-		}
-		if cwd, err := os.Getwd(); err == nil {
-			if root, rerr := gitship.RepoRoot(cwd); rerr == nil && root != "" {
-				if p, created, summary, ierr := config.InitProject(root); ierr == nil && created {
-					fmt.Printf("Created %s (%s)\n", p, summary)
-				}
-			}
-		}
+		runProjectInit(args)
+	case "setup":
+		runMachineSetup(args)
 	case "add":
 		runAdd(stateDir, args)
 	case "machines":
@@ -145,6 +137,48 @@ func runServe(stateDir string, args []string) {
 	}
 	fmt.Printf("takt coordinator listening on %s\n", coord.SocketPath(stateDir))
 	if err := c.ServeUnix(ctx); err != nil {
+		fatal(err)
+	}
+}
+
+func runProjectInit(args []string) {
+	fs := flag.NewFlagSet("init", flag.ExitOnError)
+	dir := fs.String("dir", "", "Repository directory (defaults to current working directory)")
+	fs.Usage = func() {
+		fmt.Fprintln(os.Stderr, "usage: takt init [--dir DIR]")
+		fmt.Fprintln(os.Stderr, "Create a starter takt.toml at the root of this git repository (detects Cargo, Nix, Go, Ruby, Node, Python).")
+		fmt.Fprintln(os.Stderr, "For machine setup (SSH key, coordinator service, takt protect, skills), run: takt setup")
+		fs.PrintDefaults()
+	}
+	_ = fs.Parse(args)
+	target := *dir
+	if target == "" {
+		target, _ = os.Getwd()
+	}
+	root, err := gitship.RepoRoot(target)
+	if err != nil || root == "" {
+		fatal(fmt.Errorf("takt init must be run inside a git repository (for machine setup, use: takt setup)"))
+	}
+	p, created, summary, err := config.InitProject(root)
+	if err != nil {
+		fatal(err)
+	}
+	if !created {
+		fmt.Printf("%s already exists\n", p)
+		return
+	}
+	fmt.Printf("Created %s (%s)\n", p, summary)
+}
+
+func runMachineSetup(args []string) {
+	fs := flag.NewFlagSet("setup", flag.ExitOnError)
+	fs.Usage = func() {
+		fmt.Fprintln(os.Stderr, "usage: takt setup")
+		fmt.Fprintln(os.Stderr, "Install Takt on this machine: SSH key, coordinator service, takt protect slices, and agent skills.")
+	}
+	_ = fs.Parse(args)
+	exe, _ := os.Executable()
+	if err := install.Init(exe); err != nil {
 		fatal(err)
 	}
 }
@@ -384,6 +418,9 @@ func runSubmit(stateDir string, args []string, block bool) {
 	if !hasLocalFeature {
 		repoRoot, rerr := gitship.RepoRoot(*cwd)
 		cfg, cfgRoot, cfgErr := config.FindAndLoad(*cwd)
+		if cfgErr != nil {
+			fmt.Fprintf(os.Stderr, "takt: warning: failed to parse takt.toml: %v\n", cfgErr)
+		}
 		if rerr != nil || repoRoot == "" {
 			if cfgErr == nil && cfgRoot != "" {
 				repoRoot = cfgRoot
@@ -406,6 +443,9 @@ func runSubmit(stateDir string, args []string, block bool) {
 				jobReq.SnapshotRef = snapRef
 				jobReq.ResultRef = snapRef + "-result"
 				jobReq.GitCommit = snapSHA
+				if rel, relErr := filepath.Rel(repoRoot, *cwd); relErr == nil && rel != "." && !strings.HasPrefix(rel, "..") {
+					jobReq.WorkSubdir = rel
+				}
 				if cfgErr == nil && cfg != nil {
 					jobReq.PrepareCmd = cfg.Prepare.Command
 					jobReq.EnvHash, _ = cfg.PrepareInputsHash(repoRoot)

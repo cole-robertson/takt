@@ -23,8 +23,9 @@ type Config struct {
 
 // PrepareConfig defines the one-time per-worker setup keyed by input file hashes.
 type PrepareConfig struct {
-	Command string   `toml:"command"`
-	Inputs  []string `toml:"inputs"`
+	Command  string   `toml:"command"`
+	Inputs   []string `toml:"inputs"`
+	Requires []string `toml:"requires"` // Also accepted here and merged into top-level Requires.
 }
 
 // SecretSource defines where a Takt env-var secret is read at submit time.
@@ -82,6 +83,18 @@ func Load(path string) (*Config, error) {
 		}
 		if src.FromEnv != "" && src.FromFile != "" {
 			return nil, fmt.Errorf("%s: secret %q cannot set both from_env and from_file", path, name)
+		}
+	}
+	if len(cfg.Prepare.Requires) > 0 {
+		seen := map[string]bool{}
+		for _, r := range cfg.Requires {
+			seen[r] = true
+		}
+		for _, r := range cfg.Prepare.Requires {
+			if !seen[r] {
+				seen[r] = true
+				cfg.Requires = append(cfg.Requires, r)
+			}
 		}
 	}
 	return &cfg, nil

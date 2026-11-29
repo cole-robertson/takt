@@ -27,6 +27,7 @@ type ExecRequest struct {
 	Attempt       int            `json:"attempt,omitempty"`
 	Command       string         `json:"command"`
 	WorkDir       string         `json:"work_dir,omitempty"`
+	WorkSubdir    string         `json:"work_subdir,omitempty"`
 	Cores         int            `json:"cores"`
 	MemMB         int            `json:"mem_mb"`
 	Priority      model.Priority `json:"priority"`
@@ -241,6 +242,12 @@ func RunExec(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 			return ExecResult{ExitCode: 1, InfraError: "git checkout: " + err.Error()}
 		}
 		req.WorkDir = workDir
+		if req.WorkSubdir != "" {
+			cleanSub := filepath.Clean(req.WorkSubdir)
+			if !filepath.IsAbs(cleanSub) && !strings.HasPrefix(cleanSub, "..") {
+				req.WorkDir = filepath.Join(workDir, cleanSub)
+			}
+		}
 		// Give Rust snapshot builds a persistent per-worker incremental target cache
 		// (using /mnt/scratch-disk when available, like mbx on chalk, otherwise ~/.cache/takt).
 		if _, err := os.Stat(filepath.Join(workDir, "Cargo.toml")); err == nil && !hasEnvKey(req.Env, "CARGO_TARGET_DIR") && os.Getenv("CARGO_TARGET_DIR") == "" {

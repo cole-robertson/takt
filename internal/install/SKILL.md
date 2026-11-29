@@ -10,13 +10,25 @@ metadata:
 
 Takt is a pure job runner across your machines (Linux, macOS, Windows). It queues work and never vetoes a task: a busy machine means wait for your result, never skip verification.
 
-## First step: protect your session
+## First step: protect your session and ensure `takt.toml`
 
-At the start of a session, call `takt protect --self` (or the `takt` MCP `protect` tool). It is a fast no-op if your session is already protected:
+1. At the start of a session, call `takt protect --self` (or the `takt` MCP `protect` tool). It is a fast no-op if your session is already protected:
+   - **Linux**: attaches your session process tree to its own systemd scope in `takt-agents.slice` (`MemoryLow` guaranteed, `oomd` avoid), under `takt.slice`, so runaway jobs in `takt-jobs.slice` are always reclaimed and OOM-killed before your session. New sessions started with `takt agent --name <agent> -- <cmd>` are protected from launch.
+   - **macOS**: Takt reserves active coding-agent RSS plus 1.5 GB desktop headroom during admission and enforces job `--mem` caps with a live RSS watchdog (macOS has no systemd cgroups).
+   - **Windows**: Takt enforces job `--mem` caps via Windows Job Objects and reserves headroom during admission.
 
-- **Linux**: attaches your session process tree to its own systemd scope in `takt-agents.slice` (`MemoryLow` guaranteed, `oomd` avoid), under `takt.slice`, so runaway jobs in `takt-jobs.slice` are always reclaimed and OOM-killed before your session. New sessions started with `takt agent --name <agent> -- <cmd>` are protected from launch.
-- **macOS**: Takt reserves active coding-agent RSS plus 1.5 GB desktop headroom during admission and enforces job `--mem` caps with a live RSS watchdog (macOS has no systemd cgroups).
-- **Windows**: Takt enforces job `--mem` caps via Windows Job Objects and reserves headroom during admission.
+2. **Every repository you run work in must have a `takt.toml` at its root.** If it is missing, run `takt init` (or write one from the template below) and commit it with the project's normal workflow before your first `takt run`. Never use `--feature local` as a substitute for a missing `takt.toml` (without one, Takt still ships git repos anyway, but `takt.toml` makes `[prepare]` and `requires` explicit):
+
+```toml
+requires = ["cargo"] # or ["ruby", "chrome"], ["go"], ["node"], ["nix"]
+
+[prepare]
+command = "cargo fetch" # one-time per-worker setup, cached by inputs hash
+inputs  = ["Cargo.lock"]
+
+# [secrets] # only if the job needs secrets (sealed to worker pubkey, never on disk)
+# RAILS_MASTER_KEY = { from_file = "config/master.key" }
+```
 
 ## Send heavy work to Takt, not your session
 

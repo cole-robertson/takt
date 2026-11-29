@@ -328,3 +328,29 @@ func TestLeastLoadedPrefersIdleRemoteOverBusyLocal(t *testing.T) {
 		t.Fatalf("expected idle flow over busy chalk, got %+v", acts)
 	}
 }
+
+func TestJobWithoutSnapshotNeverPlacedOnRemoteMachine(t *testing.T) {
+	now := time.Now()
+	mini := model.Machine{
+		Name: "mac-mini", SSHHost: "carmines-mac-mini.local", Cores: 10, MemTotalMB: 16000, MemAvailMB: 10000,
+		Online: true, Features: []string{"darwin"},
+	}
+	local := model.Machine{
+		Name: "local", SSHHost: "local", Cores: 24, MemTotalMB: 60000, MemAvailMB: 30000,
+		Online: true, Features: []string{"linux", "local"},
+	}
+	// Job has a local WorkDir but no SnapshotRef: must never be placed on mac-mini.
+	noSnap := model.Job{ID: "j-nosnap", WorkDir: "/home/carmine/Code/fastframe", Needs: model.Needs{Cores: 2, MemMB: 2048}}
+	if MachineFitsStatic(mini, noSnap, noSnap.Needs, now) {
+		t.Fatalf("job without snapshot must not fit remote machine")
+	}
+	if !MachineFitsStatic(local, noSnap, noSnap.Needs, now) {
+		t.Fatalf("job without snapshot should fit local machine")
+	}
+	// Once SnapshotRef is set, remote machine fits cleanly.
+	withSnap := noSnap
+	withSnap.SnapshotRef = "refs/takt/snap-123"
+	if !MachineFitsStatic(mini, withSnap, withSnap.Needs, now) {
+		t.Fatalf("job with snapshot should fit remote machine")
+	}
+}
