@@ -32,4 +32,7 @@ RAILS_MASTER_KEY = { from_file = "config/master.key" }
 | `dockerfile` | Build jobs' image from this Dockerfile (context: the repository root). Wins over detection. |
 | `image` | Run jobs in this image. Wins over detection. |
 | `[secrets]` | `<ENV> = { from_env = "..." }` or `{ from_file = "..." }`: read on the submitting machine, sealed to the worker's key, and given only to the job's environment. |
-| `requires`, `[prepare]` | Host mode only: tools a machine must have, and a setup command run once per machine per hash of its `inputs`. A project with these and only a root Dockerfile stays on the host until it drops them. |
+| `[prepare]` | A setup command (`command`) run before each job, where the job runs: inside the project's image, inside the macOS VM, or on the host for `--here` and projects with no image. A failing prepare fails the job. |
+| `requires` | Tools a host job needs on the machine. Ignored, with a note, when the job runs in an image. |
+
+Every job's checkout also has the submitter's default branch as `origin/<branch>` (from `origin/HEAD`, else `origin/main` or `origin/master`), so tools that compare against it work: `undercover`, `git diff origin/main`, changed-files linters.

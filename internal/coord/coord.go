@@ -1086,6 +1086,8 @@ func (c *Coordinator) runJob(j model.Job, m model.Machine) {
 		SealedSecrets: sealed,
 		RepoID:        j.RepoID,
 		SnapshotRef:   j.SnapshotRef,
+		BaseRef:       j.BaseRef,
+		BaseBranch:    j.BaseBranch,
 		ResultRef:     j.ResultRef,
 		PrepareCmd:    j.PrepareCmd,
 		EnvHash:       j.EnvHash,

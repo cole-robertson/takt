@@ -42,6 +42,8 @@ type ExecRequest struct {
 	SealedSecrets string           `json:"sealed_secrets,omitempty"` // NaCl sealed box to this worker's PubKey
 	RepoID        string           `json:"repo_id,omitempty"`
 	SnapshotRef   string           `json:"snapshot_ref,omitempty"`
+	BaseRef       string           `json:"base_ref,omitempty"`
+	BaseBranch    string           `json:"base_branch,omitempty"`
 	ResultRef     string           `json:"result_ref,omitempty"`
 	RemoteGitURL  string           `json:"remote_git_url,omitempty"`
 	PrepareCmd    string           `json:"prepare_cmd,omitempty"`
@@ -360,6 +362,9 @@ func RunExec(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 		if err != nil {
 			return ExecResult{ExitCode: 1, InfraError: "git checkout: " + err.Error()}
 		}
+		if err := gitship.SetBase("", req.RepoID, req.RemoteGitURL, req.BaseRef, req.BaseBranch, workDir); err != nil {
+			fmt.Fprintf(wrappedOut, "takt: no origin/%s in this checkout: %v\n", req.BaseBranch, err)
+		}
 		req.WorkDir = workDir
 		if req.WorkSubdir != "" {
 			cleanSub := filepath.Clean(req.WorkSubdir)
@@ -469,6 +474,9 @@ func runContainerJob(ctx context.Context, req ExecRequest, out io.Writer) ExecRe
 	repoRoot, objects, err := gitship.WorkerClone("", req.RepoID, req.RemoteGitURL, req.SnapshotRef, req.JobID)
 	if err != nil {
 		return ExecResult{ExitCode: 1, InfraError: "git checkout: " + err.Error()}
+	}
+	if err := gitship.SetBase("", req.RepoID, req.RemoteGitURL, req.BaseRef, req.BaseBranch, repoRoot); err != nil {
+		fmt.Fprintf(out, "takt: no origin/%s in this checkout: %v\n", req.BaseBranch, err)
 	}
 	req.WorkDir = repoRoot
 	if req.WorkSubdir != "" {

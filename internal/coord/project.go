@@ -71,6 +71,13 @@ func ShipProject(stateDir string, machines []model.Machine, j *model.Job, host b
 	j.SnapshotRef = snapRef
 	j.ResultRef = snapRef + "-result"
 	j.GitCommit = snapSHA
+	// The default branch goes along, so checkouts have origin/main for tools
+	// that compare against it (undercover, changed-files lint).
+	if branch, baseSHA := gitship.DefaultBranch(repoRoot); branch != "" {
+		if err := gitship.PushSnapshot(repoRoot, bareRepo, snapRef+"-base", baseSHA); err == nil {
+			j.BaseRef, j.BaseBranch = snapRef+"-base", branch
+		}
+	}
 	if rel, relErr := filepath.Rel(repoRoot, j.WorkDir); relErr == nil && rel != "." && !strings.HasPrefix(rel, "..") {
 		j.WorkSubdir = rel
 	}
@@ -84,13 +91,17 @@ func ShipProject(stateDir string, machines []model.Machine, j *model.Job, host b
 		if derr != nil {
 			return nil, derr
 		}
-		if spec != nil && cfg != nil && cfg.HasHostSetup() && (spec.Source == "Dockerfile" || spec.Source == "Containerfile") {
-			// takt.toml still sets the host up ([prepare], requires): keep the
-			// host until the project drops them or names its image.
-			fmt.Fprintf(os.Stderr, "takt: %s has a %s but takt.toml sets up the host ([prepare]/requires), so this runs on the host; remove those to run in the container\n", filepath.Base(repoRoot), spec.Source)
-			spec = nil
-		}
 		if spec != nil {
+			// [prepare] runs inside the image before the job; requires only
+			// ever described a host, and an image brings its own tools.
+			if cfg != nil {
+				if j.PrepareCmd == "" {
+					j.PrepareCmd = cfg.Prepare.Command
+				}
+				if len(cfg.Requires) > 0 {
+					fmt.Fprintf(os.Stderr, "takt: %s runs in its %s, so takt.toml's requires is ignored\n", filepath.Base(repoRoot), spec.Source)
+				}
+			}
 			if j.Needs.GPUMemMB > 0 || hasAny(j.Needs.Features, "gpu", "cuda", "nvenc") {
 				spec.GPU = true
 			}

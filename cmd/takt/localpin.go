@@ -42,9 +42,6 @@ func warnLocalPin(client *coord.Client, cwd, project string) string {
 	}
 	image, dockerfile := "", ""
 	if cfg, err := config.Load(root + "/takt.toml"); err == nil && cfg != nil {
-		if cfg.HasHostSetup() {
-			return ""
-		}
 		image, dockerfile = cfg.Image, cfg.Dockerfile
 	}
 	spec, err := container.Detect(root, image, dockerfile)

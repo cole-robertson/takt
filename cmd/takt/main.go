@@ -225,10 +225,6 @@ func runProjectInit(args []string) {
 	detected := ""
 	if spec != nil {
 		detected = spec.Source
-		if cfg.HasHostSetup() && (detected == "Dockerfile" || detected == "Containerfile") {
-			fmt.Printf("%s: has a %s, but takt.toml's requires and [prepare] keep jobs on the host; remove them to run in it\n", filepath.Base(root), detected)
-			return
-		}
 	}
 	fmt.Println(config.InitProject(root, detected))
 }

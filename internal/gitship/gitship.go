@@ -143,6 +143,52 @@ func WorkerCacheDir() string {
 
 // WorkerCheckout fetches refName from remoteURL into the worker's cached clone under cacheBase
 // and checks out a clean detached worktree for jobID.
+// DefaultBranch returns the repository's upstream default branch and its
+// commit: origin/HEAD's target, else origin/main, else origin/master. It
+// returns "" when there is none.
+func DefaultBranch(repoRoot string) (branch, sha string) {
+	if out, err := outputGitEnv(repoRoot, os.Environ(), "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"); err == nil {
+		branch = strings.TrimPrefix(strings.TrimSpace(out), "refs/remotes/origin/")
+	}
+	for _, b := range []string{branch, "main", "master"} {
+		if b == "" {
+			continue
+		}
+		if out, err := outputGitEnv(repoRoot, os.Environ(), "rev-parse", "--verify", "--quiet", "refs/remotes/origin/"+b+"^{commit}"); err == nil {
+			return b, strings.TrimSpace(out)
+		}
+	}
+	return "", ""
+}
+
+// SetBase makes refs/remotes/origin/<branch> (and origin/HEAD) in a job's
+// checkout point at baseRef's commit, fetching baseRef into the mirror first
+// when remoteURL is set, so tools that diff against origin/main work there.
+func SetBase(cacheBase, repoID, remoteURL, baseRef, branch, workDir string) error {
+	if baseRef == "" || branch == "" {
+		return nil
+	}
+	if cacheBase == "" {
+		cacheBase = WorkerCacheDir()
+	}
+	mirrorDir := filepath.Join(cacheBase, "mirrors", repoID+".git")
+	env := append(os.Environ(), "GIT_LFS_SKIP_SMUDGE=1")
+	if remoteURL != "" {
+		if err := runGitEnv(mirrorDir, env, "fetch", "--force", "-q", remoteURL, baseRef+":"+baseRef); err != nil {
+			return fmt.Errorf("fetch %s: %w", baseRef, err)
+		}
+	}
+	sha, err := outputGitEnv(mirrorDir, env, "rev-parse", "--verify", baseRef+"^{commit}")
+	if err != nil {
+		return fmt.Errorf("resolve %s: %w", baseRef, err)
+	}
+	ref := "refs/remotes/origin/" + branch
+	if err := runGitEnv(workDir, env, "update-ref", ref, strings.TrimSpace(sha)); err != nil {
+		return err
+	}
+	return runGitEnv(workDir, env, "symbolic-ref", "refs/remotes/origin/HEAD", ref)
+}
+
 func WorkerCheckout(cacheBase, repoID, remoteURL, refName, jobID string) (string, error) {
 	if cacheBase == "" {
 		cacheBase = WorkerCacheDir()

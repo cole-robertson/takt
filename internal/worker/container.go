@@ -716,7 +716,14 @@ func runInContainer(ctx context.Context, req ExecRequest, repoRoot string, out i
 		args = append(args, "-e", k)
 		cliEnv = append(cliEnv, k+"="+env[k])
 	}
-	args = append(args, image, "sh", "-c", req.Command)
+	command := req.Command
+	if req.PrepareCmd != "" {
+		// takt.toml's [prepare] runs in the container first, in the job's
+		// directory with its environment; the job runs only if it succeeds.
+		fmt.Fprintf(out, "takt: preparing: %s\n", req.PrepareCmd)
+		command = "(\n" + req.PrepareCmd + "\n) || { rc=$?; echo \"takt: prepare failed (exit $rc)\" >&2; exit $rc; }\n" + req.Command
+	}
+	args = append(args, image, "sh", "-c", command)
 
 	_, _ = docker(context.Background(), "rm", "-f", name)
 	create := exec.CommandContext(ctx, dockerBin(), args...)

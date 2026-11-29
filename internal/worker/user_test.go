@@ -86,3 +86,22 @@ func TestBubblewrapSandboxWorksInAJob(t *testing.T) {
 		t.Fatalf("exit %d: %s", res.ExitCode, out)
 	}
 }
+
+func TestPrepareRunsInTheContainerBeforeTheJob(t *testing.T) {
+	dir := dockerTest(t)
+	var out bytes.Buffer
+	req := ExecRequest{JobID: "prep-" + time.Now().Format("150405.000"), WorkDir: dir, RepoID: "takt-test-user",
+		Cores: 1, MemMB: 256, Container: &model.Container{Image: "alpine:3.20"},
+		PrepareCmd: "echo prepared > prepared.txt", Command: "cat prepared.txt; test -f /.dockerenv && echo in-container"}
+	res := runInContainer(context.Background(), req, dir, &out)
+	if res.ExitCode != 0 || !strings.Contains(out.String(), "prepared\nin-container") {
+		t.Fatalf("exit %d:\n%s", res.ExitCode, out.String())
+	}
+	out.Reset()
+	req.JobID += "b"
+	req.PrepareCmd = "exit 7"
+	res = runInContainer(context.Background(), req, dir, &out)
+	if res.ExitCode != 7 || !strings.Contains(out.String(), "prepare failed (exit 7)") || strings.Contains(out.String(), "in-container") {
+		t.Fatalf("a failing prepare didn't stop the job: exit %d:\n%s", res.ExitCode, out.String())
+	}
+}

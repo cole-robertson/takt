@@ -27,7 +27,11 @@ type SubmitRequest struct {
 // bare repo directly into the remote worker's OS cache mirror over the existing SSH pool.
 func (c *Coordinator) shipBundle(ctx context.Context, m model.Machine, j model.Job) error {
 	bareRepo := filepath.Join(c.stateDir, "repos", j.RepoID+".git")
-	bundleCmd := exec.CommandContext(ctx, "git", "-C", bareRepo, "bundle", "create", "-", j.SnapshotRef)
+	refs := []string{j.SnapshotRef}
+	if j.BaseRef != "" {
+		refs = append(refs, j.BaseRef)
+	}
+	bundleCmd := exec.CommandContext(ctx, "git", append([]string{"-C", bareRepo, "bundle", "create", "-"}, refs...)...)
 	var bundleBuf, errBuf bytes.Buffer
 	bundleCmd.Stdout = &bundleBuf
 	bundleCmd.Stderr = &errBuf
@@ -37,6 +41,13 @@ func (c *Coordinator) shipBundle(ctx context.Context, m model.Machine, j model.J
 
 	if err := c.remoteFor(m).ReceiveBundle(ctx, j.RepoID, j.SnapshotRef, bytes.NewReader(bundleBuf.Bytes())); err != nil {
 		return fmt.Errorf("unbundle on %s: %w", m.Name, err)
+	}
+	// The default branch from the same bundle, in a call of its own so a
+	// worker on an older build still takes it; without it the job runs anyway.
+	if j.BaseRef != "" {
+		if err := c.remoteFor(m).ReceiveBundle(ctx, j.RepoID, j.BaseRef, bytes.NewReader(bundleBuf.Bytes())); err != nil {
+			fmt.Fprintf(os.Stderr, "takt: %s: no origin/%s for job %s: %v\n", m.Name, j.BaseBranch, j.ID, err)
+		}
 	}
 	return nil
 }

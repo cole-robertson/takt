@@ -358,6 +358,8 @@ type Job struct {
 	GitCommit     string            `json:"git_commit,omitempty"`
 	RepoID        string            `json:"repo_id,omitempty"`
 	SnapshotRef   string            `json:"snapshot_ref,omitempty"`
+	BaseRef       string            `json:"base_ref,omitempty"`    // the default branch's commit, shipped beside the snapshot
+	BaseBranch    string            `json:"base_branch,omitempty"` // its name, e.g. main: checkouts get origin/<it>
 	ResultRef     string            `json:"result_ref,omitempty"`
 	ResultCommit  string            `json:"result_commit,omitempty"`
 	PrepareCmd    string            `json:"prepare_cmd,omitempty"`

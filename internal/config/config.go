@@ -18,8 +18,8 @@ import (
 type Config struct {
 	Image      string                  `toml:"image"`      // run jobs in this image instead of a detected one
 	Dockerfile string                  `toml:"dockerfile"` // build jobs' image from this Dockerfile
-	Requires   []string                `toml:"requires"`   // host mode only
-	Prepare    PrepareConfig           `toml:"prepare"`    // host mode only
+	Requires   []string                `toml:"requires"`   // tools a host job needs; ignored in an image
+	Prepare    PrepareConfig           `toml:"prepare"`    // runs before each job: in its image, macOS VM, or on the host
 	Secrets    map[string]SecretSource `toml:"secrets"`
 }
 
@@ -103,11 +103,6 @@ func Load(path string) (*Config, error) {
 		}
 	}
 	return &cfg, nil
-}
-
-// HasHostSetup reports whether takt.toml prepares the host ([prepare] or requires).
-func (c *Config) HasHostSetup() bool {
-	return c != nil && (c.Prepare.Command != "" || len(c.Requires) > 0)
 }
 
 // PrepareInputsHash returns a deterministic SHA-256 hash of prepare.command + prepare.inputs contents.
