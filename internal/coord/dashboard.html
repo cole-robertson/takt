@@ -878,6 +878,12 @@ const fmtHHMMSS = (iso) => {
   if (isNaN(d.getTime()) || d.getFullYear() < 2000) return '';
   return String(d.getHours()).padStart(2,'0') + ':' + String(d.getMinutes()).padStart(2,'0') + ':' + String(d.getSeconds()).padStart(2,'0');
 };
+// idleNote says why an idle machine may still not take work.
+function idleNote(m) {
+  if (m.link && m.os === 'darwin') return 'Idle: a stock Mac takes jobs once macOS jobs run in Tart VMs';
+  if (m.os === 'linux' && !m.docker) return 'Idle: no Docker here, so it takes only host jobs';
+  return 'Idle';
+}
 const esc = (s) => String(s||'').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const dirBase = (p) => {
   if (!p) return '';
@@ -1505,7 +1511,7 @@ function render(st) {
     allocEl.innerHTML = (m.online || rows.length) ? renderAlloc(m, rows) : '';
     laneEl.querySelector('.jobrows').innerHTML = rows.length
       ? rows.map(renderJobRow).join('')
-      : (m.online ? `<div class="tl-empty">Idle</div>` : ''); // the head already says since when it is offline
+      : (m.online ? `<div class="tl-empty">${esc(idleNote(m))}</div>` : ''); // the head already says since when it is offline
   });
 
   existingLanes.forEach((el, name) => { if (!seenMachines.has(name)) el.remove(); });
