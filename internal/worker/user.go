@@ -71,7 +71,12 @@ func resolveJobUser(ctx context.Context, image, want string, out io.Writer) jobU
 		want = strings.TrimSpace(want)
 	}
 	asHost := func() jobUser {
-		return jobUser{Image: image, Home: jobHome, UID: uid, GID: gid, Args: append([]string{
+		img, err := namedUserImage(ctx, image, uid, gid, out)
+		if err != nil {
+			fmt.Fprintf(out, "takt: could not name uid %d in %s (%v); tools that look up the user may fail\n", uid, image, err)
+			img = image
+		}
+		return jobUser{Image: img, Home: jobHome, UID: uid, GID: gid, Args: append([]string{
 			"--user", fmt.Sprintf("%d:%d", uid, gid),
 			"--mount", "type=tmpfs,dst=" + jobHome + ",tmpfs-mode=1777",
 		}, sandboxArgs()...)}
@@ -120,12 +125,6 @@ func imageUser(ctx context.Context, image, name string) (uid, gid int, home stri
 // as the devcontainer CLI's updateRemoteUserUID does, editing passwd and group
 // directly so it needs no usermod in the image.
 func remapUser(ctx context.Context, image, name, home string, uid, gid int, out io.Writer) (string, error) {
-	baseID := imageID(ctx, image)
-	sum := sha256.Sum256([]byte(fmt.Sprintf("%s\n%s\n%d:%d", baseID, name, uid, gid)))
-	tag := "takt-user:" + hex.EncodeToString(sum[:])[:16]
-	if _, err := docker(ctx, "image", "inspect", "--format", "{{.Id}}", tag); err == nil {
-		return tag, nil
-	}
 	dockerfile := fmt.Sprintf(`FROM %s
 USER root
 RUN set -e; g="$(awk -F: -v u=%[2]s '$1 == u { print $4 }' /etc/passwd)"; \
@@ -134,7 +133,30 @@ RUN set -e; g="$(awk -F: -v u=%[2]s '$1 == u { print $4 }' /etc/passwd)"; \
     if [ -d %[5]q ]; then chown -R %[3]d:%[4]d %[5]q; fi
 USER %[2]s
 `, image, name, uid, gid, home)
-	fmt.Fprintf(out, "takt: giving %s in %s uid %d (once per image)\n", name, image, uid)
+	return userImage(ctx, image, dockerfile, fmt.Sprintf("giving %s in %s uid %d", name, image, uid), out)
+}
+
+// namedUserImage builds (once) an image where uid and gid have passwd and
+// group entries, as a job's user needs: libpq, ssh, git and whoami look the
+// user up and fail without one (Postgres clients refuse to connect).
+func namedUserImage(ctx context.Context, image string, uid, gid int, out io.Writer) (string, error) {
+	dockerfile := fmt.Sprintf(`FROM %s
+USER root
+RUN grep -q '^[^:]*:[^:]*:%[2]d:' /etc/passwd || echo 'takt:x:%[2]d:%[3]d:Takt job:%[4]s:/bin/sh' >> /etc/passwd; \
+    grep -q '^[^:]*:[^:]*:%[3]d:' /etc/group || echo 'takt:x:%[3]d:' >> /etc/group
+`, image, uid, gid, jobHome)
+	return userImage(ctx, image, dockerfile, fmt.Sprintf("naming uid %d in %s", uid, image), out)
+}
+
+// userImage builds a small image on top of image from dockerfile, once: its
+// tag is keyed by the base image's ID and the dockerfile.
+func userImage(ctx context.Context, image, dockerfile, what string, out io.Writer) (string, error) {
+	sum := sha256.Sum256([]byte(imageID(ctx, image) + "\n" + dockerfile))
+	tag := "takt-user:" + hex.EncodeToString(sum[:])[:16]
+	if _, err := docker(ctx, "image", "inspect", "--format", "{{.Id}}", tag); err == nil {
+		return tag, nil
+	}
+	fmt.Fprintf(out, "takt: %s (once per image)\n", what)
 	cmd := exec.CommandContext(ctx, dockerBin(), "build", "-q", "-t", tag, "--label", "takt.user-of="+lowerName(image), "-")
 	cmd.Env = dockerEnv()
 	cmd.Stdin = strings.NewReader(dockerfile)
