@@ -143,9 +143,11 @@ func appendServiceFeatures(features []string) []string {
 }
 
 var probedToolBinaries = []string{
-	"mutool", "pdftoppm", "vips", "ffmpeg", "magick", "soffice", "tesseract", "gs",
-	"gitleaks", "shellcheck", "python3", "uv", "psql", "pg_ctl", "git", "go", "ruby", "bundle",
-	"node", "npm", "pnpm", "bun", "cargo", "rustc", "nix", "gradle", "xcodebuild", "docker",
+	"mutool", "pdftoppm", "pdftotext", "vips", "ffmpeg", "ffprobe", "magick", "soffice", "tesseract", "gs",
+	"gitleaks", "shellcheck", "python3", "uv", "psql", "pg_ctl", "sqlite3", "jq", "rg", "gh",
+	"git", "go", "ruby", "bundle", "node", "npm", "pnpm", "bun", "cargo", "rustc", "nix",
+	"clang", "gcc", "g++", "cmake", "make", "ninja", "pkg-config", "swift", "zig", "java",
+	"gradle", "xcodebuild", "terraform", "ansible", "pandoc", "exiftool", "docker",
 }
 
 func probeTools(features []string) []string {
