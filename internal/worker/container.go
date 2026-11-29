@@ -333,7 +333,7 @@ func lockFile(path string) func() {
 // cacheMounts gives every project warm package and build caches that live
 // beside the image, never inside the checkout: named volumes, or directories
 // on /mnt/scratch-disk where it exists (so builds never fill a root disk).
-func cacheMounts(ctx context.Context, repoRoot, repoID, image string, env map[string]string) []string {
+func cacheMounts(ctx context.Context, repoRoot, repoID, image, home string, env map[string]string) []string {
 	base := lowerName(repoID)
 	scratch := ""
 	if runtime.GOOS == "linux" {
@@ -380,7 +380,9 @@ func cacheMounts(ctx context.Context, repoRoot, repoID, image string, env map[st
 		}
 		cargoHome := imageEnv(ctx, image, "CARGO_HOME")
 		if cargoHome == "" {
-			home := imageEnv(ctx, image, "HOME")
+			if home == "" {
+				home = imageEnv(ctx, image, "HOME")
+			}
 			if home == "" {
 				home = "/root"
 			}
@@ -620,12 +622,24 @@ func runInContainer(ctx context.Context, req ExecRequest, repoRoot string, out i
 			}
 		}
 	}
-	fmt.Fprintf(out, "takt: running in %s\n", image)
+	user := resolveJobUser(ctx, image, c.User, out)
+	if user.Root {
+		fmt.Fprintf(out, "takt: running in %s as root\n", image)
+	} else {
+		fmt.Fprintf(out, "takt: running in %s as uid %d\n", image, user.UID)
+	}
 	for k, v := range c.Env {
 		env[k] = v
 	}
-	mounts := cacheMounts(ctx, repoRoot, project, image, env)
+	if user.Home != "" {
+		env["HOME"] = user.Home
+	}
+	mounts := cacheMounts(ctx, repoRoot, project, image, user.Home, env)
 	mounts = append(mounts, imageVolumeMounts(lowerName(project), imageVolumes(ctx, image), mounts, repoRoot, req.WorkDir)...)
+	if !user.Root {
+		ownCaches(ctx, image, mounts, user.UID, user.GID, out)
+	}
+	image = user.Image
 	for _, kv := range req.Env {
 		if k, v, ok := strings.Cut(kv, "="); ok {
 			env[k] = v
@@ -668,6 +682,7 @@ func runInContainer(ctx context.Context, req ExecRequest, repoRoot string, out i
 	for _, m := range mounts {
 		args = append(args, "--mount", m)
 	}
+	args = append(args, user.Args...)
 	if c.GPU {
 		args = append(args, "--gpus", "all")
 	}

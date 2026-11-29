@@ -72,6 +72,8 @@ type devcontainerJSON struct {
 	ContainerEnv      map[string]string `json:"containerEnv"`
 	RemoteEnv         map[string]string `json:"remoteEnv"`
 	RunArgs           []string          `json:"runArgs"`
+	RemoteUser        string            `json:"remoteUser"`
+	ContainerUser     string            `json:"containerUser"`
 	HostRequirements  struct {
 		GPU json.RawMessage `json:"gpu"`
 	} `json:"hostRequirements"`
@@ -99,6 +101,10 @@ func fromDevcontainer(repoRoot, rel string) (*model.Container, error) {
 	}
 	if len(c.Env) == 0 {
 		c.Env = nil
+	}
+	c.User = dc.RemoteUser
+	if c.User == "" {
+		c.User = dc.ContainerUser
 	}
 	if g := strings.TrimSpace(string(dc.HostRequirements.GPU)); g == "true" || strings.Contains(g, "{") {
 		c.GPU = true

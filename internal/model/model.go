@@ -91,6 +91,7 @@ type Container struct {
 	RunServices []string          `json:"run_services,omitempty"`
 	Env         map[string]string `json:"env,omitempty"`
 	GPU         bool              `json:"gpu,omitempty"`
+	User        string            `json:"user,omitempty"` // the devcontainer's remoteUser or containerUser
 	// Memory the compose sidecars may use: their declared limits, a default
 	// for each that sets none. SidecarsDeclared means every one set a limit.
 	SidecarMemMB     int  `json:"sidecar_mem_mb,omitempty"`
