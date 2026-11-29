@@ -33,7 +33,9 @@ if [ "${TAKT_SKIP_CANARY:-}" = 1 ]; then
   echo "WARNING: TAKT_SKIP_CANARY=1: deploying ${VER} without running it on real jobs first" >&2
 else
   echo "Running the canary with ${VER} (script/canary)..."
-  if ! TAKT_CANARY_CLIENT="$PWD/dist/takt-linux-amd64" script/canary "$VER"; then
+  # Submitted through the live client and coordinator; the jobs' runners on
+  # each machine are the staged build.
+  if ! TAKT_CANARY_CLIENT=~/.local/bin/takt script/canary "$VER"; then
     echo "ERROR: the canary failed; ${VER} is not deployed and everything stays on $(~/.local/bin/takt status | head -1)" >&2
     exit 1
   fi
