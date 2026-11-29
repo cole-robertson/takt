@@ -29,7 +29,9 @@ while read -r kw name src ref; do
     echo "canary: could not fetch $name ($ref): $(tail -1 "$RUN/fetch.err")" >&2
     exit 1
   fi
-  git -C "$dir" -c advice.detachedHead=false checkout -q --force refs/canary/head
+  # Large files (Git LFS) stay pointers: no job here needs them, and the
+  # clone has no LFS remote to fetch them from.
+  GIT_LFS_SKIP_SMUDGE=1 git -C "$dir" -c advice.detachedHead=false checkout -q --force refs/canary/head
   git -C "$dir" clean -qfdx
 done < <(grep -E '^repo ' "$JOBS")
 
