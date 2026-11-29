@@ -6,6 +6,16 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+# One deploy at a time: two at once each passed their canary, then one
+# restarted the coordinator under the other, whose version check failed.
+LOCK="$HOME/.local/state/takt/deploy.lock"
+mkdir -p "$(dirname "$LOCK")"
+exec 9>"$LOCK"
+if ! flock -n 9; then
+  echo "deploy-local: another deploy is running; waiting for it to finish..."
+  flock 9
+fi
+
 # TAKT_CHECKED=<sha> skips the checks when they already passed for this commit
 # (run them through Takt first: takt run --feature local -- script/check).
 if [ "${TAKT_CHECKED:-}" != "$(git rev-parse --short HEAD)" ] || [ -n "$(git status --porcelain --untracked-files=no)" ]; then

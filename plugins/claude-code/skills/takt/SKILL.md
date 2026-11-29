@@ -3,7 +3,7 @@ name: takt
 description: Run heavy builds, tests, browsers, renders, and evals through Takt across your machines instead of locally in the agent session.
 license: MIT
 metadata:
-  version: "0.3.0"
+  version: "0.3.1"
 ---
 
 # Work with Takt
@@ -20,6 +20,8 @@ Test suites, compilers, game builds, browsers, renders and evals go through `tak
 takt run --name "Chat with Work: full CI" --cores 8 --mem 14G -- bin/ci
 takt run --name "ZapFast: clippy" --cores 8 --mem 8G -- cargo clippy --workspace --locked
 ```
+
+Quick commands stay in your session: `ls`, `git status`, a search, reading a file, a script that finishes in a second or two. Takt is for heavy work, not every command.
 
 Repeated jobs with the same `--name` can drop `--mem` and `--cores`: Takt sizes them from history. Every result says what the job used next to what it asked.
 
