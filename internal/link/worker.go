@@ -64,7 +64,7 @@ func serveOnce(ctx context.Context, cfg WorkerConfig, hello Hello, handler http.
 		host = net.JoinHostPort(u.Hostname(), "443")
 	}
 	d := &tls.Dialer{NetDialer: &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 15 * time.Second}, Config: TLSConfigPinned(cfg.Pin)}
-	raw, err := d.DialContext(ctx, "tcp", ResolveLocal(ctx, host))
+	raw, err := d.DialContext(ctx, Network(host), ResolveLocal(ctx, host))
 	if err != nil {
 		return err
 	}
@@ -111,6 +111,16 @@ func serveOnce(ctx context.Context, cfg WorkerConfig, hello Hello, handler http.
 	srv.ServeConn(&bufConn{Conn: conn, r: br}, &http2.ServeConnOpts{Context: ctx, Handler: handler})
 	close(done)
 	return errors.New("connection closed")
+}
+
+// Network is "tcp4" for a .local name: mDNS often answers with an IPv6
+// link-local address first, which firewalls opened for the LAN don't cover.
+func Network(hostport string) string {
+	host, _, _ := net.SplitHostPort(hostport)
+	if strings.HasSuffix(strings.ToLower(host), ".local") {
+		return "tcp4"
+	}
+	return "tcp"
 }
 
 // ResolveLocal turns a .local name into an IPv4 address through the

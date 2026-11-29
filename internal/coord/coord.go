@@ -470,6 +470,9 @@ func (c *Coordinator) probeAllMachines() {
 			updated.ConsecInfra = m.ConsecInfra
 			updated.CooldownUntil = m.CooldownUntil
 			updated.WarmEnvs = m.WarmEnvs
+			if updated.Version == "" {
+				updated.Version = m.Version
+			}
 			updated.Online = true
 			updated.OfflineSince = time.Time{}
 			c.mergeExtraTools(&updated)

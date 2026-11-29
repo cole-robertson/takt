@@ -214,7 +214,7 @@ func selfUpdate(ctx context.Context, cfg link.WorkerConfig, exe string) bool {
 	client := &http.Client{Timeout: 2 * time.Minute, Transport: &http.Transport{
 		TLSClientConfig: link.TLSConfigPinned(cfg.Pin),
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			return (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, network, link.ResolveLocal(ctx, addr))
+			return (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, link.Network(addr), link.ResolveLocal(ctx, addr))
 		},
 	}}
 	get := func(path string) (*http.Response, error) {
