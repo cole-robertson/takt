@@ -229,10 +229,10 @@ func ExplainRefusal(m model.Machine, u MachineUsage, j model.Job, n model.Needs,
 		return fmt.Sprintf("needs %dc (max %dc)", n.Cores, m.EffectiveCores())
 	}
 	if m.MemTotalMB > 0 && m.MemTotalMB < n.MemMB {
-		return fmt.Sprintf("needs %dMB RAM (total %dMB)", n.MemMB, m.MemTotalMB)
+		return fmt.Sprintf("has %s memory in all, needs %s", fmtGB(m.MemTotalMB), fmtGB(n.MemMB))
 	}
 	if n.GPUMemMB > 0 && m.TotalGPUMemMB() < n.GPUMemMB {
-		return fmt.Sprintf("needs %dMB VRAM (total %dMB)", n.GPUMemMB, m.TotalGPUMemMB())
+		return fmt.Sprintf("has %s GPU memory in all, needs %s", fmtGB(m.TotalGPUMemMB()), fmtGB(n.GPUMemMB))
 	}
 	if u.Exclusive {
 		return "exclusive job running"
@@ -256,7 +256,7 @@ func ExplainRefusal(m model.Machine, u MachineUsage, j model.Job, n model.Needs,
 			return fmt.Sprintf("Docker VM has %s of %s memory free, needs %s", fmtGB(max(m.Docker.MemMB-u.VMMemMB, 0)), fmtGB(m.Docker.MemMB), fmtGB(n.MemMB))
 		}
 	} else if m.MemAvailMB > 0 && m.MemAvailMB < n.MemMB+headroom {
-		return fmt.Sprintf("low free RAM (%dMB avail < %dMB asked + %dMB headroom)", m.MemAvailMB, n.MemMB, headroom)
+		return fmt.Sprintf("%s memory free right now, needs %s plus %s kept for the system", fmtGB(m.MemAvailMB), fmtGB(n.MemMB), fmtGB(headroom))
 	}
 	if m.MemPSI >= MaxMemPSI {
 		return fmt.Sprintf("memory pressure %.0f%%", m.MemPSI)
