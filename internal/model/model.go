@@ -94,17 +94,76 @@ type Machine struct {
 	MemPSI        float64     `json:"mem_psi"` // Linux cgroup/system memory pressure some avg10
 	GPUs          []GPU       `json:"gpus,omitempty"`
 	FreeDiskGB    int         `json:"free_disk_gb"`
-	Features      []string    `json:"features,omitempty"`
-	Tools         []string    `json:"tools,omitempty"` // Installed CLI binaries probed on this worker
-	WarmEnvs      []string    `json:"warm_envs,omitempty"`
-	PubKey        string      `json:"pub_key,omitempty"` // Base64 NaCl X25519 public key for sealed Takt secrets
-	Constraints   Constraints `json:"constraints,omitempty"`
-	Online        bool        `json:"online"`
-	OfflineSince  time.Time   `json:"offline_since,omitempty"`
-	LastProbeAt   time.Time   `json:"last_probe_at"`
-	LastSuccessAt time.Time   `json:"last_success_at"`
-	ConsecInfra   int         `json:"consec_infra"`
-	CooldownUntil time.Time   `json:"cooldown_until"`
+	Features      []string          `json:"features,omitempty"`
+	Tools         []string          `json:"tools,omitempty"`       // Installed CLI binaries probed on this worker
+	PkgManager    string            `json:"pkg_manager,omitempty"` // pacman | apt | dnf | brew | winget
+	Telemetry     *MachineTelemetry `json:"telemetry,omitempty"`
+	History       []TelemetryPoint  `json:"history,omitempty"`
+	WarmEnvs      []string          `json:"warm_envs,omitempty"`
+	PubKey        string            `json:"pub_key,omitempty"` // Base64 NaCl X25519 public key for sealed Takt secrets
+	Constraints   Constraints       `json:"constraints,omitempty"`
+	Online        bool              `json:"online"`
+	OfflineSince  time.Time         `json:"offline_since,omitempty"`
+	LastProbeAt   time.Time         `json:"last_probe_at"`
+	LastSuccessAt time.Time         `json:"last_success_at"`
+	ConsecInfra   int               `json:"consec_infra"`
+	CooldownUntil time.Time         `json:"cooldown_until"`
+}
+
+// TelemetryPoint is one compact time-series sample kept in a short coordinator ring buffer.
+type TelemetryPoint struct {
+	TS           int64   `json:"ts"`
+	CPUUser      float64 `json:"cpu_user"`
+	CPUSys       float64 `json:"cpu_sys"`
+	MemUsedPct   float64 `json:"mem_pct"`
+	MemPSI       float64 `json:"mem_psi"`
+	GPUUtil      float64 `json:"gpu_util,omitempty"`
+	GPUVramPct   float64 `json:"gpu_vram,omitempty"`
+	DiskReadBPS  int64   `json:"disk_r,omitempty"`
+	DiskWriteBPS int64   `json:"disk_w,omitempty"`
+	NetRxBPS     int64   `json:"net_rx,omitempty"`
+	NetTxBPS     int64   `json:"net_tx,omitempty"`
+}
+
+// SensorReading is a temperature, fan, or power sensor reading.
+type SensorReading struct {
+	Name  string  `json:"name"`
+	Kind  string  `json:"kind"` // temp | fan | power
+	Value float64 `json:"value"`
+	Unit  string  `json:"unit"` // °C | rpm | W | %
+}
+
+// ProcStat is a grouped process entry (name + process count, OmaStats style).
+type ProcStat struct {
+	Name   string  `json:"name"`
+	Count  int     `json:"count"`
+	CPUPct float64 `json:"cpu_pct"`
+	MemMB  int     `json:"mem_mb"`
+}
+
+// MachineTelemetry holds the latest OmaStats-style snapshot from a worker.
+type MachineTelemetry struct {
+	CPUUserPct   float64         `json:"cpu_user_pct"`
+	CPUSysPct    float64         `json:"cpu_sys_pct"`
+	PerCorePct   []float64       `json:"per_core_pct,omitempty"`
+	Load1        float64         `json:"load1"`
+	Load5        float64         `json:"load5"`
+	Load15       float64         `json:"load15"`
+	UptimeSec    int64           `json:"uptime_sec"`
+	MemAppsMB    int             `json:"mem_apps_mb"`
+	MemCachedMB  int             `json:"mem_cached_mb"`
+	MemFreeMB    int             `json:"mem_free_mb"`
+	SwapTotalMB  int             `json:"swap_total_mb"`
+	SwapUsedMB   int             `json:"swap_used_mb"`
+	MemPSIFull   float64         `json:"mem_psi_full"`
+	DiskTotalGB  int             `json:"disk_total_gb"`
+	DiskReadBPS  int64           `json:"disk_read_bps"`
+	DiskWriteBPS int64           `json:"disk_write_bps"`
+	NetRxBPS     int64           `json:"net_rx_bps"`
+	NetTxBPS     int64           `json:"net_tx_bps"`
+	Sensors      []SensorReading `json:"sensors,omitempty"`
+	TopCPU       []ProcStat      `json:"top_cpu,omitempty"`
+	TopMem       []ProcStat      `json:"top_mem,omitempty"`
 }
 
 type GPU struct {
@@ -113,6 +172,9 @@ type GPU struct {
 	MemMB     int    `json:"mem_mb"`
 	MemUsedMB int    `json:"mem_used_mb,omitempty"`
 	UtilPct   int    `json:"util_pct,omitempty"`
+	TempC     int    `json:"temp_c,omitempty"`
+	PowerW    int    `json:"power_w,omitempty"`
+	FanPct    int    `json:"fan_pct,omitempty"`
 }
 
 func (m Machine) HasFeature(f string) bool {

@@ -26,13 +26,14 @@ import (
 )
 
 const (
-	PassCacheTTL      = 15 * time.Minute
-	CooldownPeriod    = 2 * time.Minute
-	HeartbeatInterval = 5 * time.Second
-	OfflineThreshold  = 12 * time.Second
-	OfflineRetryBase  = 3 * time.Second
-	OfflineRetryMax   = 15 * time.Second
-	DefaultTimeout    = 3600
+	PassCacheTTL        = 15 * time.Minute
+	CooldownPeriod      = 2 * time.Minute
+	HeartbeatInterval   = 2 * time.Second
+	OfflineThreshold    = 12 * time.Second
+	OfflineRetryBase    = 3 * time.Second
+	OfflineRetryMax     = 15 * time.Second
+	DefaultTimeout      = 3600
+	TelemetryHistoryCap = 48
 )
 
 var defaultInfraPatterns = []string{
@@ -82,6 +83,8 @@ type Coordinator struct {
 	offlineThreshold  time.Duration
 	probeFn           func(ctx context.Context, m model.Machine) (model.Machine, error)
 	hbState           map[string]*machineHeartbeat
+	telemetryLatest   map[string]*model.MachineTelemetry
+	telemetryHist     map[string][]model.TelemetryPoint
 	tickCh            chan struct{}
 	stopCh            chan struct{}
 }
@@ -129,17 +132,64 @@ func New(cfg Config) (*Coordinator, error) {
 		offlineThreshold:  offThresh,
 		probeFn:           cfg.ProbeFn,
 		hbState:           map[string]*machineHeartbeat{},
+		telemetryLatest:   map[string]*model.MachineTelemetry{},
+		telemetryHist:     map[string][]model.TelemetryPoint{},
 		tickCh:            make(chan struct{}, 1),
 		stopCh:            make(chan struct{}),
 	}
 	// Ensure local machine exists on startup.
 	local := worker.Probe("local", "local")
+	c.recordTelemetry(local)
+	local.Telemetry = nil
+	local.History = nil
 	if existing, ok, _ := st.GetMachine("local"); ok {
 		local.Constraints = existing.Constraints
 		local.LastSuccessAt = existing.LastSuccessAt
 	}
 	_ = st.UpsertMachine(local)
 	return c, nil
+}
+
+func (c *Coordinator) recordTelemetry(m model.Machine) {
+	pt := model.TelemetryPoint{
+		TS:     time.Now().UnixMilli(),
+		MemPSI: m.MemPSI,
+	}
+	if m.MemTotalMB > 0 {
+		used := m.MemTotalMB - m.MemAvailMB
+		if used < 0 {
+			used = 0
+		}
+		pt.MemUsedPct = float64(used) / float64(m.MemTotalMB) * 100.0
+	}
+	if m.Telemetry != nil {
+		pt.CPUUser = m.Telemetry.CPUUserPct
+		pt.CPUSys = m.Telemetry.CPUSysPct
+		pt.DiskReadBPS = m.Telemetry.DiskReadBPS
+		pt.DiskWriteBPS = m.Telemetry.DiskWriteBPS
+		pt.NetRxBPS = m.Telemetry.NetRxBPS
+		pt.NetTxBPS = m.Telemetry.NetTxBPS
+	} else {
+		pt.CPUUser = m.CPUUsePct
+	}
+	if len(m.GPUs) > 0 {
+		pt.GPUUtil = float64(m.GPUs[0].UtilPct)
+		if m.GPUs[0].MemMB > 0 {
+			pt.GPUVramPct = float64(m.GPUs[0].MemUsedMB) / float64(m.GPUs[0].MemMB) * 100.0
+		}
+	}
+
+	c.mu.Lock()
+	if m.Telemetry != nil {
+		cp := *m.Telemetry
+		c.telemetryLatest[m.Name] = &cp
+	}
+	h := append(c.telemetryHist[m.Name], pt)
+	if len(h) > TelemetryHistoryCap {
+		h = h[len(h)-TelemetryHistoryCap:]
+	}
+	c.telemetryHist[m.Name] = h
+	c.mu.Unlock()
 }
 
 func (c *Coordinator) Close() {
@@ -196,6 +246,9 @@ func (c *Coordinator) probeAllMachines() {
 		m := m
 		if m.SSHHost == "local" {
 			updated := worker.Probe(m.Name, "local")
+			c.recordTelemetry(updated)
+			updated.Telemetry = nil
+			updated.History = nil
 			updated.Constraints = m.Constraints
 			updated.LastSuccessAt = m.LastSuccessAt
 			updated.ConsecInfra = m.ConsecInfra
@@ -248,7 +301,7 @@ func (c *Coordinator) probeAllMachines() {
 
 func (c *Coordinator) probeRemoteMachine(m model.Machine) {
 	probeTimeout := 4 * time.Second
-	if c.heartbeatInterval < probeTimeout {
+	if c.heartbeatInterval < 2*time.Second && c.heartbeatInterval < probeTimeout {
 		probeTimeout = c.heartbeatInterval
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), probeTimeout)
@@ -273,6 +326,9 @@ func (c *Coordinator) probeRemoteMachine(m model.Machine) {
 		}
 		c.mu.Unlock()
 
+		c.recordTelemetry(updated)
+		updated.Telemetry = nil
+		updated.History = nil
 		updated.Constraints = m.Constraints
 		updated.LastSuccessAt = m.LastSuccessAt
 		updated.ConsecInfra = m.ConsecInfra
@@ -910,12 +966,29 @@ func (c *Coordinator) Status() (model.StatusSummary, error) {
 	for k, v := range c.nominations {
 		noms[k] = v
 	}
+	telLatest := make(map[string]*model.MachineTelemetry, len(c.telemetryLatest))
+	for k, v := range c.telemetryLatest {
+		cp := *v
+		telLatest[k] = &cp
+	}
+	telHist := make(map[string][]model.TelemetryPoint, len(c.telemetryHist))
+	for k, v := range c.telemetryHist {
+		cp := make([]model.TelemetryPoint, len(v))
+		copy(cp, v)
+		telHist[k] = cp
+	}
 	c.mu.Unlock()
 
 	now := time.Now()
 	usageByMachine := make(map[string]sched.MachineUsage, len(machines))
 	ms := make([]model.MachineStatus, 0, len(machines))
 	for _, m := range machines {
+		if t, ok := telLatest[m.Name]; ok {
+			m.Telemetry = t
+		}
+		if h, ok := telHist[m.Name]; ok {
+			m.History = h
+		}
 		item := model.MachineStatus{Machine: m}
 		var u sched.MachineUsage
 		for _, r := range running {

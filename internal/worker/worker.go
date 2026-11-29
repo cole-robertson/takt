@@ -73,12 +73,22 @@ func Probe(name, sshHost string) model.Machine {
 	m.MemTotalMB, m.MemAvailMB, m.MemPSI = probeMemory()
 	m.FreeDiskGB = probeFreeDiskGB()
 	m.GPUs = probeGPUs()
+	m.Telemetry = probeTelemetry(m.MemTotalMB, m.MemAvailMB, m.GPUs)
+	if m.Telemetry != nil {
+		if m.Telemetry.CPUUserPct+m.Telemetry.CPUSysPct > 0 {
+			m.CPUUsePct = m.Telemetry.CPUUserPct + m.Telemetry.CPUSysPct
+		}
+		if m.Telemetry.Load1 > 0 {
+			m.Load1 = m.Telemetry.Load1
+		}
+	}
 	m.Features = probeFeatures()
 	if len(m.GPUs) > 0 {
 		m.Features = append(m.Features, "gpu", "cuda", "nvenc")
 	}
 	m.Features = appendServiceFeatures(m.Features)
 	m.Tools = probeTools(m.Features)
+	m.PkgManager = probePkgManager()
 	if sshHost == "local" {
 		m.Features = append(m.Features, "local")
 	}
@@ -253,7 +263,7 @@ func RunExec(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 }
 
 func probeGPUs() []model.GPU {
-	out, err := exec.Command("nvidia-smi", "--query-gpu=name,memory.total,memory.used,utilization.gpu", "--format=csv,noheader,nounits").Output()
+	out, err := exec.Command("nvidia-smi", "--query-gpu=name,memory.total,memory.used,utilization.gpu,temperature.gpu,power.draw,fan.speed", "--format=csv,noheader,nounits").Output()
 	if err != nil {
 		return nil
 	}
@@ -267,12 +277,23 @@ func probeGPUs() []model.GPU {
 			continue
 		}
 		mem, _ := strconv.Atoi(strings.TrimSpace(parts[1]))
-		var used, util int
+		var used, util, temp, power, fan int
 		if len(parts) >= 3 {
 			used, _ = strconv.Atoi(strings.TrimSpace(parts[2]))
 		}
 		if len(parts) >= 4 {
 			util, _ = strconv.Atoi(strings.TrimSpace(parts[3]))
+		}
+		if len(parts) >= 5 {
+			temp, _ = strconv.Atoi(strings.TrimSpace(parts[4]))
+		}
+		if len(parts) >= 6 {
+			if pf, err := strconv.ParseFloat(strings.TrimSpace(parts[5]), 64); err == nil {
+				power = int(pf + 0.5)
+			}
+		}
+		if len(parts) >= 7 {
+			fan, _ = strconv.Atoi(strings.TrimSpace(parts[6]))
 		}
 		gpus = append(gpus, model.GPU{
 			Vendor:    "nvidia",
@@ -280,6 +301,9 @@ func probeGPUs() []model.GPU {
 			MemMB:     mem,
 			MemUsedMB: used,
 			UtilPct:   util,
+			TempC:     temp,
+			PowerW:    power,
+			FanPct:    fan,
 		})
 	}
 	return gpus

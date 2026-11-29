@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"takt.now/takt/internal/model"
+	"takt.now/takt/internal/pkgmap"
 	"takt.now/takt/internal/store"
 )
 
@@ -108,7 +109,7 @@ func ExplainRefusal(m model.Machine, u MachineUsage, j model.Job, n model.Needs,
 	}
 	for _, tool := range n.RequiredTools {
 		if !m.HasTool(tool) {
-			if hint := ToolInstallHint(tool); hint != "" {
+			if hint := pkgmap.Hint(tool, m.OS, m.PkgManager); hint != "" {
 				return fmt.Sprintf("lacks %s (%s)", tool, hint)
 			}
 			return "lacks " + tool

@@ -30,6 +30,12 @@
   --amber: #b45309;
   --amber-soft: rgba(180, 83, 9, 0.10);
   --mark-stroke: #111214;
+  --oma-s1: #ff4d1a;
+  --oma-s2: #2563eb;
+  --oma-s3: #0d9488;
+  --oma-s4: #d97706;
+  --oma-track: rgba(17, 18, 20, 0.10);
+  --oma-base: rgba(17, 18, 20, 0.15);
 }
 [data-theme="dark"] {
   --bg: #0f1114;
@@ -53,6 +59,12 @@
   --amber: #fbbf24;
   --amber-soft: rgba(251, 191, 36, 0.14);
   --mark-stroke: #eef0f4;
+  --oma-s1: #ff6233;
+  --oma-s2: #60a5fa;
+  --oma-s3: #2dd4bf;
+  --oma-s4: #fbbf24;
+  --oma-track: rgba(238, 240, 244, 0.11);
+  --oma-base: rgba(238, 240, 244, 0.16);
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
@@ -77,6 +89,12 @@
     --amber: #fbbf24;
     --amber-soft: rgba(251, 191, 36, 0.14);
     --mark-stroke: #eef0f4;
+    --oma-s1: #ff6233;
+    --oma-s2: #60a5fa;
+    --oma-s3: #2dd4bf;
+    --oma-s4: #fbbf24;
+    --oma-track: rgba(238, 240, 244, 0.11);
+    --oma-base: rgba(238, 240, 244, 0.16);
   }
 }
 * { box-sizing: border-box; }
@@ -201,11 +219,136 @@ header {
 .lane-stats {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px 14px;
+  align-items: center;
+  gap: 8px 14px;
   margin-bottom: 10px;
-  font: 500 11px/1.3 "JetBrains Mono", monospace;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  font: 500 11px/1.2 "JetBrains Mono", monospace;
+  color: var(--muted);
+  cursor: pointer;
+  user-select: none;
+}
+.lane-stats:hover { border-color: var(--muted); }
+.oma-mod {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.oma-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  font: 700 7.5px/1 "JetBrains Mono", monospace;
+  letter-spacing: 0.02em;
+  color: var(--muted);
+  width: 9px;
+  flex-shrink: 0;
+}
+.oma-graph { display: block; flex-shrink: 0; }
+.oma-fig {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  font: 500 11px/1.15 "JetBrains Mono", monospace;
+  font-variant-numeric: tabular-nums;
+}
+.oma-fig strong { color: var(--text); font-weight: 600; }
+.oma-fig .sub { font-size: 10px; color: var(--muted); }
+.oma-fig.warn strong { color: var(--amber); }
+.oma-fig.hot strong { color: var(--red); }
+.oma-sep { width: 1px; height: 22px; background: var(--line); flex-shrink: 0; }
+.oma-toggle {
+  margin-left: auto;
+  font: 500 10px/1 "JetBrains Mono", monospace;
+  color: var(--muted);
+  padding: 3px 7px;
+  border-radius: 5px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+.oma-drawer {
+  display: none;
+  margin-bottom: 10px;
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+}
+.oma-drawer.open { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px; }
+.oma-card {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.oma-card-hdr {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font: 600 10px/1 "JetBrains Mono", monospace;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--accent-text);
+}
+.oma-card-hdr span.right {
+  color: var(--muted);
+  text-transform: none;
+  letter-spacing: 0;
+  font-weight: 500;
+}
+.oma-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  font: 500 10.5px/1.2 "JetBrains Mono", monospace;
   color: var(--muted);
 }
+.oma-legend .dot-l {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  margin-right: 4px;
+  vertical-align: middle;
+}
+.oma-legend strong { color: var(--text); }
+.oma-rings {
+  display: flex;
+  align-items: center;
+  justify-content: space-around;
+  gap: 8px;
+  padding: 4px 0;
+}
+.oma-cores {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  align-items: center;
+}
+.oma-kv-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font: 500 11px/1.25 "JetBrains Mono", monospace;
+}
+.oma-kv {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+}
+.oma-kv .k { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+.oma-kv .cnt { color: var(--muted); font-size: 10px; margin-left: 4px; }
+.oma-kv .v { color: var(--text); font-variant-numeric: tabular-nums; flex-shrink: 0; }
 .stat-pill strong { color: var(--text); font-weight: 600; }
 .stat-pill.warn strong { color: var(--amber); }
 .stat-pill.hot strong { color: var(--red); }
@@ -701,6 +844,304 @@ function spawnExitChip(machineName, label, state) {
   row.appendChild(chip);
 }
 
+const expandedStats = new Set();
+const initExpand = new URLSearchParams(location.search).get('expand');
+if (initExpand) initExpand.split(',').forEach(x => x && expandedStats.add(x));
+
+function fmtRate(bps) {
+  if (!bps || bps < 1024) return `${Math.max(0, Math.round(bps || 0))} B/s`;
+  if (bps < 1024 * 1024) return `${(bps / 1024).toFixed(0)} K/s`;
+  if (bps < 1024 * 1024 * 1024) return `${(bps / (1024 * 1024)).toFixed(1)} M/s`;
+  return `${(bps / (1024 * 1024 * 1024)).toFixed(1)} G/s`;
+}
+
+function fmtUptime(sec) {
+  if (!sec || sec <= 0) return '-';
+  const d = Math.floor(sec / 86400);
+  const h = Math.floor((sec % 86400) / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  if (d > 0) return `${d}d ${h}h`;
+  if (h > 0) return `${h}h ${m}m`;
+  return `${m}m`;
+}
+
+// OmaStats-style vertical bar history (2px bar + 1px gap, stacked bottom-to-top).
+function svgHistoryGraph(seriesList, colors, opts = {}) {
+  const w = opts.width || 48;
+  const h = opts.height || 22;
+  const bw = opts.barWidth || 2;
+  const gap = opts.gap || 1;
+  const pitch = bw + gap;
+  const cap = Math.max(1, Math.floor((w + gap) / pitch));
+  const usable = Math.max(1, h - 1);
+  let len = 0;
+  for (const s of seriesList) if (s && s.length > len) len = s.length;
+  let max = opts.ceiling || 0;
+  if (!(max > 0)) {
+    max = opts.floor || 1;
+    for (let i = Math.max(0, len - cap); i < len; i++) {
+      let sum = 0;
+      for (const s of seriesList) sum += Number((s && s[i]) || 0);
+      if (sum > max) max = sum;
+    }
+    max *= 1.06;
+  }
+  let rects = '';
+  for (let b = 0; b < cap; b++) {
+    const idx = len - cap + b;
+    if (idx < 0) continue;
+    const x = w - (cap - b) * pitch + gap;
+    let y = h - 1;
+    for (let c = 0; c < seriesList.length; c++) {
+      const v = Number((seriesList[c] && seriesList[c][idx]) || 0);
+      if (v <= 0) continue;
+      const bh = Math.max(1, Math.min(usable, (v / max) * usable));
+      rects += `<rect x="${x}" y="${(y - bh).toFixed(1)}" width="${bw}" height="${bh.toFixed(1)}" fill="${colors[c]}"/>`;
+      y -= bh;
+    }
+  }
+  rects += `<rect x="0" y="${h - 1}" width="${w}" height="1" fill="var(--oma-base)"/>`;
+  return `<svg class="oma-graph" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" shape-rendering="crispEdges">${rects}</svg>`;
+}
+
+// OmaStats-style bidirectional mirror graph (up grows from midline up, down grows down).
+function svgMirrorGraph(upList, downList, upColor, downColor, opts = {}) {
+  const w = opts.width || 48;
+  const h = opts.height || 22;
+  const bw = opts.barWidth || 2;
+  const gap = opts.gap || 1;
+  const pitch = bw + gap;
+  const cap = Math.max(1, Math.floor((w + gap) / pitch));
+  const mid = Math.floor(h / 2);
+  const half = Math.max(1, mid - 1);
+  const len = Math.max((upList || []).length, (downList || []).length);
+  let peak = opts.floor || 10240;
+  for (let i = Math.max(0, len - cap); i < len; i++) {
+    peak = Math.max(peak, Number((upList && upList[i]) || 0), Number((downList && downList[i]) || 0));
+  }
+  peak *= 1.08;
+  let rects = '';
+  for (let b = 0; b < cap; b++) {
+    const idx = len - cap + b;
+    if (idx < 0) continue;
+    const x = w - (cap - b) * pitch + gap;
+    const uv = Number((upList && upList[idx]) || 0);
+    if (uv > 0) {
+      const bh = Math.max(1, Math.min(half, (uv / peak) * half));
+      rects += `<rect x="${x}" y="${(mid - bh).toFixed(1)}" width="${bw}" height="${bh.toFixed(1)}" fill="${upColor}"/>`;
+    }
+    const dv = Number((downList && downList[idx]) || 0);
+    if (dv > 0) {
+      const bh = Math.max(1, Math.min(half, (dv / peak) * half));
+      rects += `<rect x="${x}" y="${mid + 1}" width="${bw}" height="${bh.toFixed(1)}" fill="${downColor}"/>`;
+    }
+  }
+  rects += `<rect x="0" y="${mid}" width="${w}" height="1" fill="var(--oma-base)"/>`;
+  return `<svg class="oma-graph" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" shape-rendering="crispEdges">${rects}</svg>`;
+}
+
+// OmaStats-style ring gauge with single or segmented slices.
+function svgRingGauge(segments, opts = {}) {
+  const size = opts.size || 74;
+  const stroke = opts.stroke || 5;
+  const r = size / 2 - stroke / 2;
+  const circ = 2 * Math.PI * r;
+  let offset = 0;
+  const multi = segments.length > 1;
+  const gapPx = multi ? 2 : 0;
+  let arcs = `<circle cx="${size/2}" cy="${size/2}" r="${r}" fill="none" stroke="var(--oma-track)" stroke-width="${stroke}"/>`;
+  for (const seg of segments) {
+    const frac = Math.max(0, Math.min(1 - offset, Number(seg.value) || 0));
+    if (frac < 0.004) continue;
+    const len = Math.max(1, frac * circ - gapPx);
+    const dashOffset = -(offset * circ + gapPx / 2);
+    arcs += `<circle cx="${size/2}" cy="${size/2}" r="${r}" fill="none" stroke="${seg.color}" stroke-width="${stroke}" stroke-linecap="${multi ? 'butt' : 'round'}" stroke-dasharray="${len.toFixed(2)} ${circ.toFixed(2)}" stroke-dashoffset="${dashOffset.toFixed(2)}" transform="rotate(-90 ${size/2} ${size/2})"/>`;
+    offset += frac;
+  }
+  return `<div style="position:relative;width:${size}px;height:${size}px;flex-shrink:0">
+    <svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">${arcs}</svg>
+    <div style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;line-height:1.1">
+      <span style="font:700 14px/1 'JetBrains Mono',monospace;color:var(--text)">${esc(opts.valueText || '')}</span>
+      <span style="font:600 8.5px/1.2 'JetBrains Mono',monospace;letter-spacing:0.06em;color:var(--muted);margin-top:2px">${esc(opts.label || '')}</span>
+      ${opts.sub ? `<span style="font:500 9px/1.1 'JetBrains Mono',monospace;color:var(--muted)">${esc(opts.sub)}</span>` : ''}
+    </div>
+  </div>`;
+}
+
+// OmaStats-style per-core / sensor mini ring.
+function svgMiniRing(pct, color, title) {
+  const s = 18, sw = 2.4, r = s / 2 - sw / 2, circ = 2 * Math.PI * r;
+  const frac = Math.max(0, Math.min(1, (pct || 0) / 100));
+  const len = frac * circ;
+  return `<svg width="${s}" height="${s}" viewBox="0 0 ${s} ${s}" title="${esc(title || '')}">
+    <circle cx="${s/2}" cy="${s/2}" r="${r}" fill="none" stroke="var(--oma-track)" stroke-width="${sw}"/>
+    ${len > 0.5 ? `<circle cx="${s/2}" cy="${s/2}" r="${r}" fill="none" stroke="${color}" stroke-width="${sw}" stroke-linecap="round" stroke-dasharray="${len.toFixed(1)} ${circ.toFixed(1)}" transform="rotate(-90 ${s/2} ${s/2})"/>` : ''}
+  </svg>`;
+}
+
+function stackLbl(letters) {
+  return `<span class="oma-stack">${letters.split('').map(c => `<span>${c}</span>`).join('')}</span>`;
+}
+
+function renderOmaStrip(m) {
+  const hist = m.history || [];
+  const t = m.telemetry || {};
+  const cpuU = hist.map(p => p.cpu_user || 0);
+  const cpuS = hist.map(p => p.cpu_sys || 0);
+  const memP = hist.map(p => p.mem_pct || 0);
+  const gpuU = hist.map(p => p.gpu_util || 0);
+  const dskR = hist.map(p => p.disk_r || 0);
+  const dskW = hist.map(p => p.disk_w || 0);
+  const netRx = hist.map(p => p.net_rx || 0);
+  const netTx = hist.map(p => p.net_tx || 0);
+
+  const usedMemMB = Math.max(0, (m.mem_total_mb || 0) - (m.mem_avail_mb || 0));
+  const memPct = m.mem_total_mb ? Math.round(usedMemMB / m.mem_total_mb * 100) : 0;
+  const psiCls = (m.mem_psi || 0) >= 10 ? 'hot' : ((m.mem_psi || 0) >= 4 ? 'warn' : '');
+  const cpuTot = Math.round(m.cpu_use_pct || 0);
+  const loadStr = (m.load_1 || 0).toFixed(1);
+  const isOpen = expandedStats.has(m.name);
+
+  let html = `
+    <span class="oma-mod" title="CPU: ${cpuTot}% (${Math.round(t.cpu_user_pct||0)}% user, ${Math.round(t.cpu_sys_pct||0)}% sys) · load ${loadStr} · Takt reserved ${m.reserved_cores}/${m.cores} cores">
+      ${stackLbl('CPU')}
+      ${svgHistoryGraph([cpuU, cpuS], ['var(--oma-s1)', 'var(--oma-s2)'], { ceiling: 100, width: 42, height: 22 })}
+      <span class="oma-fig"><strong>${cpuTot}%</strong><span class="sub">${m.reserved_cores}/${m.cores}c · ld ${loadStr}</span></span>
+    </span>
+    <span class="oma-sep"></span>
+    <span class="oma-mod" title="Memory: ${fmtMem(usedMemMB)}/${fmtMem(m.mem_total_mb)} used (${fmtMem(m.mem_avail_mb)} free) · Takt reserved ${fmtMem(m.reserved_mem_mb)}${m.os==='linux' ? ' · PSI ' + (m.mem_psi||0).toFixed(1) + '%' : ''}">
+      ${stackLbl('MEM')}
+      ${svgHistoryGraph([memP], ['var(--oma-s1)'], { ceiling: 100, width: 42, height: 22 })}
+      <span class="oma-fig ${psiCls}"><strong>${memPct}% · ${fmtMem(m.mem_avail_mb)} free</strong><span class="sub">${fmtMem(m.reserved_mem_mb)} res${m.os==='linux' ? ' · PSI ' + (m.mem_psi||0).toFixed(1) + '%' : ''}</span></span>
+    </span>`;
+
+  if (m.gpus && m.gpus.length > 0) {
+    const g = m.gpus[0];
+    const vram = g.mem_used_mb ? `${fmtMem(g.mem_used_mb)}/${fmtMem(g.mem_mb)}` : fmtMem(g.mem_mb);
+    html += `
+      <span class="oma-sep"></span>
+      <span class="oma-mod" title="GPU: ${esc(g.model)} · ${g.util_pct||0}% load · VRAM ${vram}${g.temp_c ? ' · ' + g.temp_c + '°C' : ''}">
+        ${stackLbl('GPU')}
+        ${svgHistoryGraph([gpuU], ['var(--oma-s3)'], { ceiling: 100, width: 36, height: 22 })}
+        <span class="oma-fig"><strong>${g.util_pct||0}%</strong><span class="sub">${vram}${g.temp_c ? ' · ' + g.temp_c + '°' : ''}</span></span>
+      </span>`;
+  }
+
+  html += `
+    <span class="oma-sep"></span>
+    <span class="oma-mod" title="Disk I/O: read ${fmtRate(t.disk_read_bps)} / write ${fmtRate(t.disk_write_bps)} · ${m.free_disk_gb||0}G free">
+      ${stackLbl('DSK')}
+      ${svgMirrorGraph(dskR, dskW, 'var(--oma-s3)', 'var(--oma-s4)', { width: 36, height: 22, floor: 1024 * 512 })}
+      <span class="oma-fig"><strong>${m.free_disk_gb||0}G free</strong><span class="sub">R ${fmtRate(t.disk_read_bps)}</span></span>
+    </span>
+    <span class="oma-sep"></span>
+    <span class="oma-mod" title="Network: up ${fmtRate(t.net_tx_bps)} / down ${fmtRate(t.net_rx_bps)}">
+      ${stackLbl('NET')}
+      ${svgMirrorGraph(netTx, netRx, 'var(--oma-s2)', 'var(--oma-s1)', { width: 36, height: 22, floor: 10240 })}
+      <span class="oma-fig"><strong>↓ ${fmtRate(t.net_rx_bps)}</strong><span class="sub">↑ ${fmtRate(t.net_tx_bps)}</span></span>
+    </span>
+    <span class="oma-toggle">${isOpen ? '▴ Hide' : '▾ Stats'}</span>`;
+  return html;
+}
+
+function renderOmaDrawer(m) {
+  const hist = m.history || [];
+  const t = m.telemetry || {};
+  const cpuU = hist.map(p => p.cpu_user || 0);
+  const cpuS = hist.map(p => p.cpu_sys || 0);
+  const gpuU = hist.map(p => p.gpu_util || 0);
+  const gpuV = hist.map(p => p.gpu_vram || 0);
+  const dskR = hist.map(p => p.disk_r || 0);
+  const dskW = hist.map(p => p.disk_w || 0);
+  const netRx = hist.map(p => p.net_rx || 0);
+  const netTx = hist.map(p => p.net_tx || 0);
+
+  // CPU card
+  const coresHTML = (t.per_core_pct && t.per_core_pct.length)
+    ? `<div class="oma-cores">${t.per_core_pct.map((p, i) => svgMiniRing(p, p >= 80 ? 'var(--red)' : 'var(--oma-s1)', `Core ${i}: ${p.toFixed(0)}%`)).join('')}</div>`
+    : '';
+  const cpuCard = `<div class="oma-card">
+    <div class="oma-card-hdr"><span>CPU</span><span class="right">load ${(t.load1||m.load_1||0).toFixed(2)} ${(t.load5||0).toFixed(2)} ${(t.load15||0).toFixed(2)} · up ${fmtUptime(t.uptime_sec)}</span></div>
+    ${svgHistoryGraph([cpuU, cpuS], ['var(--oma-s1)', 'var(--oma-s2)'], { ceiling: 100, width: 220, height: 42, barWidth: 3, gap: 1 })}
+    <div class="oma-legend">
+      <span><i class="dot-l" style="background:var(--oma-s1)"></i>User <strong>${Math.round(t.cpu_user_pct||0)}%</strong></span>
+      <span><i class="dot-l" style="background:var(--oma-s2)"></i>System <strong>${Math.round(t.cpu_sys_pct||0)}%</strong></span>
+      <span>Takt <strong>${m.reserved_cores}/${m.cores}c</strong></span>
+    </div>
+    ${coresHTML}
+  </div>`;
+
+  // Memory card
+  const totM = Math.max(1, m.mem_total_mb || 1);
+  const usedM = Math.max(0, totM - (m.mem_avail_mb || 0));
+  const appsM = t.mem_apps_mb || usedM;
+  const cachedM = t.mem_cached_mb || 0;
+  const swapPct = t.swap_total_mb > 0 ? Math.round(t.swap_used_mb / t.swap_total_mb * 100) : 0;
+  const memRing = svgRingGauge([
+    { value: appsM / totM, color: 'var(--oma-s1)' },
+    { value: cachedM / totM, color: 'var(--oma-s2)' }
+  ], { valueText: `${Math.round(usedM / totM * 100)}%`, label: 'MEMORY', sub: fmtMem(usedM) });
+  const swapRing = svgRingGauge([
+    { value: t.swap_total_mb > 0 ? t.swap_used_mb / t.swap_total_mb : 0, color: 'var(--oma-s3)' }
+  ], { valueText: `${swapPct}%`, label: 'SWAP', sub: fmtMem(t.swap_used_mb || 0) });
+  const psiRing = m.os === 'linux' ? svgRingGauge([
+    { value: Math.min(1, (m.mem_psi || 0) / 100), color: (m.mem_psi || 0) >= 10 ? 'var(--red)' : 'var(--oma-s4)' }
+  ], { valueText: `${(m.mem_psi || 0).toFixed(0)}%`, label: 'PSI', sub: `full ${(t.mem_psi_full||0).toFixed(0)}%` }) : '';
+
+  const memCard = `<div class="oma-card">
+    <div class="oma-card-hdr"><span>Memory</span><span class="right">Takt res ${fmtMem(m.reserved_mem_mb)} · ${fmtMem(m.mem_avail_mb)} avail</span></div>
+    <div class="oma-rings">${memRing}${swapRing}${psiRing}</div>
+    <div class="oma-kv-list">
+      <div class="oma-kv"><span class="k"><i class="dot-l" style="background:var(--oma-s1);display:inline-block;width:6px;height:6px;border-radius:50%;margin-right:5px"></i>Apps</span><span class="v">${fmtMem(appsM)}</span></div>
+      ${cachedM ? `<div class="oma-kv"><span class="k"><i class="dot-l" style="background:var(--oma-s2);display:inline-block;width:6px;height:6px;border-radius:50%;margin-right:5px"></i>Cached</span><span class="v">${fmtMem(cachedM)}</span></div>` : ''}
+      <div class="oma-kv"><span class="k">Available / Total</span><span class="v">${fmtMem(m.mem_avail_mb)} / ${fmtMem(m.mem_total_mb)}</span></div>
+    </div>
+  </div>`;
+
+  // GPU card (if present)
+  let gpuCard = '';
+  if (m.gpus && m.gpus.length > 0) {
+    const g = m.gpus[0];
+    const vramPct = g.mem_mb > 0 ? Math.round((g.mem_used_mb || 0) / g.mem_mb * 100) : 0;
+    gpuCard = `<div class="oma-card">
+      <div class="oma-card-hdr"><span>GPU</span><span class="right">${esc(g.model)}</span></div>
+      <div class="oma-rings">
+        ${svgRingGauge([{ value: (g.util_pct || 0) / 100, color: 'var(--oma-s3)' }], { valueText: `${g.util_pct || 0}%`, label: 'LOAD', sub: g.power_w ? `${g.power_w} W` : '' })}
+        ${svgRingGauge([{ value: vramPct / 100, color: 'var(--oma-s2)' }], { valueText: `${vramPct}%`, label: 'VRAM', sub: `${fmtMem(g.mem_used_mb||0)}/${fmtMem(g.mem_mb)}` })}
+      </div>
+      ${svgHistoryGraph([gpuU], ['var(--oma-s3)'], { ceiling: 100, width: 220, height: 30, barWidth: 3, gap: 1 })}
+      <div class="oma-legend">
+        ${g.temp_c ? `<span>Temp <strong>${g.temp_c}°C</strong></span>` : ''}
+        ${g.power_w ? `<span>Power <strong>${g.power_w} W</strong></span>` : ''}
+        ${g.fan_pct ? `<span>Fan <strong>${g.fan_pct}%</strong></span>` : ''}
+      </div>
+    </div>`;
+  }
+
+  // Disk & Network card
+  const ioCard = `<div class="oma-card">
+    <div class="oma-card-hdr"><span>Disk & Network</span><span class="right">${m.free_disk_gb||0}G / ${t.disk_total_gb||'?'}G free</span></div>
+    <div class="oma-legend"><span><i class="dot-l" style="background:var(--oma-s3)"></i>Read <strong>${fmtRate(t.disk_read_bps)}</strong></span><span><i class="dot-l" style="background:var(--oma-s4)"></i>Write <strong>${fmtRate(t.disk_write_bps)}</strong></span></div>
+    ${svgMirrorGraph(dskR, dskW, 'var(--oma-s3)', 'var(--oma-s4)', { width: 220, height: 28, barWidth: 3, gap: 1, floor: 1024 * 512 })}
+    <div class="oma-legend"><span><i class="dot-l" style="background:var(--oma-s2)"></i>Up <strong>${fmtRate(t.net_tx_bps)}</strong></span><span><i class="dot-l" style="background:var(--oma-s1)"></i>Down <strong>${fmtRate(t.net_rx_bps)}</strong></span></div>
+    ${svgMirrorGraph(netTx, netRx, 'var(--oma-s2)', 'var(--oma-s1)', { width: 220, height: 28, barWidth: 3, gap: 1, floor: 10240 })}
+  </div>`;
+
+  // Sensors + Top Processes card
+  const sensorsHTML = (t.sensors && t.sensors.length)
+    ? t.sensors.slice(0, 5).map(s => `<div class="oma-kv"><span class="k">${esc(s.name)}</span><span class="v">${s.unit==='rpm' ? Math.round(s.value) : s.value}${esc(s.unit)}</span></div>`).join('')
+    : '';
+  const procsHTML = (t.top_cpu && t.top_cpu.length)
+    ? t.top_cpu.map(p => `<div class="oma-kv"><span class="k">${esc(p.name)}${p.count > 1 ? `<span class="cnt">×${p.count}</span>` : ''}</span><span class="v">${p.cpu_pct.toFixed(1)}% · ${fmtMem(p.mem_mb)}</span></div>`).join('')
+    : '<div class="oma-kv"><span>No active processes</span></div>';
+  const procCard = `<div class="oma-card">
+    <div class="oma-card-hdr"><span>${sensorsHTML ? 'Sensors & Top Processes' : 'Top Processes'}</span><span class="right">CPU · RAM</span></div>
+    <div class="oma-kv-list">${sensorsHTML}${sensorsHTML ? '<div style="height:4px;border-bottom:1px solid var(--line);margin:2px 0"></div>' : ''}${procsHTML}</div>
+  </div>`;
+
+  return cpuCard + memCard + gpuCard + ioCard + procCard;
+}
+
 function render(st) {
   lastStatus = st;
   const running = st.running || [];
@@ -751,7 +1192,12 @@ function render(st) {
       laneEl = document.createElement('section');
       laneEl.className = 'lane';
       laneEl.setAttribute('data-machine', m.name);
-      laneEl.innerHTML = `<div class="lane-head"></div><div class="lane-stats"></div><div class="timeline"></div><div class="exit-row"></div>`;
+      laneEl.innerHTML = `<div class="lane-head"></div><div class="lane-stats"></div><div class="oma-drawer"></div><div class="timeline"></div><div class="exit-row"></div>`;
+      laneEl.querySelector('.lane-stats').addEventListener('click', () => {
+        if (expandedStats.has(m.name)) expandedStats.delete(m.name);
+        else expandedStats.add(m.name);
+        if (lastStatus) render(lastStatus);
+      });
       lanesEl.appendChild(laneEl);
     } else {
       lanesEl.appendChild(laneEl); // preserve server order (local always first)
@@ -772,23 +1218,11 @@ function render(st) {
         </span>
       </div>`;
 
-    // Live machine telemetry strip: CPU %, load, real RAM used/free vs reserved, PSI, GPU, disk free.
-    const usedMemMB = Math.max(0, (m.mem_total_mb || 0) - (m.mem_avail_mb || 0));
-    const psiCls = (m.mem_psi || 0) >= 10 ? 'hot' : ((m.mem_psi || 0) >= 4 ? 'warn' : '');
-    const cpuStr = `${Math.round(m.cpu_use_pct || 0)}%`;
-    const loadStr = (m.load_1 || 0).toFixed(1);
-    const gpuParts = (m.gpus || []).map(g => {
-      const vram = g.mem_used_mb ? `${fmtMem(g.mem_used_mb)}/${fmtMem(g.mem_mb)}` : fmtMem(g.mem_mb);
-      const util = g.util_pct !== undefined ? ` ${g.util_pct}%` : '';
-      return `<span class="stat-pill">GPU <strong>${esc(g.model)}</strong>${esc(util)} (${esc(vram)})</span>`;
-    }).join('');
-    const diskPart = m.free_disk_gb ? `<span class="stat-pill">disk <strong>${m.free_disk_gb}G</strong> free</span>` : '';
-    const psiPart = m.os === 'linux' ? `<span class="stat-pill ${psiCls}">PSI <strong>${(m.mem_psi || 0).toFixed(1)}%</strong></span>` : '';
-
-    laneEl.querySelector('.lane-stats').innerHTML = `
-      <span class="stat-pill">cores <strong>${m.reserved_cores}/${m.cores}</strong> res · CPU <strong>${cpuStr}</strong> · load <strong>${loadStr}</strong></span>
-      <span class="stat-pill">RAM <strong>${fmtMem(m.reserved_mem_mb)}</strong> res · <strong>${fmtMem(usedMemMB)}/${fmtMem(m.mem_total_mb)}</strong> used (<strong>${fmtMem(m.mem_avail_mb)}</strong> free)</span>
-      ${psiPart}${gpuParts}${diskPart}`;
+    laneEl.querySelector('.lane-stats').innerHTML = renderOmaStrip(m);
+    const drawerEl = laneEl.querySelector('.oma-drawer');
+    const open = expandedStats.has(m.name);
+    drawerEl.classList.toggle('open', open);
+    drawerEl.innerHTML = open ? renderOmaDrawer(m) : '';
 
     let usedCores = 0;
     const runHTML = mRun.map(j => {
