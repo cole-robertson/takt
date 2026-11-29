@@ -602,6 +602,8 @@ func RunCLI(args []string) int {
 	switch args[0] {
 	case "join":
 		return runJoin(args[1:])
+	case "linux-vm":
+		return runLinuxVM(args[1:])
 	case "serve":
 		return runServe()
 	case "receive-bundle":

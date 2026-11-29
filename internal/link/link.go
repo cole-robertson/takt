@@ -62,6 +62,9 @@ type Hello struct {
 	Version string // its takt build
 	OS      string
 	Arch    string
+	// LocalIP is the coordinator's address this worker reached, filled in
+	// by the hub: a VM behind the worker can reach the coordinator there.
+	LocalIP string
 }
 
 // Hub is the coordinator's side: it accepts worker connections and runs
@@ -89,6 +92,11 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Version: r.Header.Get("X-Takt-Version"),
 		OS:      r.Header.Get("X-Takt-OS"),
 		Arch:    r.Header.Get("X-Takt-Arch"),
+	}
+	if addr, ok := r.Context().Value(http.LocalAddrContextKey).(net.Addr); ok {
+		if host, _, err := net.SplitHostPort(addr.String()); err == nil {
+			hello.LocalIP = host
+		}
 	}
 	token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 	name, err := h.Auth(token, hello)

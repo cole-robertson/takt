@@ -92,6 +92,7 @@ type Coordinator struct {
 	linkCert          tls.Certificate
 	linkPin           string
 	linkPort          string
+	vmBusy            map[string]bool // Macs whose Linux VM is being set up
 	mu                sync.Mutex
 	nominations       map[string]sched.Nomination
 	cancels           map[string]context.CancelFunc

@@ -30,6 +30,7 @@ import (
 var LinkCommands = map[string]bool{
 	"probe": true, "start": true, "attach": true, "freeze": true, "thaw": true, "stop": true,
 	"reap": true, "check-tools": true, "receive-bundle": true, "collect-artifacts": true,
+	"linux-vm": true,
 }
 
 const serviceName = "takt-worker"
