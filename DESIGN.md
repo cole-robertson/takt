@@ -58,7 +58,7 @@ A machine is any host the coordinator reaches over SSH with Takt's own key (`~/.
 
 ### Environment: everything a job needs set up
 
-An environment has a name, a prepare command (for example `mise install && bundle install`), and definition files (`mise.toml`, `Gemfile.lock`, `package-lock.json`). Takt hashes those files, prepares the environment once per machine per version, and reuses it. Native, no Docker required. Code reaches a worker as a git commit fetched over SSH into a clean worker worktree (uncommitted changes can be shipped as a temporary bundle).
+An environment is the project's own container image (Carmine, 2026-11-29: most projects already have a Dockerfile, so use it instead of reinventing setup). Takt finds it from `takt.toml`'s one `image` or `dockerfile` line, a devcontainer (with compose sidecars), or a root Dockerfile, builds it once per machine keyed by a hash of the Dockerfile, its lockfiles and COPY sources, and reuses it; per-project volumes keep package and build caches warm. Jobs that need macOS, Xcode, Windows or one machine's services run on the host, where `requires` and `[prepare]` still apply. Code reaches a worker as a git commit fetched over SSH into a clean worker worktree (uncommitted changes can be shipped as a temporary bundle).
 
 ### Job: a command, needs, environment, priority, and lifecycle
 
@@ -162,4 +162,4 @@ Target total: ~2,200 lines of Go across 8 small packages (excluding tests).
 
 ## Not in version 1
 
-Docker integration, web dashboard, multi-coordinator HA, multi-user auth/permissions, Windows workers, automatic test-file splitting across machines, merge-queue speculation trees, and flaky-test quarantine. The landing queue becomes a client of Takt at `ship` priority once v1 proves itself.
+Web dashboard, multi-coordinator HA, multi-user auth/permissions, Windows workers, automatic test-file splitting across machines, merge-queue speculation trees, and flaky-test quarantine. The landing queue becomes a client of Takt at `ship` priority once v1 proves itself.

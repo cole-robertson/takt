@@ -19,9 +19,9 @@ Nomad is great for server clusters, but it is a heavy fit for a personal or smal
 2. **Licensing.** In August 2023, HashiCorp moved Nomad from MPL 2.0 to the Business Source License (BSL) 1.1, which restricts commercial or competitive offerings. Takt is MIT-licensed.
 3. **Agent-native semantics.** Nomad does not know about coding agents, MCP, in-flight job deduplication, `supersede_key`, cross-machine `group_id` fail-fast, or learned per-job-kind speed and peak RAM.
 
-## Does Takt require Docker?
+## Does Takt use Docker?
 
-No. Takt runs commands natively in your existing toolchains (`mise`, Ruby, Go, Rust, Node, Xcode, Android SDK) and enforces memory and CPU limits natively using Linux `systemd-run --user --scope` (cgroup v2), macOS `taskpolicy`, and Windows Job Objects. If a project wants Docker, its command or environment prepare step can call `docker` directly, and machines with Docker automatically advertise the `docker` feature.
+Yes, for Linux jobs, by default: most projects already have a Dockerfile or a devcontainer, so Takt runs each job in that image instead of asking every machine to install the project's tools. A Mac takes Linux jobs through colima. Mac builds that need Xcode, Windows builds, and jobs that need one machine's own services run on the host, under the same memory caps (systemd scopes on Linux, a watchdog on macOS, Job Objects on Windows). See the [`takt.toml` reference](takt-toml.html).
 
 ## What about Windows and FreeBSD?
 

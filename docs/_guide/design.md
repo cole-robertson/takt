@@ -19,7 +19,7 @@ Machines can also declare **constraints** (HTCondor-style symmetric policy): `de
 
 ### 2. Environment
 
-A named setup with a prepare command and definition files (`mise.toml`, `Gemfile.lock`, `package-lock.json`). Environments are hashed by those files and reused per machine per version. Native, with no Docker requirement.
+The project's own container image: from its devcontainer or root Dockerfile, built once per machine and keyed by a hash of the Dockerfile and its lockfiles, with compose sidecars and per-project cache volumes. Jobs that need macOS, Windows or one machine's services run on the host instead.
 
 ### 3. Job
 

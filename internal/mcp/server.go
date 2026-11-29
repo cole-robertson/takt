@@ -64,7 +64,7 @@ func ServeStdio(ctx context.Context, stateDir string) error {
 
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "submit",
-		Description: "Queue a command on the best fitting machine. Returns immediately with the final result if it finishes within 10s, otherwise returns job_id and state. " + queueNeverVetoes,
+		Description: "Queue a command on the best fitting machine. Linux jobs run in the project's own container (its devcontainer or Dockerfile); darwin, xcode, windows and local features run on the host. Returns immediately with the final result if it finishes within 10s, otherwise returns job_id and state. " + queueNeverVetoes,
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in SubmitInput) (*mcp.CallToolResult, any, error) {
 		prio, err := model.ParsePriority(in.Priority)
 		if err != nil {

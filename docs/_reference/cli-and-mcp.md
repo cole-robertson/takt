@@ -50,7 +50,8 @@ takt submit [flags] -- <command>
 | `--cores` | `1` | CPU cores reserved |
 | `--mem` | `512M` | RAM reserved (e.g. `512M`, `8G`, `14G`) |
 | `--gpu-mem` | `0` | GPU VRAM reserved in MB |
-| `--feature` | `""` | Comma-separated required features (e.g. `linux,docker`) |
+| `--feature` | `""` | Comma-separated required features: `darwin`, `xcode`, `windows` or `local` run on the host, `cuda` asks for a GPU, `on:<machine>` pins one machine |
+| `--host` | `false` | Run on a worker's host instead of the project's container |
 | `--exclusive` | `false` | Require the machine to be completely idle |
 | `--kind` | normalized cmd | Job kind key for learned speed and peak-RAM history |
 | `--cwd` | current dir | Working directory on the target machine |
@@ -73,7 +74,7 @@ Start the stdio MCP server with `takt mcp`. Every tool description includes the 
 
 | Tool | Purpose |
 | :--- | :--- |
-| `submit` | Queue a job with `command`, `work_dir`, `kind`, `cores`, `mem_mb`, `gpu_mem_mb`, `features`, `exclusive`, `priority`, `group_id`, `fail_fast`, `supersede_key`, `no_cache`, `timeout_sec`. Returns the final result inline if it finishes within 10s, otherwise returns `job_id` and `state`. |
+| `submit` | Queue a job with `command`, `work_dir`, `kind`, `cores`, `mem_mb`, `gpu_mem_mb`, `features`, `host`, `exclusive`, `priority`, `group_id`, `fail_fast`, `supersede_key`, `no_cache`, `timeout_sec`. Returns the final result inline if it finishes within 10s, otherwise returns `job_id` and `state`. |
 | `wait` | Block until `job_id` finishes and return exit code, machine, duration, peak RAM, and the last 60 lines of logs. |
 | `status` | Fleet snapshot: machines (reserved vs real free RAM), running and queued jobs, 24h p50/p90 submit-to-result latency, cache/dedupe hits, and wasted machine-hours by cause. |
 | `logs` | Return the last `lines` (default 100) of a job's log. |
