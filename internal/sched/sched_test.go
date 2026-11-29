@@ -304,3 +304,27 @@ func TestLearnedSizingAndOverAskHint(t *testing.T) {
 		t.Fatalf("learned size shrank below observed peak 6144 + 25%% margin: got %dMB", effSpiky.MemMB)
 	}
 }
+
+func TestLeastLoadedPrefersIdleRemoteOverBusyLocal(t *testing.T) {
+	now := time.Now()
+	chalk := model.Machine{
+		Name: "local", SSHHost: "local", Cores: 24, CPUUsePct: 75, MemTotalMB: 60000, MemAvailMB: 20000,
+		Online: true, Features: []string{"linux", "local"},
+	}
+	flow := model.Machine{
+		Name: "flow", SSHHost: "flow.local", Cores: 12, CPUUsePct: 5, MemTotalMB: 32000, MemAvailMB: 26000,
+		Online: true, Features: []string{"linux"},
+	}
+	j := model.Job{ID: "j-spread", Kind: "unit", Priority: model.PriorityCheck, State: model.StateQueued, Needs: model.Needs{Cores: 4, MemMB: 4096}}
+	runningOnChalk := model.Job{ID: "j-busy", Machine: "local", State: model.StateRunning, Needs: model.Needs{Cores: 12, MemMB: 12000}}
+
+	acts := Plan(Snapshot{
+		Now:      now,
+		Machines: []model.Machine{chalk, flow},
+		Running:  []model.Job{runningOnChalk},
+		Queued:   []model.Job{j},
+	})
+	if len(acts) != 1 || acts[0].Kind != ActionStart || acts[0].Machine != "flow" {
+		t.Fatalf("expected idle flow over busy chalk, got %+v", acts)
+	}
+}

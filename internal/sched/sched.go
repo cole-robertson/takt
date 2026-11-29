@@ -248,8 +248,9 @@ func EffectiveNeeds(j model.Job, history map[string]model.HistoryStats) model.Ne
 		} else {
 			n.MemMB = 512
 		}
-	} else if samples >= 3 && learnedMem > 0 && learnedMem < n.MemMB {
-		// Use learned size for admission so blanket over-asks don't strand free RAM.
+	} else if learnedMem > 0 && ((samples >= 2 && n.MemMB > learnedMem*2) || (samples >= 3 && learnedMem < n.MemMB)) {
+		// Use learned size for admission when ask exceeds learned p95 by >2x (or >=3 runs)
+		// so blanket over-asks don't strand free RAM; worker cgroup cap stays at the asked limit.
 		n.MemMB = learnedMem
 	} else if maxMem > n.MemMB {
 		n.MemMB = maxMem
@@ -349,28 +350,48 @@ func MachineFitsNow(m model.Machine, u usage, j model.Job, n model.Needs, now ti
 // ScoreMachine returns a higher score for faster, warmer, healthier, less-loaded machines.
 func ScoreMachine(m model.Machine, u usage, j model.Job, history map[string]model.HistoryStats) float64 {
 	score := 100.0
-	if h, ok := history[store.HistoryKey(j.Kind, m.Name)]; ok && h.Samples > 0 {
-		// Faster p50 gives a strong bonus (up to +100).
-		if h.P50Sec > 0 {
-			score += 1000.0 / (10.0 + h.P50Sec)
+
+	// Primary: prefer the least-loaded machine that fits (reserved cores + real CPU + real free RAM).
+	if m.EffectiveCores() > 0 {
+		freeCoreRatio := float64(m.EffectiveCores()-u.cores) / float64(m.EffectiveCores())
+		if freeCoreRatio < 0 {
+			freeCoreRatio = 0
 		}
-		// Penalize machines with historical infra failures on this kind.
+		score += freeCoreRatio * 50.0
+	}
+	cpuIdle := 100.0 - m.CPUUsePct
+	if cpuIdle < 0 {
+		cpuIdle = 0
+	} else if cpuIdle > 100 {
+		cpuIdle = 100
+	}
+	score += (cpuIdle / 100.0) * 35.0
+	if m.MemTotalMB > 0 {
+		freeMem := m.MemAvailMB - u.memMB
+		if freeMem < 0 {
+			freeMem = 0
+		}
+		score += (float64(freeMem) / float64(m.MemTotalMB)) * 25.0
+	}
+
+	// Keep local (interactive workstation) slightly less preferred than equally-idle remote workers
+	// unless --feature local was explicitly requested.
+	if m.SSHHost == "local" || m.Name == "local" {
+		score -= 8.0
+	}
+
+	// Secondary tie-breakers: speed history, warm env, and reliability.
+	if h, ok := history[store.HistoryKey(j.Kind, m.Name)]; ok && h.Samples > 0 {
+		if h.P50Sec > 0 {
+			score += 150.0 / (10.0 + h.P50Sec) // up to +15
+		}
 		score -= float64(h.InfraFails) * 15.0
-	} else {
-		// Cold start: prefer machines with more cores.
-		score += float64(m.EffectiveCores()) * 0.5
 	}
 	if m.HasWarmEnv(j.EnvHash) {
-		score += 15.0
+		score += 8.0
 	}
-	// Buildkite-style recency-of-success tie-breaker.
 	if !m.LastSuccessAt.IsZero() {
-		score += 5.0
-	}
-	// Spread load across machines (LeastAllocated).
-	if m.EffectiveCores() > 0 {
-		freeRatio := float64(m.EffectiveCores()-u.cores) / float64(m.EffectiveCores())
-		score += freeRatio * 10.0
+		score += 2.0
 	}
 	return score
 }

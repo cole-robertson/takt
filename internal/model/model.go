@@ -277,6 +277,7 @@ type Job struct {
 	Retries       int       `json:"retries"`
 	TriedMachines []string  `json:"tried_machines,omitempty"`
 	PeakMemMB     int       `json:"peak_mem_mb,omitempty"`
+	ReservedMemMB int       `json:"reserved_mem_mb,omitempty"`
 	AvgCPUCores   float64   `json:"avg_cpu_cores,omitempty"`
 	PeakCPUCores  float64   `json:"peak_cpu_cores,omitempty"`
 	SizingHint    string    `json:"sizing_hint,omitempty"`
@@ -293,7 +294,12 @@ func (j Job) UsageSummary() string {
 	var parts []string
 	if j.PeakMemMB > 0 {
 		if j.Needs.MemMB > 0 {
-			parts = append(parts, fmt.Sprintf("used %s of %s asked", fmtMemShort(j.PeakMemMB), fmtMemShort(j.Needs.MemMB)))
+			if j.ReservedMemMB > 0 && j.ReservedMemMB < j.Needs.MemMB {
+				parts = append(parts, fmt.Sprintf("used %s of %s asked (reserved %s learned, capped at %s)",
+					fmtMemShort(j.PeakMemMB), fmtMemShort(j.Needs.MemMB), fmtMemShort(j.ReservedMemMB), fmtMemShort(j.Needs.MemMB)))
+			} else {
+				parts = append(parts, fmt.Sprintf("used %s of %s asked", fmtMemShort(j.PeakMemMB), fmtMemShort(j.Needs.MemMB)))
+			}
 		} else {
 			parts = append(parts, fmt.Sprintf("used %s RAM", fmtMemShort(j.PeakMemMB)))
 		}

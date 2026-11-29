@@ -586,6 +586,21 @@ func (c *Coordinator) scheduleTick() {
 	queued, _ := c.store.ListJobsByStates(model.StateQueued)
 	history, _ := c.store.LoadHistoryStats()
 
+	// Enforce timeouts from original StartedAt and drop running non-detached orphans across restarts.
+	var activeRunning []model.Job
+	for _, r := range running {
+		if r.TimeoutSec > 0 && !r.StartedAt.IsZero() && time.Since(r.StartedAt) > time.Duration(r.TimeoutSec)*time.Second {
+			c.cancelLocked(r.ID, fmt.Sprintf("timeout after %ds", r.TimeoutSec), "infra")
+			continue
+		}
+		if !r.Detached && r.SubmitterPID > 0 && !processAlive(r.SubmitterPID) && time.Since(r.StartedAt) > 5*time.Second {
+			c.cancelLocked(r.ID, fmt.Sprintf("orphan: submitter pid %d exited", r.SubmitterPID), "cancelled")
+			continue
+		}
+		activeRunning = append(activeRunning, r)
+	}
+	running = activeRunning
+
 	// Filter out attached duplicates, orphaned queued jobs whose submitter died, and --after waiters.
 	var realQueued []model.Job
 	for _, j := range queued {
@@ -769,6 +784,10 @@ func (c *Coordinator) runJob(j model.Job, m model.Machine) {
 
 	history, _ := c.store.LoadHistoryStats()
 	eff := sched.EffectiveNeeds(j, history)
+	if eff.MemMB != j.ReservedMemMB {
+		j.ReservedMemMB = eff.MemMB
+		_ = c.store.SaveJob(j)
+	}
 	capCores := j.Needs.Cores
 	if capCores <= 0 {
 		capCores = eff.Cores
@@ -841,7 +860,19 @@ func (c *Coordinator) runJob(j model.Job, m model.Machine) {
 }
 
 func (c *Coordinator) attachAndFinish(j model.Job, m model.Machine, offset int64, capMem int) {
-	ctx, cancel := context.WithCancel(context.Background())
+	var ctx context.Context
+	var cancel context.CancelFunc
+	if j.TimeoutSec > 0 && !j.StartedAt.IsZero() {
+		deadline := j.StartedAt.Add(time.Duration(j.TimeoutSec) * time.Second)
+		if time.Now().After(deadline) {
+			c.stopOnWorker(m, j.ID)
+			c.finishJob(j.ID, model.StateFailed, 124, 0, 0, 0, fmt.Sprintf("timeout after %ds", j.TimeoutSec), "infra", m)
+			return
+		}
+		ctx, cancel = context.WithDeadline(context.Background(), deadline)
+	} else {
+		ctx, cancel = context.WithCancel(context.Background())
+	}
 	c.mu.Lock()
 	c.cancels[j.ID] = cancel
 	c.mu.Unlock()
@@ -866,6 +897,10 @@ func (c *Coordinator) attachAndFinish(j model.Job, m model.Machine, offset int64
 		var ok bool
 		res, ok = worker.Attach(ctx, j.ID, j.Retries, offset, logFile)
 		if !ok {
+			if ctx.Err() == context.DeadlineExceeded && !c.isStopping() {
+				c.stopOnWorker(m, j.ID)
+				c.finishJob(j.ID, model.StateFailed, 124, 0, 0, 0, fmt.Sprintf("timeout after %ds", j.TimeoutSec), "infra", m)
+			}
 			// Context cancelled (coordinator shutting down for restart or job cancelled externally).
 			return
 		}
@@ -876,8 +911,23 @@ func (c *Coordinator) attachAndFinish(j model.Job, m model.Machine, offset int64
 			// Leave StateRunning in SQLite so the next coordinator reattaches on startup.
 			return
 		}
+		if ctx.Err() == context.DeadlineExceeded {
+			c.stopOnWorker(m, j.ID)
+			c.finishJob(j.ID, model.StateFailed, 124, 0, 0, 0, fmt.Sprintf("timeout after %ds", j.TimeoutSec), "infra", m)
+			return
+		}
 	}
 	c.completeJobExecution(ctx, j, m, res, capMem, logFile)
+}
+
+func (c *Coordinator) stopOnWorker(m model.Machine, jobID string) {
+	if m.SSHHost == "local" {
+		_ = worker.Stop(jobID)
+	} else {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_ = c.sshPool.StopJob(ctx, m.SSHHost, jobID)
+		cancel()
+	}
 }
 
 func (c *Coordinator) completeJobExecution(ctx context.Context, j model.Job, m model.Machine, res worker.ExecResult, capMem int, logFile *os.File) {
