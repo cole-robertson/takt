@@ -32,6 +32,7 @@ type ExecRequest struct {
 	WorkSubdir    string           `json:"work_subdir,omitempty"`
 	Cores         int              `json:"cores"`
 	MemMB         int              `json:"mem_mb"`
+	SidecarMemMB  int              `json:"sidecar_mem_mb,omitempty"` // cap for each compose sidecar that sets no limit
 	Priority      model.Priority   `json:"priority"`
 	TimeoutSec    int              `json:"timeout_sec,omitempty"`
 	Env           []string         `json:"env,omitempty"`
@@ -55,6 +56,7 @@ type ExecRequest struct {
 type ExecResult struct {
 	ExitCode      int     `json:"exit_code"`
 	PeakMemMB     int     `json:"peak_mem_mb"`
+	SidecarPeakMB int     `json:"sidecar_peak_mb,omitempty"`
 	AvgCPUCores   float64 `json:"avg_cpu_cores,omitempty"`
 	PeakCPUCores  float64 `json:"peak_cpu_cores,omitempty"`
 	PrepareSec    float64 `json:"prepare_sec,omitempty"`

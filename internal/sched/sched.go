@@ -346,8 +346,16 @@ func EffectiveNeeds(j model.Job, history map[string]model.HistoryStats) model.Ne
 	} else if maxMem > n.MemMB {
 		n.MemMB = maxMem
 	}
+	// Sidecars run beside the job and count toward what it holds.
+	if side := SidecarMemMB(j, history); side > 0 {
+		n.SidecarMemMB = side
+		n.MemMB += side
+	}
 	if j.MemClampMB > 0 && n.MemMB > j.MemClampMB {
 		n.MemMB = j.MemClampMB
+		if n.SidecarMemMB > n.MemMB/2 {
+			n.SidecarMemMB = n.MemMB / 2
+		}
 	}
 	return n
 }

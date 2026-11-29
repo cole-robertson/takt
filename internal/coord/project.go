@@ -95,6 +95,7 @@ func ShipProject(stateDir string, machines []model.Machine, j *model.Job, host b
 				spec.GPU = true
 			}
 			spec.Project = gitship.ProjectKey(repoRoot)
+			container.MeasureSidecars(repoRoot, spec)
 			j.Container = spec
 		}
 	}

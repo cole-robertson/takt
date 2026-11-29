@@ -70,6 +70,9 @@ type Needs struct {
 	Features      []string `json:"features,omitempty"`
 	RequiredTools []string `json:"required_tools,omitempty"`
 	Exclusive     bool     `json:"exclusive,omitempty"`
+	// Set by sched.EffectiveNeeds only: the part of MemMB the job's compose
+	// sidecars get. MemMB less this is the job container's own cap.
+	SidecarMemMB int `json:"sidecar_mem_mb,omitempty"`
 }
 
 // Container says how a job runs in Docker: which image (a ref, or built from the
@@ -88,6 +91,10 @@ type Container struct {
 	RunServices []string          `json:"run_services,omitempty"`
 	Env         map[string]string `json:"env,omitempty"`
 	GPU         bool              `json:"gpu,omitempty"`
+	// Memory the compose sidecars may use: their declared limits, a default
+	// for each that sets none. SidecarsDeclared means every one set a limit.
+	SidecarMemMB     int  `json:"sidecar_mem_mb,omitempty"`
+	SidecarsDeclared bool `json:"sidecars_declared,omitempty"`
 }
 
 // DockerEngine is what a machine's Docker daemon offers. On macOS it is a VM
@@ -312,6 +319,7 @@ type Job struct {
 	Retries       int               `json:"retries"`
 	TriedMachines []string          `json:"tried_machines,omitempty"`
 	PeakMemMB     int               `json:"peak_mem_mb,omitempty"`
+	SidecarPeakMB int               `json:"sidecar_peak_mb,omitempty"` // compose sidecars' measured peak, summed
 	ReservedMemMB int               `json:"reserved_mem_mb,omitempty"`
 	ReservedCores int               `json:"reserved_cores,omitempty"`
 	MemClampMB    int               `json:"mem_clamp_mb,omitempty"` // Memory it runs with because no eligible machine could give what it asked
@@ -415,18 +423,19 @@ func fmtDurShort(sec float64) string {
 
 // HistoryStats summarizes measured performance for (project, kind, machine).
 type HistoryStats struct {
-	Project    string  `json:"project,omitempty"`
-	Kind       string  `json:"kind"`
-	Machine    string  `json:"machine"`
-	Samples    int     `json:"samples"`             // passing runs (durations)
-	SizeRuns   int     `json:"size_runs,omitempty"` // runs that teach sizing (see store.TeachesSizing)
-	P50Sec     float64 `json:"p50_sec"`
-	P80Sec     float64 `json:"p80_sec"`
-	PeakMemMB  int     `json:"peak_mem_mb"`
-	P95MemMB   int     `json:"p95_mem_mb"`
-	P95Cores   float64 `json:"p95_cores"`
-	PassCount  int     `json:"pass_count"`
-	InfraFails int     `json:"infra_fails"`
+	Project       string  `json:"project,omitempty"`
+	Kind          string  `json:"kind"`
+	Machine       string  `json:"machine"`
+	Samples       int     `json:"samples"`             // passing runs (durations)
+	SizeRuns      int     `json:"size_runs,omitempty"` // runs that teach sizing (see store.TeachesSizing)
+	P50Sec        float64 `json:"p50_sec"`
+	P80Sec        float64 `json:"p80_sec"`
+	PeakMemMB     int     `json:"peak_mem_mb"`
+	P95MemMB      int     `json:"p95_mem_mb"`
+	SidecarPeakMB int     `json:"sidecar_peak_mb,omitempty"` // highest compose sidecar total measured
+	P95Cores      float64 `json:"p95_cores"`
+	PassCount     int     `json:"pass_count"`
+	InfraFails    int     `json:"infra_fails"`
 }
 
 // StatusSummary is returned by takt status and the MCP status tool.

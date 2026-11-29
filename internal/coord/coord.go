@@ -1001,6 +1001,9 @@ func (c *Coordinator) preemptLocked(jobID, machineName string, mode sched.Preemp
 	_ = c.store.SaveJob(j)
 }
 
+// MinOwnMemMB is the least a clamped job's own container is capped at.
+const MinOwnMemMB = 512
+
 func (c *Coordinator) runJob(j model.Job, m model.Machine) {
 	ctx, cancel := context.WithCancel(context.Background())
 	c.mu.Lock()
@@ -1045,12 +1048,18 @@ func (c *Coordinator) runJob(j model.Job, m model.Machine) {
 	if capCores <= 0 {
 		capCores = eff.Cores
 	}
+	// capMem is the job container's own cap; its sidecars get the rest of
+	// the reservation (eff.SidecarMemMB).
+	ownMem := eff.MemMB - eff.SidecarMemMB
 	capMem := j.Needs.MemMB
-	if eff.MemMB > capMem {
-		capMem = eff.MemMB
+	if ownMem > capMem {
+		capMem = ownMem
 	}
-	if j.MemClampMB > 0 && capMem > j.MemClampMB {
-		capMem = j.MemClampMB
+	if j.MemClampMB > 0 && capMem+eff.SidecarMemMB > j.MemClampMB {
+		capMem = j.MemClampMB - eff.SidecarMemMB
+		if capMem < MinOwnMemMB {
+			capMem = MinOwnMemMB
+		}
 	}
 	if j.ClampNote != "" {
 		_, _ = fmt.Fprintln(logFile, "takt: "+j.ClampNote)
@@ -1063,6 +1072,7 @@ func (c *Coordinator) runJob(j model.Job, m model.Machine) {
 		WorkSubdir:    j.WorkSubdir,
 		Cores:         capCores,
 		MemMB:         capMem,
+		SidecarMemMB:  eff.SidecarMemMB,
 		Priority:      j.Priority,
 		TimeoutSec:    j.TimeoutSec,
 		Env:           append([]string(nil), j.Env...),
@@ -1229,8 +1239,9 @@ func (c *Coordinator) completeJobExecution(ctx context.Context, j model.Job, m m
 		c.handleInfraFailure(cur, m, infraReason, res.PeakMemMB)
 		return
 	}
-	if res.PrepareSec > 0 || res.PrepareCached || res.RunSec > 0 {
+	if res.PrepareSec > 0 || res.PrepareCached || res.RunSec > 0 || res.SidecarPeakMB > 0 {
 		if latest, ok, _ := c.store.GetJob(j.ID); ok {
+			latest.SidecarPeakMB = res.SidecarPeakMB
 			latest.PrepareSec = res.PrepareSec
 			latest.PrepareCached = res.PrepareCached
 			latest.RunSec = res.RunSec
@@ -1370,7 +1381,7 @@ func (c *Coordinator) finishJob(jobID string, state model.JobState, exitCode, pe
 
 	dur := now.Sub(j.StartedAt).Seconds()
 	if state == model.StateDone {
-		_ = c.store.RecordHistoryFull(j.Project, j.Kind, m.Name, dur, peakMemMB, avgCores, peakCores, "done", now)
+		_ = c.store.RecordHistoryRun(j.Project, j.Kind, m.Name, dur, peakMemMB, j.SidecarPeakMB, avgCores, peakCores, "done", now)
 		if hist, err := c.store.LoadHistoryStats(); err == nil {
 			j.SizingHint = sched.OverAskHint(j, hist)
 		}
@@ -1384,7 +1395,7 @@ func (c *Coordinator) finishJob(jobID string, state model.JobState, exitCode, pe
 			_ = c.store.UpsertMachine(fresh)
 		}
 	} else if state == model.StateFailed {
-		_ = c.store.RecordHistoryFull(j.Project, j.Kind, m.Name, dur, peakMemMB, avgCores, peakCores, "failed", now)
+		_ = c.store.RecordHistoryRun(j.Project, j.Kind, m.Name, dur, peakMemMB, j.SidecarPeakMB, avgCores, peakCores, "failed", now)
 		active, _ := c.store.ListJobsByStates(model.StateQueued, model.StateRunning)
 		for _, act := range sched.GroupFailFast(j, active) {
 			c.cancelLocked(act.JobID, act.Reason, "fail_fast")

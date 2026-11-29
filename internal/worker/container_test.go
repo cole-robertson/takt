@@ -189,3 +189,13 @@ func TestImageVolumeMountsKeepDeclaredVolumesPerProject(t *testing.T) {
 		t.Fatalf("got %v, want %v", got, want)
 	}
 }
+
+func TestSidecarLimitOverrideLimitsOnlyUnlimitedServices(t *testing.T) {
+	if got := sidecarLimitOverride(nil, 1024); got != "" {
+		t.Fatalf("nothing to limit, got %q", got)
+	}
+	got := sidecarLimitOverride([]string{"postgres"}, 1536)
+	if got != `{"services":{"postgres":{"mem_limit":"1536m"}}}` {
+		t.Fatalf("got %q", got)
+	}
+}

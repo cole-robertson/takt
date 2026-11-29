@@ -137,13 +137,13 @@ type composeService struct {
 		Target     string            `json:"target"`
 		Args       map[string]string `json:"args"`
 	} `json:"build"`
-	Environment map[string]*string        `json:"environment"`
-	DependsOn   map[string]map[string]any `json:"depends_on"`
-	ShmSize     string                    `json:"shm_size"`
-	CapAdd      []string                  `json:"cap_add"`
-	SecurityOpt []string                  `json:"security_opt"`
-	Privileged  bool                      `json:"privileged"`
-	User        string                    `json:"user"`
+	Environment map[string]*string `json:"environment"`
+	container.ComposeService
+	ShmSize     string   `json:"shm_size"`
+	CapAdd      []string `json:"cap_add"`
+	SecurityOpt []string `json:"security_opt"`
+	Privileged  bool     `json:"privileged"`
+	User        string   `json:"user"`
 }
 
 // runOptions are the main compose service's settings Takt carries over to the job's container.
@@ -169,7 +169,7 @@ func (s composeService) runOptions() []string {
 
 // resolveCompose fills c's image or build from its compose service and
 // returns the sidecar services to start and the service's environment.
-func resolveCompose(ctx context.Context, repoRoot string, c *model.Container) (sidecars []string, env map[string]string, runOpts []string, err error) {
+func resolveCompose(ctx context.Context, repoRoot string, c *model.Container) (sidecars, unlimited []string, env map[string]string, runOpts []string, err error) {
 	// Relative paths resolve from the first compose file's folder, as compose does.
 	args := []string{"compose"}
 	for _, f := range c.Compose {
@@ -178,17 +178,17 @@ func resolveCompose(ctx context.Context, repoRoot string, c *model.Container) (s
 	args = append(args, "config", "--format", "json")
 	out, err := docker(ctx, args...)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 	var cfg struct {
 		Services map[string]composeService `json:"services"`
 	}
 	if err := json.Unmarshal([]byte(out), &cfg); err != nil {
-		return nil, nil, nil, fmt.Errorf("read compose config: %w", err)
+		return nil, nil, nil, nil, fmt.Errorf("read compose config: %w", err)
 	}
 	svc, ok := cfg.Services[c.Service]
 	if !ok {
-		return nil, nil, nil, fmt.Errorf("compose has no service %q", c.Service)
+		return nil, nil, nil, nil, fmt.Errorf("compose has no service %q", c.Service)
 	}
 	env = map[string]string{}
 	for k, v := range svc.Environment {
@@ -211,27 +211,23 @@ func resolveCompose(ctx context.Context, repoRoot string, c *model.Container) (s
 		relCtx, err1 := filepath.Rel(repoRoot, ctxDir)
 		relDF, err2 := filepath.Rel(repoRoot, df)
 		if err1 != nil || err2 != nil || strings.HasPrefix(relCtx, "..") || strings.HasPrefix(relDF, "..") {
-			return nil, nil, nil, fmt.Errorf("compose service %s builds outside the repository", c.Service)
+			return nil, nil, nil, nil, fmt.Errorf("compose service %s builds outside the repository", c.Service)
 		}
 		c.Context, c.Dockerfile, c.Target, c.BuildArgs = relCtx, relDF, svc.Build.Target, svc.Build.Args
 	} else {
 		c.Image = svc.Image
 	}
-	sidecars = c.RunServices
-	if len(sidecars) == 0 {
-		for name := range svc.DependsOn {
-			sidecars = append(sidecars, name)
+	plain := make(map[string]container.ComposeService, len(cfg.Services))
+	for name, s := range cfg.Services {
+		plain[name] = s.ComposeService
+	}
+	sidecars = container.Sidecars(plain, c.Service, c.RunServices)
+	for _, name := range sidecars {
+		if plain[name].DeclaredMemMB() == 0 {
+			unlimited = append(unlimited, name)
 		}
 	}
-	if len(sidecars) == 0 {
-		for name := range cfg.Services {
-			if name != c.Service {
-				sidecars = append(sidecars, name)
-			}
-		}
-	}
-	sort.Strings(sidecars)
-	return sidecars, env, svc.runOptions(), nil
+	return sidecars, unlimited, env, svc.runOptions(), nil
 }
 
 // imageTag names the image built from c: the repo, then a hash of the
@@ -395,6 +391,21 @@ func cacheMounts(ctx context.Context, repoRoot, repoID, image string, env map[st
 	return mounts
 }
 
+// sidecarLimitOverride is a compose file (JSON is YAML) giving each named
+// service a memory limit of mb, or "" when there is nothing to limit.
+func sidecarLimitOverride(services []string, mb int) string {
+	if len(services) == 0 || mb <= 0 {
+		return ""
+	}
+	limit := fmt.Sprintf("%dm", mb)
+	svcs := map[string]map[string]string{}
+	for _, name := range services {
+		svcs[name] = map[string]string{"mem_limit": limit}
+	}
+	raw, _ := json.Marshal(map[string]any{"services": svcs})
+	return string(raw)
+}
+
 // imageVolumes lists the paths an image declares as VOLUME.
 func imageVolumes(ctx context.Context, image string) []string {
 	out, err := docker(ctx, "image", "inspect", "--format", "{{json .Config.Volumes}}", image)
@@ -541,11 +552,22 @@ func runInContainer(ctx context.Context, req ExecRequest, repoRoot string, out i
 	env := map[string]string{}
 
 	var network string
-	var runOpts, sidecars []string
+	var sidecarStats []*containerStats
+	stopSidecarStats := func() int {
+		total := 0
+		for _, st := range sidecarStats {
+			mb, _, _ := st.stop(0)
+			total += mb
+		}
+		sidecarStats = nil
+		return total
+	}
+	defer stopSidecarStats()
+	var runOpts, sidecars, unlimited []string
 	if len(c.Compose) > 0 {
 		var svcEnv map[string]string
 		var err error
-		sidecars, svcEnv, runOpts, err = resolveCompose(ctx, repoRoot, &c)
+		sidecars, unlimited, svcEnv, runOpts, err = resolveCompose(ctx, repoRoot, &c)
 		if err != nil {
 			return ExecResult{ExitCode: 1, FailReason: err.Error()}
 		}
@@ -569,6 +591,17 @@ func runInContainer(ctx context.Context, req ExecRequest, repoRoot string, out i
 		for _, f := range c.Compose {
 			args = append(args, "-f", filepath.Join(repoRoot, f))
 		}
+		// A sidecar that sets no memory limit gets the job's sidecar allowance,
+		// so one can't take the machine; ones that set a limit keep it.
+		if override := sidecarLimitOverride(unlimited, req.SidecarMemMB); override != "" {
+			if f, err := os.CreateTemp("", "takt-sidecars-*.json"); err == nil {
+				_, _ = f.WriteString(override)
+				_ = f.Close()
+				defer os.Remove(f.Name())
+				args = append(args, "-f", f.Name())
+				fmt.Fprintf(out, "takt: %s may use up to %s each (no memory limit of their own)\n", strings.Join(unlimited, ", "), formatMemCap(req.SidecarMemMB))
+			}
+		}
 		defer func() {
 			dctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 			defer cancel()
@@ -581,6 +614,11 @@ func runInContainer(ctx context.Context, req ExecRequest, repoRoot string, out i
 			return ExecResult{ExitCode: 1, InfraError: "start sidecars: " + err.Error()}
 		}
 		network = sidecarProject + "_default"
+		if ids, err := docker(ctx, "compose", "-p", sidecarProject, "ps", "-q"); err == nil {
+			for _, id := range strings.Fields(ids) {
+				sidecarStats = append(sidecarStats, watchContainer(id))
+			}
+		}
 	}
 	fmt.Fprintf(out, "takt: running in %s\n", image)
 	for k, v := range c.Env {
@@ -712,7 +750,7 @@ func runInContainer(ctx context.Context, req ExecRequest, repoRoot string, out i
 	stopKill()
 	peakMB, avgCores, peakCores := stats.stop(time.Since(start))
 
-	res := ExecResult{PrepareSec: prepSec, PeakMemMB: peakMB, AvgCPUCores: avgCores, PeakCPUCores: peakCores}
+	res := ExecResult{PrepareSec: prepSec, PeakMemMB: peakMB, SidecarPeakMB: stopSidecarStats(), AvgCPUCores: avgCores, PeakCPUCores: peakCores}
 	ictx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	state, _ := docker(ictx, "inspect", "--format", "{{.State.ExitCode}} {{.State.OOMKilled}}", id)
 	cancel()

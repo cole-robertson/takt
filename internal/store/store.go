@@ -87,6 +87,7 @@ CREATE TABLE IF NOT EXISTS pass_cache (
 		`ALTER TABLE job_history ADD COLUMN project TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE job_history ADD COLUMN avg_cpu_cores REAL NOT NULL DEFAULT 0`,
 		`ALTER TABLE job_history ADD COLUMN peak_cpu_cores REAL NOT NULL DEFAULT 0`,
+		`ALTER TABLE job_history ADD COLUMN sidecar_peak_mb INTEGER NOT NULL DEFAULT 0`,
 	} {
 		_, _ = s.db.Exec(stmt)
 	}
@@ -257,10 +258,15 @@ func (s *Store) RecordHistory(kind, machine string, durationSec float64, peakMem
 }
 
 func (s *Store) RecordHistoryFull(project, kind, machine string, durationSec float64, peakMemMB int, avgCores, peakCores float64, outcome string, at time.Time) error {
+	return s.RecordHistoryRun(project, kind, machine, durationSec, peakMemMB, 0, avgCores, peakCores, outcome, at)
+}
+
+// RecordHistoryRun records a run, with its compose sidecars' summed peak.
+func (s *Store) RecordHistoryRun(project, kind, machine string, durationSec float64, peakMemMB, sidecarPeakMB int, avgCores, peakCores float64, outcome string, at time.Time) error {
 	_, err := s.db.Exec(
-		`INSERT INTO job_history(project, kind, machine, duration_sec, peak_mem_mb, avg_cpu_cores, peak_cpu_cores, outcome, recorded_at)
-		 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		project, kind, machine, durationSec, peakMemMB, avgCores, peakCores, outcome, at.Unix(),
+		`INSERT INTO job_history(project, kind, machine, duration_sec, peak_mem_mb, sidecar_peak_mb, avg_cpu_cores, peak_cpu_cores, outcome, recorded_at)
+		 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		project, kind, machine, durationSec, peakMemMB, sidecarPeakMB, avgCores, peakCores, outcome, at.Unix(),
 	)
 	return err
 }
@@ -281,7 +287,7 @@ func TeachesSizing(outcome string, durationSec float64) bool {
 
 func (s *Store) LoadHistoryStats() (map[string]model.HistoryStats, error) {
 	rows, err := s.db.Query(
-		`SELECT project, kind, machine, duration_sec, peak_mem_mb, avg_cpu_cores, peak_cpu_cores, outcome FROM job_history ORDER BY recorded_at DESC LIMIT 2000`,
+		`SELECT project, kind, machine, duration_sec, peak_mem_mb, sidecar_peak_mb, avg_cpu_cores, peak_cpu_cores, outcome FROM job_history ORDER BY recorded_at DESC LIMIT 2000`,
 	)
 	if err != nil {
 		return nil, err
@@ -293,15 +299,15 @@ func (s *Store) LoadHistoryStats() (map[string]model.HistoryStats, error) {
 		durs                   []float64
 		mems                   []float64
 		cores                  []float64
-		peakMem                int
+		peakMem, sidecarPeak   int
 		pass, infra, sized     int
 	}
 	buckets := map[string]*bucket{}
 	for rows.Next() {
 		var project, kind, machine, outcome string
 		var dur, avgC, peakC float64
-		var peak int
-		if err := rows.Scan(&project, &kind, &machine, &dur, &peak, &avgC, &peakC, &outcome); err != nil {
+		var peak, sidecarPeak int
+		if err := rows.Scan(&project, &kind, &machine, &dur, &peak, &sidecarPeak, &avgC, &peakC, &outcome); err != nil {
 			return nil, err
 		}
 		k := kind + "\x00" + machine
@@ -327,6 +333,9 @@ func (s *Store) LoadHistoryStats() (map[string]model.HistoryStats, error) {
 			if peak > b.peakMem {
 				b.peakMem = peak
 			}
+			if sidecarPeak > b.sidecarPeak {
+				b.sidecarPeak = sidecarPeak
+			}
 			cVal := peakC
 			if cVal <= 0 {
 				cVal = avgC
@@ -346,18 +355,19 @@ func (s *Store) LoadHistoryStats() (map[string]model.HistoryStats, error) {
 		sort.Float64s(b.mems)
 		sort.Float64s(b.cores)
 		out[k] = model.HistoryStats{
-			Project:    b.project,
-			Kind:       b.kind,
-			Machine:    b.machine,
-			Samples:    len(b.durs),
-			SizeRuns:   b.sized,
-			P50Sec:     percentile(b.durs, 0.50),
-			P80Sec:     percentile(b.durs, 0.80),
-			PeakMemMB:  b.peakMem,
-			P95MemMB:   int(percentile(b.mems, 0.95)),
-			P95Cores:   percentile(b.cores, 0.95),
-			PassCount:  b.pass,
-			InfraFails: b.infra,
+			Project:       b.project,
+			Kind:          b.kind,
+			Machine:       b.machine,
+			Samples:       len(b.durs),
+			SizeRuns:      b.sized,
+			P50Sec:        percentile(b.durs, 0.50),
+			P80Sec:        percentile(b.durs, 0.80),
+			PeakMemMB:     b.peakMem,
+			P95MemMB:      int(percentile(b.mems, 0.95)),
+			SidecarPeakMB: b.sidecarPeak,
+			P95Cores:      percentile(b.cores, 0.95),
+			PassCount:     b.pass,
+			InfraFails:    b.infra,
 		}
 	}
 	return out, nil

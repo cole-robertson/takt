@@ -28,3 +28,19 @@ func TestEarlyFailuresDontTeachSizing(t *testing.T) {
 		t.Fatalf("real runs not counted: %+v", h)
 	}
 }
+
+func TestHistoryKeepsTheHighestSidecarPeak(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "takt.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	now := time.Now()
+	_ = s.RecordHistoryRun("cww", "rails test", "flow", 120, 3000, 900, 2, 4, "done", now)
+	_ = s.RecordHistoryRun("cww", "rails test", "flow", 130, 3100, 1400, 2, 4, "done", now)
+	_ = s.RecordHistoryRun("cww", "rails test", "flow", 2, 100, 5000, 0, 0, "failed", now) // too short to teach sizing
+	h, _ := s.LoadHistoryStats()
+	if got := h[HistoryKey("rails test", "flow")].SidecarPeakMB; got != 1400 {
+		t.Fatalf("sidecar peak = %d, want 1400", got)
+	}
+}
