@@ -68,6 +68,31 @@ func TestDashboardMobileNoHorizontalOverflow(t *testing.T) {
 	_ = c.store.UpsertMachine(mini)
 	c.recordTelemetry(mini)
 
+	// A second Mac still downloading its images: yellow, with progress, and
+	// the Xcode image as a note that holds only its own jobs.
+	mini2 := model.Machine{
+		Name: "mac-studio", OS: "darwin", Arch: "arm64", Link: true, Cores: 12, MemTotalMB: 32768, MemAvailMB: 28000,
+		Online: true, LastProbeAt: now, LastSuccessAt: now,
+		Readiness: []model.ReadyItem{
+			{What: "macOS image", Detail: "downloading 45% of 27.1 GB", Percent: 45, Blocking: true},
+			{What: "macOS Xcode image", Detail: "waiting to download"},
+		},
+	}
+	_ = c.store.UpsertMachine(mini2)
+	// A Linux laptop whose Docker isn't usable yet: yellow, with the fix.
+	laptop := model.Machine{
+		Name: "zenbook", OS: "linux", Arch: "amd64", Link: true, Cores: 24, MemTotalMB: 31180, MemAvailMB: 26000,
+		Online: true, LastProbeAt: now, LastSuccessAt: now,
+		Readiness: []model.ReadyItem{{What: "Docker", Detail: "not running", Fix: "sudo systemctl enable --now docker", Blocking: true}},
+	}
+	_ = c.store.UpsertMachine(laptop)
+	// A machine Takt put to sleep: grey, with a Wake button.
+	sleeper := model.Machine{
+		Name: "nuc", OS: "linux", Arch: "amd64", Link: true, Cores: 4, MemTotalMB: 16000, MemAvailMB: 12000,
+		Online: false, AsleepSince: now.Add(-20 * time.Minute), LastSuccessAt: now.Add(-21 * time.Minute),
+	}
+	_ = c.store.UpsertMachine(sleeper)
+
 	_ = c.store.SaveJob(model.Job{
 		ID: "20261129-033000-run1", Project: "chatwithwork", Kind: "Chat with Work: system tests, shard 1/2",
 		Command:     "script/takt-ci shard-system 0 2 --extra-very-long-command-argument-that-must-not-overflow-viewport",
@@ -149,6 +174,11 @@ document.getElementById('f').addEventListener('load', () => {
       innerWidth: fw.innerWidth, scrollWidth: fd.documentElement.scrollWidth,
       clipped, rows, segs, hoverOK,
       staleOK: !!mini && mini.classList.contains('stale') && /as of \d\d:\d\d/.test(mini.textContent),
+      statesOK: !!fd.querySelector('.lane[data-machine="mac-studio"] .dot.warn')
+        && /downloading 45%% of 27.1 GB/.test(fd.querySelector('.lane[data-machine="mac-studio"] .ready-list').textContent)
+        && !!fd.querySelector('.lane[data-machine="zenbook"] .ri-fix')
+        && !!fd.querySelector('.lane[data-machine="nuc"] .dot.asleep')
+        && !!fd.querySelector('.lane[data-machine="nuc"] .wake-btn'),
     };
     const el = document.createElement('pre');
     el.id = 'overflow-result';
@@ -196,6 +226,7 @@ document.getElementById('f').addEventListener('load', () => {
 				Segs        int      `json:"segs"`
 				HoverOK     bool     `json:"hoverOK"`
 				StaleOK     bool     `json:"staleOK"`
+				StatesOK    bool     `json:"statesOK"`
 			}
 			if err := json.Unmarshal([]byte(strings.ReplaceAll(rest[:end], "&amp;", "&")), &m); err != nil {
 				t.Fatalf("parse overflow-result %q: %v", rest[:end], err)
@@ -218,6 +249,9 @@ document.getElementById('f').addEventListener('load', () => {
 			}
 			if !m.StaleOK {
 				t.Errorf("offline mac-mini's figures are not marked stale at %dpx (%s)", width, theme)
+			}
+			if !m.StatesOK {
+				t.Errorf("getting ready, needs setup or asleep isn't shown with its dot, progress, fix and Wake button at %dpx (%s)", width, theme)
 			}
 			if !t.Failed() {
 				t.Logf("%dpx %s: OK (scrollWidth=%d <= innerWidth=%d)", width, theme, m.ScrollWidth, m.InnerWidth)
