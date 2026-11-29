@@ -620,7 +620,11 @@ header {
     gap: 6px;
   }
   .tl-spacer { display: none; }
-  .block { flex: none !important; width: 100%; padding: 8px 10px; gap: 3px; }
+  .lane, .timeline, .block { width: 100%; max-width: 100%; min-width: 0; }
+  .block { flex: none !important; padding: 8px 10px; gap: 4px; }
+  .block-top { align-items: flex-start; }
+  .block-title-wrap { flex-direction: column; align-items: flex-start; gap: 3px; flex: 1 1 auto; }
+  .block-kind { white-space: normal; word-break: break-word; line-height: 1.25; }
   .block-sub { display: none; }
   .log-panel > summary { padding: 10px 12px; gap: 8px; flex-wrap: wrap; }
   .log-body { padding: 10px 12px 12px; }
