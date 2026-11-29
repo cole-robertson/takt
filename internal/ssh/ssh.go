@@ -500,6 +500,25 @@ func (p *Pool) StopJob(ctx context.Context, target, jobID string) error {
 	return p.Run(ctx, target, cmd, nil, io.Discard, io.Discard)
 }
 
+// ReapJobs runs `takt worker reap` on target, keeping the listed
+// "<job>-r<attempt>" keys, and returns what it stopped.
+func (p *Pool) ReapJobs(ctx context.Context, target string, keep []string, grace time.Duration) (worker.ReapResult, error) {
+	if p.isWindows(target) {
+		return worker.ReapResult{}, nil
+	}
+	body, _ := json.Marshal(map[string]any{"keep": keep, "grace_sec": int(grace.Seconds())})
+	var stdout, stderr bytes.Buffer
+	cmd := "sh -c '\"$HOME/.local/bin/takt\" worker reap'"
+	if err := p.Run(ctx, target, cmd, bytes.NewReader(body), &stdout, &stderr); err != nil {
+		return worker.ReapResult{}, fmt.Errorf("reap on %s: %w (%s)", target, err, strings.TrimSpace(stderr.String()))
+	}
+	var res worker.ReapResult
+	if err := json.Unmarshal(bytes.TrimSpace(stdout.Bytes()), &res); err != nil {
+		return worker.ReapResult{}, fmt.Errorf("decode reap from %s: %w", target, err)
+	}
+	return res, nil
+}
+
 // resolveTarget parses optional user@host:port and consults ~/.ssh/config.
 func resolveTarget(target string) (user, addr string) {
 	user = os.Getenv("USER")

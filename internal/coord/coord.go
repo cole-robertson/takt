@@ -51,7 +51,22 @@ type Config struct {
 	HeartbeatInterval time.Duration                                                     // Optional override (default 5s)
 	OfflineThreshold  time.Duration                                                     // Optional override (default 12s)
 	ProbeFn           func(ctx context.Context, m model.Machine) (model.Machine, error) // Optional test hook
+	// ReapInterval is how often each worker is swept for job processes the
+	// coordinator no longer runs. Zero means ReapInterval outside tests and
+	// off inside them (so a test never stops this machine's real jobs);
+	// negative turns it off.
+	ReapInterval time.Duration
+	// ReapFn replaces the sweep of one machine (test hook).
+	ReapFn func(ctx context.Context, m model.Machine, keep []string, grace time.Duration) ([]string, error)
 }
+
+const (
+	// ReapInterval is how often workers are swept for orphaned job processes.
+	ReapInterval = time.Minute
+	// ReapGrace keeps the reaper away from attempts younger than this, so a
+	// job dispatched after the sweep's snapshot of running jobs is never hit.
+	ReapGrace = 2 * time.Minute
+)
 
 func DefaultStateDir() string {
 	home, _ := os.UserHomeDir()
@@ -82,6 +97,8 @@ type Coordinator struct {
 	heartbeatInterval time.Duration
 	offlineThreshold  time.Duration
 	probeFn           func(ctx context.Context, m model.Machine) (model.Machine, error)
+	reapInterval      time.Duration
+	reapFn            func(ctx context.Context, m model.Machine, keep []string, grace time.Duration) ([]string, error)
 	hbState           map[string]*machineHeartbeat
 	telemetryLatest   map[string]*model.MachineTelemetry
 	telemetryHist     map[string][]model.TelemetryPoint
@@ -132,6 +149,8 @@ func New(cfg Config) (*Coordinator, error) {
 		heartbeatInterval: hbInterval,
 		offlineThreshold:  offThresh,
 		probeFn:           cfg.ProbeFn,
+		reapInterval:      reapInterval(cfg.ReapInterval),
+		reapFn:            cfg.ReapFn,
 		hbState:           map[string]*machineHeartbeat{},
 		telemetryLatest:   map[string]*model.MachineTelemetry{},
 		telemetryHist:     map[string][]model.TelemetryPoint{},
@@ -259,7 +278,8 @@ func (c *Coordinator) reattachRunningJobs() {
 				continue
 			}
 			j, found, _ := c.store.GetJob(sc.JobID)
-			if !found || j.State == model.StateCancelled {
+			if !found || j.State == model.StateCancelled || worker.AttemptFinished(sc.JobID, sc.Attempt) {
+				// A finished attempt's scope only holds what it left behind; the reaper stops it.
 				continue
 			}
 			j.State = model.StateRunning
@@ -281,6 +301,73 @@ func (c *Coordinator) reattachRunningJobs() {
 			go c.attachAndFinish(j, local, offset, capMem)
 		}
 	}
+}
+
+func reapInterval(configured time.Duration) time.Duration {
+	if configured != 0 {
+		return configured
+	}
+	if strings.HasSuffix(os.Args[0], ".test") {
+		return -1
+	}
+	return ReapInterval
+}
+
+// reapAllMachines asks every online machine to stop job attempts the
+// coordinator no longer considers running there: cancelled or failed-fast
+// jobs whose stop never reached the worker, attempts left behind when a job
+// failed over to another machine, and daemons a finished job left in its
+// scope. The keep list is every attempt of a job that is not terminal,
+// which includes everything reattachRunningJobs adopted (it runs first).
+func (c *Coordinator) reapAllMachines() {
+	machines, err := c.store.ListMachines()
+	if err != nil {
+		return
+	}
+	live, err := c.store.ListJobsByStates(model.StateQueued, model.StateRunning, model.StatePaused)
+	if err != nil {
+		return // never sweep without knowing what runs
+	}
+	keep := map[string][]string{}
+	for _, j := range live {
+		if j.Machine != "" {
+			keep[j.Machine] = append(keep[j.Machine], worker.AttemptKey(j.ID, j.Retries))
+		}
+	}
+	var wg sync.WaitGroup
+	for _, m := range machines {
+		if !m.Online || m.OS == "windows" {
+			continue
+		}
+		m := m
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			var reaped []string
+			var err error
+			switch {
+			case c.reapFn != nil:
+				reaped, err = c.reapFn(ctx, m, keep[m.Name], ReapGrace)
+			case m.SSHHost == "local":
+				set := map[string]bool{}
+				for _, k := range keep[m.Name] {
+					set[k] = true
+				}
+				reaped = worker.Reap(set, ReapGrace).Reaped
+			default:
+				c.sshPool.SetTargetOS(m.SSHHost, m.OS)
+				var res worker.ReapResult
+				res, err = c.sshPool.ReapJobs(ctx, m.SSHHost, keep[m.Name], ReapGrace)
+				reaped = res.Reaped
+			}
+			if err == nil && len(reaped) > 0 {
+				fmt.Fprintf(os.Stderr, "takt: reaped orphaned job attempts on %s: %s\n", m.Name, strings.Join(reaped, ", "))
+			}
+		}()
+	}
+	wg.Wait()
 }
 
 func (c *Coordinator) triggerTick() {
@@ -307,6 +394,20 @@ func (c *Coordinator) StartLoops() {
 			}
 		}
 	}()
+	if c.reapInterval > 0 {
+		go func() {
+			t := time.NewTicker(c.reapInterval)
+			defer t.Stop()
+			for {
+				select {
+				case <-c.stopCh:
+					return
+				case <-t.C:
+					c.reapAllMachines()
+				}
+			}
+		}()
+	}
 	go func() {
 		t := time.NewTicker(c.heartbeatInterval)
 		defer t.Stop()
