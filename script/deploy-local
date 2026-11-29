@@ -5,7 +5,11 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-script/check
+# TAKT_CHECKED=<sha> skips the checks when they already passed for this commit
+# (run them through Takt first: takt run --feature local -- script/check).
+if [ "${TAKT_CHECKED:-}" != "$(git rev-parse --short HEAD)" ] || [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+  script/check
+fi
 
 SHA=$(git rev-parse --short HEAD)
 VER="0.1.0+${SHA}"
