@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"takt.now/takt/internal/link"
@@ -272,10 +273,7 @@ func (c *Coordinator) reattachRunningJobs() {
 			if !ok {
 				continue
 			}
-			var offset int64
-			if st, err := os.Stat(j.LogPath); err == nil {
-				offset = st.Size()
-			}
+			offset := readAttachOffset(j.LogPath)
 			capMem := j.Needs.MemMB
 			if j.ReservedMemMB > capMem {
 				capMem = j.ReservedMemMB
@@ -306,10 +304,7 @@ func (c *Coordinator) reattachRunningJobs() {
 			j.Reason = ""
 			j.WasteCause = ""
 			_ = c.store.SaveJob(j)
-			var offset int64
-			if st, err := os.Stat(j.LogPath); err == nil {
-				offset = st.Size()
-			}
+			offset := readAttachOffset(j.LogPath)
 			capMem := j.Needs.MemMB
 			if j.ReservedMemMB > capMem {
 				capMem = j.ReservedMemMB
@@ -1111,10 +1106,7 @@ func (c *Coordinator) runJob(j model.Job, m model.Machine) {
 	if m.SSHHost == "local" {
 		if worker.IsJobScopeActive(j.ID, j.Retries) {
 			// Scope is already running (never start a second copy); adopt and attach.
-			var offset int64
-			if st, err := os.Stat(j.LogPath); err == nil {
-				offset = st.Size()
-			}
+			offset := readAttachOffset(j.LogPath)
 			_ = logFile.Close()
 			c.attachAndFinish(j, m, offset, capMem)
 			return
@@ -1172,15 +1164,40 @@ func (c *Coordinator) waitLinked(ctx context.Context, name string, max time.Dura
 	return false
 }
 
+// countingWriter counts the job's own output as it reaches the log, and
+// records how far it got (base+n) next to the log: a coordinator that
+// restarts attaches again from there. The log's size can't serve, since it
+// also holds Takt's notes ("lost the link…"), which the job never wrote.
 type countingWriter struct {
-	w io.Writer
-	n int64
+	w    io.Writer
+	n    int64
+	base int64
+	path string
 }
 
 func (c *countingWriter) Write(p []byte) (int, error) {
 	n, err := c.w.Write(p)
 	c.n += int64(n)
+	if c.path != "" && n > 0 {
+		_ = os.WriteFile(c.path, []byte(strconv.FormatInt(c.base+c.n, 10)), 0o600)
+	}
 	return n, err
+}
+
+func attachOffsetPath(logPath string) string { return logPath + ".offset" }
+
+// readAttachOffset is how much of a job's own output its log already has.
+// A job attached before offsets were recorded falls back to the log's size.
+func readAttachOffset(logPath string) int64 {
+	if data, err := os.ReadFile(attachOffsetPath(logPath)); err == nil {
+		if n, err := strconv.ParseInt(strings.TrimSpace(string(data)), 10, 64); err == nil {
+			return n
+		}
+	}
+	if st, err := os.Stat(logPath); err == nil {
+		return st.Size()
+	}
+	return 0
 }
 
 func (c *Coordinator) attachAndFinish(j model.Job, m model.Machine, offset int64, capMem int) {
@@ -1219,7 +1236,7 @@ func (c *Coordinator) attachAndFinish(j model.Job, m model.Machine, offset int64
 	var res worker.ExecResult
 	if m.SSHHost == "local" {
 		var ok bool
-		res, ok = worker.Attach(ctx, j.ID, j.Retries, offset, logFile)
+		res, ok = worker.Attach(ctx, j.ID, j.Retries, offset, &countingWriter{w: logFile, base: offset, path: attachOffsetPath(j.LogPath)})
 		if !ok {
 			if ctx.Err() == context.DeadlineExceeded && !c.isStopping() {
 				c.stopOnWorker(m, j.ID)
@@ -1230,7 +1247,7 @@ func (c *Coordinator) attachAndFinish(j model.Job, m model.Machine, offset int64
 		}
 	} else {
 		for {
-			cw := &countingWriter{w: logFile}
+			cw := &countingWriter{w: logFile, base: offset, path: attachOffsetPath(j.LogPath)}
 			res = c.remoteFor(m).AttachJob(ctx, j.ID, j.Retries, offset, cw)
 			offset += cw.n
 			// A dropped link (the worker restarting to update, a network blip)
@@ -1426,6 +1443,9 @@ func (c *Coordinator) handleInfraFailure(j model.Job, m model.Machine, reason st
 }
 
 func (c *Coordinator) finishJob(jobID string, state model.JobState, exitCode, peakMemMB int, avgCores, peakCores float64, reason, wasteCause string, m model.Machine) {
+	if j, ok, _ := c.store.GetJob(jobID); ok {
+		_ = os.Remove(attachOffsetPath(j.LogPath)) // the job is over; nothing attaches again
+	}
 	now := time.Now()
 	c.mu.Lock()
 	j, ok, _ := c.store.GetJob(jobID)

@@ -2,6 +2,8 @@ package coord
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -130,4 +132,29 @@ func TestTailscaleNamesComeFromItsStatus(t *testing.T) {
 	if got := parseTailscaleStatus([]byte(`{"BackendState":"Stopped"}`)); got != nil {
 		t.Fatalf("stopped: %v", got)
 	}
+}
+
+func TestReattachStartsFromTheJobsOwnOutputNotTheLogSize(t *testing.T) {
+	log := filepath.Join(t.TempDir(), "job.log")
+	f, _ := os.Create(log)
+	_, _ = f.WriteString("takt: lost the link to flow; waiting for it to reconnect\n") // Takt's note, not job output
+	cw := &countingWriter{w: f, base: 0, path: attachOffsetPath(log)}
+	_, _ = cw.Write([]byte("hello\n")) // 6 bytes of the job's own output
+	f.Close()
+	if got := readAttachOffset(log); got != 6 {
+		t.Fatalf("reattach would start at %d, want 6 (the job's output, not the log's size)", got)
+	}
+	os.Remove(attachOffsetPath(log))
+	if got, st := readAttachOffset(log), mustStat(t, log); got != st.Size() {
+		t.Fatalf("without a recorded offset it should fall back to the log size, got %d", got)
+	}
+}
+
+func mustStat(t *testing.T, p string) os.FileInfo {
+	t.Helper()
+	st, err := os.Stat(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return st
 }
