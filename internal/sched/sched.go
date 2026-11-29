@@ -174,21 +174,99 @@ func ToolInstallHint(tool string) string {
 }
 
 // EffectiveNeeds combines declared needs with learned peak RAM from history.
-func EffectiveNeeds(j model.Job, history map[string]model.HistoryStats) model.Needs {
-	n := j.Needs
-	if n.Cores <= 0 {
-		n.Cores = 1
+// LearnedNeeds aggregates measured p95 RAM + CPU history for (project, kind) across machines.
+func LearnedNeeds(j model.Job, history map[string]model.HistoryStats) (learnedMemMB, learnedCores, samples, maxMemMB int) {
+	if j.Kind == "" || len(history) == 0 {
+		return 0, 0, 0, 0
 	}
-	if n.MemMB <= 0 {
-		n.MemMB = 512
-	}
-	// If history shows a higher peak RAM across machines for this kind, respect it so we do not OOM.
+	var p95Mem int
+	var p95Cores float64
 	for _, h := range history {
-		if h.Kind == j.Kind && h.PeakMemMB > n.MemMB {
-			n.MemMB = h.PeakMemMB
+		if h.Kind != j.Kind {
+			continue
+		}
+		if j.Project != "" && h.Project != "" && h.Project != j.Project {
+			continue
+		}
+		samples += h.Samples
+		if h.PeakMemMB > maxMemMB {
+			maxMemMB = h.PeakMemMB
+		}
+		m := h.P95MemMB
+		if m <= 0 {
+			m = h.PeakMemMB
+		}
+		if m > p95Mem {
+			p95Mem = m
+		}
+		if h.P95Cores > p95Cores {
+			p95Cores = h.P95Cores
 		}
 	}
+	if p95Mem > 0 {
+		// p95 + 25% margin, rounded up to nearest 512 MB (min 512 MB).
+		withMargin := int(float64(p95Mem)*1.25) + 511
+		learnedMemMB = (withMargin / 512) * 512
+		if learnedMemMB < 512 {
+			learnedMemMB = 512
+		}
+	}
+	if p95Cores > 0 {
+		learnedCores = int(p95Cores*1.2 + 0.99)
+		if learnedCores < 1 {
+			learnedCores = 1
+		}
+	}
+	return learnedMemMB, learnedCores, samples, maxMemMB
+}
+
+// EffectiveNeeds returns the admission sizing for j:
+// - When --mem or --cores are omitted (<= 0), sizes from history (p95 + margin) or 512 MB / 1 core.
+// - When history has >= 3 runs and measured peak is well below an over-asked --mem, admission reserves
+//   the learned memory so idle RAM gets used (while the worker cgroup cap keeps max(asked, learned)).
+// - When history shows a higher peak than asked, bumps admission RAM up so we don't OOM.
+func EffectiveNeeds(j model.Job, history map[string]model.HistoryStats) model.Needs {
+	n := j.Needs
+	learnedMem, learnedCores, samples, maxMem := LearnedNeeds(j, history)
+	if n.Cores <= 0 {
+		if learnedCores > 0 {
+			n.Cores = learnedCores
+		} else {
+			n.Cores = 1
+		}
+	}
+	if n.MemMB <= 0 {
+		if learnedMem > 0 {
+			n.MemMB = learnedMem
+		} else {
+			n.MemMB = 512
+		}
+	} else if samples >= 3 && learnedMem > 0 && learnedMem < n.MemMB {
+		// Use learned size for admission so blanket over-asks don't strand free RAM.
+		n.MemMB = learnedMem
+	} else if maxMem > n.MemMB {
+		n.MemMB = maxMem
+	}
 	return n
+}
+
+// OverAskHint returns a plain-English suggestion when a job asks far more RAM than history shows.
+func OverAskHint(j model.Job, history map[string]model.HistoryStats) string {
+	if j.Needs.MemMB <= 0 {
+		return ""
+	}
+	learnedMem, _, samples, maxMem := LearnedNeeds(j, history)
+	if samples < 3 || maxMem <= 0 || learnedMem <= 0 {
+		return ""
+	}
+	if j.Needs.MemMB >= maxMem*2 && (j.Needs.MemMB-learnedMem) >= 2048 {
+		suggestG := (learnedMem + 1023) / 1024
+		if suggestG < 1 {
+			suggestG = 1
+		}
+		return fmt.Sprintf("this job peaked at %.1fG over the last %d runs; ask --mem %dG (or omit --mem to auto-size)", float64(maxMem)/1024.0, samples, suggestG)
+	}
+	return ""
 }
 
 // MachineFitsStatic checks constraints that do not depend on currently running jobs.

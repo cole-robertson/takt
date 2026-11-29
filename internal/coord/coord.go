@@ -664,7 +664,7 @@ func (c *Coordinator) runJob(j model.Job, m model.Machine) {
 
 	logFile, err := os.Create(j.LogPath)
 	if err != nil {
-		c.finishJob(j.ID, model.StateLost, 1, 0, "create log: "+err.Error(), "infra", m)
+		c.finishJob(j.ID, model.StateLost, 1, 0, 0, 0, "create log: "+err.Error(), "infra", m)
 		return
 	}
 	defer logFile.Close()
@@ -676,13 +676,23 @@ func (c *Coordinator) runJob(j model.Job, m model.Machine) {
 	}
 	c.mu.Unlock()
 
+	history, _ := c.store.LoadHistoryStats()
+	eff := sched.EffectiveNeeds(j, history)
+	capCores := j.Needs.Cores
+	if capCores <= 0 {
+		capCores = eff.Cores
+	}
+	capMem := j.Needs.MemMB
+	if eff.MemMB > capMem {
+		capMem = eff.MemMB
+	}
 	req := worker.ExecRequest{
 		JobID:         j.ID,
 		Attempt:       j.Retries,
 		Command:       j.Command,
 		WorkDir:       j.WorkDir,
-		Cores:         j.Needs.Cores,
-		MemMB:         j.Needs.MemMB,
+		Cores:         capCores,
+		MemMB:         capMem,
 		Priority:      j.Priority,
 		TimeoutSec:    j.TimeoutSec,
 		Env:           append([]string(nil), j.Env...),
@@ -758,14 +768,14 @@ func (c *Coordinator) runJob(j model.Job, m model.Machine) {
 				_ = c.store.SaveJob(latest)
 			}
 		}
-		c.finishJob(j.ID, model.StateDone, 0, res.PeakMemMB, "", "", m)
+		c.finishJob(j.ID, model.StateDone, 0, res.PeakMemMB, res.AvgCPUCores, res.PeakCPUCores, "", "", m)
 		return
 	}
 	failReason := res.FailReason
 	if failReason == "" {
 		failReason = fmt.Sprintf("exit %d", res.ExitCode)
 	}
-	c.finishJob(j.ID, model.StateFailed, res.ExitCode, res.PeakMemMB, failReason, "", m)
+	c.finishJob(j.ID, model.StateFailed, res.ExitCode, res.PeakMemMB, res.AvgCPUCores, res.PeakCPUCores, failReason, "", m)
 }
 
 func (c *Coordinator) handleInfraFailure(j model.Job, m model.Machine, reason string, peakMemMB int) {
@@ -805,10 +815,10 @@ func (c *Coordinator) handleInfraFailure(j model.Job, m model.Machine, reason st
 			return
 		}
 	}
-	c.finishJob(j.ID, model.StateLost, 1, peakMemMB, "infra failure: "+reason, "infra", m)
+	c.finishJob(j.ID, model.StateLost, 1, peakMemMB, 0, 0, "infra failure: "+reason, "infra", m)
 }
 
-func (c *Coordinator) finishJob(jobID string, state model.JobState, exitCode, peakMemMB int, reason, wasteCause string, m model.Machine) {
+func (c *Coordinator) finishJob(jobID string, state model.JobState, exitCode, peakMemMB int, avgCores, peakCores float64, reason, wasteCause string, m model.Machine) {
 	now := time.Now()
 	c.mu.Lock()
 	j, ok, _ := c.store.GetJob(jobID)
@@ -819,14 +829,18 @@ func (c *Coordinator) finishJob(jobID string, state model.JobState, exitCode, pe
 	j.State = state
 	j.ExitCode = exitCode
 	j.PeakMemMB = peakMemMB
+	j.AvgCPUCores = avgCores
+	j.PeakCPUCores = peakCores
 	j.Reason = reason
 	j.WasteCause = wasteCause
 	j.EndedAt = now
-	_ = c.store.SaveJob(j)
 
 	dur := now.Sub(j.StartedAt).Seconds()
 	if state == model.StateDone {
-		_ = c.store.RecordHistory(j.Kind, m.Name, dur, peakMemMB, "done", now)
+		_ = c.store.RecordHistoryFull(j.Project, j.Kind, m.Name, dur, peakMemMB, avgCores, peakCores, "done", now)
+		if hist, err := c.store.LoadHistoryStats(); err == nil {
+			j.SizingHint = sched.OverAskHint(j, hist)
+		}
 		if !j.NoCache {
 			_ = c.store.PutPassCache(j.DedupeKey, j.ID, m.Name, dur, PassCacheTTL, now)
 		}
@@ -837,12 +851,13 @@ func (c *Coordinator) finishJob(jobID string, state model.JobState, exitCode, pe
 			_ = c.store.UpsertMachine(fresh)
 		}
 	} else if state == model.StateFailed {
-		_ = c.store.RecordHistory(j.Kind, m.Name, dur, peakMemMB, "failed", now)
+		_ = c.store.RecordHistoryFull(j.Project, j.Kind, m.Name, dur, peakMemMB, avgCores, peakCores, "failed", now)
 		active, _ := c.store.ListJobsByStates(model.StateQueued, model.StateRunning)
 		for _, act := range sched.GroupFailFast(j, active) {
 			c.cancelLocked(act.JobID, act.Reason, "fail_fast")
 		}
 	}
+	_ = c.store.SaveJob(j)
 
 	// Propagate terminal state to any in-flight deduplicated jobs attached to this one.
 	attachedIDs := c.attached[jobID]

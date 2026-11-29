@@ -35,6 +35,8 @@ takt run --name "Chat with Work: RuboCop" --cores 2 --mem 2G -- bin/rubocop
 
 Always pass `--name` as a clear human title (e.g. `"Chat with Work: tests (no browser), shard 1/2"`), never raw shell fragments. Priority classes are `P0` (urgent/landing), `P1` (default checks/tests), `P2` (exploratory), and `P3` (idle/best-effort).
 
+Every finished job reports what it actually used next to what was asked (`used 3.1G of 14G asked, 5.2 of 8 cores, 7m12s on flow`) and warns when a job consistently over-asks. For repeated jobs with a consistent `--name`, you can omit `--mem` and `--cores` and Takt sizes from recent history (p95 + margin); for new jobs, pass a realistic size and read the usage report to tune it.
+
 Pass `--feature local` only when the job needs this machine's local services, hardware (GPU, attached device), or a dev server. Leave it off when the repository has a `takt.toml` so Takt can place the job on any idle machine.
 
 ## Chain jobs and bring results back

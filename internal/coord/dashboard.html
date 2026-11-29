@@ -806,8 +806,12 @@ function renderEventLog(st) {
       const endMs = (j.ended_at && !j.ended_at.startsWith('0001')) ? Date.parse(j.ended_at) : Date.now();
       dur = fmtDur(Math.max(0, (endMs - Date.parse(j.started_at)) / 1000));
     }
-    const peak = j.peak_mem_mb ? fmtMem(j.peak_mem_mb) : '-';
-    const reason = j.reason || (j.state === 'done' ? 'exit 0' : `exit ${j.exit_code}`);
+    const askedMem = (j.needs && j.needs.mem_mb) ? fmtMem(j.needs.mem_mb) : '';
+    const peak = j.peak_mem_mb
+      ? (askedMem ? `${fmtMem(j.peak_mem_mb)} / ${askedMem}` : fmtMem(j.peak_mem_mb))
+      : (askedMem ? `- / ${askedMem}` : '-');
+    const cpuPart = j.avg_cpu_cores ? ` · ${j.avg_cpu_cores.toFixed(1)}/${(j.needs && j.needs.cores) || 1}c` : '';
+    const reason = j.sizing_hint || j.reason || (j.state === 'done' ? 'exit 0' : `exit ${j.exit_code}`);
     const proj = j.project ? ` <span class="proj-tag">${esc(j.project)}</span>` : '';
     return `<tr title="${esc(j.command)}">
       <td>${esc(t)}</td>
@@ -816,7 +820,7 @@ function renderEventLog(st) {
       <td>${esc(whoLine(j) || '-')}</td>
       <td>${esc(j.machine || '-')}</td>
       <td>${esc(dur)}</td>
-      <td>${esc(peak)}</td>
+      <td>${esc(peak + cpuPart)}</td>
       <td>${esc(reason)}</td>
     </tr>`;
   }).join('');

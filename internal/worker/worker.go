@@ -43,11 +43,13 @@ type ExecRequest struct {
 
 // ExecResult is the final status of a worker execution.
 type ExecResult struct {
-	ExitCode     int    `json:"exit_code"`
-	PeakMemMB    int    `json:"peak_mem_mb"`
-	InfraError   string `json:"infra_error,omitempty"`
-	FailReason   string `json:"fail_reason,omitempty"`
-	ResultCommit string `json:"result_commit,omitempty"`
+	ExitCode     int     `json:"exit_code"`
+	PeakMemMB    int     `json:"peak_mem_mb"`
+	AvgCPUCores  float64 `json:"avg_cpu_cores,omitempty"`
+	PeakCPUCores float64 `json:"peak_cpu_cores,omitempty"`
+	InfraError   string  `json:"infra_error,omitempty"`
+	FailReason   string  `json:"fail_reason,omitempty"`
+	ResultCommit string  `json:"result_commit,omitempty"`
 }
 
 // Probe collects live machine specs, free memory, PSI, GPUs, and features.

@@ -135,8 +135,10 @@ func ServeStdio(ctx context.Context, stateDir string) error {
 		}
 		logs, _ := client.Logs(ctx, in.JobID)
 		out := map[string]any{
-			"job":      j,
-			"log_tail": tailLines(logs, 60),
+			"job":           j,
+			"usage_summary": j.UsageSummary(),
+			"sizing_hint":   j.SizingHint,
+			"log_tail":      tailLines(logs, 60),
 		}
 		return jsonResult(out), nil, nil
 	})

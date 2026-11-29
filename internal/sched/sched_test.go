@@ -258,3 +258,33 @@ func TestRequiresToolBlocksPlacementWithHint(t *testing.T) {
 		t.Fatalf("unexpected darwin refusal reason: %q", reason)
 	}
 }
+
+func TestLearnedSizingAndOverAskHint(t *testing.T) {
+	hist := map[string]model.HistoryStats{
+		"unit\x00flow": {
+			Project:   "chatwithwork",
+			Kind:      "unit",
+			Machine:   "flow",
+			Samples:   10,
+			PeakMemMB: 3174,
+			P95MemMB:  3100,
+			P95Cores:  4.2,
+		},
+	}
+	// Omitted --mem/--cores: auto-sized from p95 + margin.
+	omitted := model.Job{ID: "j1", Project: "chatwithwork", Kind: "unit"}
+	effOmitted := EffectiveNeeds(omitted, hist)
+	if effOmitted.MemMB != 4096 || effOmitted.Cores != 6 {
+		t.Fatalf("omitted auto-sizing: got %dc/%dMB, want 6c/4096MB", effOmitted.Cores, effOmitted.MemMB)
+	}
+	// Over-asked 14G: admission uses learned 4G instead of blanket 14G, and OverAskHint warns.
+	over := model.Job{ID: "j2", Project: "chatwithwork", Kind: "unit", Needs: model.Needs{Cores: 8, MemMB: 14336}}
+	effOver := EffectiveNeeds(over, hist)
+	if effOver.MemMB != 4096 {
+		t.Fatalf("over-asked admission should use learned 4096MB, got %dMB", effOver.MemMB)
+	}
+	hint := OverAskHint(over, hist)
+	if hint == "" {
+		t.Fatalf("expected OverAskHint for 14G vs 3.1G peak")
+	}
+}

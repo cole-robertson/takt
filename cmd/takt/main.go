@@ -278,8 +278,8 @@ func runMachines(stateDir string) {
 func runSubmit(stateDir string, args []string, block bool) {
 	fs := flag.NewFlagSet("submit", flag.ExitOnError)
 	prioStr := fs.String("priority", "P1", "Priority class: P0 (urgent/ship), P1 (check, default), P2 (explore), P3 (idle)")
-	cores := fs.Int("cores", 1, "CPU cores needed")
-	mem := fs.String("mem", "512M", "RAM needed (e.g. 512M, 4G)")
+	cores := fs.Int("cores", 0, "CPU cores needed (omit to auto-size from history, default 1)")
+	mem := fs.String("mem", "", "RAM needed (e.g. 512M, 4G; omit to auto-size from history, default 512M)")
 	gpuMem := fs.Int("gpu-mem", 0, "GPU VRAM needed in MB")
 	features := fs.String("feature", "", "Comma-separated required features")
 	exclusive := fs.Bool("exclusive", false, "Require machine to be idle")
@@ -464,8 +464,15 @@ func runSubmit(stateDir string, args []string, block bool) {
 	if done.State != model.StateDone && done.Reason != "" && done.Reason != detail {
 		detail = done.Reason
 	}
-	fmt.Fprintf(os.Stderr, "takt: %s %s on %s in %.1fs (%s)\n",
-		done.ID, done.State, done.Machine, done.EndedAt.Sub(done.StartedAt).Seconds(), detail)
+	if usage := done.UsageSummary(); usage != "" {
+		fmt.Fprintf(os.Stderr, "takt: %s %s (%s; %s)\n", done.ID, done.State, detail, usage)
+	} else {
+		fmt.Fprintf(os.Stderr, "takt: %s %s on %s in %.1fs (%s)\n",
+			done.ID, done.State, done.Machine, done.EndedAt.Sub(done.StartedAt).Seconds(), detail)
+	}
+	if done.SizingHint != "" {
+		fmt.Fprintf(os.Stderr, "takt: hint: %s\n", done.SizingHint)
+	}
 	if done.State != model.StateDone {
 		if done.ExitCode != 0 {
 			os.Exit(done.ExitCode)
@@ -482,8 +489,15 @@ func runWait(stateDir string, args []string) {
 	if err != nil {
 		fatal(err)
 	}
-	fmt.Printf("%s %s on %s exit=%d duration=%.1fs peak_mem=%dMB %s\n",
-		j.ID, j.State, j.Machine, j.ExitCode, j.EndedAt.Sub(j.StartedAt).Seconds(), j.PeakMemMB, j.Reason)
+	if usage := j.UsageSummary(); usage != "" {
+		fmt.Printf("%s %s exit=%d (%s) %s\n", j.ID, j.State, j.ExitCode, usage, j.Reason)
+	} else {
+		fmt.Printf("%s %s on %s exit=%d duration=%.1fs peak_mem=%dMB %s\n",
+			j.ID, j.State, j.Machine, j.ExitCode, j.EndedAt.Sub(j.StartedAt).Seconds(), j.PeakMemMB, j.Reason)
+	}
+	if j.SizingHint != "" {
+		fmt.Printf("takt: hint: %s\n", j.SizingHint)
+	}
 	if j.State != model.StateDone {
 		if j.ExitCode != 0 {
 			os.Exit(j.ExitCode)

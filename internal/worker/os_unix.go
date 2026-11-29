@@ -334,39 +334,67 @@ func Exec(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 	cmd.Stderr = out
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 
+	startTime := time.Now()
 	var err error
 	var memKilled bool
 	var peakWatchMB int
-	if !usedSystemd && req.MemMB > 0 {
-		if err := cmd.Start(); err != nil {
-			return ExecResult{ExitCode: 1, InfraError: err.Error()}
-		}
-		doneWatch := make(chan struct{})
-		pgid := cmd.Process.Pid
-		go func() {
-			t := time.NewTicker(2 * time.Second)
-			defer t.Stop()
-			for {
-				select {
-				case <-doneWatch:
-					return
-				case <-t.C:
-					rssMB := processGroupRSSMB(pgid)
+	var peakWatchCores float64
+	if err = cmd.Start(); err != nil {
+		return ExecResult{ExitCode: 1, InfraError: err.Error()}
+	}
+	doneWatch := make(chan struct{})
+	var watchWG sync.WaitGroup
+	pgid := cmd.Process.Pid
+	watchWG.Add(1)
+	go func() {
+		defer watchWG.Done()
+		t := time.NewTicker(2 * time.Second)
+		defer t.Stop()
+		var prevUsec int64
+		var prevAt time.Time
+		for {
+			select {
+			case <-doneWatch:
+				return
+			case now := <-t.C:
+				if usedSystemd {
+					if usec := readCgroupCPUUsec(unit); usec > 0 {
+						if prevUsec > 0 && usec > prevUsec {
+							dt := now.Sub(prevAt).Seconds()
+							if dt > 0.1 {
+								cores := (float64(usec-prevUsec) / 1e6) / dt
+								if cores > peakWatchCores {
+									peakWatchCores = cores
+								}
+							}
+						}
+						prevUsec = usec
+						prevAt = now
+					}
+				} else {
+					rssMB, cpuCores := processGroupStats(pgid)
 					if rssMB > peakWatchMB {
 						peakWatchMB = rssMB
 					}
-					if rssMB > req.MemMB {
+					if cpuCores > peakWatchCores {
+						peakWatchCores = cpuCores
+					}
+					if req.MemMB > 0 && rssMB > req.MemMB {
 						memKilled = true
 						_ = syscall.Kill(-pgid, syscall.SIGKILL)
 						return
 					}
 				}
 			}
-		}()
-		err = cmd.Wait()
-		close(doneWatch)
-	} else {
-		err = cmd.Run()
+		}
+	}()
+	err = cmd.Wait()
+	close(doneWatch)
+	watchWG.Wait()
+
+	wallSec := time.Since(startTime).Seconds()
+	if wallSec < 0.05 {
+		wallSec = 0.05
 	}
 	res := ExecResult{}
 	if cmd.ProcessState != nil {
@@ -375,6 +403,10 @@ func Exec(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 				res.PeakMemMB = int(ru.Maxrss / (1024 * 1024))
 			} else {
 				res.PeakMemMB = int(ru.Maxrss / 1024)
+			}
+			cpuSec := float64(ru.Utime.Sec) + float64(ru.Utime.Usec)/1e6 + float64(ru.Stime.Sec) + float64(ru.Stime.Usec)/1e6
+			if cpuSec > 0 {
+				res.AvgCPUCores = float64(int((cpuSec/wallSec)*10+0.5)) / 10.0
 			}
 		}
 	}
@@ -385,6 +417,15 @@ func Exec(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 		if peak := readCgroupPeakMB(unit); peak > res.PeakMemMB {
 			res.PeakMemMB = peak
 		}
+		if usec := readCgroupCPUUsec(unit); usec > 0 {
+			avg := (float64(usec) / 1e6) / wallSec
+			res.AvgCPUCores = float64(int(avg*10+0.5)) / 10.0
+		}
+	}
+	if peakWatchCores > res.AvgCPUCores {
+		res.PeakCPUCores = float64(int(peakWatchCores*10+0.5)) / 10.0
+	} else {
+		res.PeakCPUCores = res.AvgCPUCores
 	}
 	if memKilled {
 		res.ExitCode = 137
@@ -489,22 +530,42 @@ func readCgroupOOMKills(unit string) int {
 	return 0
 }
 
-func processGroupRSSMB(pgid int) int {
-	out, err := exec.Command("ps", "-A", "-o", "pgid=,rss=").Output()
+func readCgroupCPUUsec(unit string) int64 {
+	data, err := os.ReadFile(filepath.Join(cgroupPath(unit), "cpu.stat"))
 	if err != nil {
 		return 0
 	}
+	for _, line := range strings.Split(string(data), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 2 && fields[0] == "usage_usec" {
+			v, _ := strconv.ParseInt(fields[1], 10, 64)
+			return v
+		}
+	}
+	return 0
+}
+
+func processGroupStats(pgid int) (rssMB int, cpuCores float64) {
+	out, err := exec.Command("ps", "-A", "-o", "pgid=,rss=,%cpu=").Output()
+	if err != nil {
+		return 0, 0
+	}
 	var kb int64
+	var pct float64
 	for _, line := range strings.Split(string(out), "\n") {
 		fields := strings.Fields(line)
-		if len(fields) < 2 {
+		if len(fields) < 3 {
 			continue
 		}
 		g, err1 := strconv.Atoi(fields[0])
 		r, err2 := strconv.ParseInt(fields[1], 10, 64)
+		c, err3 := strconv.ParseFloat(fields[2], 64)
 		if err1 == nil && err2 == nil && g == pgid {
 			kb += r
+			if err3 == nil {
+				pct += c
+			}
 		}
 	}
-	return int(kb / 1024)
+	return int(kb / 1024), pct / 100.0
 }

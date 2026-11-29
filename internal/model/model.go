@@ -277,6 +277,9 @@ type Job struct {
 	Retries       int       `json:"retries"`
 	TriedMachines []string  `json:"tried_machines,omitempty"`
 	PeakMemMB     int       `json:"peak_mem_mb,omitempty"`
+	AvgCPUCores   float64   `json:"avg_cpu_cores,omitempty"`
+	PeakCPUCores  float64   `json:"peak_cpu_cores,omitempty"`
+	SizingHint    string    `json:"sizing_hint,omitempty"`
 	CachedFrom    string    `json:"cached_from,omitempty"`
 	AttachedTo    string    `json:"attached_to,omitempty"`
 	LogPath       string    `json:"log_path,omitempty"`
@@ -285,14 +288,72 @@ type Job struct {
 	EndedAt       time.Time `json:"ended_at"`
 }
 
-// HistoryStats summarizes measured performance for (kind, machine).
+// UsageSummary returns a human-readable summary of what a finished job used vs what it asked.
+func (j Job) UsageSummary() string {
+	var parts []string
+	if j.PeakMemMB > 0 {
+		if j.Needs.MemMB > 0 {
+			parts = append(parts, fmt.Sprintf("used %s of %s asked", fmtMemShort(j.PeakMemMB), fmtMemShort(j.Needs.MemMB)))
+		} else {
+			parts = append(parts, fmt.Sprintf("used %s RAM", fmtMemShort(j.PeakMemMB)))
+		}
+	}
+	if j.AvgCPUCores > 0 || j.PeakCPUCores > 0 {
+		asked := j.Needs.Cores
+		if asked <= 0 {
+			asked = 1
+		}
+		if j.PeakCPUCores > j.AvgCPUCores+0.3 {
+			parts = append(parts, fmt.Sprintf("%.1f of %d cores (peak %.1f)", j.AvgCPUCores, asked, j.PeakCPUCores))
+		} else {
+			parts = append(parts, fmt.Sprintf("%.1f of %d cores", j.AvgCPUCores, asked))
+		}
+	}
+	if !j.StartedAt.IsZero() && !j.EndedAt.IsZero() && j.EndedAt.After(j.StartedAt) {
+		dur := j.EndedAt.Sub(j.StartedAt).Seconds()
+		parts = append(parts, fmtDurShort(dur))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	s := strings.Join(parts, ", ")
+	if j.Machine != "" {
+		s += " on " + j.Machine
+	}
+	return s
+}
+
+func fmtMemShort(mb int) string {
+	if mb >= 1024 {
+		g := float64(mb) / 1024.0
+		if mb%1024 == 0 {
+			return fmt.Sprintf("%dG", mb/1024)
+		}
+		return fmt.Sprintf("%.1fG", g)
+	}
+	return fmt.Sprintf("%dM", mb)
+}
+
+func fmtDurShort(sec float64) string {
+	if sec < 60 {
+		return fmt.Sprintf("%.1fs", sec)
+	}
+	m := int(sec) / 60
+	s := int(sec) % 60
+	return fmt.Sprintf("%dm%02ds", m, s)
+}
+
+// HistoryStats summarizes measured performance for (project, kind, machine).
 type HistoryStats struct {
+	Project    string  `json:"project,omitempty"`
 	Kind       string  `json:"kind"`
 	Machine    string  `json:"machine"`
 	Samples    int     `json:"samples"`
 	P50Sec     float64 `json:"p50_sec"`
 	P80Sec     float64 `json:"p80_sec"`
 	PeakMemMB  int     `json:"peak_mem_mb"`
+	P95MemMB   int     `json:"p95_mem_mb"`
+	P95Cores   float64 `json:"p95_cores"`
 	PassCount  int     `json:"pass_count"`
 	InfraFails int     `json:"infra_fails"`
 }

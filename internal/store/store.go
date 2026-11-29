@@ -61,10 +61,13 @@ CREATE INDEX IF NOT EXISTS idx_jobs_group ON jobs(group_id);
 CREATE INDEX IF NOT EXISTS idx_jobs_dedupe ON jobs(dedupe_key);
 CREATE TABLE IF NOT EXISTS job_history (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	project TEXT NOT NULL DEFAULT '',
 	kind TEXT NOT NULL,
 	machine TEXT NOT NULL,
 	duration_sec REAL NOT NULL,
 	peak_mem_mb INTEGER NOT NULL DEFAULT 0,
+	avg_cpu_cores REAL NOT NULL DEFAULT 0,
+	peak_cpu_cores REAL NOT NULL DEFAULT 0,
 	outcome TEXT NOT NULL,
 	recorded_at INTEGER NOT NULL
 );
@@ -77,8 +80,17 @@ CREATE TABLE IF NOT EXISTS pass_cache (
 	expires_at INTEGER NOT NULL
 );
 `
-	_, err := s.db.Exec(schema)
-	return err
+	if _, err := s.db.Exec(schema); err != nil {
+		return err
+	}
+	for _, stmt := range []string{
+		`ALTER TABLE job_history ADD COLUMN project TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE job_history ADD COLUMN avg_cpu_cores REAL NOT NULL DEFAULT 0`,
+		`ALTER TABLE job_history ADD COLUMN peak_cpu_cores REAL NOT NULL DEFAULT 0`,
+	} {
+		_, _ = s.db.Exec(stmt)
+	}
+	return nil
 }
 
 func (s *Store) UpsertMachine(m model.Machine) error {
@@ -226,17 +238,21 @@ func scanJobs(rows *sql.Rows) ([]model.Job, error) {
 }
 
 func (s *Store) RecordHistory(kind, machine string, durationSec float64, peakMemMB int, outcome string, at time.Time) error {
+	return s.RecordHistoryFull("", kind, machine, durationSec, peakMemMB, 0, 0, outcome, at)
+}
+
+func (s *Store) RecordHistoryFull(project, kind, machine string, durationSec float64, peakMemMB int, avgCores, peakCores float64, outcome string, at time.Time) error {
 	_, err := s.db.Exec(
-		`INSERT INTO job_history(kind, machine, duration_sec, peak_mem_mb, outcome, recorded_at)
-		 VALUES(?, ?, ?, ?, ?, ?)`,
-		kind, machine, durationSec, peakMemMB, outcome, at.Unix(),
+		`INSERT INTO job_history(project, kind, machine, duration_sec, peak_mem_mb, avg_cpu_cores, peak_cpu_cores, outcome, recorded_at)
+		 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		project, kind, machine, durationSec, peakMemMB, avgCores, peakCores, outcome, at.Unix(),
 	)
 	return err
 }
 
 func (s *Store) LoadHistoryStats() (map[string]model.HistoryStats, error) {
 	rows, err := s.db.Query(
-		`SELECT kind, machine, duration_sec, peak_mem_mb, outcome FROM job_history ORDER BY recorded_at DESC LIMIT 2000`,
+		`SELECT project, kind, machine, duration_sec, peak_mem_mb, avg_cpu_cores, peak_cpu_cores, outcome FROM job_history ORDER BY recorded_at DESC LIMIT 2000`,
 	)
 	if err != nil {
 		return nil, err
@@ -244,28 +260,43 @@ func (s *Store) LoadHistoryStats() (map[string]model.HistoryStats, error) {
 	defer rows.Close()
 
 	type bucket struct {
-		kind, machine string
-		durs          []float64
-		peakMem       int
-		pass, infra   int
+		project, kind, machine string
+		durs                   []float64
+		mems                   []float64
+		cores                  []float64
+		peakMem                int
+		pass, infra            int
 	}
 	buckets := map[string]*bucket{}
 	for rows.Next() {
-		var kind, machine, outcome string
-		var dur float64
+		var project, kind, machine, outcome string
+		var dur, avgC, peakC float64
 		var peak int
-		if err := rows.Scan(&kind, &machine, &dur, &peak, &outcome); err != nil {
+		if err := rows.Scan(&project, &kind, &machine, &dur, &peak, &avgC, &peakC, &outcome); err != nil {
 			return nil, err
 		}
 		k := kind + "\x00" + machine
 		b, ok := buckets[k]
 		if !ok {
-			b = &bucket{kind: kind, machine: machine}
+			b = &bucket{project: project, kind: kind, machine: machine}
 			buckets[k] = b
+		}
+		if b.project == "" && project != "" {
+			b.project = project
 		}
 		if outcome == "done" {
 			b.durs = append(b.durs, dur)
 			b.pass++
+			if peak > 0 {
+				b.mems = append(b.mems, float64(peak))
+			}
+			cVal := peakC
+			if cVal <= 0 {
+				cVal = avgC
+			}
+			if cVal > 0 {
+				b.cores = append(b.cores, cVal)
+			}
 		} else if outcome == "infra" {
 			b.infra++
 		}
@@ -280,13 +311,18 @@ func (s *Store) LoadHistoryStats() (map[string]model.HistoryStats, error) {
 	out := make(map[string]model.HistoryStats, len(buckets))
 	for k, b := range buckets {
 		sort.Float64s(b.durs)
+		sort.Float64s(b.mems)
+		sort.Float64s(b.cores)
 		out[k] = model.HistoryStats{
+			Project:    b.project,
 			Kind:       b.kind,
 			Machine:    b.machine,
 			Samples:    len(b.durs),
 			P50Sec:     percentile(b.durs, 0.50),
 			P80Sec:     percentile(b.durs, 0.80),
 			PeakMemMB:  b.peakMem,
+			P95MemMB:   int(percentile(b.mems, 0.95)),
+			P95Cores:   percentile(b.cores, 0.95),
 			PassCount:  b.pass,
 			InfraFails: b.infra,
 		}
