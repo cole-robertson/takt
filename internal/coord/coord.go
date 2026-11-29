@@ -1163,6 +1163,11 @@ func (c *Coordinator) cancelLocked(jobID, reason, wasteCause string) error {
 		cancel()
 		delete(c.cancels, jobID)
 	}
+	if j.Machine != "" {
+		if m, mok, _ := c.store.GetMachine(j.Machine); mok {
+			go c.stopOnWorker(m, jobID)
+		}
+	}
 	j.State = model.StateCancelled
 	j.Reason = reason
 	j.WasteCause = wasteCause

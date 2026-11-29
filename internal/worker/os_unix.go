@@ -490,8 +490,28 @@ func Thaw(jobID string) error {
 
 // Stop terminates a job's systemd scope on Linux.
 func Stop(jobID string) error {
+	clean := sanitizeUnit(jobID)
 	if hasSystemdUser() {
-		return exec.Command("systemctl", "--user", "stop", "takt-"+sanitizeUnit(jobID)+".scope").Run()
+		units := []string{"takt-" + clean + ".scope"}
+		for att := 0; att <= 5; att++ {
+			units = append(units,
+				fmt.Sprintf("takt-%s-r%d.scope", clean, att),
+				fmt.Sprintf("takt-runner-%s-r%d.service", clean, att),
+			)
+		}
+		args := append([]string{"--user", "stop"}, units...)
+		_ = exec.Command("systemctl", args...).Run()
+	}
+	// Also stop any detached runner process group recorded by pidfile (macOS / non-systemd).
+	for att := 0; att <= 5; att++ {
+		dir := JobRuntimeDir(jobID, att)
+		if pid := readPIDFile(dir); pid > 0 {
+			_ = syscall.Kill(-pid, syscall.SIGTERM)
+			_ = syscall.Kill(pid, syscall.SIGTERM)
+			time.Sleep(100 * time.Millisecond)
+			_ = syscall.Kill(-pid, syscall.SIGKILL)
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+		}
 	}
 	return nil
 }
