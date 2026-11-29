@@ -9,6 +9,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -210,7 +211,12 @@ func runServe() int {
 // selfUpdate replaces this binary with the coordinator's build when they
 // differ, and reports whether it did.
 func selfUpdate(ctx context.Context, cfg link.WorkerConfig, exe string) bool {
-	client := &http.Client{Timeout: 2 * time.Minute, Transport: &http.Transport{TLSClientConfig: link.TLSConfigPinned(cfg.Pin)}}
+	client := &http.Client{Timeout: 2 * time.Minute, Transport: &http.Transport{
+		TLSClientConfig: link.TLSConfigPinned(cfg.Pin),
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			return (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, network, link.ResolveLocal(ctx, addr))
+		},
+	}}
 	get := func(path string) (*http.Response, error) {
 		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(cfg.URL, "/")+path, nil)
 		return client.Do(req)

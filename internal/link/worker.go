@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"os/exec"
+	"runtime"
 	"strings"
 	"time"
 
@@ -63,7 +64,7 @@ func serveOnce(ctx context.Context, cfg WorkerConfig, hello Hello, handler http.
 		host = net.JoinHostPort(u.Hostname(), "443")
 	}
 	d := &tls.Dialer{NetDialer: &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 15 * time.Second}, Config: TLSConfigPinned(cfg.Pin)}
-	raw, err := d.DialContext(ctx, "tcp", host)
+	raw, err := d.DialContext(ctx, "tcp", ResolveLocal(ctx, host))
 	if err != nil {
 		return err
 	}
@@ -110,6 +111,26 @@ func serveOnce(ctx context.Context, cfg WorkerConfig, hello Hello, handler http.
 	srv.ServeConn(&bufConn{Conn: conn, r: br}, &http2.ServeConnOpts{Context: ctx, Handler: handler})
 	close(done)
 	return errors.New("connection closed")
+}
+
+// ResolveLocal turns a .local name into an IPv4 address through the
+// system's resolver (nss-mdns), which Go's own resolver can't use in a
+// static binary on Linux. Other names, and failures, pass through.
+func ResolveLocal(ctx context.Context, hostport string) string {
+	host, port, err := net.SplitHostPort(hostport)
+	if err != nil || !strings.HasSuffix(strings.ToLower(host), ".local") || runtime.GOOS != "linux" {
+		return hostport
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "getent", "ahostsv4", host).Output()
+	if err != nil {
+		return hostport
+	}
+	if f := strings.Fields(string(out)); len(f) > 0 && net.ParseIP(f[0]) != nil {
+		return net.JoinHostPort(f[0], port)
+	}
+	return hostport
 }
 
 // ExecHandler serves the coordinator's /exec: it runs `bin worker <args>`
