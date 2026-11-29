@@ -33,6 +33,7 @@ Measured continuously in `takt status`: submit-to-result (median and p90), queue
 ## Principles
 
 1. **Place by fit, never degrade silently.** A job runs where its needs and the machine's own constraints are met, or it waits. A slow machine is never a silent fallback for browser tests.
+   A request no eligible machine can ever give (more memory than its size, or than it has free after 2 minutes counting Takt's own jobs as memory that comes back; more than twice its cores) is clamped to the most the best of them can give, reservation and memory cap both, and `takt status`, the job's log and the coordinator's log say so. It never waits forever.
 2. **Reserve, and check real memory.** Admission checks declared (or learned peak) cores, RAM, and GPU against active reservations, plus a live `MemAvailable` and Linux PSI (`memory.pressure`) safety floor.
 3. **Priority classes with aging, nomination, and cheap preemption.** Four classes (`ship`, `check`, `explore`, `idle`) with aging within each class. Preemption picks the victim with the least work invested, nominates the machine atomically so nothing steals the slot, and on Linux uses `cgroup.freeze` + `memory.reclaim` before resorting to kill-and-requeue.
 4. **Learn from history.** Record duration, peak RAM, and pass/infra-fail rates per `(job_kind, machine)`. Use p80 durations for backfill windows and 2x expected duration for hung-job warnings.

@@ -947,6 +947,11 @@ func (c *Coordinator) scheduleTick() {
 			if act.GrantedCores > 0 && act.GrantedCores < j.Needs.Cores {
 				j.Needs.Cores = act.GrantedCores
 			}
+			if act.ClampMemMB > 0 {
+				j.MemClampMB = act.ClampMemMB
+				j.ClampNote = act.ClampNote
+				fmt.Fprintf(os.Stderr, "takt: job %s clamped on %s: %s\n", j.ID, act.Machine, act.ClampNote)
+			}
 			j.State = model.StateRunning
 			j.Machine = act.Machine
 			j.StartedAt = now
@@ -1039,6 +1044,12 @@ func (c *Coordinator) runJob(j model.Job, m model.Machine) {
 	capMem := j.Needs.MemMB
 	if eff.MemMB > capMem {
 		capMem = eff.MemMB
+	}
+	if j.MemClampMB > 0 && capMem > j.MemClampMB {
+		capMem = j.MemClampMB
+	}
+	if j.ClampNote != "" {
+		_, _ = fmt.Fprintln(logFile, "takt: "+j.ClampNote)
 	}
 	req := worker.ExecRequest{
 		JobID:         j.ID,
@@ -1283,6 +1294,7 @@ func (c *Coordinator) handleMemoryCapOOM(j model.Job, m model.Machine, capMemMB,
 	if j.Retries == 0 && bumped > capMemMB {
 		j.Retries++
 		j.Needs.MemMB = bumped
+		j.MemClampMB, j.ClampNote = 0, "" // judged again against the bigger ask
 		j.State = model.StateQueued
 		j.Machine = ""
 		j.PeakMemMB = observed
@@ -1833,6 +1845,19 @@ func explainWaitReason(
 		return "coordinator draining for restart"
 	}
 	n := sched.EffectiveNeeds(j, history)
+	plain := make([]model.Machine, 0, len(machines))
+	for _, m := range machines {
+		plain = append(plain, m.Machine)
+	}
+	n, clampNote := sched.ClampNeeds(plain, func(name string) sched.MachineUsage { return usageByMachine[name] }, j, n, now)
+	why := explainRefusals(j, n, machines, usageByMachine, noms, now)
+	if clampNote != "" {
+		return clampNote + "; " + why
+	}
+	return why
+}
+
+func explainRefusals(j model.Job, n model.Needs, machines []model.MachineStatus, usageByMachine map[string]sched.MachineUsage, noms map[string]sched.Nomination, now time.Time) string {
 	var featMatch []model.MachineStatus
 	for _, m := range machines {
 		if !m.Online {

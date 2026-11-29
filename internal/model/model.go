@@ -314,6 +314,8 @@ type Job struct {
 	PeakMemMB     int               `json:"peak_mem_mb,omitempty"`
 	ReservedMemMB int               `json:"reserved_mem_mb,omitempty"`
 	ReservedCores int               `json:"reserved_cores,omitempty"`
+	MemClampMB    int               `json:"mem_clamp_mb,omitempty"` // Memory it runs with because no eligible machine could give what it asked
+	ClampNote     string            `json:"clamp_note,omitempty"`
 	AvgCPUCores   float64           `json:"avg_cpu_cores,omitempty"`
 	PeakCPUCores  float64           `json:"peak_cpu_cores,omitempty"`
 	ShipSec       float64           `json:"ship_sec,omitempty"`

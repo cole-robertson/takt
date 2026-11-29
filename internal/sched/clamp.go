@@ -1,0 +1,91 @@
+package sched
+
+import (
+	"fmt"
+	"time"
+
+	"takt.now/takt/internal/model"
+)
+
+// ClampAfter is how long a request that fits a machine's size, but not what it
+// has free, waits before it is clamped to what the machine has.
+const ClampAfter = 2 * time.Minute
+
+// MemCeilingMB is the most memory m can realistically give j: what is free
+// now plus what Takt's own jobs there hold (they end), less the headroom
+// admission keeps. A container job in a Docker VM gets the VM's memory.
+func MemCeilingMB(m model.Machine, u MachineUsage, j model.Job) int {
+	if InDockerVM(m, j) {
+		return m.Docker.MemMB
+	}
+	headroom := memHeadroomMB(m)
+	ceiling := m.MemTotalMB - headroom
+	if m.MemAvailMB > 0 {
+		hostHeld := u.MemMB - u.VMMemMB
+		if hostHeld < 0 {
+			hostHeld = 0
+		}
+		if live := m.MemAvailMB + hostHeld - headroom; live < ceiling || ceiling <= 0 {
+			ceiling = live
+		}
+	}
+	return ceiling
+}
+
+// ClampNeeds shrinks a request no eligible machine could ever satisfy to the
+// most the best of them can give, so it runs instead of waiting forever. It
+// returns the needs to admit with and a note saying what was clamped, or the
+// needs unchanged and "" when something can fit them (or nothing is online to
+// judge by, or the best ceiling is too small to be worth running in).
+func ClampNeeds(machines []model.Machine, usageOf func(string) MachineUsage, j model.Job, n model.Needs, now time.Time) (model.Needs, string) {
+	probe := n
+	probe.MemMB = 0
+	probe.Cores = 1
+	bestMem, bestMemOn, hardBest := 0, "", 0
+	bestCores, bestCoresOn := 0, ""
+	for _, m := range machines {
+		if !MachineFitsStatic(m, j, probe, now) {
+			continue
+		}
+		hard := m.MemTotalMB - memHeadroomMB(m)
+		if InDockerVM(m, j) {
+			hard = m.Docker.MemMB
+		}
+		if hard > hardBest {
+			hardBest = hard
+		}
+		if c := MemCeilingMB(m, usageOf(m.Name), j); c > bestMem {
+			bestMem, bestMemOn = c, m.Name
+		}
+		if c := m.EffectiveCores(); c > bestCores {
+			bestCores, bestCoresOn = c, m.Name
+		}
+	}
+	if bestMemOn == "" {
+		return n, ""
+	}
+	var notes []string
+	// Beyond every machine's size it can never fit; beyond what they have free
+	// it might, once other programs let go, so it waits ClampAfter first.
+	impossible := n.MemMB > hardBest
+	waited := !j.CreatedAt.IsZero() && now.Sub(j.CreatedAt) >= ClampAfter
+	if n.MemMB > bestMem && bestMem >= MinLearnedMemMB && (impossible || waited) {
+		clamped := (bestMem / 256) * 256
+		notes = append(notes, fmt.Sprintf("%dMB asked is more than any eligible machine can give, so it runs with %dMB, the most %s can (memory cap too)", n.MemMB, clamped, bestMemOn))
+		n.MemMB = clamped
+	}
+	// Elastic grants go down to half the asked cores; past twice the biggest
+	// machine nothing could ever start it.
+	if bestCores > 0 && (n.Cores+1)/2 > bestCores {
+		notes = append(notes, fmt.Sprintf("%d cores asked, %s has %d, so it runs with %d", n.Cores, bestCoresOn, bestCores, bestCores))
+		n.Cores = bestCores
+	}
+	if len(notes) == 0 {
+		return n, ""
+	}
+	note := notes[0]
+	if len(notes) > 1 {
+		note += "; " + notes[1]
+	}
+	return n, note
+}

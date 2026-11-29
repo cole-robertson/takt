@@ -55,6 +55,8 @@ type Action struct {
 	JobID        string
 	Machine      string
 	GrantedCores int // Elastic core grant (<= asked cores); 0 means EffectiveNeeds.Cores
+	ClampMemMB   int // Set when the job asked more memory than any eligible machine can give
+	ClampNote    string
 	Reason       string
 	PreemptMode  PreemptMode
 	ExpectedAt   time.Time
@@ -344,6 +346,9 @@ func EffectiveNeeds(j model.Job, history map[string]model.HistoryStats) model.Ne
 	} else if maxMem > n.MemMB {
 		n.MemMB = maxMem
 	}
+	if j.MemClampMB > 0 && n.MemMB > j.MemClampMB {
+		n.MemMB = j.MemClampMB
+	}
 	return n
 }
 
@@ -570,6 +575,11 @@ func Plan(snap Snapshot) []Action {
 			continue
 		}
 		n := EffectiveNeeds(j, snap.History)
+		usageOf := func(name string) MachineUsage {
+			u := used[name]
+			return MachineUsage{Cores: u.cores, MemMB: u.memMB, VMMemMB: u.vmMemMB, GPUMemMB: u.gpuMemMB, Jobs: u.jobs, Exclusive: u.exclusive}
+		}
+		n, clampNote := ClampNeeds(snap.Machines, usageOf, j, n, now)
 
 		// 1. Find all feasible machines right now (full asked cores first, then elastic >= ceil(cores/2)).
 		type cand struct {
@@ -626,12 +636,17 @@ func Plan(snap Snapshot) []Action {
 					bestScore = sc
 				}
 			}
-			actions = append(actions, Action{
+			start := Action{
 				Kind:         ActionStart,
 				JobID:        j.ID,
 				Machine:      best.m.Name,
 				GrantedCores: best.grantedCores,
-			})
+			}
+			if clampNote != "" {
+				start.ClampMemMB = n.MemMB
+				start.ClampNote = clampNote
+			}
+			actions = append(actions, start)
 			// Account for reservation immediately so subsequent placements in this tick see it.
 			u := used[best.m.Name]
 			u.cores += best.grantedCores
