@@ -167,6 +167,7 @@ func New(cfg Config) (*Coordinator, error) {
 		local.LastSuccessAt = existing.LastSuccessAt
 	}
 	_ = st.UpsertMachine(local)
+	c.loadSealed()
 	return c, nil
 }
 
@@ -660,7 +661,10 @@ func (c *Coordinator) Submit(j model.Job) (model.Job, error) {
 
 	c.mu.Lock()
 	if len(sealedCopy) > 0 {
-		c.sealedSecrets[j.ID] = sealedCopy
+		if err := c.keepSealedLocked(j.ID, sealedCopy); err != nil {
+			// Still runs if the coordinator stays up; a restart would fail it loudly.
+			fmt.Fprintf(os.Stderr, "takt: could not keep job %s's sealed secrets across a restart: %v\n", j.ID, err)
+		}
 	}
 	active, _ := c.store.ListJobsByStates(model.StateQueued, model.StateRunning)
 
@@ -1457,7 +1461,9 @@ func (c *Coordinator) Unpin(jobID string) (model.Job, error) {
 		}
 		if len(sealed) > 0 {
 			c.mu.Lock()
-			c.sealedSecrets[j.ID] = sealed
+			if err := c.keepSealedLocked(j.ID, sealed); err != nil {
+				fmt.Fprintf(os.Stderr, "takt: could not keep job %s's sealed secrets across a restart: %v\n", j.ID, err)
+			}
 			c.mu.Unlock()
 		}
 	}
@@ -1540,7 +1546,9 @@ func (c *Coordinator) notifyWaiters(j model.Job) {
 func (c *Coordinator) notifyWaitersLocked(j model.Job) {
 	chans := c.waiters[j.ID]
 	delete(c.waiters, j.ID)
-	delete(c.sealedSecrets, j.ID)
+	if j.State.Terminal() {
+		c.dropSealedLocked(j.ID)
+	}
 	for _, ch := range chans {
 		select {
 		case ch <- j:

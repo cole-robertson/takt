@@ -1,0 +1,92 @@
+package coord
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"takt.now/takt/internal/model"
+	"takt.now/takt/internal/secrets"
+)
+
+func TestQueuedJobsSealedSecretsSurviveARestart(t *testing.T) {
+	stateDir := t.TempDir()
+	t.Setenv("TAKT_STATE_DIR", stateDir)
+	c, err := New(Config{StateDir: stateDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	local, _, _ := c.store.GetMachine("local")
+	const secretVal = "restart-proof-secret-value-42"
+	ct, err := secrets.Seal(local.PubKey, map[string]string{"API_KEY": secretVal})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A darwin-only job never starts here, so it stays queued across the restart.
+	j, err := c.Submit(model.Job{
+		Command: "true", Kind: "k", Detached: true, NoCache: true,
+		SecretNames:   []string{"API_KEY"},
+		SealedSecrets: map[string]string{"local": ct, "mac-mini": "other-box"},
+		Needs:         model.Needs{Cores: 1, MemMB: 128, Features: []string{"no-such-feature"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Close()
+
+	path := filepath.Join(stateDir, "sealed", j.ID+".json")
+	st, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("sealed file: %v", err)
+	}
+	if st.Mode().Perm() != 0o600 {
+		t.Fatalf("sealed file mode %v, want 0600", st.Mode().Perm())
+	}
+	if dir, _ := os.Stat(filepath.Dir(path)); dir.Mode().Perm() != 0o700 {
+		t.Fatalf("sealed dir mode %v, want 0700", dir.Mode().Perm())
+	}
+	raw, _ := os.ReadFile(path)
+	if strings.Contains(string(raw), secretVal) {
+		t.Fatal("plaintext secret on disk")
+	}
+	db, _ := os.ReadFile(filepath.Join(stateDir, "takt.db"))
+	if strings.Contains(string(db), ct) {
+		t.Fatal("sealed box in the database")
+	}
+
+	c2, err := New(Config{StateDir: stateDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c2.Close()
+	if got := c2.sealedSecrets[j.ID]; got["local"] != ct || got["mac-mini"] != "other-box" {
+		t.Fatalf("sealed secrets not restored: %v", got)
+	}
+	if err := c2.Cancel(j.ID, "test"); err != nil {
+		t.Fatal(err)
+	}
+	c2.notifyWaiters(func() model.Job { x, _, _ := c2.store.GetJob(j.ID); return x }())
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("sealed file should go when the job ends, stat err=%v", err)
+	}
+	if _, ok := c2.sealedSecrets[j.ID]; ok {
+		t.Fatal("sealed secrets kept in memory after the job ended")
+	}
+}
+
+func TestSealedFilesOfEndedJobsAreRemovedAtStart(t *testing.T) {
+	stateDir := t.TempDir()
+	dir := filepath.Join(stateDir, "sealed")
+	_ = os.MkdirAll(dir, 0o700)
+	_ = os.WriteFile(filepath.Join(dir, "gone.json"), []byte(`{"local":"x"}`), 0o600)
+	_ = os.WriteFile(filepath.Join(dir, ".tmp-123"), []byte(`x`), 0o600)
+	c, err := New(Config{StateDir: stateDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+		t.Fatalf("leftover sealed files: %v", entries)
+	}
+}
