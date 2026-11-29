@@ -386,8 +386,13 @@ func (c *Coordinator) probeAllMachines() {
 	c.triggerTick()
 }
 
+// ProbeTimeout bounds one heartbeat probe. Reaching the host is bounded much
+// tighter by the SSH dial and keepalive timeouts (4 s); this only caps how
+// long a reachable but busy worker may take to print its numbers.
+const ProbeTimeout = 15 * time.Second
+
 func (c *Coordinator) probeRemoteMachine(m model.Machine) {
-	probeTimeout := 4 * time.Second
+	probeTimeout := ProbeTimeout
 	if c.heartbeatInterval < 2*time.Second && c.heartbeatInterval < probeTimeout {
 		probeTimeout = c.heartbeatInterval
 	}
@@ -426,6 +431,22 @@ func (c *Coordinator) probeRemoteMachine(m model.Machine) {
 		updated.LastProbeAt = now
 		c.mergeExtraTools(&updated)
 		_ = c.store.UpsertMachine(updated)
+		return
+	}
+
+	if taktssh.IsSlow(err) {
+		// The SSH session was open and the host answered keepalives, so it is
+		// reachable, only busy. Keep its last numbers and never call it offline.
+		c.mu.Lock()
+		if hb, ok := c.hbState[m.Name]; ok {
+			hb.lastSeen = now
+			hb.missed = 0
+			hb.nextRetryAt = time.Time{}
+			hb.retryBackoff = OfflineRetryBase
+		}
+		c.mu.Unlock()
+		// An offline machine comes back only with a full answer, so the
+		// scheduler never places work on numbers from before it went away.
 		return
 	}
 

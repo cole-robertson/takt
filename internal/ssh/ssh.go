@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -233,11 +234,38 @@ func (p *Pool) getClient(ctx context.Context, target string) (*gossh.Client, err
 	return client, nil
 }
 
+// UnreachableError means no SSH session could be opened to the host: the
+// dial, handshake, keepalive, or session open failed. Only this kind of
+// failure says a machine is offline.
+type UnreachableError struct{ Err error }
+
+func (e *UnreachableError) Error() string { return e.Err.Error() }
+func (e *UnreachableError) Unwrap() error { return e.Err }
+
+// SlowError means the session was open and the host still answered SSH
+// keepalives, but the remote command did not finish before ctx expired.
+type SlowError struct{ Err error }
+
+func (e *SlowError) Error() string { return "remote command still running: " + e.Err.Error() }
+func (e *SlowError) Unwrap() error { return e.Err }
+
+// IsUnreachable reports whether err means the SSH host could not be reached.
+func IsUnreachable(err error) bool {
+	var u *UnreachableError
+	return errors.As(err, &u)
+}
+
+// IsSlow reports whether err is a remote command that outlived its deadline on a reachable host.
+func IsSlow(err error) bool {
+	var s *SlowError
+	return errors.As(err, &s)
+}
+
 // Run executes a remote command over SSH, streaming stdout/stderr.
 func (p *Pool) Run(ctx context.Context, target, command string, stdin io.Reader, stdout, stderr io.Writer) error {
 	client, err := p.getClient(ctx, target)
 	if err != nil {
-		return err
+		return &UnreachableError{Err: err}
 	}
 	sess, err := client.NewSession()
 	if err != nil {
@@ -248,11 +276,11 @@ func (p *Pool) Run(ctx context.Context, target, command string, stdin io.Reader,
 		p.mu.Unlock()
 		client, err = p.getClient(ctx, target)
 		if err != nil {
-			return err
+			return &UnreachableError{Err: err}
 		}
 		sess, err = client.NewSession()
 		if err != nil {
-			return err
+			return &UnreachableError{Err: err}
 		}
 	}
 	defer sess.Close()
@@ -268,7 +296,23 @@ func (p *Pool) Run(ctx context.Context, target, command string, stdin io.Reader,
 	case <-ctx.Done():
 		_ = sess.Signal(gossh.SIGTERM)
 		_ = sess.Close()
-		return ctx.Err()
+		if ctx.Err() != context.DeadlineExceeded {
+			return ctx.Err() // cancelled by the caller, not a verdict on the host
+		}
+		// Tell a busy host apart from a dead link: a half-open connection
+		// (suspended laptop, pulled cable) stops answering keepalives too.
+		kaCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		kaErr := sendKeepalive(kaCtx, client)
+		cancel()
+		if kaErr != nil {
+			p.mu.Lock()
+			if p.clients[target] == client {
+				delete(p.clients, target)
+			}
+			p.mu.Unlock()
+			return &UnreachableError{Err: fmt.Errorf("ssh %s: no keepalive answer after %v: %w", target, ctx.Err(), kaErr)}
+		}
+		return &SlowError{Err: ctx.Err()}
 	}
 }
 
