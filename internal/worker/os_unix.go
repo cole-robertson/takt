@@ -242,6 +242,9 @@ func probeFeatures() []string {
 	if macVMReady() {
 		feats = append(feats, "macos-vm") // macOS jobs run in fresh Tart VMs here
 	}
+	if macImagePulled(MacOSXcodeImage) {
+		feats = append(feats, "macos-vm-xcode") // and jobs that need Xcode or a simulator
+	}
 	for name, cmdStr := range probes {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		err := exec.CommandContext(ctx, "sh", "-c", cmdStr).Run()

@@ -27,6 +27,7 @@ import (
 type ExecRequest struct {
 	JobID         string           `json:"job_id"`
 	Attempt       int              `json:"attempt,omitempty"`
+	Features      []string         `json:"features,omitempty"` // what the job asked for (picks a macOS VM image)
 	Command       string           `json:"command"`
 	WorkDir       string           `json:"work_dir,omitempty"`
 	WorkSubdir    string           `json:"work_subdir,omitempty"`

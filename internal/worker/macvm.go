@@ -19,8 +19,13 @@ import (
 // shared into the VM, so its results and artifacts land where the worker
 // reads them. Apple allows two macOS VMs per Mac at a time.
 
-// MacOSVMImage is the Tart image macOS jobs run in.
-var MacOSVMImage = "ghcr.io/cirruslabs/macos-tahoe-xcode:latest"
+// MacOSBaseImage is the image most macOS jobs run in: macOS with the
+// command line tools and Homebrew (27 GB). MacOSXcodeImage adds Xcode and
+// its simulators (71 GB) for jobs that ask for xcode or ios-simulator.
+var (
+	MacOSBaseImage  = "ghcr.io/cirruslabs/macos-tahoe-base:latest"
+	MacOSXcodeImage = "ghcr.io/cirruslabs/macos-tahoe-xcode:latest"
+)
 
 // MaxMacVMs is how many macOS VMs Apple's licence lets one Mac run at once.
 const MaxMacVMs = 2
@@ -28,8 +33,12 @@ const MaxMacVMs = 2
 const macVMShare = "/Volumes/My Shared Files/work"
 
 // macVMReady says whether this Mac can run macOS jobs in VMs: Tart is
-// installed and the image is downloaded.
+// installed and an image is downloaded.
 func macVMReady() bool {
+	return macImagePulled(MacOSBaseImage) || macImagePulled(MacOSXcodeImage)
+}
+
+func macImagePulled(image string) bool {
 	if runtime.GOOS != "darwin" || tartBin() == "" {
 		return false
 	}
@@ -40,11 +49,25 @@ func macVMReady() bool {
 		return false
 	}
 	for _, l := range strings.Fields(out) {
-		if l == MacOSVMImage || strings.HasPrefix(l, strings.TrimSuffix(MacOSVMImage, ":latest")+"@") {
+		if l == image || strings.HasPrefix(l, strings.TrimSuffix(image, ":latest")+"@") {
 			return true
 		}
 	}
 	return false
+}
+
+// macImageFor picks the image a job runs in: Xcode's when it asks for
+// Xcode or a simulator (or only that one is here), the base image otherwise.
+func macImageFor(features []string) string {
+	for _, f := range features {
+		if f == "xcode" || f == "ios-simulator" {
+			return MacOSXcodeImage
+		}
+	}
+	if !macImagePulled(MacOSBaseImage) {
+		return MacOSXcodeImage
+	}
+	return MacOSBaseImage
 }
 
 // runInMacVM runs a job's prepare step and command in a fresh macOS VM.
@@ -52,8 +75,9 @@ func runInMacVM(ctx context.Context, req ExecRequest, checkout string, out io.Wr
 	vm := fmt.Sprintf("takt-%s-r%d", sanitizeUnit(req.JobID), req.Attempt)
 	start := time.Now()
 	_, _ = tart(context.Background(), "delete", vm) // left by an earlier try of this attempt
-	fmt.Fprintf(out, "takt: starting a macOS VM from %s\n", MacOSVMImage)
-	if _, err := tart(ctx, "clone", MacOSVMImage, vm); err != nil {
+	image := macImageFor(req.Features)
+	fmt.Fprintf(out, "takt: starting a macOS VM from %s\n", image)
+	if _, err := tart(ctx, "clone", image, vm); err != nil {
 		return ExecResult{ExitCode: 1, InfraError: "macOS VM: " + err.Error()}
 	}
 	defer func() {

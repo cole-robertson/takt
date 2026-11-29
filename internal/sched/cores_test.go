@@ -84,7 +84,7 @@ func TestStockMacTakesNoJobsUntilTartVMs(t *testing.T) {
 }
 
 func TestAMacWithVMsTakesOnlyMacJobsTwoAtATime(t *testing.T) {
-	mac := model.Machine{Name: "mac-mini", OS: "darwin", Link: true, Online: true, Cores: 10, MemTotalMB: 16384, MemAvailMB: 12000, Features: []string{"darwin", "arm64", "macos-vm"}}
+	mac := model.Machine{Name: "mac-mini", OS: "darwin", Link: true, Online: true, Cores: 10, MemTotalMB: 16384, MemAvailMB: 12000, Features: []string{"darwin", "arm64", "macos-vm", "macos-vm-xcode"}}
 	ios := model.Job{Needs: model.Needs{Cores: 4, MemMB: 4096, Features: []string{"darwin", "xcode", "ios-simulator"}, RequiredTools: []string{"bundle"}}}
 	linux := model.Job{Needs: model.Needs{Cores: 1, MemMB: 512}}
 	if !MachineFitsNow(mac, usage{}, ios, ios.Needs, time.Now()) {
@@ -95,5 +95,14 @@ func TestAMacWithVMsTakesOnlyMacJobsTwoAtATime(t *testing.T) {
 	}
 	if MachineFitsNow(mac, usage{jobs: 2, cores: 4, memMB: 8192}, ios, ios.Needs, time.Now()) {
 		t.Fatal("a third macOS VM started")
+	}
+	base := mac
+	base.Features = []string{"darwin", "arm64", "macos-vm"} // no Xcode image yet
+	clippy := model.Job{Needs: model.Needs{Cores: 4, MemMB: 4096, Features: []string{"darwin"}}}
+	if !MachineFitsStatic(base, clippy, clippy.Needs, time.Now()) {
+		t.Fatal("a plain macOS job waited for the Xcode image")
+	}
+	if MachineFitsStatic(base, ios, ios.Needs, time.Now()) {
+		t.Fatal("an Xcode job landed where only the base image is")
 	}
 }

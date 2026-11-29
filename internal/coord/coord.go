@@ -1055,6 +1055,7 @@ func (c *Coordinator) runJob(j model.Job, m model.Machine) {
 		WorkSubdir:    j.WorkSubdir,
 		Cores:         capCores,
 		MemMB:         capMem,
+		Features:      j.Needs.Features,
 		SidecarMemMB:  sched.SidecarCapMB(j, history, eff.SidecarMemMB, capMem),
 		Priority:      j.Priority,
 		TimeoutSec:    j.TimeoutSec,

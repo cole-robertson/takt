@@ -495,6 +495,9 @@ func featuresFit(m model.Machine, n model.Needs) bool {
 	}
 	for _, req := range n.Features {
 		if takesOnlyMacJobs(m) && macVMFeatures[req] {
+			if (req == "xcode" || req == "ios-simulator") && !m.HasFeature("macos-vm-xcode") {
+				return false // only the base image is here so far
+			}
 			continue
 		}
 		if !m.HasFeature(req) {
