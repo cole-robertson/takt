@@ -317,8 +317,11 @@ func reapInterval(configured time.Duration) time.Duration {
 // coordinator no longer considers running there: cancelled or failed-fast
 // jobs whose stop never reached the worker, attempts left behind when a job
 // failed over to another machine, and daemons a finished job left in its
-// scope. The keep list is every attempt of a job that is not terminal,
+// scope once FinishedKeep has passed. The keep list is every attempt of a job that is not terminal,
 // which includes everything reattachRunningJobs adopted (it runs first).
+// FinishedKeep is how long the reaper leaves a finished job's leftovers alone.
+var FinishedKeep = 6 * time.Hour
+
 func (c *Coordinator) reapAllMachines() {
 	machines, err := c.store.ListMachines()
 	if err != nil {
@@ -327,6 +330,12 @@ func (c *Coordinator) reapAllMachines() {
 	live, err := c.store.ListJobsByStates(model.StateQueued, model.StateRunning, model.StatePaused)
 	if err != nil {
 		return // never sweep without knowing what runs
+	}
+	// Daemons a job that ended normally left behind (a shared Postgres a
+	// host-mode CI started for its siblings) live for FinishedKeep, so jobs
+	// still using them aren't cut off; cancelled and lost jobs go at once.
+	if done, err := c.store.ListJobsEndedSince(time.Now().Add(-FinishedKeep), model.StateDone, model.StateFailed); err == nil {
+		live = append(live, done...)
 	}
 	keep := map[string][]string{}
 	for _, j := range live {

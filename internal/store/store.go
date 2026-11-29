@@ -203,6 +203,21 @@ func (s *Store) ListJobsByStates(states ...model.JobState) ([]model.Job, error) 
 	return scanJobs(rows)
 }
 
+// ListJobsEndedSince returns jobs in the given states that ended at or after since.
+func (s *Store) ListJobsEndedSince(since time.Time, states ...model.JobState) ([]model.Job, error) {
+	all, err := s.ListJobsByStates(states...)
+	if err != nil {
+		return nil, err
+	}
+	var out []model.Job
+	for _, j := range all {
+		if !j.EndedAt.Before(since) {
+			out = append(out, j)
+		}
+	}
+	return out, nil
+}
+
 func (s *Store) ListRecentJobs(limit int) ([]model.Job, error) {
 	rows, err := s.db.Query(`SELECT data FROM jobs ORDER BY created_at DESC LIMIT ?`, limit)
 	if err != nil {
