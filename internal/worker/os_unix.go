@@ -169,13 +169,41 @@ func probeMemory() (totalMB, availMB int, psi float64) {
 					}
 				}
 			}
-			// Always keep a small desktop floor (1.5 GB) reserved on macOS.
-			if maxAvail := totalMB - 1536; maxAvail > 0 && availMB > maxAvail {
+			// Keep desktop floor (1.5 GB) plus active coding-agent sessions' RSS protected on macOS.
+			agentRSS := probeAgentSessionRSSMB()
+			reserve := 1536 + agentRSS
+			if maxAvail := totalMB - reserve; maxAvail > 0 && availMB > maxAvail {
 				availMB = maxAvail
 			}
 		}
 	}
 	return
+}
+
+func probeAgentSessionRSSMB() int {
+	out, err := exec.Command("ps", "-A", "-o", "comm=,rss=").Output()
+	if err != nil {
+		return 0
+	}
+	var kb int64
+	for _, line := range strings.Split(string(out), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
+			continue
+		}
+		rss, err := strconv.ParseInt(fields[len(fields)-1], 10, 64)
+		if err != nil {
+			continue
+		}
+		name := strings.ToLower(filepath.Base(strings.Join(fields[:len(fields)-1], " ")))
+		for _, k := range []string{"claude", "codex", "agy", "antigravity", "herdr", "cursor-agent", "gemini", "copilot", "opencode", "grok"} {
+			if name == k || strings.HasPrefix(name, k+"-") {
+				kb += rss
+				break
+			}
+		}
+	}
+	return int(kb / 1024)
 }
 
 func parseDarwinMemoryPressurePct(out string) int {
@@ -306,7 +334,40 @@ func Exec(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 	cmd.Stderr = out
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 
-	err := cmd.Run()
+	var err error
+	var memKilled bool
+	var peakWatchMB int
+	if !usedSystemd && req.MemMB > 0 {
+		if err := cmd.Start(); err != nil {
+			return ExecResult{ExitCode: 1, InfraError: err.Error()}
+		}
+		doneWatch := make(chan struct{})
+		pgid := cmd.Process.Pid
+		go func() {
+			t := time.NewTicker(2 * time.Second)
+			defer t.Stop()
+			for {
+				select {
+				case <-doneWatch:
+					return
+				case <-t.C:
+					rssMB := processGroupRSSMB(pgid)
+					if rssMB > peakWatchMB {
+						peakWatchMB = rssMB
+					}
+					if rssMB > req.MemMB {
+						memKilled = true
+						_ = syscall.Kill(-pgid, syscall.SIGKILL)
+						return
+					}
+				}
+			}
+		}()
+		err = cmd.Wait()
+		close(doneWatch)
+	} else {
+		err = cmd.Run()
+	}
 	res := ExecResult{}
 	if cmd.ProcessState != nil {
 		if ru, ok := cmd.ProcessState.SysUsage().(*syscall.Rusage); ok {
@@ -317,10 +378,21 @@ func Exec(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 			}
 		}
 	}
+	if peakWatchMB > res.PeakMemMB {
+		res.PeakMemMB = peakWatchMB
+	}
 	if usedSystemd {
 		if peak := readCgroupPeakMB(unit); peak > res.PeakMemMB {
 			res.PeakMemMB = peak
 		}
+	}
+	if memKilled {
+		res.ExitCode = 137
+		res.FailReason = fmt.Sprintf("killed: memory cap %s reached", formatMemCap(req.MemMB))
+		if out != nil {
+			fmt.Fprintln(out, "takt:", res.FailReason)
+		}
+		return res
 	}
 	if err == nil {
 		return res
@@ -415,4 +487,24 @@ func readCgroupOOMKills(unit string) int {
 		}
 	}
 	return 0
+}
+
+func processGroupRSSMB(pgid int) int {
+	out, err := exec.Command("ps", "-A", "-o", "pgid=,rss=").Output()
+	if err != nil {
+		return 0
+	}
+	var kb int64
+	for _, line := range strings.Split(string(out), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
+			continue
+		}
+		g, err1 := strconv.Atoi(fields[0])
+		r, err2 := strconv.ParseInt(fields[1], 10, 64)
+		if err1 == nil && err2 == nil && g == pgid {
+			kb += r
+		}
+	}
+	return int(kb / 1024)
 }

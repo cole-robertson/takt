@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 
+	"takt.now/takt/internal/protect"
 	taktssh "takt.now/takt/internal/ssh"
 )
 
@@ -75,14 +76,11 @@ func installSystemd(home, binPath string) error {
 	if err := os.MkdirAll(unitDir, 0o755); err != nil {
 		return err
 	}
-	sliceContent := `[Unit]
-Description=Slice for Takt worker jobs
-
-[Slice]
-MemoryAccounting=true
-CPUAccounting=true
-`
-	_ = os.WriteFile(filepath.Join(unitDir, "takt-jobs.slice"), []byte(sliceContent), 0o644)
+	if res, err := protect.EnsureSlices(""); err != nil {
+		fmt.Fprintf(os.Stderr, "warning: takt protect slices: %v\n", err)
+	} else if res.Message != "" {
+		fmt.Println(res.Message)
+	}
 
 	unit := fmt.Sprintf(`[Unit]
 Description=Takt job scheduler coordinator

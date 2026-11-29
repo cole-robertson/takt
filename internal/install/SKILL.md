@@ -10,6 +10,14 @@ metadata:
 
 Takt is a pure job runner across your machines (Linux, macOS, Windows). It queues work and never vetoes a task: a busy machine means wait for your result, never skip verification.
 
+## First step: protect your session
+
+At the start of a session, call `takt protect --self` (or the `takt` MCP `protect` tool). It is a fast no-op if your session is already protected:
+
+- **Linux**: attaches your session process tree to its own systemd scope in `takt-agents.slice` (`MemoryLow` guaranteed, `oomd` avoid), under `takt.slice`, so runaway jobs in `takt-jobs.slice` are always reclaimed and OOM-killed before your session. New sessions started with `takt agent --name <agent> -- <cmd>` are protected from launch.
+- **macOS**: Takt reserves active coding-agent RSS plus 1.5 GB desktop headroom during admission and enforces job `--mem` caps with a live RSS watchdog (macOS has no systemd cgroups).
+- **Windows**: Takt enforces job `--mem` caps via Windows Job Objects and reserves headroom during admission.
+
 ## Send heavy work to Takt, not your session
 
 Never run full test suites, compilers, browsers, video renders, or evals directly inside your session. Hand them to `takt run` (or the `takt` MCP `submit` tool) with realistic `--mem`, `--cores`, and a short human `--name` describing what the job does and for which project:

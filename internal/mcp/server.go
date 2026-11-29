@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"takt.now/takt/internal/coord"
 	"takt.now/takt/internal/model"
+	"takt.now/takt/internal/protect"
 )
 
 const queueNeverVetoes = "Takt queues work across your machines; it never vetoes a task. Submit work and wait for the result rather than skipping verification."
@@ -137,6 +139,17 @@ func ServeStdio(ctx context.Context, stateDir string) error {
 			"log_tail": tailLines(logs, 60),
 		}
 		return jsonResult(out), nil, nil
+	})
+
+	mcp.AddTool(srv, &mcp.Tool{
+		Name:        "protect",
+		Description: "Attach the calling agent session to its own protected systemd scope in takt-agents.slice (Linux) so runaway jobs in takt-jobs.slice are always OOM-killed before your session. Idempotent no-op if already protected; reports native headroom/watchdog status on macOS and Windows.",
+	}, func(_ context.Context, _ *mcp.CallToolRequest, _ EmptyInput) (*mcp.CallToolResult, any, error) {
+		res, err := protect.ProtectSelf(os.Getppid(), "")
+		if err != nil {
+			return nil, nil, err
+		}
+		return jsonResult(res), nil, nil
 	})
 
 	mcp.AddTool(srv, &mcp.Tool{

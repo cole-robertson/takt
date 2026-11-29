@@ -72,6 +72,10 @@ func main() {
 		runStatus(stateDir, args)
 	case "doctor":
 		runDoctor(stateDir, args)
+	case "protect":
+		runProtect(args)
+	case "agent":
+		runAgent(args)
 	case "mcp":
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
@@ -225,6 +229,7 @@ func runAdd(stateDir string, args []string) {
 	}
 	fmt.Printf("Added %s (%s/%s, %d cores, %d MB RAM, %d MB avail, features: %s)\n",
 		m.Name, m.OS, m.Arch, m.Cores, m.MemTotalMB, m.MemAvailMB, strings.Join(m.Features, ","))
+	protectAfterAdd(m)
 	doctorAfterAdd(m)
 }
 
