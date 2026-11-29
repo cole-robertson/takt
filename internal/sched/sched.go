@@ -87,7 +87,10 @@ func ExplainRefusal(m model.Machine, u MachineUsage, j model.Job, n model.Needs,
 		if rem < 1 {
 			rem = 1
 		}
-		return fmt.Sprintf("cooldown (%ds left)", rem)
+		if m.ConsecInfra >= 2 {
+			return fmt.Sprintf("resting %ds after %d machine failures in a row", rem, m.ConsecInfra)
+		}
+		return fmt.Sprintf("resting %ds after a machine failure", rem)
 	}
 	if j.Priority < m.Constraints.MinPriority {
 		return fmt.Sprintf("priority %s < min %s", j.Priority.String(), m.Constraints.MinPriority.String())

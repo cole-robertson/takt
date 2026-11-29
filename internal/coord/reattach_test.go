@@ -2,6 +2,9 @@ package coord
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -9,7 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"takt.now/takt/internal/config"
 	"takt.now/takt/internal/model"
+	"takt.now/takt/internal/secrets"
 )
 
 func TestDetachedJobsSurviveCoordinatorRestart(t *testing.T) {
@@ -146,5 +151,90 @@ func TestRefusesToStartJobWithMissingSecretAfterRestart(t *testing.T) {
 	}
 	if !strings.Contains(got.Reason, "RAILS_MASTER_KEY") || !strings.Contains(got.Reason, "resubmit") {
 		t.Fatalf("unexpected reason: %q", got.Reason)
+	}
+}
+
+func TestFromFileSecretArrivesByteIdentical(t *testing.T) {
+	stateDir := t.TempDir()
+	binPath := filepath.Join(t.TempDir(), "takt")
+	if out, err := exec.Command("go", "build", "-o", binPath, "../../cmd/takt").CombinedOutput(); err != nil {
+		t.Fatalf("build takt binary: %v\n%s", err, string(out))
+	}
+	t.Setenv("TAKT_WORKER_BIN", binPath)
+
+	// Write a 32-byte hex key with a trailing newline (exact shape of Rails config/master.key).
+	repoDir := t.TempDir()
+	rawKey := "0123456789abcdef0123456789abcdef"
+	if err := os.MkdirAll(filepath.Join(repoDir, "config"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repoDir, "config", "master.key"), []byte(rawKey+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repoDir, "takt.toml"), []byte("[secrets]\nTEST_MASTER_KEY = { from_file = \"config/master.key\" }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, err := config.Load(filepath.Join(repoDir, "takt.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, err := cfg.ResolveSecrets(repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plain["TEST_MASTER_KEY"]) != 32 {
+		t.Fatalf("expected trimmed 32-byte secret, got %d bytes", len(plain["TEST_MASTER_KEY"]))
+	}
+
+	c, err := New(Config{StateDir: stateDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	c.StartLoops()
+
+	local, ok, _ := c.store.GetMachine("local")
+	if !ok || local.PubKey == "" {
+		t.Fatalf("local worker missing pubkey")
+	}
+	ct, err := secrets.Seal(local.PubKey, plain)
+	if err != nil {
+		t.Fatalf("seal secret: %v", err)
+	}
+
+	sum := sha256.Sum256([]byte(rawKey))
+	wantHash := hex.EncodeToString(sum[:])
+
+	j, err := c.Submit(model.Job{
+		Command:       `printf "len=%d sha256=%s\n" "$(printf %s "$TEST_MASTER_KEY" | wc -c)" "$(printf %s "$TEST_MASTER_KEY" | sha256sum | awk '{print $1}')"`,
+		Kind:          "secret-roundtrip",
+		Priority:      model.PriorityShip,
+		Detached:      true,
+		NoCache:       true,
+		SecretNames:   []string{"TEST_MASTER_KEY"},
+		SealedSecrets: map[string]string{"local": ct},
+		Needs:         model.Needs{Cores: 1, MemMB: 256},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	done, err := c.Wait(ctx, j.ID)
+	if err != nil {
+		t.Fatalf("wait: %v", err)
+	}
+	if done.State != model.StateDone || done.ExitCode != 0 {
+		t.Fatalf("expected done/0, got %s/%d (reason=%q)", done.State, done.ExitCode, done.Reason)
+	}
+	logBytes, _ := os.ReadFile(done.LogPath)
+	wantLine := fmt.Sprintf("len=32 sha256=%s", wantHash)
+	if !strings.Contains(string(logBytes), wantLine) {
+		t.Fatalf("secret mismatch in job output: want %q, got %q", wantLine, string(logBytes))
+	}
+	if strings.Contains(string(logBytes), rawKey) {
+		t.Fatalf("secret value leaked into job log")
 	}
 }
