@@ -211,7 +211,8 @@ func (h *Hub) Exec(ctx context.Context, name string, args []string, stdin io.Rea
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return -1, fmt.Errorf("%s refused %q: %s", name, strings.Join(args, " "), strings.TrimSpace(string(msg)))
+		// Only the subcommand: its arguments can carry a join token.
+		return -1, fmt.Errorf("%s refused %q: %s", name, args[0], strings.TrimSpace(string(msg)))
 	}
 	if stdout == nil {
 		stdout = io.Discard

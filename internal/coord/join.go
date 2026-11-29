@@ -48,12 +48,37 @@ type tokenStore struct {
 	mu   sync.Mutex
 }
 
+// UnusedTokenTTL is how long a join token nobody used stays valid.
+const UnusedTokenTTL = 24 * time.Hour
+
 func (t *tokenStore) load() []joinToken {
-	var out []joinToken
+	var all []joinToken
 	if data, err := os.ReadFile(t.path); err == nil {
-		_ = json.Unmarshal(data, &out)
+		_ = json.Unmarshal(data, &all)
+	}
+	out := all[:0]
+	for _, tok := range all {
+		if tok.Machine == "" && time.Since(tok.Created) > UnusedTokenTTL {
+			continue // never used, and expired
+		}
+		out = append(out, tok)
 	}
 	return out
+}
+
+// forget drops a token nobody has used yet (a VM setup that failed).
+func (t *tokenStore) forget(tok string) {
+	h := hashToken(tok)
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	toks := t.load()
+	out := toks[:0]
+	for _, x := range toks {
+		if x.Hash != h || x.Machine != "" {
+			out = append(out, x)
+		}
+	}
+	_ = t.save(out)
 }
 
 func (t *tokenStore) save(toks []joinToken) error {
@@ -148,15 +173,20 @@ func linkHost() string {
 
 // JoinCommand mints a token and returns the line that joins a machine.
 func (c *Coordinator) JoinCommand() (string, error) {
+	line, _, err := c.joinLine()
+	return line, err
+}
+
+func (c *Coordinator) joinLine() (line, token string, err error) {
 	if c.linkPin == "" {
-		return "", errors.New("the coordinator isn't listening for workers (takt serve --link)")
+		return "", "", errors.New("the coordinator isn't listening for workers (takt serve --link)")
 	}
 	tok, err := c.tokens.mint()
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	base := "https://" + net.JoinHostPort(linkHost(), c.linkPort)
-	return fmt.Sprintf("curl -fsSk --pinnedpubkey '%s' %s/install | sh -s -- --token %s", c.linkPin, base, tok), nil
+	return fmt.Sprintf("curl -fsSk --pinnedpubkey '%s' %s/install | sh -s -- --token %s", c.linkPin, base, tok), tok, nil
 }
 
 // RemoveMachine forgets a machine and revokes its tokens; a joined worker
@@ -301,8 +331,10 @@ func (c *Coordinator) ensureLinuxVM(mac string, hello link.Hello) bool {
 	if hello.LocalIP != "" {
 		args = append(args, "--hosts", linkHost()+"="+hello.LocalIP)
 	}
+	minted := ""
 	if existing, ok, _ := c.store.GetMachine(vm); !ok || !existing.Link {
-		line, err := c.JoinCommand()
+		line, tok, err := c.joinLine()
+		minted = tok
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "takt: no join line for %s: %v\n", vm, err)
 			return false
@@ -316,6 +348,9 @@ func (c *Coordinator) ensureLinuxVM(mac string, hello link.Hello) bool {
 	code, err := c.hub.Exec(ctx, mac, args, nil, nil, &stderr)
 	if err != nil || code != 0 {
 		fmt.Fprintf(os.Stderr, "takt: %s's Linux VM: exit %d %v: %s\n", mac, code, err, strings.TrimSpace(stderr.String()))
+		if minted != "" {
+			c.tokens.forget(minted) // the next attempt mints its own
+		}
 		return false
 	}
 	fmt.Fprintf(os.Stderr, "takt: %s's Linux VM %s is up\n", mac, vm)

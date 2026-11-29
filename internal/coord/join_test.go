@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"takt.now/takt/internal/link"
 )
@@ -38,5 +39,21 @@ func TestJoinTokensBindRejoinAndRevoke(t *testing.T) {
 	}
 	if _, err := ts.auth(func() string { s, _ := ts.mint(); return s }(), link.Hello{Machine: "local"}); err == nil {
 		t.Fatal("a worker took the name local")
+	}
+}
+
+func TestUnusedJoinTokensExpireAndFailedSetupsForgetTheirs(t *testing.T) {
+	ts := &tokenStore{path: filepath.Join(t.TempDir(), "tokens.json")}
+	tok, _ := ts.mint()
+	ts.forget(tok)
+	if _, err := ts.auth(tok, link.Hello{Machine: "vm"}); err == nil {
+		t.Fatal("a forgotten token still joined")
+	}
+	old, _ := ts.mint()
+	toks := ts.load()
+	toks[len(toks)-1].Created = time.Now().Add(-2 * UnusedTokenTTL)
+	_ = ts.save(toks)
+	if _, err := ts.auth(old, link.Hello{Machine: "vm"}); err == nil {
+		t.Fatal("an expired unused token still joined")
 	}
 }
