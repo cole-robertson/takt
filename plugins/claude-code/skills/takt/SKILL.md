@@ -12,18 +12,20 @@ Takt is a pure job runner across your machines (Linux, macOS, Windows). It queue
 
 ## Send heavy work to Takt, not your session
 
-Never run full test suites, compilers, browsers, video renders, or evals directly inside your session. Hand them to `takt run` (or the `takt` MCP `submit` tool) with realistic `--mem` and `--cores`:
+Never run full test suites, compilers, browsers, video renders, or evals directly inside your session. Hand them to `takt run` (or the `takt` MCP `submit` tool) with realistic `--mem`, `--cores`, and a short human `--name` describing what the job does and for which project:
 
 ```sh
-# Full test suite (realistic size: 8 cores, 14 GB)
-takt run --cores 8 --mem 14G -- bin/ci
+# Full test suite (realistic size: 8 cores, 14 GB, priority P0 for landings / P1 default)
+takt run --name "Chat with Work: full CI" --priority P1 --cores 8 --mem 14G -- bin/ci
 
 # Unit tests with a branch database (plain env var via --env)
-takt run --cores 4 --mem 4G --env TEST_DATABASE=app_test_fix -- bin/rails test
+takt run --name "Chat with Work: unit tests" --cores 4 --mem 4G --env TEST_DATABASE=app_test_fix -- bin/rails test
 
 # Quick lint or single check
-takt run --cores 2 --mem 2G -- bin/rubocop
+takt run --name "Chat with Work: RuboCop" --cores 2 --mem 2G -- bin/rubocop
 ```
+
+Always pass `--name` as a clear human title (e.g. `"Chat with Work: tests (no browser), shard 1/2"`), never raw shell fragments. Priority classes are `P0` (urgent/landing), `P1` (default checks/tests), `P2` (exploratory), and `P3` (idle/best-effort).
 
 Pass `--feature local` only when the job needs this machine's local services, hardware (GPU, attached device), or a dev server. Leave it off when the repository has a `takt.toml` so Takt can place the job on any idle machine.
 

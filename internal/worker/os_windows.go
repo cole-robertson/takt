@@ -33,6 +33,8 @@ type memoryStatusEx struct {
 	AvailExtendedVirtual uint64
 }
 
+func probeCPUAndLoad() (float64, float64) { return 0, 0 }
+
 func probeMemory() (totalMB, availMB int, psi float64) {
 	var st memoryStatusEx
 	st.Length = uint32(unsafe.Sizeof(st))

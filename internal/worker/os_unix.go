@@ -12,11 +12,89 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
 	"takt.now/takt/internal/model"
 )
+
+var (
+	cpuSampleMu   sync.Mutex
+	prevCPUTotal  uint64
+	prevCPUIdle   uint64
+)
+
+func probeCPUAndLoad() (cpuPct float64, load1 float64) {
+	if runtime.GOOS == "linux" {
+		if data, err := os.ReadFile("/proc/loadavg"); err == nil {
+			fields := strings.Fields(string(data))
+			if len(fields) >= 1 {
+				load1, _ = strconv.ParseFloat(fields[0], 64)
+			}
+		}
+		if data, err := os.ReadFile("/proc/stat"); err == nil {
+			for _, line := range strings.Split(string(data), "\n") {
+				if strings.HasPrefix(line, "cpu ") {
+					fields := strings.Fields(line)[1:]
+					var total, idle uint64
+					for i, f := range fields {
+						v, _ := strconv.ParseUint(f, 10, 64)
+						total += v
+						if i == 3 || i == 4 { // idle + iowait
+							idle += v
+						}
+					}
+					cpuSampleMu.Lock()
+					if prevCPUTotal > 0 && total > prevCPUTotal {
+						dt := float64(total - prevCPUTotal)
+						di := float64(idle - prevCPUIdle)
+						cpuPct = ((dt - di) / dt) * 100.0
+						if cpuPct < 0 {
+							cpuPct = 0
+						} else if cpuPct > 100 {
+							cpuPct = 100
+						}
+					} else if cores := float64(runtime.NumCPU()); cores > 0 && load1 > 0 {
+						cpuPct = (load1 / cores) * 100.0
+						if cpuPct > 100 {
+							cpuPct = 100
+						}
+					}
+					prevCPUTotal = total
+					prevCPUIdle = idle
+					cpuSampleMu.Unlock()
+					break
+				}
+			}
+		}
+		return
+	}
+	if runtime.GOOS == "darwin" {
+		if out, err := exec.Command("sysctl", "-n", "vm.loadavg").Output(); err == nil {
+			s := strings.Trim(strings.TrimSpace(string(out)), "{}")
+			fields := strings.Fields(s)
+			if len(fields) >= 1 {
+				load1, _ = strconv.ParseFloat(fields[0], 64)
+			}
+		}
+		if out, err := exec.Command("ps", "-A", "-o", "%cpu").Output(); err == nil {
+			var sum float64
+			for _, line := range strings.Split(string(out), "\n")[1:] {
+				if v, err := strconv.ParseFloat(strings.TrimSpace(line), 64); err == nil {
+					sum += v
+				}
+			}
+			if cores := float64(runtime.NumCPU()); cores > 0 {
+				cpuPct = sum / cores
+				if cpuPct > 100 {
+					cpuPct = 100
+				}
+			}
+		}
+	}
+	return
+}
 
 func probeMemory() (totalMB, availMB int, psi float64) {
 	if runtime.GOOS == "linux" {

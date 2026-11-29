@@ -106,6 +106,14 @@ func ExplainRefusal(m model.Machine, u MachineUsage, j model.Job, n model.Needs,
 			}
 		}
 	}
+	for _, tool := range n.RequiredTools {
+		if !m.HasTool(tool) {
+			if hint := ToolInstallHint(tool); hint != "" {
+				return fmt.Sprintf("lacks %s (%s)", tool, hint)
+			}
+			return "lacks " + tool
+		}
+	}
 	if m.EffectiveCores() < n.Cores {
 		return fmt.Sprintf("needs %dc (max %dc)", n.Cores, m.EffectiveCores())
 	}
@@ -144,6 +152,24 @@ func ExplainRefusal(m model.Machine, u MachineUsage, j model.Job, n model.Needs,
 		return "held for waiting job " + short
 	}
 	return ""
+}
+
+// ToolInstallHint returns a short package install hint for common project CLI tools.
+func ToolInstallHint(tool string) string {
+	hints := map[string]string{
+		"mutool":     "install mupdf-tools / brew install mupdf",
+		"pdftoppm":   "install poppler / brew install poppler",
+		"vips":       "install libvips / brew install vips",
+		"ffmpeg":     "install ffmpeg / brew install ffmpeg",
+		"magick":     "install imagemagick / brew install imagemagick",
+		"soffice":    "install libreoffice / brew install --cask libreoffice",
+		"tesseract":  "install tesseract / brew install tesseract",
+		"gs":         "install ghostscript / brew install ghostscript",
+		"chrome":     "install chromium / chrome-headless-shell",
+		"gitleaks":   "install gitleaks / brew install gitleaks",
+		"shellcheck": "install shellcheck / brew install shellcheck",
+	}
+	return hints[tool]
 }
 
 // EffectiveNeeds combines declared needs with learned peak RAM from history.
@@ -188,6 +214,11 @@ func MachineFitsStatic(m model.Machine, j model.Job, n model.Needs, now time.Tim
 			if denied == req {
 				return false
 			}
+		}
+	}
+	for _, tool := range n.RequiredTools {
+		if !m.HasTool(tool) {
+			return false
 		}
 	}
 	if m.EffectiveCores() < n.Cores {

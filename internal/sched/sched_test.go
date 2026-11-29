@@ -237,3 +237,21 @@ func TestExplainRefusalNamesRealCheck(t *testing.T) {
 		t.Fatalf("expected nomination reason, got %q", got)
 	}
 }
+
+func TestRequiresToolBlocksPlacementWithHint(t *testing.T) {
+	now := time.Now()
+	flow := model.Machine{Name: "flow", Cores: 12, MemTotalMB: 32000, MemAvailMB: 26000, Online: true, Features: []string{"linux"}, Tools: []string{"vips", "chrome"}}
+	chalk := model.Machine{Name: "local", Cores: 24, MemTotalMB: 60000, MemAvailMB: 40000, Online: true, Features: []string{"linux", "local"}, Tools: []string{"mutool", "vips", "chrome"}}
+	j := model.Job{ID: "j-req", Priority: model.PriorityCheck, State: model.StateQueued, Needs: model.Needs{Cores: 4, MemMB: 4096, RequiredTools: []string{"mutool", "vips"}}}
+
+	if MachineFitsStatic(flow, j, j.Needs, now) {
+		t.Fatalf("expected flow without mutool to be rejected")
+	}
+	if !MachineFitsStatic(chalk, j, j.Needs, now) {
+		t.Fatalf("expected local with mutool+vips to fit")
+	}
+	reason := ExplainRefusal(flow, MachineUsage{}, j, j.Needs, nil, now)
+	if reason != "lacks mutool (install mupdf-tools / brew install mupdf)" {
+		t.Fatalf("unexpected refusal reason: %q", reason)
+	}
+}

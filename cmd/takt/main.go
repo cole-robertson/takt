@@ -142,7 +142,7 @@ func runAdd(stateDir string, args []string) {
 	binDir := fs.String("bin-dir", "", "Directory with cross-compiled takt-<os>-<arch> binaries")
 	denyFeats := fs.String("deny-features", "", "Comma-separated features this machine refuses (e.g. browser)")
 	maxCores := fs.Int("max-cores", 0, "Cap cores used on this machine")
-	minPrio := fs.String("min-priority", "", "Minimum priority class accepted (ship, check, explore, idle)")
+	minPrio := fs.String("min-priority", "", "Minimum priority class accepted (P0, P1, P2, P3; aliases: ship, check, explore, idle)")
 	noDeploy := fs.Bool("no-deploy", false, "Skip copying the takt binary")
 	_ = fs.Parse(args)
 
@@ -251,6 +251,7 @@ func runMachines(stateDir string) {
 		fatal(err)
 	}
 	for _, m := range ms {
+		label := displayMachineName(m)
 		state := "online"
 		if !m.Online {
 			if !m.OfflineSince.IsZero() {
@@ -261,14 +262,14 @@ func runMachines(stateDir string) {
 		} else if time.Now().Before(m.CooldownUntil) {
 			state = "cooldown"
 		}
-		fmt.Printf("%-14s %-20s %s/%-6s %2d cores  %5d/%5d MB avail  features=%s\n",
-			m.Name, state, m.OS, m.Arch, m.EffectiveCores(), m.MemAvailMB, m.MemTotalMB, strings.Join(m.Features, ","))
+		fmt.Printf("%-18s %-20s %s/%-6s %2d cores  %5d/%5d MB avail  features=%s\n",
+			label, state, m.OS, m.Arch, m.EffectiveCores(), m.MemAvailMB, m.MemTotalMB, strings.Join(m.Features, ","))
 	}
 }
 
 func runSubmit(stateDir string, args []string, block bool) {
 	fs := flag.NewFlagSet("submit", flag.ExitOnError)
-	prioStr := fs.String("priority", "check", "Priority class: ship, check, explore, idle")
+	prioStr := fs.String("priority", "P1", "Priority class: P0 (urgent/ship), P1 (check, default), P2 (explore), P3 (idle)")
 	cores := fs.Int("cores", 1, "CPU cores needed")
 	mem := fs.String("mem", "512M", "RAM needed (e.g. 512M, 4G)")
 	gpuMem := fs.Int("gpu-mem", 0, "GPU VRAM needed in MB")
@@ -330,12 +331,18 @@ func runSubmit(stateDir string, args []string, block bool) {
 	if effectiveKind == "" {
 		effectiveKind = *jobName
 	}
+	project := filepath.Base(*cwd)
+	if root, rerr := gitship.RepoRoot(*cwd); rerr == nil && root != "" {
+		project = filepath.Base(root)
+	}
 	jobReq := model.Job{
 		Command:      commandStr,
 		WorkDir:      *cwd,
 		Env:          resolvedEnv,
 		Kind:         effectiveKind,
 		PinSource:    pinSource,
+		Project:      project,
+		RequestedBy:  detectRequester(),
 		Priority:     prio,
 		GroupID:      *groupID,
 		FailFast:     *failFast,
@@ -379,6 +386,9 @@ func runSubmit(stateDir string, args []string, block bool) {
 				jobReq.GitCommit = snapSHA
 				jobReq.PrepareCmd = cfg.Prepare.Command
 				jobReq.EnvHash, _ = cfg.PrepareInputsHash(repoRoot)
+				if len(cfg.Requires) > 0 {
+					jobReq.Needs.RequiredTools = append(jobReq.Needs.RequiredTools, cfg.Requires...)
+				}
 				if plainSecrets, secErr := cfg.ResolveSecrets(repoRoot); secErr == nil && len(plainSecrets) > 0 {
 					names := make([]string, 0, len(plainSecrets))
 					for k := range plainSecrets {
@@ -520,6 +530,7 @@ func runStatus(stateDir string, args []string) {
 	}
 	fmt.Printf("Machines (%d):\n", len(st.Machines))
 	for _, m := range st.Machines {
+		label := displayMachineName(m.Machine)
 		state := "online"
 		if !m.Online {
 			if !m.OfflineSince.IsZero() {
@@ -530,8 +541,8 @@ func runStatus(stateDir string, args []string) {
 		} else if time.Now().Before(m.CooldownUntil) {
 			state = "cooldown"
 		}
-		fmt.Printf("  %-14s %-20s cores=%d/%d  mem_res=%dMB  mem_avail=%dMB  running=%d\n",
-			m.Name, state, m.ReservedCores, m.EffectiveCores(), m.ReservedMemMB, m.MemAvailMB, m.RunningJobs)
+		fmt.Printf("  %-18s %-20s cores=%d/%d  mem_res=%dMB  mem_avail=%dMB  running=%d\n",
+			label, state, m.ReservedCores, m.EffectiveCores(), m.ReservedMemMB, m.MemAvailMB, m.RunningJobs)
 	}
 	fmt.Printf("\nRunning (%d), Queued (%d), Cache hits (24h): %d, Dedupe hits: %d\n",
 		len(st.Running), len(st.Queued), st.CacheHits, st.DedupeHits)
@@ -565,6 +576,80 @@ func parseMemMB(s string) int {
 func fatal(err error) {
 	fmt.Fprintf(os.Stderr, "takt: %v\n", err)
 	os.Exit(1)
+}
+
+func displayMachineName(m model.Machine) string {
+	if m.SSHHost == "local" || m.Name == "local" {
+		if m.Hostname != "" {
+			return m.Hostname + " (local)"
+		}
+		return "local"
+	}
+	return m.Name
+}
+
+// detectRequester identifies the requesting agent/session from env vars and parent processes.
+func detectRequester() string {
+	agent := ""
+	switch {
+	case os.Getenv("CLAUDECODE") != "" || os.Getenv("CLAUDE_CODE") != "" || os.Getenv("CLAUDE_CODE_ENTRYPOINT") != "":
+		agent = "Claude Code"
+	case os.Getenv("CODEX_CI") != "" || os.Getenv("CODEX_SESSION") != "" || os.Getenv("CODEX_SANDBOX") != "":
+		agent = "Codex"
+	case os.Getenv("ANTIGRAVITY_SESSION") != "" || os.Getenv("ANTIGRAVITY_AGENT") != "" || os.Getenv("GEMINI_CLI") != "":
+		agent = "Antigravity"
+	}
+	// Walk ancestor processes on Linux if env didn't identify the agent.
+	if agent == "" && runtime.GOOS == "linux" {
+		pid := os.Getppid()
+		for depth := 0; depth < 8 && pid > 1; depth++ {
+			if b, err := os.ReadFile(fmt.Sprintf("/proc/%d/comm", pid)); err == nil {
+				comm := strings.ToLower(strings.TrimSpace(string(b)))
+				switch {
+				case strings.Contains(comm, "claude"):
+					agent = "Claude Code"
+				case strings.Contains(comm, "codex"):
+					agent = "Codex"
+				case strings.Contains(comm, "antigravity") || strings.Contains(comm, "agy"):
+					agent = "Antigravity"
+				case strings.Contains(comm, "cursor"):
+					agent = "Cursor"
+				}
+				if agent != "" {
+					break
+				}
+			}
+			// Read ppid from /proc/<pid>/stat
+			if sb, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid)); err == nil {
+				s := string(sb)
+				if idx := strings.LastIndex(s, ")"); idx > 0 && idx+2 < len(s) {
+					fields := strings.Fields(s[idx+2:])
+					if len(fields) >= 2 {
+						if next, err := strconv.Atoi(fields[1]); err == nil && next > 1 && next != pid {
+							pid = next
+							continue
+						}
+					}
+				}
+			}
+			break
+		}
+	}
+	if agent == "" {
+		if u := os.Getenv("USER"); u != "" {
+			agent = u
+		} else {
+			agent = "cli"
+		}
+	}
+	pane := os.Getenv("HERDR_PANE_TITLE")
+	if pane == "" {
+		pane = os.Getenv("HERDR_PANE_ID")
+	}
+	if pane != "" {
+		return fmt.Sprintf("%s (%s)", agent, pane)
+	}
+	return agent
 }
 
 // joinCommandArgs preserves argv boundaries when multiple arguments are passed after `--`

@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"syscall"
@@ -675,6 +676,11 @@ func (c *Coordinator) runJob(j model.Job, m model.Machine) {
 					break
 				}
 			}
+			if infraReason == "" {
+				if missing := detectMissingToolInLog(logText, j.Needs.RequiredTools); missing != "" {
+					infraReason = fmt.Sprintf("worker %s lacks %s", m.Name, missing)
+				}
+			}
 		}
 	}
 
@@ -894,7 +900,7 @@ func (c *Coordinator) Status() (model.StatusSummary, error) {
 	}
 	running, _ := c.store.ListJobsByStates(model.StateRunning)
 	queued, _ := c.store.ListJobsByStates(model.StateQueued)
-	recent, _ := c.store.ListRecentJobs(20)
+	recent, _ := c.store.ListRecentJobs(50)
 	history, _ := c.store.LoadHistoryStats()
 	p50, p90, waste, cacheHits, dedupeHits, _ := c.store.ComputeMetrics(time.Now().Add(-24 * time.Hour))
 
@@ -930,6 +936,15 @@ func (c *Coordinator) Status() (model.StatusSummary, error) {
 		usageByMachine[m.Name] = u
 		ms = append(ms, item)
 	}
+	// Always place the local machine first, then the rest alphabetically.
+	sort.SliceStable(ms, func(i, j int) bool {
+		li := ms[i].SSHHost == "local" || ms[i].Name == "local"
+		lj := ms[j].SSHHost == "local" || ms[j].Name == "local"
+		if li != lj {
+			return li
+		}
+		return ms[i].Name < ms[j].Name
+	})
 	for i := range queued {
 		queued[i].WaitReason = explainWaitReason(queued[i], ms, usageByMachine, noms, history, draining, now)
 	}
@@ -1107,6 +1122,24 @@ func processAlive(pid int) bool {
 		return false
 	}
 	return syscall.Kill(pid, 0) == nil
+}
+
+func detectMissingToolInLog(logText string, required []string) string {
+	candidates := append([]string(nil), required...)
+	if len(candidates) == 0 {
+		candidates = []string{"mutool", "pdftoppm", "vips", "ffmpeg", "magick", "soffice", "tesseract", "gs"}
+	}
+	for _, tool := range candidates {
+		if tool == "" {
+			continue
+		}
+		if strings.Contains(logText, "No such file or directory - "+tool) ||
+			strings.Contains(logText, tool+": command not found") ||
+			strings.Contains(logText, tool+": not found") {
+			return tool
+		}
+	}
+	return ""
 }
 
 func explainWaitReason(

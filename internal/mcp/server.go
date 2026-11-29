@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -24,7 +25,7 @@ type SubmitInput struct {
 	GPUMemMB     int      `json:"gpu_mem_mb,omitempty" jsonschema:"GPU VRAM needed in MB"`
 	Features     []string `json:"features,omitempty" jsonschema:"Required machine features (e.g. linux, docker, xcode, cuda)"`
 	Exclusive    bool     `json:"exclusive,omitempty" jsonschema:"Run alone on the machine (for benchmarks)"`
-	Priority     string   `json:"priority,omitempty" jsonschema:"Priority class: ship, check (default), explore, or idle"`
+	Priority     string   `json:"priority,omitempty" jsonschema:"Priority class: P0 (urgent/ship), P1 (check, default), P2 (explore), or P3 (idle)"`
 	GroupID      string   `json:"group_id,omitempty" jsonschema:"Shared group ID for related jobs"`
 	FailFast     bool     `json:"fail_fast,omitempty" jsonschema:"Cancel sibling jobs in group_id if this job fails"`
 	SupersedeKey string   `json:"supersede_key,omitempty" jsonschema:"Cancel older queued/running jobs with the same key"`
@@ -61,7 +62,7 @@ func ServeStdio(ctx context.Context, stateDir string) error {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "submit",
 		Description: "Queue a command on the best fitting machine. Returns immediately with the final result if it finishes within 10s, otherwise returns job_id and state. " + queueNeverVetoes,
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, in SubmitInput) (*mcp.CallToolResult, any, error) {
+	}, func(ctx context.Context, req *mcp.CallToolRequest, in SubmitInput) (*mcp.CallToolResult, any, error) {
 		prio, err := model.ParsePriority(in.Priority)
 		if err != nil {
 			return nil, nil, err
@@ -74,6 +75,16 @@ func ServeStdio(ctx context.Context, stateDir string) error {
 		if len(in.Features) > 0 {
 			pinSource = "--feature " + strings.Join(in.Features, ",") + ", set by the submitter"
 		}
+		requester := "MCP"
+		if req != nil && req.Session != nil {
+			if params := req.Session.InitializeParams(); params != nil && params.ClientInfo != nil && params.ClientInfo.Name != "" {
+				requester = params.ClientInfo.Name
+			}
+		}
+		project := ""
+		if in.WorkDir != "" {
+			project = filepath.Base(in.WorkDir)
+		}
 		j, err := client.Submit(ctx, model.Job{
 			Command:      in.Command,
 			WorkDir:      in.WorkDir,
@@ -81,6 +92,8 @@ func ServeStdio(ctx context.Context, stateDir string) error {
 			Artifacts:    in.Artifacts,
 			Kind:         effectiveKind,
 			PinSource:    pinSource,
+			Project:      project,
+			RequestedBy:  requester,
 			Priority:     prio,
 			GroupID:      in.GroupID,
 			FailFast:     in.FailFast,

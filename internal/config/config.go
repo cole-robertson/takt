@@ -14,10 +14,11 @@ import (
 )
 
 // Config represents a repository's project-only takt.toml.
-// Takt is a pure job runner: takt.toml declares only [prepare] and [secrets].
+// Takt is a pure job runner: takt.toml declares requires, [prepare], and [secrets].
 type Config struct {
-	Prepare PrepareConfig           `toml:"prepare"`
-	Secrets map[string]SecretSource `toml:"secrets"`
+	Requires []string                `toml:"requires"`
+	Prepare  PrepareConfig           `toml:"prepare"`
+	Secrets  map[string]SecretSource `toml:"secrets"`
 }
 
 // PrepareConfig defines the one-time per-worker setup keyed by input file hashes.

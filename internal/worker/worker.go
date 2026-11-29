@@ -52,12 +52,16 @@ type ExecResult struct {
 
 // Probe collects live machine specs, free memory, PSI, GPUs, and features.
 func Probe(name, sshHost string) model.Machine {
+	hostShort := ""
+	if h, err := os.Hostname(); err == nil {
+		hostShort = strings.Split(h, ".")[0]
+	}
 	if name == "" {
-		h, _ := os.Hostname()
-		name = strings.Split(h, ".")[0]
+		name = hostShort
 	}
 	m := model.Machine{
 		Name:        name,
+		Hostname:    hostShort,
 		SSHHost:     sshHost,
 		OS:          runtime.GOOS,
 		Arch:        runtime.GOARCH,
@@ -65,6 +69,7 @@ func Probe(name, sshHost string) model.Machine {
 		Online:      true,
 		LastProbeAt: time.Now(),
 	}
+	m.CPUUsePct, m.Load1 = probeCPUAndLoad()
 	m.MemTotalMB, m.MemAvailMB, m.MemPSI = probeMemory()
 	m.FreeDiskGB = probeFreeDiskGB()
 	m.GPUs = probeGPUs()
@@ -73,6 +78,7 @@ func Probe(name, sshHost string) model.Machine {
 		m.Features = append(m.Features, "gpu", "cuda", "nvenc")
 	}
 	m.Features = appendServiceFeatures(m.Features)
+	m.Tools = probeTools(m.Features)
 	if sshHost == "local" {
 		m.Features = append(m.Features, "local")
 	}
@@ -119,6 +125,51 @@ func appendServiceFeatures(features []string) []string {
 		}
 	}
 	return features
+}
+
+var probedToolBinaries = []string{
+	"mutool", "pdftoppm", "vips", "ffmpeg", "magick", "soffice", "tesseract", "gs",
+	"gitleaks", "shellcheck", "python3", "uv", "psql", "pg_ctl", "git", "go", "ruby", "node", "docker",
+}
+
+func probeTools(features []string) []string {
+	home, _ := os.UserHomeDir()
+	extraDirs := []string{
+		"/opt/homebrew/bin",
+		"/usr/local/bin",
+		"/usr/bin",
+		filepath.Join(home, ".local", "share", "mise", "shims"),
+	}
+	hasBin := func(name string) bool {
+		if _, err := exec.LookPath(name); err == nil {
+			return true
+		}
+		for _, d := range extraDirs {
+			if st, err := os.Stat(filepath.Join(d, name)); err == nil && !st.IsDir() {
+				return true
+			}
+		}
+		return false
+	}
+	seen := map[string]bool{}
+	var out []string
+	add := func(name string) {
+		if !seen[name] {
+			seen[name] = true
+			out = append(out, name)
+		}
+	}
+	for _, bin := range probedToolBinaries {
+		if hasBin(bin) {
+			add(bin)
+		}
+	}
+	for _, f := range features {
+		if f == "chrome" || f == "browser" {
+			add("chrome")
+		}
+	}
+	return out
 }
 
 type redactingWriter struct {
@@ -202,7 +253,7 @@ func RunExec(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 }
 
 func probeGPUs() []model.GPU {
-	out, err := exec.Command("nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader,nounits").Output()
+	out, err := exec.Command("nvidia-smi", "--query-gpu=name,memory.total,memory.used,utilization.gpu", "--format=csv,noheader,nounits").Output()
 	if err != nil {
 		return nil
 	}
@@ -216,10 +267,19 @@ func probeGPUs() []model.GPU {
 			continue
 		}
 		mem, _ := strconv.Atoi(strings.TrimSpace(parts[1]))
+		var used, util int
+		if len(parts) >= 3 {
+			used, _ = strconv.Atoi(strings.TrimSpace(parts[2]))
+		}
+		if len(parts) >= 4 {
+			util, _ = strconv.Atoi(strings.TrimSpace(parts[3]))
+		}
 		gpus = append(gpus, model.GPU{
-			Vendor: "nvidia",
-			Model:  strings.TrimSpace(parts[0]),
-			MemMB:  mem,
+			Vendor:    "nvidia",
+			Model:     strings.TrimSpace(parts[0]),
+			MemMB:     mem,
+			MemUsedMB: used,
+			UtilPct:   util,
 		})
 	}
 	return gpus

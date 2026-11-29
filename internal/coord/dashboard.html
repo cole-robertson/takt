@@ -2,92 +2,95 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Takt: Live Fleet</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Takt</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet">
 <style>
 :root {
-  --bg: #faf9f6;
-  --surface: #ffffff;
-  --track: #f3f0ea;
-  --fg: #141412;
-  --muted: #6c6860;
-  --line: #e7e3da;
-  --accent: #ff5a1f;
-  --accent-text: #c93b0b;
-  --ship-bg: #fff0e8;
-  --ship-border: #ff4d1a;
-  --check-bg: #ffffff;
-  --check-border: #ff8a3d;
-  --explore-bg: #f6f4ef;
-  --explore-border: #cfc9be;
+  --bg: #ffffff;
+  --surface: #f9f9fb;
+  --track: #f1f2f5;
+  --line: #e5e7ec;
+  --text: #111214;
+  --muted: #656a74;
+  --accent: #ff4d1a;
+  --accent-text: #c9370d;
+  --ship-bg: rgba(255, 77, 26, 0.09);
+  --ship-border: rgba(255, 77, 26, 0.45);
+  --check-bg: rgba(17, 18, 20, 0.035);
+  --check-border: rgba(17, 18, 20, 0.16);
+  --explore-bg: rgba(101, 106, 116, 0.06);
+  --explore-border: rgba(101, 106, 116, 0.2);
   --green: #15803d;
-  --green-soft: #e7f6ec;
+  --green-soft: rgba(21, 128, 61, 0.11);
   --red: #b91c1c;
-  --red-soft: #fdeaea;
-  --mark-stroke: #141412;
-  color-scheme: light;
+  --red-soft: rgba(185, 28, 28, 0.10);
+  --amber: #b45309;
+  --amber-soft: rgba(180, 83, 9, 0.10);
+  --mark-stroke: #111214;
+}
+[data-theme="dark"] {
+  --bg: #0f1114;
+  --surface: #16191e;
+  --track: #1c2027;
+  --line: #272c35;
+  --text: #eef0f4;
+  --muted: #8b92a0;
+  --accent: #ff6233;
+  --accent-text: #ff7a4d;
+  --ship-bg: rgba(255, 98, 51, 0.16);
+  --ship-border: rgba(255, 98, 51, 0.52);
+  --check-bg: rgba(238, 240, 244, 0.055);
+  --check-border: rgba(238, 240, 244, 0.18);
+  --explore-bg: rgba(139, 146, 160, 0.08);
+  --explore-border: rgba(139, 146, 160, 0.22);
+  --green: #4ade80;
+  --green-soft: rgba(74, 222, 128, 0.14);
+  --red: #f87171;
+  --red-soft: rgba(248, 113, 113, 0.14);
+  --amber: #fbbf24;
+  --amber-soft: rgba(251, 191, 36, 0.14);
+  --mark-stroke: #eef0f4;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --bg: #0f0f0e;
-    --surface: #161614;
-    --track: #1c1b18;
-    --fg: #f3f1ec;
-    --muted: #98938a;
-    --line: #272622;
-    --accent: #ff6b2b;
-    --accent-text: #ff8c52;
-    --ship-bg: #2a160e;
-    --ship-border: #ff5a1f;
-    --check-bg: #1e1c18;
-    --check-border: #e07b39;
-    --explore-bg: #191816;
-    --explore-border: #3a3832;
+    --bg: #0f1114;
+    --surface: #16191e;
+    --track: #1c2027;
+    --line: #272c35;
+    --text: #eef0f4;
+    --muted: #8b92a0;
+    --accent: #ff6233;
+    --accent-text: #ff7a4d;
+    --ship-bg: rgba(255, 98, 51, 0.16);
+    --ship-border: rgba(255, 98, 51, 0.52);
+    --check-bg: rgba(238, 240, 244, 0.055);
+    --check-border: rgba(238, 240, 244, 0.18);
+    --explore-bg: rgba(139, 146, 160, 0.08);
+    --explore-border: rgba(139, 146, 160, 0.22);
     --green: #4ade80;
-    --green-soft: #122619;
+    --green-soft: rgba(74, 222, 128, 0.14);
     --red: #f87171;
-    --red-soft: #2b1414;
-    --mark-stroke: #f3f1ec;
-    color-scheme: dark;
+    --red-soft: rgba(248, 113, 113, 0.14);
+    --amber: #fbbf24;
+    --amber-soft: rgba(251, 191, 36, 0.14);
+    --mark-stroke: #eef0f4;
   }
 }
-:root[data-theme="dark"] {
-  --bg: #0f0f0e;
-  --surface: #161614;
-  --track: #1c1b18;
-  --fg: #f3f1ec;
-  --muted: #98938a;
-  --line: #272622;
-  --accent: #ff6b2b;
-  --accent-text: #ff8c52;
-  --ship-bg: #2a160e;
-  --ship-border: #ff5a1f;
-  --check-bg: #1e1c18;
-  --check-border: #e07b39;
-  --explore-bg: #191816;
-  --explore-border: #3a3832;
-  --green: #4ade80;
-  --green-soft: #122619;
-  --red: #f87171;
-  --red-soft: #2b1414;
-  --mark-stroke: #f3f1ec;
-  color-scheme: dark;
-}
 * { box-sizing: border-box; }
-body {
+html, body {
   margin: 0;
   background: var(--bg);
-  color: var(--fg);
-  font: 14px/1.5 "Inter", system-ui, -apple-system, sans-serif;
+  color: var(--text);
+  font: 14px/1.45 "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
   -webkit-font-smoothing: antialiased;
 }
 .wrap {
-  max-width: 1380px;
+  max-width: 1440px;
   margin: 0 auto;
-  padding: 28px 34px 44px;
+  padding: 20px 28px 40px;
 }
 header {
   display: flex;
@@ -97,38 +100,21 @@ header {
   padding-bottom: 16px;
   border-bottom: 1px solid var(--line);
 }
-.brand {
-  display: flex;
-  align-items: center;
-  gap: 12px;
+.brand { display: flex; align-items: center; gap: 10px; }
+.beat-mark { width: 26px; height: 26px; display: block; }
+@keyframes beatPulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
 }
-.beat-mark { width: 32px; height: 32px; }
-.beat-mark.active .beat-accent {
-  animation: tick 1s steps(2, end) infinite;
-}
-@keyframes tick {
-  0% { filter: drop-shadow(0 0 6px rgba(255,90,31,.75)); opacity: 1; }
-  100% { filter: drop-shadow(0 0 0 rgba(255,90,31,0)); opacity: .72; }
-}
+.beat-mark.active .beat-accent { animation: beatPulse 1.6s ease-in-out infinite; }
 .brand-name {
-  font: 700 22px/1 "Space Grotesk", sans-serif;
-  letter-spacing: -0.025em;
+  font: 700 18px/1 "Space Grotesk", sans-serif;
+  letter-spacing: -0.02em;
 }
-.summary-line {
-  font: 400 13px/1.4 "Inter", sans-serif;
-  color: var(--muted);
-  margin: 12px 0 22px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  flex-wrap: wrap;
-}
-.summary-line strong { color: var(--fg); font-weight: 600; }
 .hdr-right {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
 }
 .live-pill {
   display: inline-flex;
@@ -136,35 +122,52 @@ header {
   gap: 6px;
   height: 28px;
   padding: 0 10px;
-  border-radius: 7px;
+  border-radius: 6px;
   border: 1px solid var(--line);
   background: var(--surface);
-  font: 500 11.5px/1 "JetBrains Mono", monospace;
+  font: 500 12px/1 "JetBrains Mono", monospace;
   color: var(--muted);
 }
-.live-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--green); flex-shrink: 0; }
+.live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--green);
+  flex-shrink: 0;
+}
 .live-dot.off { background: var(--red); }
 .theme-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   height: 28px;
-  background: var(--surface);
+  padding: 0 10px;
+  border-radius: 6px;
   border: 1px solid var(--line);
-  color: var(--muted);
-  border-radius: 7px;
-  padding: 0 11px;
+  background: var(--surface);
+  color: var(--text);
   font: 500 12px/1 "Inter", sans-serif;
   cursor: pointer;
 }
+.summary-line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 12px 0 18px;
+  color: var(--muted);
+  font: 500 12.5px/1.3 "JetBrains Mono", monospace;
+}
+.summary-line strong { color: var(--text); font-weight: 600; }
 .board {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 290px;
+  grid-template-columns: minmax(0, 1fr) 320px;
   gap: 28px;
   align-items: start;
   position: relative;
 }
-@media (max-width: 960px) { .board { grid-template-columns: 1fr; } }
+@media (max-width: 980px) { .board { grid-template-columns: 1fr; } }
 .lanes { display: flex; flex-direction: column; gap: 18px; }
 .lane {
   padding-bottom: 18px;
@@ -175,11 +178,12 @@ header {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 10px;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  margin-bottom: 6px;
 }
 .lane-id { display: inline-flex; align-items: center; gap: 8px; }
-.lane-titles { display: inline-flex; align-items: baseline; gap: 8px; }
+.lane-titles { display: inline-flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); flex-shrink: 0; }
 .dot.offline { background: var(--red); }
 .lane-name { font: 700 16px/1.15 "Space Grotesk", sans-serif; }
@@ -194,19 +198,23 @@ header {
   padding: 2px 6px;
   border-radius: 4px;
 }
-.lane-cap {
-  font: 500 11.5px/1.15 "JetBrains Mono", monospace;
+.lane-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin-bottom: 10px;
+  font: 500 11px/1.3 "JetBrains Mono", monospace;
   color: var(--muted);
-  display: inline-flex;
-  align-items: baseline;
-  gap: 14px;
 }
+.stat-pill strong { color: var(--text); font-weight: 600; }
+.stat-pill.warn strong { color: var(--amber); }
+.stat-pill.hot strong { color: var(--red); }
 .timeline {
   display: flex;
   flex-wrap: nowrap;
   align-items: stretch;
   gap: 6px;
-  height: 68px;
+  min-height: 76px;
   width: 100%;
   padding: 6px 8px;
   border-radius: 10px;
@@ -221,13 +229,10 @@ header {
   align-items: center;
   padding: 0 4px;
 }
-.tl-spacer {
-  min-width: 0;
-  pointer-events: none;
-}
+.tl-spacer { min-width: 0; pointer-events: none; }
 .block {
   border-radius: 8px;
-  padding: 8px 10px;
+  padding: 7px 10px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
@@ -236,30 +241,45 @@ header {
   position: relative;
   border: 1.5px solid var(--check-border);
   background: var(--check-bg);
+  cursor: pointer;
 }
-.block.ship { border-color: var(--ship-border); background: var(--ship-bg); }
-.block.explore, .block.idle { border-color: var(--explore-border); background: var(--explore-bg); }
-.fading-row {
+.block.p0 { border-color: var(--ship-border); background: var(--ship-bg); }
+.block.p2, .block.p3 { border-color: var(--explore-border); background: var(--explore-bg); }
+@keyframes smoothExit {
+  0% { opacity: 1; transform: scale(1); max-height: 80px; margin-top: 6px; }
+  100% { opacity: 0; transform: scale(0.96); max-height: 0; margin-top: 0; padding-top: 0; padding-bottom: 0; }
+}
+.exit-row {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
-  margin-top: 6px;
   overflow: hidden;
 }
-.fade-pill {
-  font: 500 10.5px/1 "JetBrains Mono", monospace;
-  padding: 3px 7px;
-  border-radius: 5px;
+.exit-chip {
+  font: 500 11px/1.2 "JetBrains Mono", monospace;
+  padding: 4px 8px;
+  border-radius: 6px;
   background: var(--green-soft);
   color: var(--green);
   white-space: nowrap;
-  transition: opacity 1s ease;
+  margin-top: 6px;
+  animation: smoothExit 600ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
-.fade-pill.failed { background: var(--red-soft); color: var(--red); }
+.exit-chip.failed { background: var(--red-soft); color: var(--red); }
+.exit-chip.cancelled { background: var(--amber-soft); color: var(--amber); }
 .block-top {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
+  min-width: 0;
+}
+.block-title-wrap {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
 }
 .block-kind {
   font: 600 13px/1.2 "Space Grotesk", sans-serif;
@@ -267,29 +287,49 @@ header {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.proj-tag {
+  font: 500 10px/1 "JetBrains Mono", monospace;
+  color: var(--muted);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  padding: 2px 5px;
+  border-radius: 4px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
 .prio {
-  font: 600 9.5px/1 "JetBrains Mono", monospace;
-  text-transform: uppercase;
+  font: 600 10px/1 "JetBrains Mono", monospace;
   padding: 2.5px 5.5px;
   border-radius: 4px;
   color: var(--muted);
   background: var(--track);
+  flex-shrink: 0;
+  cursor: help;
 }
-.prio.ship { background: #ff4d1a; color: #fff; }
-.prio.check { background: var(--ship-bg); color: var(--accent-text); }
+.prio.p0 { background: #ff4d1a; color: #fff; }
+.prio.p1 { background: var(--ship-bg); color: var(--accent-text); }
+.block-sub {
+  font: 500 10.5px/1.25 "JetBrains Mono", monospace;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-top: 3px;
+}
 .block-meta {
   font: 500 11px/1.2 "JetBrains Mono", monospace;
   color: var(--muted);
-  margin-top: 8px;
+  margin-top: 5px;
   display: flex;
   justify-content: space-between;
   gap: 8px;
+  white-space: nowrap;
 }
 .queue-col {
   border-left: 1px solid var(--line);
   padding-left: 22px;
 }
-@media (max-width: 960px) { .queue-col { border-left: none; padding-left: 0; border-top: 1px solid var(--line); padding-top: 18px; } }
+@media (max-width: 980px) { .queue-col { border-left: none; padding-left: 0; border-top: 1px solid var(--line); padding-top: 18px; } }
 .q-head {
   font: 700 13px/1.15 "Space Grotesk", sans-serif;
   text-transform: uppercase;
@@ -308,8 +348,7 @@ header {
   background: var(--surface);
   cursor: pointer;
 }
-.q-item.ship { border-color: var(--ship-border); background: var(--ship-bg); }
-.block { cursor: pointer; }
+.q-item.p0 { border-color: var(--ship-border); background: var(--ship-bg); }
 .pin-tag {
   display: block;
   margin-top: 4px;
@@ -341,6 +380,90 @@ header {
   overflow: visible;
   z-index: 5;
 }
+.log-panel {
+  margin-top: 26px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.log-panel > summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 11px 16px;
+  cursor: pointer;
+  font: 600 13px/1.2 "Space Grotesk", sans-serif;
+  color: var(--text);
+  user-select: none;
+}
+.log-panel > summary::-webkit-details-marker { display: none; }
+.log-panel > summary .log-hint {
+  font: 500 11.5px/1 "JetBrains Mono", monospace;
+  color: var(--muted);
+}
+.log-body {
+  border-top: 1px solid var(--line);
+  padding: 12px 16px 14px;
+}
+.log-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.log-search {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--text);
+  font: 12px/1 "JetBrains Mono", monospace;
+  min-width: 240px;
+}
+.log-filters { display: flex; gap: 6px; }
+.f-btn {
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 5px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--muted);
+  font: 500 11px/1 "JetBrains Mono", monospace;
+  cursor: pointer;
+}
+.f-btn.active { border-color: var(--accent); color: var(--accent-text); background: var(--ship-bg); }
+.log-table {
+  width: 100%;
+  border-collapse: collapse;
+  font: 500 11.5px/1.35 "JetBrains Mono", monospace;
+}
+.log-table th {
+  text-align: left;
+  color: var(--muted);
+  font-weight: 500;
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--line);
+}
+.log-table td {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+}
+.log-table tr:last-child td { border-bottom: none; }
+.st-badge {
+  display: inline-block;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-size: 10.5px;
+}
+.st-badge.done { background: var(--green-soft); color: var(--green); }
+.st-badge.failed, .st-badge.lost { background: var(--red-soft); color: var(--red); }
+.st-badge.cancelled { background: var(--amber-soft); color: var(--amber); }
+.st-badge.running, .st-badge.queued { background: var(--track); color: var(--muted); }
 </style>
 </head>
 <body>
@@ -378,6 +501,41 @@ header {
       <div class="q-list" id="q-list"><div class="tl-empty">Queue empty</div></div>
     </aside>
   </div>
+
+  <details class="log-panel" id="log-panel">
+    <summary>
+      <span>Event log</span>
+      <span class="log-hint" id="log-count">0 recent jobs · click to expand</span>
+    </summary>
+    <div class="log-body">
+      <div class="log-controls">
+        <input class="log-search" id="log-search" type="search" placeholder="Filter by job, project, machine, agent...">
+        <div class="log-filters" id="log-filters">
+          <button type="button" class="f-btn active" data-state="all">All</button>
+          <button type="button" class="f-btn" data-state="done">Done</button>
+          <button type="button" class="f-btn" data-state="failed">Failed</button>
+          <button type="button" class="f-btn" data-state="cancelled">Cancelled</button>
+        </div>
+      </div>
+      <div style="overflow-x:auto">
+        <table class="log-table">
+          <thead>
+            <tr>
+              <th>Time</th>
+              <th>State</th>
+              <th>Job</th>
+              <th>Who / Folder</th>
+              <th>Machine</th>
+              <th>Duration</th>
+              <th>Peak RAM</th>
+              <th>Reason</th>
+            </tr>
+          </thead>
+          <tbody id="log-tbody"></tbody>
+        </table>
+      </div>
+    </div>
+  </details>
 </div>
 
 <script>
@@ -385,20 +543,61 @@ const params = new URLSearchParams(location.search);
 if (params.get('theme') === 'dark' || params.get('theme') === 'light') {
   document.documentElement.setAttribute('data-theme', params.get('theme'));
 }
+if (params.get('log') === 'open') {
+  document.getElementById('log-panel').open = true;
+}
 document.getElementById('theme-btn').addEventListener('click', () => {
   const cur = document.documentElement.getAttribute('data-theme');
   document.documentElement.setAttribute('data-theme', cur === 'dark' ? 'light' : 'dark');
 });
 
-const prioNames = {0:'idle', 1:'explore', 2:'check', 3:'ship'};
+const prioCode = {3:'P0', 2:'P1', 1:'P2', 0:'P3'};
+const prioCls  = {3:'p0', 2:'p1', 1:'p2', 0:'p3'};
+const prioHelp = {
+  3: 'P0: Urgent / landing (preempts lower priorities)',
+  2: 'P1: Standard check / tests (default)',
+  1: 'P2: Exploratory / background',
+  0: 'P3: Idle / best-effort'
+};
 const fmtDur = (sec) => {
   if (!sec || sec < 0) return '0s';
   if (sec < 60) return Math.round(sec) + 's';
   return Math.floor(sec/60) + 'm' + String(Math.round(sec%60)).padStart(2,'0') + 's';
 };
-const fmtMem = (mb) => mb >= 1024 ? (mb/1024).toFixed(mb%1024===0?0:1) + 'G' : mb + 'M';
+const fmtMem = (mb) => {
+  if (!mb || mb <= 0) return '0M';
+  return mb >= 1024 ? (mb/1024).toFixed(mb%1024===0?0:1) + 'G' : mb + 'M';
+};
+const fmtHHMM = (iso) => {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (isNaN(d.getTime()) || d.getFullYear() < 2000) return '';
+  return String(d.getHours()).padStart(2,'0') + ':' + String(d.getMinutes()).padStart(2,'0');
+};
+const fmtHHMMSS = (iso) => {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (isNaN(d.getTime()) || d.getFullYear() < 2000) return '';
+  return String(d.getHours()).padStart(2,'0') + ':' + String(d.getMinutes()).padStart(2,'0') + ':' + String(d.getSeconds()).padStart(2,'0');
+};
 const esc = (s) => String(s||'').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const dirBase = (p) => {
+  if (!p) return '';
+  const parts = String(p).replace(/\/+$/, '').split('/');
+  return parts[parts.length - 1] || '';
+};
+const machineLabel = (m) => {
+  if (m.ssh_host === 'local' || m.name === 'local') {
+    return (m.hostname ? m.hostname : 'local') + ' (local)';
+  }
+  return m.name;
+};
+
 const expandedJobs = new Set();
+const prevRunning = new Map(); // jobID -> {machine, label}
+let lastStatus = null;
+let logFilterState = 'all';
+
 const cleanName = (j) => {
   let k = (j.kind || '').replace(/['"]/g, '').trim();
   const looksGarbage = !k || /[()$<>|;&]/.test(k) || /^(bash|sh|zsh|export|where|set|cd)\b/.test(k) || k.startsWith('/tmp/') || k.startsWith('/var/');
@@ -432,8 +631,78 @@ const pinExplain = (j) => {
   if (feats.length) return `--feature ${feats.join(',')}, set by the submitter`;
   return '';
 };
+const whoLine = (j) => {
+  const who = j.requested_by || '';
+  const folder = dirBase(j.work_dir);
+  if (who && folder) return `${who} · ${folder}`;
+  return who || folder || '';
+};
+
+function renderEventLog(st) {
+  const recent = (st && st.recent) || [];
+  const q = (document.getElementById('log-search').value || '').trim().toLowerCase();
+  const filtered = recent.filter(j => {
+    if (logFilterState !== 'all') {
+      if (logFilterState === 'failed' && j.state !== 'failed' && j.state !== 'lost') return false;
+      if (logFilterState !== 'failed' && j.state !== logFilterState) return false;
+    }
+    if (!q) return true;
+    const hay = `${cleanName(j)} ${j.project||''} ${j.machine||''} ${j.requested_by||''} ${j.work_dir||''} ${j.reason||''} ${j.state||''}`.toLowerCase();
+    return hay.includes(q);
+  });
+  document.getElementById('log-count').textContent = `${recent.length} recent jobs · click to toggle`;
+  const tbody = document.getElementById('log-tbody');
+  if (!filtered.length) {
+    tbody.innerHTML = `<tr><td colspan="8" style="color:var(--muted)">No matching jobs</td></tr>`;
+    return;
+  }
+  tbody.innerHTML = filtered.map(j => {
+    const t = fmtHHMMSS(j.ended_at && !j.ended_at.startsWith('0001') ? j.ended_at : (j.started_at && !j.started_at.startsWith('0001') ? j.started_at : j.created_at));
+    let dur = '-';
+    if (j.started_at && !j.started_at.startsWith('0001')) {
+      const endMs = (j.ended_at && !j.ended_at.startsWith('0001')) ? Date.parse(j.ended_at) : Date.now();
+      dur = fmtDur(Math.max(0, (endMs - Date.parse(j.started_at)) / 1000));
+    }
+    const peak = j.peak_mem_mb ? fmtMem(j.peak_mem_mb) : '-';
+    const reason = j.reason || (j.state === 'done' ? 'exit 0' : `exit ${j.exit_code}`);
+    const proj = j.project ? ` <span class="proj-tag">${esc(j.project)}</span>` : '';
+    return `<tr title="${esc(j.command)}">
+      <td>${esc(t)}</td>
+      <td><span class="st-badge ${esc(j.state)}">${esc(j.state)}</span></td>
+      <td>${esc(cleanName(j))}${proj}</td>
+      <td>${esc(whoLine(j) || '-')}</td>
+      <td>${esc(j.machine || '-')}</td>
+      <td>${esc(dur)}</td>
+      <td>${esc(peak)}</td>
+      <td>${esc(reason)}</td>
+    </tr>`;
+  }).join('');
+}
+
+document.getElementById('log-search').addEventListener('input', () => { if (lastStatus) renderEventLog(lastStatus); });
+document.querySelectorAll('#log-filters .f-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('#log-filters .f-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    logFilterState = btn.getAttribute('data-state');
+    if (lastStatus) renderEventLog(lastStatus);
+  });
+});
+
+function spawnExitChip(machineName, label, state) {
+  const lane = document.querySelector(`.lane[data-machine="${CSS.escape(machineName)}"]`);
+  if (!lane) return;
+  const row = lane.querySelector('.exit-row');
+  if (!row) return;
+  const chip = document.createElement('span');
+  chip.className = 'exit-chip ' + (state === 'failed' || state === 'lost' ? 'failed' : (state === 'cancelled' ? 'cancelled' : 'done'));
+  chip.textContent = `${label} · ${state}`;
+  chip.addEventListener('animationend', () => chip.remove());
+  row.appendChild(chip);
+}
 
 function render(st) {
+  lastStatus = st;
   const running = st.running || [];
   const queued = st.queued || [];
   const recent = st.recent || [];
@@ -443,31 +712,89 @@ function render(st) {
   const offLocalJobs = [...running, ...recent].filter(j => j.machine && j.machine !== 'local');
   const offloadSec = offLocalJobs.reduce((acc, j) => {
     const start = j.started_at ? Date.parse(j.started_at) : 0;
-    const end = j.ended_at ? Date.parse(j.ended_at) : nowMs;
+    const end = j.ended_at && !j.ended_at.startsWith('0001') ? Date.parse(j.ended_at) : nowMs;
     return acc + (start && end > start ? (end - start) / 1000 : 0);
   }, 0);
   const offloadStr = offloadSec >= 60 ? `${(offloadSec / 60).toFixed(1)}m` : `${Math.round(offloadSec)}s`;
   document.getElementById('summary-left').innerHTML =
-    `<strong>${running.length}</strong> running · <strong>${queued.length}</strong> queued · <strong>${offLocalJobs.length}</strong> placed off this machine today (${offloadStr} offloaded)`;
+    `<strong>${running.length}</strong> running · <strong>${queued.length}</strong> queued · <strong>${offLocalJobs.length}</strong> placed off this machine (${offloadStr} offloaded)`;
   document.getElementById('summary-right').textContent =
     `p50 ${fmtDur(st.median_submit_sec)} · p90 ${fmtDur(st.p90_submit_sec)} · ${st.cache_hits || 0} cache hits`;
   document.getElementById('q-count').textContent = queued.length;
   document.getElementById('beat-mark').classList.toggle('active', running.length > 0);
 
-  const lanesEl = document.getElementById('lanes');
-  lanesEl.innerHTML = machines.map(m => {
-    const mRun = running.filter(j => j.machine === m.name);
-    // Done jobs fade out and disappear 6 seconds after finishing (never take permanent lane room).
-    const mFading = recent.filter(j => {
-      if (j.machine !== m.name || j.state === 'running' || j.state === 'queued' || !j.ended_at) return false;
-      const ageMs = nowMs - Date.parse(j.ended_at);
-      return ageMs >= 0 && ageMs < 6000;
-    }).slice(0, 3);
+  // Detect jobs that just left `running` for smooth 600ms CSS exit transition (no stepping).
+  const curRunSet = new Set(running.map(j => j.id));
+  const recentByID = new Map(recent.map(j => [j.id, j]));
+  const newlyExited = [];
+  for (const [id, info] of prevRunning.entries()) {
+    if (!curRunSet.has(id)) {
+      const fin = recentByID.get(id);
+      newlyExited.push({ machine: info.machine, label: info.label, state: (fin && fin.state) || 'done' });
+      prevRunning.delete(id);
+    }
+  }
+  for (const j of running) {
+    prevRunning.set(j.id, { machine: j.machine, label: cleanName(j) });
+  }
 
+  // Reconcile lane DOM nodes by machine name so .exit-row animations are never interrupted by SSE ticks.
+  const lanesEl = document.getElementById('lanes');
+  const existingLanes = new Map();
+  lanesEl.querySelectorAll('.lane[data-machine]').forEach(el => existingLanes.set(el.getAttribute('data-machine'), el));
+  const seenMachines = new Set();
+
+  machines.forEach(m => {
+    seenMachines.add(m.name);
+    let laneEl = existingLanes.get(m.name);
+    if (!laneEl) {
+      laneEl = document.createElement('section');
+      laneEl.className = 'lane';
+      laneEl.setAttribute('data-machine', m.name);
+      laneEl.innerHTML = `<div class="lane-head"></div><div class="lane-stats"></div><div class="timeline"></div><div class="exit-row"></div>`;
+      lanesEl.appendChild(laneEl);
+    } else {
+      lanesEl.appendChild(laneEl); // preserve server order (local always first)
+    }
+
+    const mRun = running.filter(j => j.machine === m.name);
     const totalCores = Math.max(1, m.cores || 1);
+    const offAt = !m.online ? fmtHHMM(m.offline_since) : '';
+    const offLabel = !m.online ? (offAt ? `offline since ${offAt}` : 'offline') : '';
+
+    laneEl.querySelector('.lane-head').innerHTML = `
+      <div class="lane-id">
+        <span class="dot ${m.online ? '' : 'offline'}"></span>
+        <span class="lane-titles">
+          <span class="lane-name">${esc(machineLabel(m))}</span>
+          <span class="os-tag">${esc(m.os)}/${esc(m.arch)}</span>
+          ${offLabel ? `<span class="offline-tag">${esc(offLabel)}</span>` : ''}
+        </span>
+      </div>`;
+
+    // Live machine telemetry strip: CPU %, load, real RAM used/free vs reserved, PSI, GPU, disk free.
+    const usedMemMB = Math.max(0, (m.mem_total_mb || 0) - (m.mem_avail_mb || 0));
+    const psiCls = (m.mem_psi || 0) >= 10 ? 'hot' : ((m.mem_psi || 0) >= 4 ? 'warn' : '');
+    const cpuStr = `${Math.round(m.cpu_use_pct || 0)}%`;
+    const loadStr = (m.load_1 || 0).toFixed(1);
+    const gpuParts = (m.gpus || []).map(g => {
+      const vram = g.mem_used_mb ? `${fmtMem(g.mem_used_mb)}/${fmtMem(g.mem_mb)}` : fmtMem(g.mem_mb);
+      const util = g.util_pct !== undefined ? ` ${g.util_pct}%` : '';
+      return `<span class="stat-pill">GPU <strong>${esc(g.model)}</strong>${esc(util)} (${esc(vram)})</span>`;
+    }).join('');
+    const diskPart = m.free_disk_gb ? `<span class="stat-pill">disk <strong>${m.free_disk_gb}G</strong> free</span>` : '';
+    const psiPart = m.os === 'linux' ? `<span class="stat-pill ${psiCls}">PSI <strong>${(m.mem_psi || 0).toFixed(1)}%</strong></span>` : '';
+
+    laneEl.querySelector('.lane-stats').innerHTML = `
+      <span class="stat-pill">cores <strong>${m.reserved_cores}/${m.cores}</strong> res · CPU <strong>${cpuStr}</strong> · load <strong>${loadStr}</strong></span>
+      <span class="stat-pill">RAM <strong>${fmtMem(m.reserved_mem_mb)}</strong> res · <strong>${fmtMem(usedMemMB)}/${fmtMem(m.mem_total_mb)}</strong> used (<strong>${fmtMem(m.mem_avail_mb)}</strong> free)</span>
+      ${psiPart}${gpuParts}${diskPart}`;
+
     let usedCores = 0;
     const runHTML = mRun.map(j => {
-      const p = prioNames[j.priority] || 'check';
+      const pc = prioCode[j.priority] || 'P1';
+      const pcls = prioCls[j.priority] || 'p1';
+      const phelp = prioHelp[j.priority] || '';
       const cores = Math.max(1, (j.needs && j.needs.cores) || 1);
       usedCores += cores;
       const mem = (j.needs && j.needs.mem_mb) || 512;
@@ -476,59 +803,32 @@ function render(st) {
       const feats = (j.needs && j.needs.features) || [];
       const reqStr = `${cores}c · ${fmtMem(mem)}${feats.length ? ' · ' + feats.join(',') : ''}`;
       const pin = pinExplain(j);
-      const tip = `${j.command}${pin ? '\nPinned: ' + pin : ''}`;
-      return `<div class="block ${p}" data-job-id="${esc(j.id)}" data-after="${esc(j.after_job_id||'')}" style="flex:${cores} 1 0%" title="${esc(tip)}">
+      const who = whoLine(j);
+      const proj = (j.project && !label.toLowerCase().includes(j.project.toLowerCase())) ? `<span class="proj-tag">${esc(j.project)}</span>` : '';
+      const tip = `${j.command}${who ? '\nRequested by: ' + who : ''}${pin ? '\nPinned: ' + pin : ''}`;
+      return `<div class="block ${pcls}" data-job-id="${esc(j.id)}" data-after="${esc(j.after_job_id||'')}" style="flex:${cores} 1 0%" title="${esc(tip)}">
         <div class="block-top">
-          <span class="block-kind">${esc(label)}</span>
-          <span class="prio ${p}">${p}</span>
+          <span class="block-title-wrap"><span class="block-kind">${esc(label)}</span>${proj}</span>
+          <span class="prio ${pcls}" title="${esc(phelp)}">${pc}</span>
         </div>
+        ${who ? `<div class="block-sub">${esc(who)}</div>` : ''}
         <div class="block-meta"><span>${esc(reqStr)}</span><span>${fmtDur(elapsed)}</span></div>
       </div>`;
     }).join('');
 
-    const fmtHHMM = (iso) => {
-      if (!iso) return '';
-      const d = new Date(iso);
-      if (isNaN(d.getTime()) || d.getFullYear() < 2000) return '';
-      return String(d.getHours()).padStart(2,'0') + ':' + String(d.getMinutes()).padStart(2,'0');
-    };
-    const offAt = !m.online ? fmtHHMM(m.offline_since) : '';
-    const offLabel = !m.online ? (offAt ? `offline since ${offAt}` : 'offline') : '';
-
     const idleCores = Math.max(0, totalCores - usedCores);
     const spacer = (mRun.length && idleCores > 0) ? `<div class="tl-spacer" style="flex:${idleCores} 1 0%"></div>` : '';
-    const body = mRun.length ? (runHTML + spacer) : `<div class="tl-empty">${m.online ? 'Idle' : esc(offLabel)}</div>`;
+    laneEl.querySelector('.timeline').innerHTML = mRun.length ? (runHTML + spacer) : `<div class="tl-empty">${m.online ? 'Idle' : esc(offLabel)}</div>`;
+  });
 
-    const fadeHTML = mFading.length ? `<div class="fading-row">${mFading.map(j => {
-      const ageMs = Math.max(0, nowMs - Date.parse(j.ended_at));
-      const op = Math.max(0.15, (1 - ageMs / 6000)).toFixed(2);
-      const cls = j.state === 'failed' ? 'failed' : '';
-      return `<span class="fade-pill ${cls}" style="opacity:${op}">${esc(cleanName(j))} · ${esc(j.state)}</span>`;
-    }).join('')}</div>` : '';
-
-    return `<section class="lane">
-      <div class="lane-head">
-        <div class="lane-id">
-          <span class="dot ${m.online ? '' : 'offline'}"></span>
-          <span class="lane-titles">
-            <span class="lane-name">${esc(m.name)}</span>
-            <span class="os-tag">${esc(m.os)}/${esc(m.arch)}</span>
-            ${offLabel ? `<span class="offline-tag">${esc(offLabel)}</span>` : ''}
-          </span>
-        </div>
-        <div class="lane-cap">
-          <span>${m.reserved_cores}/${m.cores} cores</span>
-          <span>${fmtMem(m.reserved_mem_mb)}/${fmtMem(m.mem_total_mb)} RAM</span>
-        </div>
-      </div>
-      <div class="timeline">${body}</div>
-      ${fadeHTML}
-    </section>`;
-  }).join('');
+  existingLanes.forEach((el, name) => { if (!seenMachines.has(name)) el.remove(); });
+  newlyExited.forEach(x => spawnExitChip(x.machine, x.label, x.state));
 
   const qEl = document.getElementById('q-list');
   qEl.innerHTML = queued.length ? queued.map(j => {
-    const p = prioNames[j.priority] || 'check';
+    const pc = prioCode[j.priority] || 'P1';
+    const pcls = prioCls[j.priority] || 'p1';
+    const phelp = prioHelp[j.priority] || '';
     const cores = (j.needs && j.needs.cores) || 1;
     const mem = (j.needs && j.needs.mem_mb) || 512;
     const waited = j.created_at ? Math.max(0, (nowMs - Date.parse(j.created_at)) / 1000) : 0;
@@ -536,12 +836,16 @@ function render(st) {
     const feats = (j.needs && j.needs.features) || [];
     const reqStr = `${cores}c · ${fmtMem(mem)}${feats.length ? ' · ' + feats.join(',') : ''}`;
     const pin = pinExplain(j);
+    const who = whoLine(j);
+    const label = cleanName(j);
+    const proj = (j.project && !label.toLowerCase().includes(j.project.toLowerCase())) ? `<span class="proj-tag">${esc(j.project)}</span>` : '';
     const exp = expandedJobs.has(j.id) ? ' expanded' : '';
-    return `<div class="q-item ${p}${exp}" data-job-id="${esc(j.id)}" data-after="${esc(j.after_job_id||'')}" title="${esc(j.command)}">
+    return `<div class="q-item ${pcls}${exp}" data-job-id="${esc(j.id)}" data-after="${esc(j.after_job_id||'')}" title="${esc(j.command)}">
       <div class="block-top">
-        <span class="block-kind">${esc(cleanName(j))}</span>
-        <span class="prio ${p}">${p}</span>
+        <span class="block-title-wrap"><span class="block-kind">${esc(label)}</span>${proj}</span>
+        <span class="prio ${pcls}" title="${esc(phelp)}">${pc}</span>
       </div>
+      ${who ? `<div class="block-sub">${esc(who)}</div>` : ''}
       <div class="block-meta"><span>${esc(reqStr)}</span><span>wait ${fmtDur(waited)}</span></div>
       ${pin ? `<span class="pin-tag">${esc(pin)}</span>` : ''}
       <span class="chain-tag">${esc(why)}</span>
@@ -557,6 +861,7 @@ function render(st) {
     };
   });
 
+  renderEventLog(st);
   requestAnimationFrame(drawChains);
 }
 

@@ -19,13 +19,13 @@ const (
 func (p Priority) String() string {
 	switch p {
 	case PriorityShip:
-		return "ship"
+		return "P0"
 	case PriorityCheck:
-		return "check"
+		return "P1"
 	case PriorityExplore:
-		return "explore"
+		return "P2"
 	case PriorityIdle:
-		return "idle"
+		return "P3"
 	default:
 		return "unknown"
 	}
@@ -33,16 +33,16 @@ func (p Priority) String() string {
 
 func ParsePriority(s string) (Priority, error) {
 	switch strings.ToLower(strings.TrimSpace(s)) {
-	case "", "check":
+	case "", "p1", "check":
 		return PriorityCheck, nil
-	case "ship":
+	case "p0", "ship":
 		return PriorityShip, nil
-	case "explore":
+	case "p2", "explore":
 		return PriorityExplore, nil
-	case "idle":
+	case "p3", "idle":
 		return PriorityIdle, nil
 	default:
-		return PriorityCheck, fmt.Errorf("unknown priority %q (use ship, check, explore, idle)", s)
+		return PriorityCheck, fmt.Errorf("unknown priority %q (use P0, P1, P2, P3 or ship, check, explore, idle)", s)
 	}
 }
 
@@ -64,11 +64,12 @@ func (s JobState) Terminal() bool {
 
 // Needs declares what a job requires from a machine.
 type Needs struct {
-	Cores     int      `json:"cores"`
-	MemMB     int      `json:"mem_mb"`
-	GPUMemMB  int      `json:"gpu_mem_mb,omitempty"`
-	Features  []string `json:"features,omitempty"`
-	Exclusive bool     `json:"exclusive,omitempty"`
+	Cores         int      `json:"cores"`
+	MemMB         int      `json:"mem_mb"`
+	GPUMemMB      int      `json:"gpu_mem_mb,omitempty"`
+	Features      []string `json:"features,omitempty"`
+	RequiredTools []string `json:"required_tools,omitempty"`
+	Exclusive     bool     `json:"exclusive,omitempty"`
 }
 
 // Constraints are machine-side policies limiting what a host will accept.
@@ -81,16 +82,20 @@ type Constraints struct {
 // Machine is a local or SSH-reachable worker host.
 type Machine struct {
 	Name          string      `json:"name"`
+	Hostname      string      `json:"hostname,omitempty"`
 	SSHHost       string      `json:"ssh_host"` // "local" for coordinator host
 	OS            string      `json:"os"`
 	Arch          string      `json:"arch"`
 	Cores         int         `json:"cores"`
+	CPUUsePct     float64     `json:"cpu_use_pct"`
+	Load1         float64     `json:"load_1"`
 	MemTotalMB    int         `json:"mem_total_mb"`
 	MemAvailMB    int         `json:"mem_avail_mb"`
 	MemPSI        float64     `json:"mem_psi"` // Linux cgroup/system memory pressure some avg10
 	GPUs          []GPU       `json:"gpus,omitempty"`
 	FreeDiskGB    int         `json:"free_disk_gb"`
 	Features      []string    `json:"features,omitempty"`
+	Tools         []string    `json:"tools,omitempty"` // Installed CLI binaries probed on this worker
 	WarmEnvs      []string    `json:"warm_envs,omitempty"`
 	PubKey        string      `json:"pub_key,omitempty"` // Base64 NaCl X25519 public key for sealed Takt secrets
 	Constraints   Constraints `json:"constraints,omitempty"`
@@ -103,9 +108,11 @@ type Machine struct {
 }
 
 type GPU struct {
-	Vendor string `json:"vendor"`
-	Model  string `json:"model"`
-	MemMB  int    `json:"mem_mb"`
+	Vendor    string `json:"vendor"`
+	Model     string `json:"model"`
+	MemMB     int    `json:"mem_mb"`
+	MemUsedMB int    `json:"mem_used_mb,omitempty"`
+	UtilPct   int    `json:"util_pct,omitempty"`
 }
 
 func (m Machine) HasFeature(f string) bool {
@@ -115,6 +122,16 @@ func (m Machine) HasFeature(f string) bool {
 		}
 	}
 	return false
+}
+
+func (m Machine) HasTool(tool string) bool {
+	for _, have := range m.Tools {
+		if have == tool {
+			return true
+		}
+	}
+	// Also treat probed features (e.g. chrome, ruby, node, go, docker, postgres) as available tools.
+	return m.HasFeature(tool)
 }
 
 func (m Machine) HasWarmEnv(envHash string) bool {
@@ -172,6 +189,8 @@ type Job struct {
 	SubmitterPID  int               `json:"submitter_pid,omitempty"`
 	WaitReason    string            `json:"wait_reason,omitempty"`  // Populated live in Status() for queued jobs
 	PinSource     string            `json:"pin_source,omitempty"`   // Why machine/feature constraints were set (e.g. "--feature local, set by the submitter")
+	Project       string            `json:"project,omitempty"`      // Repo or folder basename (e.g. "chatwithwork")
+	RequestedBy   string            `json:"requested_by,omitempty"` // Requesting agent/session (e.g. "Claude Code (w1:pBV)", "Antigravity")
 	SecretNames   []string          `json:"secret_names,omitempty"`
 	SealedSecrets map[string]string `json:"-"` // In-memory only: machineName -> base64 NaCl sealed box; never persisted.
 	Kind          string            `json:"kind"`
