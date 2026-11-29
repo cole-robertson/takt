@@ -105,6 +105,11 @@ func Load(path string) (*Config, error) {
 	return &cfg, nil
 }
 
+// HasHostSetup reports whether takt.toml prepares the host ([prepare] or requires).
+func (c *Config) HasHostSetup() bool {
+	return c != nil && (c.Prepare.Command != "" || len(c.Requires) > 0)
+}
+
 // PrepareInputsHash returns a deterministic SHA-256 hash of prepare.command + prepare.inputs contents.
 func (c *Config) PrepareInputsHash(repoRoot string) (string, error) {
 	h := sha256.New()

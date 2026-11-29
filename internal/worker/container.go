@@ -419,6 +419,7 @@ func runInContainer(ctx context.Context, req ExecRequest, repoRoot string, out i
 		}
 		return ExecResult{ExitCode: 1, FailReason: err.Error()}
 	}
+	fmt.Fprintf(out, "takt: running in %s\n", image)
 	for k, v := range c.Env {
 		env[k] = v
 	}
