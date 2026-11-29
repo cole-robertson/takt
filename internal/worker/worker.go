@@ -4,7 +4,9 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -248,6 +250,33 @@ func RunExec(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 				req.WorkDir = filepath.Join(workDir, cleanSub)
 			}
 		}
+		// Trust all Takt snapshot worktrees in mise (snapshots come from the submitter's trusted repo).
+		worktreesDir := filepath.Join(gitship.WorkerCacheDir(), "worktrees")
+		if existing := os.Getenv("MISE_TRUSTED_CONFIG_PATHS"); existing != "" {
+			req.Env = append(req.Env, "MISE_TRUSTED_CONFIG_PATHS="+worktreesDir+string(os.PathListSeparator)+existing)
+		} else {
+			req.Env = append(req.Env, "MISE_TRUSTED_CONFIG_PATHS="+worktreesDir)
+		}
+		// If the repo pins toolchains via mise.toml / .mise.toml / .tool-versions, run `mise install`
+		// once per config hash on this worker before [prepare] and the job.
+		if miseHash := miseConfigHash(workDir); miseHash != "" {
+			if miseBin := findMiseBinary(); miseBin != "" {
+				stampDir := filepath.Join(gitship.WorkerCacheDir(), "prepared")
+				miseStamp := filepath.Join(stampDir, fmt.Sprintf("%s-mise-%s", req.RepoID, miseHash))
+				if _, err := os.Stat(miseStamp); os.IsNotExist(err) {
+					miseReq := req
+					miseReq.WorkDir = workDir
+					miseReq.JobID = req.JobID + "-mise"
+					miseReq.Command = fmt.Sprintf("%q install -y", miseBin)
+					miseRes := Exec(ctx, miseReq, wrappedOut)
+					if miseRes.ExitCode != 0 {
+						return miseRes
+					}
+					_ = os.MkdirAll(stampDir, 0o755)
+					_ = os.WriteFile(miseStamp, []byte("ok\n"), 0o644)
+				}
+			}
+		}
 		// Give Rust snapshot builds a persistent per-worker incremental target cache
 		// (using /mnt/scratch-disk when available, like mbx on chalk, otherwise ~/.cache/takt).
 		if _, err := os.Stat(filepath.Join(workDir, "Cargo.toml")); err == nil && !hasEnvKey(req.Env, "CARGO_TARGET_DIR") && os.Getenv("CARGO_TARGET_DIR") == "" {
@@ -333,6 +362,42 @@ func probeGPUs() []model.GPU {
 		})
 	}
 	return gpus
+}
+
+func findMiseBinary() string {
+	if p, err := exec.LookPath("mise"); err == nil {
+		return p
+	}
+	home, _ := os.UserHomeDir()
+	for _, cand := range []string{
+		filepath.Join(home, ".local", "bin", "mise"),
+		"/opt/homebrew/bin/mise",
+		"/usr/local/bin/mise",
+		"/usr/bin/mise",
+	} {
+		if st, err := os.Stat(cand); err == nil && !st.IsDir() {
+			return cand
+		}
+	}
+	return ""
+}
+
+func miseConfigHash(workDir string) string {
+	h := sha256.New()
+	found := false
+	for _, name := range []string{"mise.toml", ".mise.toml", ".tool-versions"} {
+		if data, err := os.ReadFile(filepath.Join(workDir, name)); err == nil {
+			found = true
+			h.Write([]byte(name))
+			h.Write([]byte{0})
+			h.Write(data)
+			h.Write([]byte{0})
+		}
+	}
+	if !found {
+		return ""
+	}
+	return hex.EncodeToString(h.Sum(nil))[:16]
 }
 
 func hasEnvKey(env []string, key string) bool {
