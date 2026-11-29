@@ -85,11 +85,14 @@ One SQLite-backed queue on the coordinator. Every scheduling tick runs pure plac
 - **Linux:** each job runs in a systemd user scope (`systemd-run --user --scope --slice=takt-jobs.slice`) with `MemoryMax` and `CPUWeight`. Pausing uses `cgroup.freeze` plus `memory.reclaim` to push pages to swap instead of killing work; peak RAM is read from `memory.peak`. GPUs are accounted by VRAM and pinned with `CUDA_VISIBLE_DEVICES`.
 - **macOS:** worker tracks the job's process tree RSS, stops it if it exceeds its reservation by a safety margin, and lowers lower-class jobs with `taskpolicy`. Pausing uses `SIGSTOP` / `SIGCONT` (or stop-and-requeue under memory pressure).
 - **Windows (later):** Job Objects with memory and CPU limits.
+- **Stopping a job takes everything it started.** On Linux each unit of the attempt (job, mise, and prepare scopes, runner service) is stopped on its own, then `cgroup.kill` clears any cgroup still holding processes, so daemons that left the process group (`pg_ctl start`) go too. On macOS the runner's watcher records every process of the job's tree in `tracked.pids`, kept after a daemon reparents to launchd, and stop kills the runner, its descendants, and every tracked process that still has the same start time.
+- **Reaper.** Every minute the coordinator sends each online worker the attempts it still considers running there (every non-terminal job, including what reattach adopted), and `takt worker reap` stops any other attempt with live processes that started over 2 minutes ago, plus Takt-labelled containers. That catches a cancel whose stop never arrived, an attempt left behind by a failover, and daemons a finished job left in its scope. Ids the coordinator did not issue (`takt run` fallbacks) are never touched.
 
 ## Transport: SSH only
 
 - Dedicated key `~/.ssh/takt_ed25519` installed by `takt add` into each host's `~/.ssh/authorized_keys` (never through an interactive password manager agent).
 - Multiplexed, kept-warm SSH connections via `golang.org/x/crypto/ssh`.
+- **Offline means unreachable.** A machine misses a heartbeat only when no SSH session opens (dial, handshake, keepalive, or session failure) or the probe errors. A probe that outlives its 15 s deadline while the host still answers keepalives is a busy machine: it keeps its last numbers and stays online. Workers cache their feature, tool, and package manager detection in `~/.cache/takt/probe-static.json` (refreshed in the background after 5 minutes), so a probe only measures live numbers (about 0.1 s on the Mac mini).
 - No worker daemons, no open ports, no TLS/mTLS PKI. `takt add` copies the single static `takt` binary for the target OS/arch to `~/.local/bin/takt` on the worker and runs `takt worker probe`.
 
 ## Install story (end to end)
