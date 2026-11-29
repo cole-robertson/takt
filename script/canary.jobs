@@ -5,9 +5,9 @@
 # repos list below) or "fixture:NAME" (script/canary-fixtures/NAME). Jobs on
 # machines that are offline are skipped, not failed.
 #
-# repo NAME SOURCE REFSPEC
+# repo NAME SOURCE REFSPEC [SETUP: a shell command run in the clone after checkout]
 repo chatwithwork  ~/Work/chatwithwork                  refs/remotes/origin/main
-repo ruby_llm      https://github.com/crmne/ruby_llm.git refs/pull/1881/head
+repo ruby_llm      https://github.com/crmne/ruby_llm.git refs/pull/1881/head rm -f takt.toml
 repo fastframe     ~/Code/fastframe                     refs/remotes/origin/main
 
 # Chat with Work (chatwithwork-e6's picks): boot and DB, a model test with the

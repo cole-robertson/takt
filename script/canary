@@ -18,7 +18,7 @@ start=$(date +%s)
 trim() { local s=$1; s=${s#"${s%%[![:space:]]*}"}; printf '%s' "${s%"${s##*[![:space:]]}"}"; }
 
 # Keep each project clone at its ref; a clone never touches the source repo.
-while read -r kw name src ref; do
+while read -r kw name src ref setup; do
   [ "$kw" = repo ] || continue
   src=${src/#\~/$HOME}
   dir=$PROJ/$name
@@ -33,6 +33,9 @@ while read -r kw name src ref; do
   # clone has no LFS remote to fetch them from.
   GIT_LFS_SKIP_SMUDGE=1 git -C "$dir" -c advice.detachedHead=false checkout -q --force refs/canary/head
   git -C "$dir" clean -qfdx
+  # A clone may need adjusting to run as its image does in CI (e.g. no
+  # host-only takt.toml); the change stays in the clone, never upstream.
+  if [ -n "${setup:-}" ]; then (cd "$dir" && sh -c "$setup"); fi
 done < <(grep -E '^repo ' "$JOBS")
 
 # Fixtures become small repos of their own.
@@ -71,11 +74,24 @@ while IFS= read -r line; do
   printf '%s\t%s\t%s\t%s\n' "$name" "$machine" "$id" "submitted" >> "$RUN/jobs"
 done < "$JOBS"
 
-# Wait for all of them at once.
+# Wait for all of them at once. A job that hasn't started within
+# TAKT_CANARY_QUEUE_LIMIT seconds (it can't be placed) is cancelled and fails.
+LIMIT=${TAKT_CANARY_QUEUE_LIMIT:-1200}
 while IFS=$'\t' read -r name machine id state; do
   [ "$id" = "-" ] && continue
   ( "$TAKT" wait "$id" > "$RUN/$id.wait" 2>&1 || true ) &
 done < "$RUN/jobs"
+deadline=$(( $(date +%s) + LIMIT ))
+while [ -n "$(jobs -r)" ]; do
+  if [ "$(date +%s)" -ge "$deadline" ]; then
+    for id in $("$TAKT" status --json | python3 -c 'import json,sys; [print(j["id"]) for j in (json.load(sys.stdin).get("queued") or []) if j["kind"].startswith("takt canary '"$VER"'")]'); do
+      "$TAKT" cancel "$id" >/dev/null 2>&1 || true
+      echo "canary: $id never started within ${LIMIT}s; cancelled" >&2
+    done
+    deadline=$(( $(date +%s) + 3600 ))
+  fi
+  sleep 5
+done
 wait
 
 failed=0
