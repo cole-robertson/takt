@@ -729,6 +729,13 @@ func (c *Coordinator) runJob(j model.Job, m model.Machine) {
 	}
 	c.mu.Unlock()
 
+	if len(j.SecretNames) > 0 && sealed == "" {
+		msg := fmt.Sprintf("secret %s missing after coordinator restart; resubmit", strings.Join(j.SecretNames, ", "))
+		_, _ = fmt.Fprintln(logFile, "takt:", msg)
+		c.finishJob(j.ID, model.StateLost, 1, 0, 0, 0, msg, "infra", m)
+		return
+	}
+
 	history, _ := c.store.LoadHistoryStats()
 	eff := sched.EffectiveNeeds(j, history)
 	capCores := j.Needs.Cores

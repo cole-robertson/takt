@@ -112,3 +112,39 @@ func TestDetachedJobsSurviveCoordinatorRestart(t *testing.T) {
 		t.Fatalf("j2 log incomplete: %q", string(log2))
 	}
 }
+
+func TestRefusesToStartJobWithMissingSecretAfterRestart(t *testing.T) {
+	c, err := New(Config{StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+
+	// Simulate a queued job persisted across restart whose in-memory SealedSecrets are gone.
+	j := model.Job{
+		ID:          "j-secret-lost",
+		Command:     "echo should-never-run",
+		Kind:        "secret-test",
+		Priority:    model.PriorityShip,
+		State:       model.StateRunning,
+		Machine:     "local",
+		SecretNames: []string{"RAILS_MASTER_KEY"},
+		LogPath:     filepath.Join(c.logsDir, "j-secret-lost.log"),
+		Needs:       model.Needs{Cores: 1, MemMB: 256},
+		CreatedAt:   time.Now(),
+		StartedAt:   time.Now(),
+	}
+	if err := c.store.SaveJob(j); err != nil {
+		t.Fatal(err)
+	}
+	local, _, _ := c.store.GetMachine("local")
+	c.runJob(j, local)
+
+	got, _, _ := c.store.GetJob(j.ID)
+	if got.State != model.StateLost || got.WasteCause != "infra" {
+		t.Fatalf("expected StateLost/infra, got %s/%s", got.State, got.WasteCause)
+	}
+	if !strings.Contains(got.Reason, "RAILS_MASTER_KEY") || !strings.Contains(got.Reason, "resubmit") {
+		t.Fatalf("unexpected reason: %q", got.Reason)
+	}
+}
