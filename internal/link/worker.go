@@ -1,0 +1,170 @@
+package link
+
+import (
+	"bufio"
+	"context"
+	"crypto/tls"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"net/url"
+	"os/exec"
+	"strings"
+	"time"
+
+	"golang.org/x/net/http2"
+)
+
+// WorkerConfig is what a worker needs to reach its coordinator; the join
+// line writes it once.
+type WorkerConfig struct {
+	URL   string `json:"url"`   // https://chalk.local:7743
+	Token string `json:"token"` // minted by takt join-command
+	Pin   string `json:"pin"`   // sha256//… of the coordinator's key
+	Name  string `json:"name"`  // the machine's name in Takt
+}
+
+// Serve keeps the worker connected: it dials, serves the coordinator's
+// requests until the link drops, and dials again with backoff. It returns
+// when ctx ends, or ErrRevoked when the coordinator removed this machine.
+func Serve(ctx context.Context, cfg WorkerConfig, hello Hello, handler http.Handler, logf func(string, ...any)) error {
+	backoff := time.Second
+	for {
+		started := time.Now()
+		err := serveOnce(ctx, cfg, hello, handler)
+		if errors.Is(err, ErrRevoked) || ctx.Err() != nil {
+			return err
+		}
+		if time.Since(started) > time.Minute {
+			backoff = time.Second
+		}
+		logf("takt worker: link to %s lost (%v); dialing again in %s", cfg.URL, err, backoff)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(backoff):
+		}
+		if backoff < 30*time.Second {
+			backoff *= 2
+		}
+	}
+}
+
+func serveOnce(ctx context.Context, cfg WorkerConfig, hello Hello, handler http.Handler) error {
+	u, err := url.Parse(cfg.URL)
+	if err != nil {
+		return err
+	}
+	host := u.Host
+	if u.Port() == "" {
+		host = net.JoinHostPort(u.Hostname(), "443")
+	}
+	d := &tls.Dialer{NetDialer: &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 15 * time.Second}, Config: TLSConfigPinned(cfg.Pin)}
+	raw, err := d.DialContext(ctx, "tcp", host)
+	if err != nil {
+		return err
+	}
+	conn := raw.(*tls.Conn)
+	req, _ := http.NewRequest(http.MethodGet, strings.TrimRight(cfg.URL, "/")+ConnectPath, nil)
+	req.Header.Set("Connection", "Upgrade")
+	req.Header.Set("Upgrade", upgrade)
+	req.Header.Set("Authorization", "Bearer "+cfg.Token)
+	req.Header.Set("X-Takt-Machine", hello.Machine)
+	req.Header.Set("X-Takt-Version", hello.Version)
+	req.Header.Set("X-Takt-OS", hello.OS)
+	req.Header.Set("X-Takt-Arch", hello.Arch)
+	_ = conn.SetDeadline(time.Now().Add(15 * time.Second))
+	if err := req.Write(conn); err != nil {
+		conn.Close()
+		return err
+	}
+	br := bufio.NewReader(conn)
+	resp, err := http.ReadResponse(br, req)
+	if err != nil {
+		conn.Close()
+		return err
+	}
+	if resp.StatusCode == http.StatusGone {
+		conn.Close()
+		return ErrRevoked
+	}
+	if resp.StatusCode != http.StatusSwitchingProtocols {
+		buf := make([]byte, 512)
+		n, _ := resp.Body.Read(buf)
+		conn.Close()
+		return fmt.Errorf("coordinator refused the link: %s %s", resp.Status, strings.TrimSpace(string(buf[:n])))
+	}
+	_ = conn.SetDeadline(time.Time{})
+	done := make(chan struct{})
+	go func() {
+		select {
+		case <-ctx.Done():
+			conn.Close()
+		case <-done:
+		}
+	}()
+	srv := &http2.Server{IdleTimeout: 0, ReadIdleTimeout: 30 * time.Second, PingTimeout: 15 * time.Second}
+	srv.ServeConn(&bufConn{Conn: conn, r: br}, &http2.ServeConnOpts{Context: ctx, Handler: handler})
+	close(done)
+	return errors.New("connection closed")
+}
+
+// ExecHandler serves the coordinator's /exec: it runs `bin worker <args>`
+// for allowed subcommands only, streaming stdout and sending stderr and the
+// exit code as trailers.
+func ExecHandler(bin string, allowed map[string]bool) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/exec" || r.Method != http.MethodPost {
+			http.NotFound(w, r)
+			return
+		}
+		var args []string
+		if err := json.Unmarshal([]byte(r.Header.Get("X-Takt-Args")), &args); err != nil || len(args) == 0 {
+			http.Error(w, "bad arguments", http.StatusBadRequest)
+			return
+		}
+		if !allowed[args[0]] {
+			http.Error(w, "this worker doesn't run "+args[0], http.StatusForbidden)
+			return
+		}
+		cmd := exec.CommandContext(r.Context(), bin, append([]string{"worker"}, args...)...)
+		cmd.Stdin = r.Body
+		w.Header().Set("Trailer", "X-Takt-Exit, X-Takt-Stderr")
+		w.WriteHeader(http.StatusOK)
+		fw := &flushWriter{w: w}
+		if f, ok := w.(http.Flusher); ok {
+			fw.f = f
+		}
+		cmd.Stdout = fw
+		stderr := &limitedBuffer{max: maxStderr}
+		cmd.Stderr = stderr
+		code := 0
+		if err := cmd.Run(); err != nil {
+			var ee *exec.ExitError
+			if errors.As(err, &ee) {
+				code = ee.ExitCode()
+			} else {
+				code = 127
+				fmt.Fprintf(stderr, "takt worker: %v\n", err)
+			}
+		}
+		w.Header().Set("X-Takt-Exit", fmt.Sprint(code))
+		w.Header().Set("X-Takt-Stderr", base64.StdEncoding.EncodeToString(stderr.buf.Bytes()))
+	})
+}
+
+type flushWriter struct {
+	w http.ResponseWriter
+	f http.Flusher
+}
+
+func (fw *flushWriter) Write(p []byte) (int, error) {
+	n, err := fw.w.Write(p)
+	if fw.f != nil {
+		fw.f.Flush()
+	}
+	return n, err
+}

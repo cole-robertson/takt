@@ -107,6 +107,12 @@ func (s *Store) UpsertMachine(m model.Machine) error {
 	return err
 }
 
+// DeleteMachine forgets a machine.
+func (s *Store) DeleteMachine(name string) error {
+	_, err := s.db.Exec(`DELETE FROM machines WHERE name = ?`, name)
+	return err
+}
+
 func (s *Store) ListMachines() ([]model.Machine, error) {
 	rows, err := s.db.Query(`SELECT data FROM machines ORDER BY name`)
 	if err != nil {

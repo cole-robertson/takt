@@ -1,0 +1,341 @@
+package worker
+
+import (
+	"archive/tar"
+	"compress/gzip"
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"syscall"
+	"time"
+
+	"takt.now/takt/internal/gitship"
+	"takt.now/takt/internal/link"
+	"takt.now/takt/internal/model"
+)
+
+// LinkCommands are the `takt worker` subcommands a joined worker runs for
+// the coordinator, and nothing else.
+var LinkCommands = map[string]bool{
+	"probe": true, "start": true, "attach": true, "freeze": true, "thaw": true, "stop": true,
+	"reap": true, "check-tools": true, "receive-bundle": true, "collect-artifacts": true,
+}
+
+const serviceName = "takt-worker"
+const launchdLabel = "now.takt.worker"
+
+func linkConfigPath() string {
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		home, _ := os.UserHomeDir()
+		dir = filepath.Join(home, ".config")
+	}
+	return filepath.Join(dir, "takt", "worker.json")
+}
+
+func loadLinkConfig() (link.WorkerConfig, error) {
+	var cfg link.WorkerConfig
+	data, err := os.ReadFile(linkConfigPath())
+	if err != nil {
+		return cfg, fmt.Errorf("this machine hasn't joined Takt (no %s): run the line from takt join-command", linkConfigPath())
+	}
+	err = json.Unmarshal(data, &cfg)
+	return cfg, err
+}
+
+func defaultMachineName() string {
+	h, _ := os.Hostname()
+	h = strings.ToLower(strings.TrimSuffix(h, ".local"))
+	if i := strings.IndexByte(h, '.'); i > 0 {
+		h = h[:i]
+	}
+	return h
+}
+
+// runJoin writes the link config and installs and starts the worker service.
+func runJoin(args []string) int {
+	fs := flag.NewFlagSet("join", flag.ContinueOnError)
+	url := fs.String("url", "", "Coordinator URL, e.g. https://chalk.local:7743")
+	token := fs.String("token", "", "Join token from takt join-command")
+	pin := fs.String("pin", "", "Coordinator key pin, sha256//…")
+	name := fs.String("name", defaultMachineName(), "This machine's name in Takt")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if *url == "" || *token == "" || *pin == "" {
+		fmt.Fprintln(os.Stderr, "takt worker join: --url, --token and --pin are required; use the line from takt join-command")
+		return 2
+	}
+	cfg := link.WorkerConfig{URL: *url, Token: *token, Pin: *pin, Name: *name}
+	data, _ := json.MarshalIndent(cfg, "", "  ")
+	path := linkConfigPath()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		fmt.Fprintln(os.Stderr, "takt worker join:", err)
+		return 1
+	}
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		fmt.Fprintln(os.Stderr, "takt worker join:", err)
+		return 1
+	}
+	if err := installService(); err != nil {
+		fmt.Fprintln(os.Stderr, "takt worker join:", err)
+		return 1
+	}
+	fmt.Printf("takt: %s joined %s; the worker service connects on its own from now on\n", *name, *url)
+	return 0
+}
+
+func installService() error {
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	home, _ := os.UserHomeDir()
+	switch runtime.GOOS {
+	case "linux":
+		unit := fmt.Sprintf(`[Unit]
+Description=Takt worker: runs jobs the coordinator sends
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=%s worker serve
+Restart=always
+RestartSec=3
+Environment=PATH=%s/.local/bin:%s/.local/share/mise/shims:/usr/local/bin:/usr/bin:/bin
+
+[Install]
+WantedBy=default.target
+`, exe, home, home)
+		dir := filepath.Join(home, ".config", "systemd", "user")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(dir, serviceName+".service"), []byte(unit), 0o644); err != nil {
+			return err
+		}
+		// Linger keeps the user's services running without a login session.
+		_ = exec.Command("loginctl", "enable-linger", os.Getenv("USER")).Run()
+		for _, args := range [][]string{{"daemon-reload"}, {"enable", serviceName}, {"restart", serviceName}} {
+			if out, err := exec.Command("systemctl", append([]string{"--user"}, args...)...).CombinedOutput(); err != nil {
+				return fmt.Errorf("systemctl --user %s: %v: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+			}
+		}
+		return nil
+	case "darwin":
+		plist := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>%s</string>
+  <key>ProgramArguments</key><array><string>%s</string><string>worker</string><string>serve</string></array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ProcessType</key><string>Background</string>
+  <key>EnvironmentVariables</key><dict><key>PATH</key><string>%s/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string></dict>
+  <key>StandardOutPath</key><string>%s/Library/Logs/takt-worker.log</string>
+  <key>StandardErrorPath</key><string>%s/Library/Logs/takt-worker.log</string>
+</dict>
+</plist>
+`, launchdLabel, exe, home, home, home)
+		dir := filepath.Join(home, "Library", "LaunchAgents")
+		_ = os.MkdirAll(dir, 0o755)
+		path := filepath.Join(dir, launchdLabel+".plist")
+		if err := os.WriteFile(path, []byte(plist), 0o644); err != nil {
+			return err
+		}
+		domain := fmt.Sprintf("gui/%d", os.Getuid())
+		_ = exec.Command("launchctl", "bootout", domain+"/"+launchdLabel).Run()
+		if out, err := exec.Command("launchctl", "bootstrap", domain, path).CombinedOutput(); err != nil {
+			// With FileVault, a Mac nobody has logged in to since boot has no GUI
+			// session; the agent starts at the next login.
+			fmt.Fprintf(os.Stderr, "takt: the worker starts at the next login on this Mac (%s)\n", strings.TrimSpace(string(out)))
+		}
+		return nil
+	}
+	return fmt.Errorf("installing a worker service on %s isn't supported yet", runtime.GOOS)
+}
+
+// runServe is the worker service: it keeps the link up, updates itself to
+// the coordinator's build, and uninstalls itself when removed.
+func runServe() int {
+	cfg, err := loadLinkConfig()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "takt worker serve:", err)
+		return 1
+	}
+	exe, _ := os.Executable()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if selfUpdate(ctx, cfg, exe) {
+		return 0 // the service starts the new build
+	}
+	go func() {
+		t := time.NewTicker(5 * time.Minute)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				if selfUpdate(ctx, cfg, exe) {
+					stop()
+					os.Exit(0)
+				}
+			}
+		}
+	}()
+	hello := link.Hello{Machine: cfg.Name, Version: model.BuildVersion, OS: runtime.GOOS, Arch: runtime.GOARCH}
+	logf := func(f string, a ...any) { fmt.Fprintf(os.Stderr, f+"\n", a...) }
+	logf("takt worker: %s connecting to %s", cfg.Name, cfg.URL)
+	err = link.Serve(ctx, cfg, hello, link.ExecHandler(exe, LinkCommands), logf)
+	if errors.Is(err, link.ErrRevoked) {
+		logf("takt worker: %s was removed from Takt; uninstalling", cfg.Name)
+		uninstall(exe)
+		return 0
+	}
+	return 0
+}
+
+// selfUpdate replaces this binary with the coordinator's build when they
+// differ, and reports whether it did.
+func selfUpdate(ctx context.Context, cfg link.WorkerConfig, exe string) bool {
+	client := &http.Client{Timeout: 2 * time.Minute, Transport: &http.Transport{TLSClientConfig: link.TLSConfigPinned(cfg.Pin)}}
+	get := func(path string) (*http.Response, error) {
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(cfg.URL, "/")+path, nil)
+		return client.Do(req)
+	}
+	resp, err := get("/version")
+	if err != nil {
+		return false
+	}
+	v, _ := io.ReadAll(io.LimitReader(resp.Body, 200))
+	resp.Body.Close()
+	want := strings.TrimSpace(string(v))
+	if want == "" || want == model.BuildVersion || strings.HasPrefix(model.BuildVersion, "dev") {
+		return false
+	}
+	resp, err = get("/bin/takt-" + runtime.GOOS + "-" + runtime.GOARCH)
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("X-Takt-Version") != want {
+		return false
+	}
+	tmp := exe + ".new"
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o755)
+	if err != nil {
+		return false
+	}
+	_, err = io.Copy(f, resp.Body)
+	if cerr := f.Close(); err != nil || cerr != nil {
+		_ = os.Remove(tmp)
+		return false
+	}
+	if err := os.Rename(tmp, exe); err != nil {
+		return false
+	}
+	fmt.Fprintf(os.Stderr, "takt worker: updated %s -> %s\n", model.BuildVersion, want)
+	return true
+}
+
+// uninstall removes the worker service, its config and the binary. Jobs it
+// started have already been stopped by the coordinator.
+func uninstall(exe string) {
+	home, _ := os.UserHomeDir()
+	_ = os.Remove(linkConfigPath())
+	_ = os.Remove(exe)
+	switch runtime.GOOS {
+	case "linux":
+		_ = os.Remove(filepath.Join(home, ".config", "systemd", "user", serviceName+".service"))
+		_ = exec.Command("systemctl", "--user", "disable", serviceName).Run()
+		_ = exec.Command("systemctl", "--user", "daemon-reload").Run()
+		_ = exec.Command("systemctl", "--user", "stop", "--no-block", serviceName).Run()
+	case "darwin":
+		path := filepath.Join(home, "Library", "LaunchAgents", launchdLabel+".plist")
+		_ = os.Remove(path)
+		_ = exec.Command("launchctl", "bootout", fmt.Sprintf("gui/%d/%s", os.Getuid(), launchdLabel)).Run()
+	}
+}
+
+// receiveBundle fetches a git bundle from stdin into the mirror of repoID.
+func receiveBundle(repoID, ref string, stdin io.Reader) error {
+	if strings.ContainsAny(repoID, "/\\") || strings.HasPrefix(repoID, ".") {
+		return fmt.Errorf("bad repo id %q", repoID)
+	}
+	dir := filepath.Join(gitship.WorkerCacheDir(), "mirrors", repoID+".git")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	if _, err := os.Stat(filepath.Join(dir, "HEAD")); err != nil {
+		if out, err := exec.Command("git", "-C", dir, "init", "--bare", "-q").CombinedOutput(); err != nil {
+			return fmt.Errorf("git init: %v: %s", err, out)
+		}
+	}
+	tmp, err := os.CreateTemp("", "takt-bundle-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := io.Copy(tmp, stdin); err != nil {
+		tmp.Close()
+		return err
+	}
+	tmp.Close()
+	if out, err := exec.Command("git", "-C", dir, "fetch", "--force", "-q", tmp.Name(), ref+":"+ref).CombinedOutput(); err != nil {
+		return fmt.Errorf("git fetch: %v: %s", err, out)
+	}
+	return nil
+}
+
+// collectArtifacts writes a gzipped tar of the files matching patterns in
+// a job's checkout (or workDir) to out.
+func collectArtifacts(repoID, jobID, workDir string, patterns []string, out io.Writer) error {
+	dir := workDir
+	if repoID != "" && jobID != "" {
+		dir = filepath.Join(gitship.WorkerCacheDir(), "worktrees", repoID, jobID)
+	}
+	var files []string
+	for _, p := range patterns {
+		matches, _ := filepath.Glob(filepath.Join(dir, p))
+		for _, m := range matches {
+			if st, err := os.Stat(m); err == nil && st.Mode().IsRegular() {
+				if rel, err := filepath.Rel(dir, m); err == nil && !strings.HasPrefix(rel, "..") {
+					files = append(files, rel)
+				}
+			}
+		}
+	}
+	if len(files) == 0 {
+		return nil
+	}
+	gz := gzip.NewWriter(out)
+	tw := tar.NewWriter(gz)
+	for _, rel := range files {
+		data, err := os.ReadFile(filepath.Join(dir, rel))
+		if err != nil {
+			return err
+		}
+		if err := tw.WriteHeader(&tar.Header{Name: filepath.ToSlash(rel), Mode: 0o644, Size: int64(len(data)), Typeflag: tar.TypeReg}); err != nil {
+			return err
+		}
+		if _, err := tw.Write(data); err != nil {
+			return err
+		}
+	}
+	if err := tw.Close(); err != nil {
+		return err
+	}
+	return gz.Close()
+}

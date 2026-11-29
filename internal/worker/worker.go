@@ -600,6 +600,30 @@ func RunCLI(args []string) int {
 		return 2
 	}
 	switch args[0] {
+	case "join":
+		return runJoin(args[1:])
+	case "serve":
+		return runServe()
+	case "receive-bundle":
+		if len(args) != 3 {
+			fmt.Fprintln(os.Stderr, "usage: takt worker receive-bundle <repo-id> <ref> < bundle")
+			return 2
+		}
+		if err := receiveBundle(args[1], args[2], os.Stdin); err != nil {
+			fmt.Fprintln(os.Stderr, "takt worker receive-bundle:", err)
+			return 1
+		}
+		return 0
+	case "collect-artifacts":
+		if len(args) < 4 {
+			fmt.Fprintln(os.Stderr, "usage: takt worker collect-artifacts <repo-id> <job-id> <work-dir> <pattern>...")
+			return 2
+		}
+		if err := collectArtifacts(args[1], args[2], args[3], args[4:], os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "takt worker collect-artifacts:", err)
+			return 1
+		}
+		return 0
 	case "probe":
 		name, host := "", ""
 		if len(args) > 1 {

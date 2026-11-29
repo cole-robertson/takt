@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -161,6 +162,18 @@ func (c *Client) Unpin(ctx context.Context, jobID string) (model.Job, error) {
 
 func (c *Client) CancelGroup(ctx context.Context, groupID string) error {
 	return c.doJSON(ctx, "POST", "/groups/"+groupID+"/cancel", nil, nil)
+}
+
+// JoinCommand asks the coordinator for a line that joins a machine.
+func (c *Client) JoinCommand(ctx context.Context) (string, error) {
+	var out map[string]string
+	err := c.doJSON(ctx, "POST", "/join-command", nil, &out)
+	return out["line"], err
+}
+
+// RemoveMachine forgets a machine and revokes its tokens.
+func (c *Client) RemoveMachine(ctx context.Context, name string) error {
+	return c.doJSON(ctx, "DELETE", "/machines/"+url.PathEscape(name), nil, nil)
 }
 
 func (c *Client) Drain(ctx context.Context) error {

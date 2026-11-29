@@ -47,6 +47,22 @@ func main() {
 		runAdd(stateDir, args)
 	case "machines":
 		runMachines(stateDir)
+	case "join-command":
+		line, err := coord.NewClient(stateDir).JoinCommand(context.Background())
+		if err != nil {
+			fatal(err)
+		}
+		fmt.Println("Run this on the machine to join it (or: ssh <host> '<line>'). The token works once.")
+		fmt.Println()
+		fmt.Println(line)
+	case "remove":
+		if len(args) != 1 {
+			fatal(fmt.Errorf("usage: takt remove <machine>"))
+		}
+		if err := coord.NewClient(stateDir).RemoveMachine(context.Background(), args[0]); err != nil {
+			fatal(err)
+		}
+		fmt.Printf("takt: removed %s; a joined worker uninstalls itself when it next connects\n", args[0])
 	case "submit":
 		runSubmit(stateDir, args, false)
 	case "run":
@@ -109,7 +125,9 @@ Commands:
   takt unpin <job-id|--all>     Drop --feature local from queued job(s) and ship to any worker
   takt status [--json]          Show fleet status, latency, and wasted machine-hours
   takt mcp                      Run the stdio MCP server
-  takt worker <probe|exec|...>  Worker subcommands invoked over SSH`)
+  takt join-command             Print a one-line command that joins a machine as a worker
+  takt remove <machine>         Remove a machine; its worker uninstalls itself
+  takt worker <serve|join|...>  The worker service and the subcommands the coordinator runs`)
 }
 
 func runServe(stateDir string, args []string) {
@@ -119,6 +137,7 @@ func runServe(stateDir string, args []string) {
 		defaultWeb = envWeb
 	}
 	webAddr := fs.String("web", defaultWeb, "Address for local live SSE dashboard (empty to disable; e.g. 0.0.0.0:7742 to share)")
+	linkAddr := fs.String("link", coord.DefaultLinkAddr, "Address workers dial in on and fetch the installer from (empty to disable)")
 	_ = fs.Parse(args)
 
 	c, err := coord.New(coord.Config{StateDir: stateDir})
@@ -136,6 +155,14 @@ func runServe(stateDir string, args []string) {
 			}
 		}()
 		fmt.Printf("takt live dashboard on http://%s\n", *webAddr)
+	}
+	if *linkAddr != "" {
+		go func() {
+			if err := c.ServeLink(ctx, *linkAddr); err != nil {
+				fmt.Fprintf(os.Stderr, "takt worker links (%s): %v\n", *linkAddr, err)
+			}
+		}()
+		fmt.Printf("takt workers dial in on %s\n", *linkAddr)
 	}
 	fmt.Printf("takt coordinator listening on %s\n", coord.SocketPath(stateDir))
 	if err := c.ServeUnix(ctx); err != nil {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -16,6 +17,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"takt.now/takt/internal/link"
 	"time"
 
 	"takt.now/takt/internal/model"
@@ -85,6 +87,11 @@ type Coordinator struct {
 	logsDir           string
 	store             *store.Store
 	sshPool           *taktssh.Pool
+	hub               *link.Hub
+	tokens            *tokenStore
+	linkCert          tls.Certificate
+	linkPin           string
+	linkPort          string
 	mu                sync.Mutex
 	nominations       map[string]sched.Nomination
 	cancels           map[string]context.CancelFunc
@@ -169,6 +176,13 @@ func New(cfg Config) (*Coordinator, error) {
 	}
 	_ = st.UpsertMachine(local)
 	c.loadSealed()
+	c.tokens = &tokenStore{path: filepath.Join(cfg.StateDir, "tokens.json")}
+	c.hub = &link.Hub{Auth: c.tokens.auth, OnConnect: c.linkConnected, OnDisconnect: c.linkDisconnected}
+	if cert, pin, err := link.LoadOrCreateCert(cfg.StateDir); err == nil {
+		c.linkCert, c.linkPin = cert, pin
+	} else {
+		fmt.Fprintf(os.Stderr, "takt: no certificate for worker links: %v\n", err)
+	}
 	return c, nil
 }
 
@@ -373,9 +387,8 @@ func (c *Coordinator) reapAllMachines() {
 				}
 				reaped = worker.Reap(set, ReapGrace).Reaped
 			default:
-				c.sshPool.SetTargetOS(m.SSHHost, m.OS)
 				var res worker.ReapResult
-				res, err = c.sshPool.ReapJobs(ctx, m.SSHHost, keep[m.Name], ReapGrace)
+				res, err = c.remoteFor(m).ReapJobs(ctx, keep[m.Name], ReapGrace)
 				reaped = res.Reaped
 			}
 			if err == nil && len(reaped) > 0 {
@@ -519,8 +532,7 @@ func (c *Coordinator) probeRemoteMachine(m model.Machine) {
 	if c.probeFn != nil {
 		updated, err = c.probeFn(ctx, m)
 	} else {
-		c.sshPool.SetTargetOS(m.SSHHost, m.OS)
-		updated, err = c.sshPool.Probe(ctx, m.Name, m.SSHHost)
+		updated, err = c.remoteFor(m).Probe(ctx)
 	}
 	cancel()
 
@@ -602,7 +614,9 @@ func (c *Coordinator) probeRemoteMachine(m model.Machine) {
 	}
 	m.LastProbeAt = now
 	_ = c.store.UpsertMachine(m)
-	c.sshPool.Drop(m.SSHHost)
+	if !m.Link {
+		c.sshPool.Drop(m.SSHHost)
+	}
 
 	if wasOnline {
 		c.failRunningJobsOnOfflineMachine(m)
@@ -787,8 +801,7 @@ func (c *Coordinator) ensureToolsChecked(required []string) {
 				res = toolSet(worker.CheckTools(toCheck))
 			} else {
 				ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
-				c.sshPool.SetTargetOS(m.SSHHost, m.OS)
-				r, err := c.sshPool.CheckTools(ctx, m.SSHHost, toCheck)
+				r, err := c.remoteFor(m).CheckTools(ctx, toCheck)
 				cancel()
 				if err != nil {
 					return
@@ -996,7 +1009,7 @@ func (c *Coordinator) preemptLocked(jobID, machineName string, mode sched.Preemp
 			go func() {
 				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 				defer cancel()
-				_ = c.sshPool.FreezeJob(ctx, m.SSHHost, jobID)
+				_ = c.remoteFor(m).FreezeJob(ctx, jobID)
 			}()
 		}
 	}
@@ -1119,10 +1132,9 @@ func (c *Coordinator) runJob(j model.Job, m model.Machine) {
 		return
 	}
 
-	c.sshPool.SetTargetOS(m.SSHHost, m.OS)
 	if j.SnapshotRef != "" && j.RepoID != "" {
 		shipStart := time.Now()
-		if err := c.shipBundleOverSSH(ctx, m, j); err != nil {
+		if err := c.shipBundle(ctx, m, j); err != nil {
 			c.handleInfraFailure(j, m, "ship git bundle: "+err.Error(), 0)
 			return
 		}
@@ -1131,7 +1143,7 @@ func (c *Coordinator) runJob(j model.Job, m model.Machine) {
 		// Remote worker fetches from its local mirror (already populated by shipBundleOverSSH).
 		req.RemoteGitURL = ""
 	}
-	if err := c.sshPool.StartDetachedJob(ctx, m.SSHHost, req); err != nil {
+	if err := c.remoteFor(m).StartDetachedJob(ctx, req); err != nil {
 		c.handleInfraFailure(j, m, err.Error(), 0)
 		return
 	}
@@ -1185,8 +1197,7 @@ func (c *Coordinator) attachAndFinish(j model.Job, m model.Machine, offset int64
 			return
 		}
 	} else {
-		c.sshPool.SetTargetOS(m.SSHHost, m.OS)
-		res = c.sshPool.AttachJob(ctx, m.SSHHost, j.ID, j.Retries, offset, logFile)
+		res = c.remoteFor(m).AttachJob(ctx, j.ID, j.Retries, offset, logFile)
 		if c.isStopping() {
 			// Leave StateRunning in SQLite so the next coordinator reattaches on startup.
 			return
@@ -1205,7 +1216,7 @@ func (c *Coordinator) stopOnWorker(m model.Machine, jobID string) {
 		_ = worker.Stop(jobID)
 	} else {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		_ = c.sshPool.StopJob(ctx, m.SSHHost, jobID)
+		_ = c.remoteFor(m).StopJob(ctx, jobID)
 		cancel()
 	}
 }
@@ -1725,6 +1736,14 @@ func (c *Coordinator) routes() http.Handler {
 			return
 		}
 		writeJSON(w, m, c.AddMachine(m))
+	}))
+	mux.HandleFunc("POST /join-command", withVersion(func(w http.ResponseWriter, r *http.Request) {
+		line, err := c.JoinCommand()
+		writeJSON(w, map[string]string{"line": line}, err)
+	}))
+	mux.HandleFunc("DELETE /machines/{name}", withVersion(func(w http.ResponseWriter, r *http.Request) {
+		err := c.RemoveMachine(r.PathValue("name"))
+		writeJSON(w, map[string]string{"removed": r.PathValue("name")}, err)
 	}))
 	mux.HandleFunc("POST /submit", withVersion(func(w http.ResponseWriter, r *http.Request) {
 		var req SubmitRequest

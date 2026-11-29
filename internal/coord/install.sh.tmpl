@@ -1,0 +1,55 @@
+#!/bin/sh
+# Takt worker installer, served by the coordinator at [[.URL]] (takt [[.Version]]).
+# It installs the takt binary and the worker service, installs Tart on a Mac,
+# and joins this machine. Running it again changes nothing that is already right.
+set -eu
+
+URL='[[.URL]]'
+PIN='[[.Pin]]'
+TOKEN=''
+NAME=''
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --token) TOKEN="$2"; shift 2 ;;
+    --name) NAME="$2"; shift 2 ;;
+    *) echo "takt install: unknown option $1" >&2; exit 2 ;;
+  esac
+done
+if [ -z "$TOKEN" ]; then
+  echo "takt install: --token is missing; run takt join-command on the coordinator for a join line" >&2
+  exit 2
+fi
+
+os=$(uname -s | tr '[:upper:]' '[:lower:]')
+case "$(uname -m)" in
+  x86_64|amd64) arch=amd64 ;;
+  arm64|aarch64) arch=arm64 ;;
+  *) echo "takt install: $(uname -m) isn't supported" >&2; exit 1 ;;
+esac
+case "$os" in
+  linux|darwin) ;;
+  *) echo "takt install: $os isn't supported by this installer" >&2; exit 1 ;;
+esac
+
+bin="$HOME/.local/bin"
+mkdir -p "$bin"
+echo "takt: installing takt [[.Version]] for $os/$arch into $bin"
+curl -fsSk --pinnedpubkey "$PIN" -o "$bin/takt.new" "$URL/bin/takt-$os-$arch"
+chmod 755 "$bin/takt.new"
+mv -f "$bin/takt.new" "$bin/takt"
+
+# Mac jobs run in Tart VMs; Tart is the only other thing a Mac worker needs.
+if [ "$os" = darwin ] && ! command -v tart >/dev/null 2>&1 && [ ! -x "$bin/tart" ]; then
+  echo "takt: installing Tart"
+  tmp=$(mktemp -d)
+  curl -fsSL -o "$tmp/tart.tar.gz" https://github.com/cirruslabs/tart/releases/latest/download/tart.tar.gz
+  mkdir -p "$HOME/Applications"
+  tar -xzf "$tmp/tart.tar.gz" -C "$HOME/Applications"
+  ln -sf "$HOME/Applications/tart.app/Contents/MacOS/tart" "$bin/tart"
+  rm -rf "$tmp"
+fi
+
+if [ -n "$NAME" ]; then
+  exec "$bin/takt" worker join --url "$URL" --pin "$PIN" --token "$TOKEN" --name "$NAME"
+fi
+exec "$bin/takt" worker join --url "$URL" --pin "$PIN" --token "$TOKEN"

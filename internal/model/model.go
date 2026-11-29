@@ -119,7 +119,9 @@ type Constraints struct {
 type Machine struct {
 	Name          string            `json:"name"`
 	Hostname      string            `json:"hostname,omitempty"`
-	SSHHost       string            `json:"ssh_host"` // "local" for coordinator host
+	SSHHost       string            `json:"ssh_host"`          // "local" for coordinator host
+	Link          bool              `json:"link,omitempty"`    // joined with takt join-command: reached over its own link, not SSH
+	Version       string            `json:"version,omitempty"` // the takt build its worker runs
 	OS            string            `json:"os"`
 	Arch          string            `json:"arch"`
 	Cores         int               `json:"cores"`

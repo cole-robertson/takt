@@ -23,9 +23,9 @@ type SubmitRequest struct {
 	SealedSecrets map[string]string `json:"sealed_secrets,omitempty"`
 }
 
-// shipBundleOverSSH streams a git bundle for j.SnapshotRef from the coordinator's
+// shipBundle streams a git bundle for j.SnapshotRef from the coordinator's
 // bare repo directly into the remote worker's OS cache mirror over the existing SSH pool.
-func (c *Coordinator) shipBundleOverSSH(ctx context.Context, m model.Machine, j model.Job) error {
+func (c *Coordinator) shipBundle(ctx context.Context, m model.Machine, j model.Job) error {
 	bareRepo := filepath.Join(c.stateDir, "repos", j.RepoID+".git")
 	bundleCmd := exec.CommandContext(ctx, "git", "-C", bareRepo, "bundle", "create", "-", j.SnapshotRef)
 	var bundleBuf, errBuf bytes.Buffer
@@ -35,21 +35,8 @@ func (c *Coordinator) shipBundleOverSSH(ctx context.Context, m model.Machine, j 
 		return fmt.Errorf("create bundle: %w (%s)", err, strings.TrimSpace(errBuf.String()))
 	}
 
-	var remoteCmd string
-	if m.OS == "darwin" {
-		remoteCmd = fmt.Sprintf(
-			`sh -c 'dir="$HOME/Library/Caches/takt/mirrors/%s.git"; mkdir -p "$dir"; [ -f "$dir/HEAD" ] || git -C "$dir" init --bare -q; tmp=$(mktemp); cat > "$tmp"; git -C "$dir" fetch --force -q "$tmp" "%s:%s"; rc=$?; rm -f "$tmp"; exit $rc'`,
-			j.RepoID, j.SnapshotRef, j.SnapshotRef,
-		)
-	} else {
-		remoteCmd = fmt.Sprintf(
-			`sh -c 'dir="${XDG_CACHE_HOME:-$HOME/.cache}/takt/mirrors/%s.git"; mkdir -p "$dir"; [ -f "$dir/HEAD" ] || git -C "$dir" init --bare -q; tmp=$(mktemp); cat > "$tmp"; git -C "$dir" fetch --force -q "$tmp" "%s:%s"; rc=$?; rm -f "$tmp"; exit $rc'`,
-			j.RepoID, j.SnapshotRef, j.SnapshotRef,
-		)
-	}
-	var stderr bytes.Buffer
-	if err := c.sshPool.Run(ctx, m.SSHHost, remoteCmd, bytes.NewReader(bundleBuf.Bytes()), nil, &stderr); err != nil {
-		return fmt.Errorf("unbundle on %s: %w (%s)", m.Name, err, strings.TrimSpace(stderr.String()))
+	if err := c.remoteFor(m).ReceiveBundle(ctx, j.RepoID, j.SnapshotRef, bytes.NewReader(bundleBuf.Bytes())); err != nil {
+		return fmt.Errorf("unbundle on %s: %w", m.Name, err)
 	}
 	return nil
 }
@@ -103,34 +90,20 @@ func (c *Coordinator) collectArtifacts(ctx context.Context, m model.Machine, j m
 		return collected, nil
 	}
 
-	// Remote SSH worker: stream matching files back as a gzipped tar over the coordinator's SSH pool.
-	var quotedPats []string
-	for _, p := range j.Artifacts {
-		quotedPats = append(quotedPats, "'"+strings.ReplaceAll(p, "'", `'\''`)+"'")
-	}
-	var srcDirExpr string
+	// A remote worker sends matching files back as a gzipped tar.
+	repoID, jobID := "", ""
 	if j.SnapshotRef != "" && j.RepoID != "" {
-		if m.OS == "darwin" {
-			srcDirExpr = fmt.Sprintf(`"$HOME/Library/Caches/takt/worktrees/%s/%s"`, j.RepoID, j.ID)
-		} else {
-			srcDirExpr = fmt.Sprintf(`"${XDG_CACHE_HOME:-$HOME/.cache}/takt/worktrees/%s/%s"`, j.RepoID, j.ID)
-		}
-	} else {
-		srcDirExpr = fmt.Sprintf(`%q`, j.WorkDir)
+		repoID, jobID = j.RepoID, j.ID
 	}
-	// Pass script to /bin/sh on stdin so remote login shells like fish never glob or misquote it.
-	remoteScript := fmt.Sprintf(
-		"cd %s || exit 1\nfiles=\"\"\nfor p in %s; do\n  for f in $p; do\n    [ -f \"$f\" ] && files=\"$files $f\"\n  done\ndone\nif [ -n \"$files\" ]; then\n  COPYFILE_DISABLE=1 tar -czf - $files\nfi\n",
-		srcDirExpr, strings.Join(quotedPats, " "),
-	)
-	var tarBuf, stderr bytes.Buffer
-	if err := c.sshPool.Run(ctx, m.SSHHost, "/bin/sh", strings.NewReader(remoteScript), &tarBuf, &stderr); err != nil {
-		return nil, fmt.Errorf("collect artifacts from %s: %w (%s)", m.Name, err, strings.TrimSpace(stderr.String()))
+	data, err := c.remoteFor(m).CollectArtifacts(ctx, repoID, jobID, j.WorkDir, j.Artifacts)
+	if err != nil {
+		return nil, fmt.Errorf("collect artifacts from %s: %w", m.Name, err)
 	}
+	tarBuf := bytes.NewBuffer(data)
 	if tarBuf.Len() == 0 {
 		return nil, nil
 	}
-	gz, err := gzip.NewReader(&tarBuf)
+	gz, err := gzip.NewReader(tarBuf)
 	if err != nil {
 		return nil, err
 	}
