@@ -627,6 +627,11 @@ func (c *Coordinator) probeRemoteMachine(m model.Machine) {
 }
 
 func (c *Coordinator) failRunningJobsOnOfflineMachine(m model.Machine) {
+	if m.Link {
+		// Its jobs keep running on the worker; their attach loops reattach when
+		// it reconnects, or retry them after LinkReattachWait.
+		return
+	}
 	running, err := c.store.ListJobsByStates(model.StateRunning)
 	if err != nil {
 		return
@@ -1125,6 +1130,37 @@ func (c *Coordinator) runJob(j model.Job, m model.Machine) {
 	c.attachAndFinish(j, m, 0, capMem)
 }
 
+// LinkReattachWait is how long a running job waits for its worker's link to
+// come back before Takt treats the machine as failed.
+var LinkReattachWait = 3 * time.Minute
+
+// waitLinked waits until a machine's link is up again, up to max.
+func (c *Coordinator) waitLinked(ctx context.Context, name string, max time.Duration) bool {
+	deadline := time.Now().Add(max)
+	for time.Now().Before(deadline) {
+		if c.hub.Connected(name) {
+			return true
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(time.Second):
+		}
+	}
+	return false
+}
+
+type countingWriter struct {
+	w io.Writer
+	n int64
+}
+
+func (c *countingWriter) Write(p []byte) (int, error) {
+	n, err := c.w.Write(p)
+	c.n += int64(n)
+	return n, err
+}
+
 func (c *Coordinator) attachAndFinish(j model.Job, m model.Machine, offset int64, capMem int) {
 	var ctx context.Context
 	var cancel context.CancelFunc
@@ -1171,7 +1207,21 @@ func (c *Coordinator) attachAndFinish(j model.Job, m model.Machine, offset int64
 			return
 		}
 	} else {
-		res = c.remoteFor(m).AttachJob(ctx, j.ID, j.Retries, offset, logFile)
+		for {
+			cw := &countingWriter{w: logFile}
+			res = c.remoteFor(m).AttachJob(ctx, j.ID, j.Retries, offset, cw)
+			offset += cw.n
+			// A dropped link (the worker restarting to update, a network blip)
+			// leaves the job running on the worker: attach again once the
+			// worker is back, rather than run the job a second time elsewhere.
+			if !m.Link || !strings.HasPrefix(res.InfraError, "link:") || ctx.Err() != nil || c.isStopping() {
+				break
+			}
+			fmt.Fprintf(logFile, "\ntakt: lost the link to %s; the job keeps running there, waiting for it to reconnect\n", m.Name)
+			if !c.waitLinked(ctx, m.Name, LinkReattachWait) {
+				break
+			}
+		}
 		if c.isStopping() {
 			// Leave StateRunning in SQLite so the next coordinator reattaches on startup.
 			return
