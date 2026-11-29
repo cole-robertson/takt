@@ -143,6 +143,9 @@ type usage struct {
 	gpuMemMB  int
 	jobs      int
 	exclusive bool
+	// freshCores were placed in this planning round, after the machine's
+	// last CPU reading, so that reading doesn't show them yet.
+	freshCores int
 }
 
 // MachineUsage summarizes live reserved resources on a machine for ExplainRefusal.
@@ -359,7 +362,7 @@ func EffectiveNeeds(j model.Job, history map[string]model.HistoryStats) model.Ne
 		} else {
 			n.Cores = 1
 		}
-	} else if learnedCores > 0 && ((samples >= 2 && n.Cores > learnedCores*2) || (samples >= 3 && learnedCores < n.Cores)) {
+	} else if learnedCores > 0 && ((samples >= 1 && n.Cores > learnedCores*2) || (samples >= 3 && learnedCores < n.Cores)) {
 		n.Cores = learnedCores
 	} else if learnedCores > n.Cores && samples >= 1 {
 		// CPU is a weight, not a cap, so a job can use more than it asked:
@@ -372,7 +375,7 @@ func EffectiveNeeds(j model.Job, history map[string]model.HistoryStats) model.Ne
 		} else {
 			n.MemMB = DefaultMemMB
 		}
-	} else if learnedMem > 0 && ((samples >= 2 && n.MemMB > learnedMem*2) || (samples >= 3 && learnedMem < n.MemMB)) {
+	} else if learnedMem > 0 && ((samples >= 1 && n.MemMB > learnedMem*2) || (samples >= 3 && learnedMem < n.MemMB)) {
 		// Use learned size for admission when ask exceeds learned p95 by >2x (or >=3 runs)
 		// so blanket over-asks don't strand free RAM; worker cgroup cap stays at the asked limit.
 		n.MemMB = learnedMem
@@ -520,7 +523,7 @@ const MaxMacVMs = 2
 // cap: an overcommitted machine runs jobs a little slower, never kills them,
 // and a higher priority keeps its larger weight.
 const (
-	CPUOvercommit = 1.5
+	CPUOvercommit = 2.0
 	MaxCPUUsePct  = 85.0
 )
 
@@ -534,7 +537,9 @@ func coresFit(m model.Machine, u usage, n model.Needs) bool {
 	if float64(u.cores+n.Cores) > float64(cores)*CPUOvercommit || m.CPUUsePct <= 0 {
 		return false
 	}
-	return m.CPUUsePct+100*float64(n.Cores)/float64(cores) <= MaxCPUUsePct
+	// The last reading plus what this round already placed, plus this job.
+	projected := m.CPUUsePct + 100*float64(u.freshCores+n.Cores)/float64(cores)
+	return projected <= MaxCPUUsePct
 }
 
 // MachineFitsNow checks both static fit and live reserved + MemAvailable/PSI capacity.
@@ -766,6 +771,7 @@ func Plan(snap Snapshot) []Action {
 			// Account for reservation immediately so subsequent placements in this tick see it.
 			u := used[best.m.Name]
 			u.cores += best.grantedCores
+			u.freshCores += best.grantedCores
 			u.memMB += n.MemMB
 			if InDockerVM(best.m, j) {
 				u.vmMemMB += n.MemMB

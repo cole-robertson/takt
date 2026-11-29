@@ -31,8 +31,13 @@ func TestBusyReservationsAdmitMoreWhileTheCPUIsIdle(t *testing.T) {
 	}
 
 	m.CPUUsePct = 5
-	if MachineFitsNow(m, usage{cores: 35}, job, n, time.Now()) {
-		t.Fatal("reservations went past 1.5x the machine's cores")
+	if MachineFitsNow(m, usage{cores: 47}, job, n, time.Now()) {
+		t.Fatal("reservations went past 2x the machine's cores")
+	}
+	// Jobs placed this round count before the CPU reading shows them.
+	m.CPUUsePct = 30
+	if MachineFitsNow(m, usage{cores: 40, freshCores: 12}, job, model.Needs{Cores: 2, MemMB: 2048}, time.Now()) {
+		t.Fatal("a round placed 14 cores on 24 at 30% CPU and kept going")
 	}
 }
 
