@@ -142,6 +142,7 @@ type usage struct {
 	vmMemMB   int // reserved by container jobs in a Docker VM (macOS)
 	gpuMemMB  int
 	jobs      int
+	macJobs   int // jobs in macOS VMs (Apple allows two)
 	exclusive bool
 	// freshCores were placed in this planning round, after the machine's
 	// last CPU reading, so that reading doesn't show them yet.
@@ -155,6 +156,7 @@ type MachineUsage struct {
 	VMMemMB   int // reserved by container jobs in the machine's Docker VM
 	GPUMemMB  int
 	Jobs      int
+	MacJobs   int // jobs in macOS VMs on a Mac
 	Exclusive bool
 }
 
@@ -210,10 +212,13 @@ func ExplainRefusal(m model.Machine, u MachineUsage, j model.Job, n model.Needs,
 			return dockerTooSmall(m, j, n)
 		}
 	}
-	if takesOnlyMacJobs(m) && !asksForMac(n) {
-		return "takes only macOS jobs (its Linux VM is a machine of its own)"
+	if takesOnlyMacJobs(m) && j.Container == nil && !asksForMac(n) {
+		return "a Mac runs only macOS jobs and container jobs (in its Linux VM)"
 	}
-	if takesOnlyMacJobs(m) && u.Jobs >= MaxMacVMs {
+	if takesOnlyMacJobs(m) && j.Container == nil && !m.HasFeature("macos-vm") {
+		return "its macOS image is still downloading"
+	}
+	if takesOnlyMacJobs(m) && isMacVMJob(j) && u.MacJobs >= MaxMacVMs {
 		return "runs two macOS VMs already, the most Apple allows"
 	}
 	for _, tool := range n.RequiredTools {
@@ -437,6 +442,9 @@ func MachineFitsStatic(m model.Machine, j model.Job, n model.Needs, now time.Tim
 	if WaitsForVMs(m) {
 		return false
 	}
+	if takesOnlyMacJobs(m) && j.Container == nil && (!asksForMac(n) || !m.HasFeature("macos-vm")) {
+		return false // host work stays off a Mac; macOS jobs need its macOS image
+	}
 	if !featuresFit(m, n) {
 		return false
 	}
@@ -469,17 +477,24 @@ func MachineFitsStatic(m model.Machine, j model.Job, n model.Needs, now time.Tim
 // runner exists it takes no jobs: host jobs placed there failed for want of
 // the tools a host-prepared Mac had.
 func WaitsForVMs(m model.Machine) bool {
-	return m.Link && m.OS == "darwin" && !m.HasFeature("macos-vm")
+	return m.Link && m.OS == "darwin" && !m.HasFeature("macos-vm") && m.Docker == nil
 }
 
 // macVMFeatures are needs a Mac running jobs in Tart VMs meets inside the
 // VM (the image has Xcode and its simulators), not on its stock host.
 var macVMFeatures = map[string]bool{"darwin": true, "macos": true, "xcode": true, "ios-simulator": true}
 
-// takesOnlyMacJobs says whether m runs jobs only in macOS VMs: its Linux
-// work goes to its Linux VM, a worker of its own.
+// takesOnlyMacJobs says whether m is a Mac that runs jobs only in VMs:
+// macOS jobs each in a fresh macOS VM, container jobs in its Linux VM that
+// starts on demand. Nothing runs on its stock host.
 func takesOnlyMacJobs(m model.Machine) bool {
-	return m.OS == "darwin" && m.HasFeature("macos-vm")
+	return m.Link && m.OS == "darwin" && (m.HasFeature("macos-vm") || m.Docker != nil)
+}
+
+// isMacVMJob says whether j would run in a macOS VM on a Mac (not in its
+// Linux VM): Apple's two-VM limit counts these.
+func isMacVMJob(j model.Job) bool {
+	return j.Container == nil
 }
 
 func asksForMac(n model.Needs) bool {
@@ -493,9 +508,6 @@ func asksForMac(n model.Needs) bool {
 
 // featuresFit says whether m has every feature n needs and refuses none of them.
 func featuresFit(m model.Machine, n model.Needs) bool {
-	if takesOnlyMacJobs(m) && !asksForMac(n) {
-		return false
-	}
 	for _, req := range n.Features {
 		if takesOnlyMacJobs(m) && macVMFeatures[req] {
 			if (req == "xcode" || req == "ios-simulator") && !m.HasFeature("macos-vm-xcode") {
@@ -553,7 +565,7 @@ func MachineFitsNow(m model.Machine, u usage, j model.Job, n model.Needs, now ti
 	if !coresFit(m, u, n) {
 		return false
 	}
-	if takesOnlyMacJobs(m) && u.jobs >= MaxMacVMs {
+	if takesOnlyMacJobs(m) && isMacVMJob(j) && u.macJobs >= MaxMacVMs {
 		return false // Apple's licence allows two macOS VMs per Mac
 	}
 	if m.MemTotalMB > 0 && m.MemTotalMB-u.memMB < n.MemMB {
@@ -668,6 +680,9 @@ func Plan(snap Snapshot) []Action {
 		}
 		u.gpuMemMB += n.GPUMemMB
 		u.jobs++
+		if machines[r.Machine].OS == "darwin" && isMacVMJob(r) {
+			u.macJobs++
+		}
 		if n.Exclusive {
 			u.exclusive = true
 		}
@@ -698,7 +713,7 @@ func Plan(snap Snapshot) []Action {
 		n := EffectiveNeeds(j, snap.History)
 		usageOf := func(name string) MachineUsage {
 			u := used[name]
-			return MachineUsage{Cores: u.cores, MemMB: u.memMB, VMMemMB: u.vmMemMB, GPUMemMB: u.gpuMemMB, Jobs: u.jobs, Exclusive: u.exclusive}
+			return MachineUsage{Cores: u.cores, MemMB: u.memMB, VMMemMB: u.vmMemMB, GPUMemMB: u.gpuMemMB, Jobs: u.jobs, MacJobs: u.macJobs, Exclusive: u.exclusive}
 		}
 		n, clampNote := ClampNeeds(snap.Machines, usageOf, j, n, now)
 
@@ -778,6 +793,9 @@ func Plan(snap Snapshot) []Action {
 			}
 			u.gpuMemMB += n.GPUMemMB
 			u.jobs++
+			if best.m.OS == "darwin" && isMacVMJob(j) {
+				u.macJobs++
+			}
 			if n.Exclusive {
 				u.exclusive = true
 			}

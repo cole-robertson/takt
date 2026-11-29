@@ -30,7 +30,6 @@ import (
 var LinkCommands = map[string]bool{
 	"probe": true, "start": true, "attach": true, "freeze": true, "thaw": true, "stop": true,
 	"reap": true, "check-tools": true, "receive-bundle": true, "collect-artifacts": true,
-	"linux-vm": true,
 }
 
 const serviceName = "takt-worker"
@@ -197,6 +196,20 @@ func runServe() int {
 			}
 		}
 	}()
+	if runtime.GOOS == "darwin" {
+		go func() {
+			t := time.NewTicker(time.Minute)
+			defer t.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-t.C:
+					stopIdleLinuxVM()
+				}
+			}
+		}()
+	}
 	hello := link.Hello{Machine: cfg.Name, Version: model.BuildVersion, OS: runtime.GOOS, Arch: runtime.GOARCH}
 	logf := func(f string, a ...any) { fmt.Fprintf(os.Stderr, f+"\n", a...) }
 	logf("takt worker: %s connecting to %s", cfg.Name, cfg.URL)

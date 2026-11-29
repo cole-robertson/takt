@@ -89,7 +89,6 @@ type Coordinator struct {
 	linkCert          tls.Certificate
 	linkPin           string
 	linkPort          string
-	vmBusy            map[string]bool // Macs whose Linux VM is being set up
 	mu                sync.Mutex
 	nominations       map[string]sched.Nomination
 	cancels           map[string]context.CancelFunc
@@ -1658,6 +1657,9 @@ func (c *Coordinator) Status() (model.StatusSummary, error) {
 				u.MemMB += n.MemMB
 				if sched.InDockerVM(m, r) {
 					u.VMMemMB += n.MemMB
+				}
+				if m.OS == "darwin" && r.Container == nil {
+					u.MacJobs++
 				}
 				u.GPUMemMB += n.GPUMemMB
 				if n.Exclusive {

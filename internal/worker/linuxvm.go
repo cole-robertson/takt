@@ -1,0 +1,331 @@
+//go:build !windows
+
+package worker
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"time"
+
+	"takt.now/takt/internal/gitship"
+	"takt.now/takt/internal/model"
+)
+
+// A Mac runs Linux container jobs in one Linux VM that starts when a job
+// needs it and stops after LinuxVMIdle without one. Its disk stays, so
+// Docker images and build caches survive between runs; memory is only
+// taken while Linux work runs. The Mac's takt cache, where its worker
+// checks out each job, is shared into the VM at the same path, so the
+// container mounts the checkout exactly as on a Linux worker.
+
+// LinuxVMImage is the Tart image the Linux VM starts from.
+var LinuxVMImage = "ghcr.io/cirruslabs/ubuntu:latest"
+
+// LinuxVMName names the VM; its size is what the Mac offers Linux jobs.
+const LinuxVMName = "takt-linux"
+
+var (
+	LinuxVMCPUs   = 6
+	LinuxVMMemMB  = 8192
+	LinuxVMDiskGB = 120
+	LinuxVMIdle   = 15 * time.Minute
+)
+
+const (
+	linuxVMAgent = "now.takt.linuxvm"
+	vmShareTag   = "takt"
+	vmShareMount = "/mnt/takt-share"
+	vmTaktBin    = "/usr/local/bin/takt"
+)
+
+func linuxVMStateDir() string { return filepath.Join(gitship.WorkerCacheDir(), "linux-vm") }
+
+// linuxVMAvailable says whether this Mac can run Linux jobs in its VM:
+// Tart is here and the VM, or the image it starts from, is downloaded.
+func linuxVMAvailable() bool {
+	if runtime.GOOS != "darwin" || tartBin() == "" {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	out, err := tart(ctx, "list", "--quiet")
+	if err != nil {
+		return false
+	}
+	for _, l := range strings.Fields(out) {
+		if l == LinuxVMName || l == LinuxVMImage || strings.HasPrefix(l, strings.TrimSuffix(LinuxVMImage, ":latest")+"@") {
+			return true
+		}
+	}
+	return false
+}
+
+// linuxVMDocker is the Docker engine the Mac offers through its VM.
+func linuxVMDocker() *model.DockerEngine {
+	return &model.DockerEngine{Platform: "linux/" + runtime.GOARCH, CPUs: LinuxVMCPUs, MemMB: LinuxVMMemMB, Compose: true}
+}
+
+// vmJobRequest is what the Mac hands the takt inside its VM.
+type vmJobRequest struct {
+	Request    ExecRequest `json:"request"`
+	RepoRoot   string      `json:"repo_root"`
+	ObjectsDir string      `json:"objects_dir,omitempty"`
+}
+
+// runContainerInLinuxVM runs a container job in the Mac's Linux VM,
+// starting it first if it isn't running.
+func runContainerInLinuxVM(ctx context.Context, req ExecRequest, repoRoot string, out io.Writer) ExecResult {
+	jobs := filepath.Join(linuxVMStateDir(), "jobs")
+	_ = os.MkdirAll(jobs, 0o755)
+	mark := filepath.Join(jobs, sanitizeUnit(req.JobID))
+	_ = os.WriteFile(mark, nil, 0o644)
+	defer func() {
+		_ = os.Remove(mark)
+		touchLinuxVMActive()
+	}()
+	touchLinuxVMActive()
+	if err := ensureLinuxVMRunning(ctx, out); err != nil {
+		return ExecResult{ExitCode: 1, InfraError: "Linux VM: " + err.Error()}
+	}
+	req.SealedSecrets = "" // already opened into req.Env; it travels on stdin only
+	payload, _ := json.Marshal(vmJobRequest{Request: req, RepoRoot: repoRoot, ObjectsDir: req.objectsDir})
+	cmd := exec.CommandContext(ctx, tartBin(), "exec", "-i", LinuxVMName, vmTaktBin, "worker", "vm-container")
+	cmd.Stdin = strings.NewReader(string(payload))
+	cmd.Stdout = out
+	var stderr strings.Builder
+	cmd.Stderr = io.MultiWriter(&stderr, &markerFilter{w: out})
+	err := cmd.Run()
+	if res, ok := ParseResultMarker(stderr.String()); ok {
+		return res
+	}
+	if ctx.Err() != nil {
+		return ExecResult{ExitCode: 124, InfraError: "timeout"}
+	}
+	msg := "no result from the VM"
+	if err != nil {
+		msg = err.Error()
+	}
+	return ExecResult{ExitCode: 1, InfraError: "Linux VM: " + msg + ": " + strings.TrimSpace(lastLines(stderr.String(), 3))}
+}
+
+// markerFilter passes stderr through to the job log, except the result line.
+type markerFilter struct{ w io.Writer }
+
+func (f *markerFilter) Write(p []byte) (int, error) {
+	s := string(p)
+	if i := strings.Index(s, "__TAKT_RESULT__"); i >= 0 {
+		_, _ = io.WriteString(f.w, s[:i])
+		return len(p), nil
+	}
+	_, err := f.w.Write(p)
+	return len(p), err
+}
+
+func touchLinuxVMActive() {
+	p := filepath.Join(linuxVMStateDir(), "last-active")
+	_ = os.MkdirAll(filepath.Dir(p), 0o755)
+	_ = os.WriteFile(p, []byte(time.Now().Format(time.RFC3339)), 0o644)
+}
+
+// ensureLinuxVMRunning creates the VM once, boots it if it's down, and makes
+// sure the shared cache, Docker, and a takt matching this one are in it.
+func ensureLinuxVMRunning(ctx context.Context, out io.Writer) error {
+	_ = os.MkdirAll(linuxVMStateDir(), 0o755)
+	unlock := lockFile(filepath.Join(linuxVMStateDir(), "boot.lock"))
+	defer unlock()
+	if !linuxVMExists(ctx) {
+		fmt.Fprintf(out, "takt: creating the Linux VM from %s (once)\n", LinuxVMImage)
+		if _, err := tart(ctx, "clone", LinuxVMImage, LinuxVMName); err != nil {
+			return err
+		}
+		if _, err := tart(ctx, "set", LinuxVMName, "--cpu", fmt.Sprint(LinuxVMCPUs), "--memory", fmt.Sprint(LinuxVMMemMB), "--disk-size", fmt.Sprint(LinuxVMDiskGB)); err != nil {
+			return err
+		}
+	}
+	if !linuxVMAnswers(ctx) {
+		fmt.Fprintln(out, "takt: starting the Linux VM")
+		if err := startLinuxVMAgent(); err != nil {
+			return err
+		}
+		deadline := time.Now().Add(4 * time.Minute)
+		for !linuxVMAnswers(ctx) {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if time.Now().After(deadline) {
+				return fmt.Errorf("the VM didn't answer within 4 minutes")
+			}
+			time.Sleep(2 * time.Second)
+		}
+	}
+	return provisionLinuxVM(ctx, out)
+}
+
+func linuxVMExists(ctx context.Context) bool {
+	out, err := tart(ctx, "list", "--source", "local", "--quiet")
+	if err != nil {
+		return false
+	}
+	for _, l := range strings.Fields(out) {
+		if l == LinuxVMName {
+			return true
+		}
+	}
+	return false
+}
+
+func linuxVMAnswers(ctx context.Context) bool {
+	ectx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	_, err := tart(ectx, "exec", LinuxVMName, "true")
+	return err == nil
+}
+
+// startLinuxVMAgent runs `tart run` in a LaunchAgent of its own, so the VM
+// outlives worker restarts mid-job; stopping the VM boots the agent out.
+func startLinuxVMAgent() error {
+	home, _ := os.UserHomeDir()
+	plist := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>%s</string>
+  <key>ProgramArguments</key><array><string>%s</string><string>run</string><string>--no-graphics</string><string>--dir=%s:%s</string><string>%s</string></array>
+  <key>RunAtLoad</key><true/>
+  <key>StandardOutPath</key><string>%s/Library/Logs/takt-linux-vm.log</string>
+  <key>StandardErrorPath</key><string>%s/Library/Logs/takt-linux-vm.log</string>
+</dict>
+</plist>
+`, linuxVMAgent, tartBin(), vmShareTag, gitship.WorkerCacheDir(), LinuxVMName, home, home)
+	path := filepath.Join(home, "Library", "LaunchAgents", linuxVMAgent+".plist")
+	_ = os.MkdirAll(filepath.Dir(path), 0o755)
+	if err := os.WriteFile(path, []byte(plist), 0o644); err != nil {
+		return err
+	}
+	domain := fmt.Sprintf("gui/%d", os.Getuid())
+	_ = exec.Command("launchctl", "bootout", domain+"/"+linuxVMAgent).Run()
+	if out, err := exec.Command("launchctl", "bootstrap", domain, path).CombinedOutput(); err != nil {
+		return fmt.Errorf("starting the VM: %v: %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+func stopLinuxVM() {
+	domain := fmt.Sprintf("gui/%d", os.Getuid())
+	_ = exec.Command("launchctl", "bootout", domain+"/"+linuxVMAgent).Run()
+}
+
+// provisionLinuxVM mounts the shared cache at the Mac's own path, points
+// the coordinator's name at its address, and installs Docker and this
+// takt build when they're missing. It's quick when all is in place.
+func provisionLinuxVM(ctx context.Context, out io.Writer) error {
+	cache := gitship.WorkerCacheDir()
+	var hostsLine string
+	if cfg, err := loadLinkConfig(); err == nil {
+		if u, err := url.Parse(cfg.URL); err == nil {
+			if ips, err := net.DefaultResolver.LookupIP(ctx, "ip4", u.Hostname()); err == nil && len(ips) > 0 {
+				hostsLine = ips[0].String() + " " + u.Hostname() + " # takt"
+			}
+		}
+	}
+	script := provisionScript(cache, hostsLine, model.BuildVersion)
+	if o, err := vmExec(ctx, LinuxVMName, script); err != nil {
+		return fmt.Errorf("provisioning: %v %s", err, lastLines(o, 3))
+	}
+	if o, _ := vmExec(ctx, LinuxVMName, "cat /usr/local/lib/takt.version 2>/dev/null"); strings.TrimSpace(o) != model.BuildVersion {
+		cfg, err := loadLinkConfig()
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "takt: installing takt %s in the Linux VM\n", model.BuildVersion)
+		get := fmt.Sprintf("set -e; curl -fsSk --pinnedpubkey %s -o /tmp/takt.new %s/bin/takt-linux-%s; sudo install -m 755 /tmp/takt.new %s; echo %s | sudo tee /usr/local/lib/takt.version >/dev/null",
+			shellQuote(cfg.Pin), strings.TrimRight(cfg.URL, "/"), runtime.GOARCH, vmTaktBin, shellQuote(model.BuildVersion))
+		if o, err := vmExec(ctx, LinuxVMName, get); err != nil {
+			return fmt.Errorf("installing takt: %v %s", err, lastLines(o, 3))
+		}
+	}
+	return nil
+}
+
+// provisionScript is the idempotent setup run in the VM on every boot.
+func provisionScript(cache, hostsLine, version string) string {
+	var b strings.Builder
+	b.WriteString("set -e\n")
+	fmt.Fprintf(&b, "sudo mkdir -p %s\n", vmShareMount)
+	fmt.Fprintf(&b, "mountpoint -q %s || sudo mount -t virtiofs com.apple.virtio-fs.automount %s\n", vmShareMount, vmShareMount)
+	// The checkout lives at the Mac's path; make that path the share here.
+	fmt.Fprintf(&b, "sudo mkdir -p %s\n", shellQuote(filepath.Dir(cache)))
+	fmt.Fprintf(&b, "[ -L %[1]s ] || sudo ln -sfn %[2]s %[1]s\n", shellQuote(cache), shellQuote(vmShareMount+"/"+vmShareTag))
+	if hostsLine != "" {
+		fmt.Fprintf(&b, "sudo sed -i '/# takt$/d' /etc/hosts && echo %s | sudo tee -a /etc/hosts >/dev/null\n", shellQuote(hostsLine))
+	}
+	b.WriteString(`if ! command -v docker >/dev/null || ! docker compose version >/dev/null 2>&1; then
+  export DEBIAN_FRONTEND=noninteractive
+  sudo apt-get update -q >/dev/null
+  sudo apt-get install -yq docker.io docker-compose-v2 docker-buildx git curl >/dev/null
+fi
+sudo systemctl start docker
+sudo chmod 666 /var/run/docker.sock
+`)
+	return b.String()
+}
+
+// stopIdleLinuxVM stops the VM once no job has used it for LinuxVMIdle.
+// Job marks older than a day are leftovers of a crashed worker.
+func stopIdleLinuxVM() {
+	if runtime.GOOS != "darwin" {
+		return
+	}
+	dir := linuxVMStateDir()
+	entries, _ := os.ReadDir(filepath.Join(dir, "jobs"))
+	for _, e := range entries {
+		if info, err := e.Info(); err == nil {
+			if time.Since(info.ModTime()) < 24*time.Hour {
+				return // a job is running in it
+			}
+			_ = os.Remove(filepath.Join(dir, "jobs", e.Name()))
+		}
+	}
+	info, err := os.Stat(filepath.Join(dir, "last-active"))
+	if err != nil || time.Since(info.ModTime()) < LinuxVMIdle {
+		return
+	}
+	domain := fmt.Sprintf("gui/%d", os.Getuid())
+	if exec.Command("launchctl", "print", domain+"/"+linuxVMAgent).Run() != nil {
+		return // not running
+	}
+	fmt.Fprintf(os.Stderr, "takt worker: stopping the Linux VM after %s without jobs\n", LinuxVMIdle)
+	stopLinuxVM()
+}
+
+// runVMContainer is `takt worker vm-container` inside the VM: it runs one
+// container job the Mac handed over on stdin.
+func runVMContainer() int {
+	var vr vmJobRequest
+	raw, err := io.ReadAll(os.Stdin)
+	if err != nil || json.Unmarshal(raw, &vr) != nil {
+		fmt.Fprintln(os.Stderr, "worker vm-container: invalid request on stdin")
+		return 2
+	}
+	req := vr.Request
+	req.objectsDir = vr.ObjectsDir
+	ctx := context.Background()
+	if req.TimeoutSec > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, time.Duration(req.TimeoutSec)*time.Second)
+		defer cancel()
+	}
+	res := runInContainer(ctx, req, vr.RepoRoot, os.Stdout)
+	b, _ := json.Marshal(res)
+	fmt.Fprintf(os.Stderr, "\n__TAKT_RESULT__%s\n", string(b))
+	return res.ExitCode
+}

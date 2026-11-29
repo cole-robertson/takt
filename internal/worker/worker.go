@@ -474,7 +474,12 @@ func runContainerJob(ctx context.Context, req ExecRequest, out io.Writer) ExecRe
 	}
 	req.objectsDir = objects
 	baseline := gitship.WorktreeStatus(repoRoot)
-	res := runInContainer(ctx, req, repoRoot, out)
+	var res ExecResult
+	if runtime.GOOS == "darwin" {
+		res = runContainerInLinuxVM(ctx, req, repoRoot, out) // a Mac's Linux jobs run in its VM
+	} else {
+		res = runInContainer(ctx, req, repoRoot, out)
+	}
 	if res.ExitCode == 0 && req.ResultRef != "" && req.RemoteGitURL != "" {
 		if sha, err := gitship.WorkerCommitResultSince(repoRoot, req.RemoteGitURL, req.ResultRef, baseline); err == nil && sha != "" {
 			res.ResultCommit = sha
@@ -610,8 +615,8 @@ func RunCLI(args []string) int {
 	switch args[0] {
 	case "join":
 		return runJoin(args[1:])
-	case "linux-vm":
-		return runLinuxVM(args[1:])
+	case "vm-container":
+		return runVMContainer()
 	case "serve":
 		return runServe()
 	case "receive-bundle":

@@ -327,64 +327,6 @@ func (c *Coordinator) linkConnected(name string, hello link.Hello) {
 	c.mu.Unlock()
 	fmt.Fprintf(os.Stderr, "takt: %s connected (takt %s, %s/%s)\n", name, hello.Version, hello.OS, hello.Arch)
 	go c.probeRemoteMachine(m)
-	if hello.OS == "darwin" {
-		go func() {
-			// The first setup downloads a VM image, which can take hours on a
-			// slow line; keep trying while the Mac stays connected.
-			for c.hub.Connected(name) && !c.ensureLinuxVM(name, hello) {
-				time.Sleep(10 * time.Minute)
-			}
-		}()
-	}
-}
-
-// ensureLinuxVM has a Mac keep its Linux VM running and joined: a Linux
-// worker of its own, named <mac>-linux, for the Mac's share of Linux jobs.
-func (c *Coordinator) ensureLinuxVM(mac string, hello link.Hello) bool {
-	vm := mac + "-linux"
-	c.mu.Lock()
-	if c.vmBusy == nil {
-		c.vmBusy = map[string]bool{}
-	}
-	if c.vmBusy[mac] {
-		c.mu.Unlock()
-		return true // another attempt is running
-	}
-	c.vmBusy[mac] = true
-	c.mu.Unlock()
-	defer func() {
-		c.mu.Lock()
-		delete(c.vmBusy, mac)
-		c.mu.Unlock()
-	}()
-	args := []string{"linux-vm", "--name", vm}
-	if hello.LocalIP != "" {
-		args = append(args, "--hosts", linkHost()+"="+hello.LocalIP)
-	}
-	minted := ""
-	if existing, ok, _ := c.store.GetMachine(vm); !ok || !existing.Link {
-		line, tok, err := c.joinLine()
-		minted = tok
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "takt: no join line for %s: %v\n", vm, err)
-			return false
-		}
-		// tart exec gives no user session; the worker's systemd user unit needs one.
-		args = append(args, "--join", "export XDG_RUNTIME_DIR=/run/user/$(id -u); "+line+" --name "+vm)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Minute)
-	defer cancel()
-	var stderr strings.Builder
-	code, err := c.hub.Exec(ctx, mac, args, nil, nil, &stderr)
-	if err != nil || code != 0 {
-		fmt.Fprintf(os.Stderr, "takt: %s's Linux VM: exit %d %v: %s\n", mac, code, err, strings.TrimSpace(stderr.String()))
-		if minted != "" {
-			c.tokens.forget(minted) // the next attempt mints its own
-		}
-		return false
-	}
-	fmt.Fprintf(os.Stderr, "takt: %s's Linux VM %s is up\n", mac, vm)
-	return true
 }
 
 func (c *Coordinator) linkDisconnected(name string) {

@@ -98,7 +98,7 @@ func TestAMacWithVMsTakesOnlyMacJobsTwoAtATime(t *testing.T) {
 	if MachineFitsStatic(mac, linux, linux.Needs, time.Now()) {
 		t.Fatal("a Linux host job landed on the Mac instead of its Linux VM")
 	}
-	if MachineFitsNow(mac, usage{jobs: 2, cores: 4, memMB: 8192}, ios, ios.Needs, time.Now()) {
+	if MachineFitsNow(mac, usage{jobs: 2, macJobs: 2, cores: 4, memMB: 8192}, ios, ios.Needs, time.Now()) {
 		t.Fatal("a third macOS VM started")
 	}
 	base := mac
@@ -109,5 +109,31 @@ func TestAMacWithVMsTakesOnlyMacJobsTwoAtATime(t *testing.T) {
 	}
 	if MachineFitsStatic(base, ios, ios.Needs, time.Now()) {
 		t.Fatal("an Xcode job landed where only the base image is")
+	}
+}
+
+func TestAMacRunsContainerJobsInItsLinuxVM(t *testing.T) {
+	mac := model.Machine{Name: "mac-mini", OS: "darwin", Arch: "arm64", Link: true, Online: true, Cores: 10, MemTotalMB: 16384, MemAvailMB: 14000,
+		Features: []string{"darwin", "arm64", "linux-vm", "docker"},
+		Docker:   &model.DockerEngine{Platform: "linux/arm64", CPUs: 6, MemMB: 8192, Compose: true}}
+	box := model.Job{Container: &model.Container{Image: "alpine:3.20"}, Needs: model.Needs{Cores: 2, MemMB: 2048}}
+	if WaitsForVMs(mac) {
+		t.Fatal("a Mac with its Linux VM still waits")
+	}
+	if !MachineFitsNow(mac, usage{jobs: 2, macJobs: 2}, box, box.Needs, time.Now()) {
+		t.Fatalf("a container job didn't fit the Linux VM: %s", ExplainRefusal(mac, MachineUsage{Jobs: 2, MacJobs: 2}, box, box.Needs, nil, time.Now()))
+	}
+	// Reserved against the VM's 8 GB, not the Mac's 16.
+	big := model.Job{Container: &model.Container{Image: "alpine:3.20"}, Needs: model.Needs{Cores: 2, MemMB: 12288}}
+	if MachineFitsStatic(mac, big, big.Needs, time.Now()) {
+		t.Fatal("a 12 GB container job fit an 8 GB VM")
+	}
+	host := model.Job{Needs: model.Needs{Cores: 1, MemMB: 512}}
+	if MachineFitsStatic(mac, host, host.Needs, time.Now()) {
+		t.Fatal("a host job landed on the stock Mac")
+	}
+	xcode := model.Job{Needs: model.Needs{Cores: 2, MemMB: 4096, Features: []string{"darwin"}}}
+	if MachineFitsStatic(mac, xcode, xcode.Needs, time.Now()) {
+		t.Fatal("a macOS job landed before the macOS image is here")
 	}
 }
