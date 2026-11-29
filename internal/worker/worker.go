@@ -43,6 +43,10 @@ type ExecRequest struct {
 	PrepareCmd    string           `json:"prepare_cmd,omitempty"`
 	EnvHash       string           `json:"env_hash,omitempty"`
 	Container     *model.Container `json:"container,omitempty"`
+
+	// trackDir is the detached attempt's runtime directory, where the
+	// watcher records every process of the job's tree (never serialized).
+	trackDir string
 }
 
 // ExecResult is the final status of a worker execution.
@@ -635,6 +639,23 @@ func RunCLI(args []string) int {
 		return res.ExitCode
 	case "refresh-probe-cache":
 		RefreshStaticProbe()
+		return 0
+	case "reap":
+		var in struct {
+			Keep     []string `json:"keep"`
+			GraceSec int      `json:"grace_sec"`
+		}
+		raw, err := io.ReadAll(os.Stdin)
+		if err != nil || json.Unmarshal(bytes.TrimSpace(raw), &in) != nil {
+			fmt.Fprintln(os.Stderr, "worker reap: invalid JSON request on stdin")
+			return 2
+		}
+		keep := map[string]bool{}
+		for _, k := range in.Keep {
+			keep[k] = true
+		}
+		res := Reap(keep, time.Duration(in.GraceSec)*time.Second)
+		_ = json.NewEncoder(os.Stdout).Encode(res)
 		return 0
 	case "check-tools":
 		found := CheckTools(args[1:])

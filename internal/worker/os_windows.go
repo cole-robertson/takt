@@ -163,3 +163,17 @@ func Exec(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 func Freeze(_ string) error { return fmt.Errorf("freeze not supported on windows") }
 func Thaw(_ string) error   { return nil }
 func Stop(_ string) error   { return nil }
+
+// StopAttempt is a no-op on Windows (jobs run in the SSH session's job object).
+func StopAttempt(_ string, _ int) error { return nil }
+
+// ReapResult lists what Reap stopped.
+type ReapResult struct {
+	Reaped []string `json:"reaped"`
+}
+
+// ReapContainers, when set, removes Takt job containers whose job is not in keep.
+var ReapContainers func(keep map[string]bool)
+
+// Reap finds no detached job trees on Windows yet.
+func Reap(_ map[string]bool, _ time.Duration) ReapResult { return ReapResult{} }

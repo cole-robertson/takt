@@ -17,6 +17,6 @@ func runInContainer(_ context.Context, _ ExecRequest, _ string, _ io.Writer) Exe
 	return ExecResult{ExitCode: 1, InfraError: "containers are not supported on windows workers"}
 }
 
-func StopContainers(string)              {}
+func StopContainers(string, int)         {}
 func PauseContainers(string, bool)       {}
 func ListJobContainers() map[string]bool { return nil }

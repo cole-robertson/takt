@@ -352,6 +352,7 @@ func Exec(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 	doneWatch := make(chan struct{})
 	var watchWG sync.WaitGroup
 	pgid := cmd.Process.Pid
+	tracker := newJobTreeTracker(req.trackDir, pgid)
 	watchWG.Add(1)
 	go func() {
 		defer watchWG.Done()
@@ -379,7 +380,7 @@ func Exec(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 						prevAt = now
 					}
 				} else {
-					rssMB, cpuCores := processGroupStats(pgid)
+					rssMB, cpuCores := tracker.sample(listProcs())
 					if rssMB > peakWatchMB {
 						peakWatchMB = rssMB
 					}
@@ -479,7 +480,7 @@ func Freeze(jobID string) error {
 		return fmt.Errorf("cgroup freeze only supported on linux")
 	}
 	PauseContainers(jobID, true)
-	cg := cgroupPath("takt-" + sanitizeUnit(jobID))
+	cg := activeJobCgroup(jobID)
 	if err := os.WriteFile(filepath.Join(cg, "cgroup.freeze"), []byte("1"), 0o644); err != nil {
 		return err
 	}
@@ -493,37 +494,21 @@ func Thaw(jobID string) error {
 		return nil
 	}
 	PauseContainers(jobID, false)
-	cg := cgroupPath("takt-" + sanitizeUnit(jobID))
+	cg := activeJobCgroup(jobID)
 	return os.WriteFile(filepath.Join(cg, "cgroup.freeze"), []byte("0"), 0o644)
 }
 
-// Stop terminates a job's systemd scope on Linux.
-func Stop(jobID string) error {
+// activeJobCgroup returns the cgroup of the job's live attempt scope
+// (takt-<id>-r<attempt>.scope), falling back to the attempt-less name.
+func activeJobCgroup(jobID string) string {
 	clean := sanitizeUnit(jobID)
-	defer StopContainers(jobID)
-	if hasSystemdUser() {
-		units := []string{"takt-" + clean + ".scope"}
-		for att := 0; att <= 5; att++ {
-			units = append(units,
-				fmt.Sprintf("takt-%s-r%d.scope", clean, att),
-				fmt.Sprintf("takt-runner-%s-r%d.service", clean, att),
-			)
-		}
-		args := append([]string{"--user", "stop"}, units...)
-		_ = exec.Command("systemctl", args...).Run()
-	}
-	// Also stop any detached runner process group recorded by pidfile (macOS / non-systemd).
-	for att := 0; att <= 5; att++ {
-		dir := JobRuntimeDir(jobID, att)
-		if pid := readPIDFile(dir); pid > 0 {
-			_ = syscall.Kill(-pid, syscall.SIGTERM)
-			_ = syscall.Kill(pid, syscall.SIGTERM)
-			time.Sleep(100 * time.Millisecond)
-			_ = syscall.Kill(-pid, syscall.SIGKILL)
-			_ = syscall.Kill(pid, syscall.SIGKILL)
+	for _, dir := range jobCgroupDirs(clean, -1) {
+		name := filepath.Base(dir)
+		if strings.HasPrefix(name, "takt-"+clean+"-r") && cgroupHasProcs(dir) {
+			return dir
 		}
 	}
-	return nil
+	return cgroupPath("takt-" + clean)
 }
 
 func cgroupPath(unit string) string {
@@ -573,29 +558,4 @@ func readCgroupCPUUsec(unit string) int64 {
 		}
 	}
 	return 0
-}
-
-func processGroupStats(pgid int) (rssMB int, cpuCores float64) {
-	out, err := exec.Command("ps", "-A", "-o", "pgid=,rss=,%cpu=").Output()
-	if err != nil {
-		return 0, 0
-	}
-	var kb int64
-	var pct float64
-	for _, line := range strings.Split(string(out), "\n") {
-		fields := strings.Fields(line)
-		if len(fields) < 3 {
-			continue
-		}
-		g, err1 := strconv.Atoi(fields[0])
-		r, err2 := strconv.ParseInt(fields[1], 10, 64)
-		c, err3 := strconv.ParseFloat(fields[2], 64)
-		if err1 == nil && err2 == nil && g == pgid {
-			kb += r
-			if err3 == nil {
-				pct += c
-			}
-		}
-	}
-	return int(kb / 1024), pct / 100.0
 }

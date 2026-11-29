@@ -812,19 +812,51 @@ func parseDockerSize(s string) int {
 	return 0
 }
 
-// StopContainers removes a job's containers and its sidecar projects.
-func StopContainers(jobID string) {
+// StopContainers removes a job's containers and sidecar projects: one
+// attempt's, or every attempt's when attempt is -1.
+func StopContainers(jobID string, attempt int) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	clean := sanitizeUnit(jobID)
-	if ids, err := docker(ctx, "ps", "-aq", "--filter", "label=takt.job="+clean); err == nil && ids != "" {
+	filter := []string{"ps", "-aq", "--filter", "label=takt.job=" + clean}
+	prefix := lowerName("takt-" + clean + "-r")
+	if attempt >= 0 {
+		filter = append(filter, "--filter", fmt.Sprintf("label=takt.attempt=%d", attempt))
+		prefix = containerName(jobID, attempt)
+	}
+	if ids, err := docker(ctx, filter...); err == nil && ids != "" {
 		_, _ = docker(ctx, append([]string{"rm", "-f", "-v"}, strings.Fields(ids)...)...)
 	}
-	prefix := lowerName("takt-" + clean + "-r")
 	if out, err := docker(ctx, "compose", "ls", "-a", "-q"); err == nil {
 		for _, p := range strings.Fields(out) {
 			if strings.HasPrefix(p, prefix) {
 				_, _ = docker(ctx, "compose", "-p", p, "down", "-v", "--remove-orphans", "--timeout", "5")
+			}
+		}
+	}
+}
+
+func init() {
+	ReapContainers = func(keep map[string]bool) {
+		if dockerBin() == "docker" { // no CLI on this machine
+			return
+		}
+		for id := range ListJobContainers() {
+			if !keep[id] {
+				StopContainers(id, -1)
+			}
+		}
+		// Sidecar projects left without their job container.
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		out, err := docker(ctx, "compose", "ls", "-a", "-q")
+		cancel()
+		if err != nil {
+			return
+		}
+		for _, p := range strings.Fields(out) {
+			id, ok := jobFromProject(p)
+			if ok && !keep[id] {
+				StopContainers(id, -1)
 			}
 		}
 	}
@@ -858,4 +890,20 @@ func ListJobContainers() map[string]bool {
 		ids[id] = true
 	}
 	return ids
+}
+
+// jobFromProject reads the job id out of a sidecar project name, takt-<id>-r<attempt>.
+func jobFromProject(p string) (string, bool) {
+	rest, ok := strings.CutPrefix(p, "takt-")
+	if !ok {
+		return "", false
+	}
+	i := strings.LastIndex(rest, "-r")
+	if i <= 0 {
+		return "", false
+	}
+	if _, err := strconv.Atoi(rest[i+2:]); err != nil {
+		return "", false
+	}
+	return rest[:i], true
 }

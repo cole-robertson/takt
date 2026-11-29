@@ -15,6 +15,15 @@ import (
 	"takt.now/takt/internal/model"
 )
 
+func TestJobFromProject(t *testing.T) {
+	if id, ok := jobFromProject("takt-20261129-081326-e09c92fe-r1"); !ok || id != "20261129-081326-e09c92fe" {
+		t.Fatalf("got %q %v", id, ok)
+	}
+	if _, ok := jobFromProject("myapp"); ok {
+		t.Fatal("foreign project matched")
+	}
+}
+
 func TestParseDockerSize(t *testing.T) {
 	for in, want := range map[string]int{"1.5GiB": 1536, "512MiB": 512, "800kB": 0, "2GB": 1907} {
 		if got := parseDockerSize(in); got != want {
