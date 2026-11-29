@@ -6,15 +6,16 @@
 # machines that are offline are skipped, not failed.
 #
 # repo NAME SOURCE REFSPEC [SETUP: a shell command run in the clone after checkout]
-repo chatwithwork  ~/Work/chatwithwork                  refs/remotes/origin/main
+repo chatwithwork  ~/Work/chatwithwork                  refs/remotes/origin/main ln -sf "$HOME/Work/chatwithwork/config/master.key" config/master.key
 repo ruby_llm      https://github.com/crmne/ruby_llm.git refs/pull/1881/head rm -f takt.toml
 repo fastframe     ~/Code/fastframe                     refs/remotes/origin/main
 
-# Chat with Work (chatwithwork-e6's picks): boot and DB, a model test with the
-# code sandbox, a system test with Chrome, Puma and the db sidecar.
-cww boot+model+system | local    | repo:chatwithwork |        | 8G | 4 | TEST_DATABASE=cww_canary | bin/rails db:test:prepare && bin/rails runner -e test 'puts ActiveRecord::Base.connection.select_value("select 1")' && bin/rails test test/models/disposable_email_domain_test.rb test/models/code_execution_test.rb && bin/rails test test/system/sign_in_test.rb:12
-cww boot+model+system | flow     | repo:chatwithwork |        | 8G | 4 | TEST_DATABASE=cww_canary | bin/rails db:test:prepare && bin/rails runner -e test 'puts ActiveRecord::Base.connection.select_value("select 1")' && bin/rails test test/models/disposable_email_domain_test.rb test/models/code_execution_test.rb && bin/rails test test/system/sign_in_test.rb:12
-cww boot+model+system | mac-mini | repo:chatwithwork |        | 7G | 4 | TEST_DATABASE=cww_canary | bin/rails db:test:prepare && bin/rails runner -e test 'puts ActiveRecord::Base.connection.select_value("select 1")' && bin/rails test test/models/disposable_email_domain_test.rb test/models/code_execution_test.rb && bin/rails test test/system/sign_in_test.rb:12
+# Chat with Work (chatwithwork-e6's picks), through its own CI wrapper
+# (op-cache shim, database user, per-job databases): boot and DB, a model test
+# with the code sandbox, a system test with Chrome, Puma and the db sidecar.
+cww boot+model+system | local    | repo:chatwithwork |        | 8G | 4 |  | script/takt-ci exec sh -c 'bin/rails db:test:prepare && bin/rails runner -e test "puts ActiveRecord::Base.connection.select_value(%q(select 1))" && bin/rails test test/models/disposable_email_domain_test.rb test/models/code_execution_test.rb && bin/rails test test/system/sign_in_test.rb:12'
+cww boot+model+system | flow     | repo:chatwithwork |        | 8G | 4 |  | script/takt-ci exec sh -c 'bin/rails db:test:prepare && bin/rails runner -e test "puts ActiveRecord::Base.connection.select_value(%q(select 1))" && bin/rails test test/models/disposable_email_domain_test.rb test/models/code_execution_test.rb && bin/rails test test/system/sign_in_test.rb:12'
+cww boot+model+system | mac-mini | repo:chatwithwork |        | 7G | 4 |  | script/takt-ci exec sh -c 'bin/rails db:test:prepare && bin/rails runner -e test "puts ActiveRecord::Base.connection.select_value(%q(select 1))" && bin/rails test test/models/disposable_email_domain_test.rb test/models/code_execution_test.rb && bin/rails test test/system/sign_in_test.rb:12'
 
 # RubyLLM: the Bubblewrap sandbox spec from its ci stage, required to run.
 rubyllm sandbox spec  | local    | repo:ruby_llm     |        | 4G | 2 | RUBYLLM_REQUIRE_SANDBOX=true SKIP_COVERAGE=true | bundle exec rspec spec/ruby_llm/sandbox_spec.rb
