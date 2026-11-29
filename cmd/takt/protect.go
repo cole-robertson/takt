@@ -16,13 +16,16 @@ import (
 func runProtect(args []string) {
 	fs := flag.NewFlagSet("protect", flag.ExitOnError)
 	self := fs.Bool("self", false, "Attach the calling agent session process tree to takt-agents.slice")
+	pid := fs.Int("pid", 0, "Attach another running session's process tree (by PID) to takt-agents.slice")
 	memLow := fs.String("memory-low", "", "MemoryLow guarantee for takt-agents.slice (default min(16G, 25% RAM))")
 	jsonOut := fs.Bool("json", false, "Output JSON")
 	_ = fs.Parse(args)
 
 	var res protect.Result
 	var err error
-	if *self {
+	if *pid > 0 {
+		res, err = protect.ProtectSelf(*pid, *memLow)
+	} else if *self {
 		res, err = protect.ProtectSelf(os.Getppid(), *memLow)
 	} else {
 		res, err = protect.EnsureSlices(*memLow)

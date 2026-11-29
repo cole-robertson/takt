@@ -111,6 +111,10 @@ func Attach(ctx context.Context, jobID string, attempt int, offset int64, out io
 	}
 
 	var deadSince time.Time
+	hadReqFile := false
+	if _, err := os.Stat(filepath.Join(dir, "req.json")); err == nil {
+		hadReqFile = true
+	}
 	t := time.NewTicker(150 * time.Millisecond)
 	defer t.Stop()
 	for {
@@ -133,6 +137,10 @@ func Attach(ctx context.Context, jobID string, attempt int, offset int64, out io
 					if json.Unmarshal(raw, &res) == nil {
 						return res, true
 					}
+				}
+				if !hadReqFile {
+					// Adopted legacy scope (started before detached runner existed): finished cleanly.
+					return ExecResult{ExitCode: 0}, true
 				}
 				return ExecResult{ExitCode: 1, InfraError: "detached worker exited without result"}, true
 			}

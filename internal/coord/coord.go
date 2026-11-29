@@ -227,26 +227,57 @@ func useLocalDetached() bool {
 }
 
 // reattachRunningJobs resumes log streaming and result collection for any jobs
-// left in StateRunning across a coordinator restart.
+// left in StateRunning across a coordinator restart, and adopts any active local
+// Takt scopes whose DB state was prematurely cleared.
 func (c *Coordinator) reattachRunningJobs() {
-	running, err := c.store.ListJobsByStates(model.StateRunning)
-	if err != nil || len(running) == 0 {
-		return
+	reattached := map[string]bool{}
+	if running, err := c.store.ListJobsByStates(model.StateRunning); err == nil {
+		for _, j := range running {
+			m, ok, _ := c.store.GetMachine(j.Machine)
+			if !ok {
+				continue
+			}
+			var offset int64
+			if st, err := os.Stat(j.LogPath); err == nil {
+				offset = st.Size()
+			}
+			capMem := j.Needs.MemMB
+			if capMem <= 0 {
+				capMem = 512
+			}
+			reattached[j.ID] = true
+			go c.attachAndFinish(j, m, offset, capMem)
+		}
 	}
-	for _, j := range running {
-		m, ok, _ := c.store.GetMachine(j.Machine)
-		if !ok {
-			continue
+
+	// Adopt any still-active local systemd job scopes that were orphaned by an earlier restart.
+	if local, ok, _ := c.store.GetMachine("local"); ok {
+		for _, sc := range worker.ActiveLocalJobScopes() {
+			if reattached[sc.JobID] {
+				continue
+			}
+			j, found, _ := c.store.GetJob(sc.JobID)
+			if !found || j.State == model.StateCancelled {
+				continue
+			}
+			j.State = model.StateRunning
+			j.Machine = "local"
+			j.Retries = sc.Attempt
+			j.EndedAt = time.Time{}
+			j.Reason = ""
+			j.WasteCause = ""
+			_ = c.store.SaveJob(j)
+			var offset int64
+			if st, err := os.Stat(j.LogPath); err == nil {
+				offset = st.Size()
+			}
+			capMem := j.Needs.MemMB
+			if capMem <= 0 {
+				capMem = 512
+			}
+			reattached[j.ID] = true
+			go c.attachAndFinish(j, local, offset, capMem)
 		}
-		var offset int64
-		if st, err := os.Stat(j.LogPath); err == nil {
-			offset = st.Size()
-		}
-		capMem := j.Needs.MemMB
-		if capMem <= 0 {
-			capMem = 512
-		}
-		go c.attachAndFinish(j, m, offset, capMem)
 	}
 }
 
@@ -768,6 +799,16 @@ func (c *Coordinator) runJob(j model.Job, m model.Machine) {
 	}
 
 	if m.SSHHost == "local" {
+		if worker.IsJobScopeActive(j.ID, j.Retries) {
+			// Scope is already running (never start a second copy); adopt and attach.
+			var offset int64
+			if st, err := os.Stat(j.LogPath); err == nil {
+				offset = st.Size()
+			}
+			_ = logFile.Close()
+			c.attachAndFinish(j, m, offset, capMem)
+			return
+		}
 		if useLocalDetached() {
 			if err := worker.StartDetached(req); err != nil {
 				c.handleInfraFailure(j, m, "start detached local: "+err.Error(), 0)

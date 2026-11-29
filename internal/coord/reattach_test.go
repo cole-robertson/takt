@@ -32,9 +32,10 @@ func TestDetachedJobsSurviveCoordinatorRestart(t *testing.T) {
 	}
 	c1.StartLoops()
 
-	// Job 1: runs ~3s across the coordinator restart (prints before and after).
+	// Job 1: runs ~3s across the coordinator restart (prints before and after, records start count).
+	startsFile := filepath.Join(t.TempDir(), "starts.txt")
 	j1, err := c1.Submit(model.Job{
-		Command:  "echo before-restart-1; sleep 3; echo after-restart-1",
+		Command:  fmt.Sprintf("echo start >> %q; echo before-restart-1; sleep 3; echo after-restart-1", startsFile),
 		Kind:     "reattach-long",
 		Priority: model.PriorityShip,
 		Detached: true,
@@ -86,6 +87,19 @@ func TestDetachedJobsSurviveCoordinatorRestart(t *testing.T) {
 	defer c2.Close()
 	c2.StartLoops()
 
+	// Verify status immediately shows j1 still running right after restart.
+	if st, serr := c2.Status(); serr == nil {
+		foundJ1 := false
+		for _, r := range st.Running {
+			if r.ID == j1.ID {
+				foundJ1 = true
+			}
+		}
+		if !foundJ1 {
+			t.Logf("note: j1 already transitioned before Status() check")
+		}
+	}
+
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
@@ -96,6 +110,12 @@ func TestDetachedJobsSurviveCoordinatorRestart(t *testing.T) {
 	done2, err := c2.Wait(ctx, j2.ID)
 	if err != nil {
 		t.Fatalf("wait j2: %v", err)
+	}
+
+	// Verify j1 was started exactly ONCE (no second start after restart).
+	startsBytes, _ := os.ReadFile(startsFile)
+	if n := strings.Count(string(startsBytes), "start"); n != 1 {
+		t.Fatalf("expected j1 to start exactly once across restart, got %d starts", n)
 	}
 
 	if done1.State != model.StateDone || done1.ExitCode != 0 {

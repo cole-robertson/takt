@@ -42,6 +42,15 @@ func spawnDetachedRunner(dir, jobID string, attempt int, sealedSecrets string) e
 	return nil
 }
 
+func IsJobScopeActive(_ string, _ int) bool { return false }
+
+func ActiveLocalJobScopes() []struct {
+	JobID   string
+	Attempt int
+} {
+	return nil
+}
+
 func isDetachedRunnerAlive(dir, _ string, _ int) bool {
 	pid := readPIDFile(dir)
 	if pid <= 0 {
