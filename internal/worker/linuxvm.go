@@ -275,6 +275,12 @@ func provisionScript(cache, hostsLine, version string) string {
 fi
 sudo systemctl start docker
 sudo chmod 666 /var/run/docker.sock
+# Ubuntu lets only AppArmor-profiled programs create user namespaces;
+# Bubblewrap and Chromium sandboxes in jobs need them.
+if [ "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null)" = 1 ]; then
+  echo kernel.apparmor_restrict_unprivileged_userns=0 | sudo tee /etc/sysctl.d/60-takt-userns.conf >/dev/null
+  sudo sysctl -q --system
+fi
 `)
 	return b.String()
 }

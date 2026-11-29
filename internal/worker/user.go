@@ -16,6 +16,8 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	"takt.now/takt/internal/gitship"
 )
@@ -182,7 +184,29 @@ func sandboxArgs() []string {
 			return nil
 		}
 	}
-	return []string{"--security-opt", "seccomp=" + path, "--security-opt", "systempaths=unconfined"}
+	args := []string{"--security-opt", "seccomp=" + path, "--security-opt", "systempaths=unconfined"}
+	if dockerUsesAppArmor() {
+		// docker-default forbids the mounts a sandbox makes in its own
+		// namespaces ("Failed to make / slave"). The job is still a user
+		// without capabilities on the host, as on hosts without AppArmor.
+		args = append(args, "--security-opt", "apparmor=unconfined")
+	}
+	return args
+}
+
+var (
+	appArmorOnce sync.Once
+	appArmorOn   bool
+)
+
+func dockerUsesAppArmor() bool {
+	appArmorOnce.Do(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		out, err := docker(ctx, "info", "--format", "{{json .SecurityOptions}}")
+		appArmorOn = err == nil && strings.Contains(out, "apparmor")
+	})
+	return appArmorOn
 }
 
 // ownCaches hands cache mounts that a root job (or a fresh Docker volume)
