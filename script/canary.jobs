@@ -18,11 +18,12 @@ cww boot+model+system | flow     | repo:chatwithwork |        | 8G | 4 |  | scri
 cww boot+model+system | mac-mini | repo:chatwithwork |        | 7G | 4 |  | script/takt-ci exec sh -c 'bin/rails db:test:prepare && bin/rails runner -e test "puts ActiveRecord::Base.connection.select_value(%q(select 1))" && bin/rails test test/models/disposable_email_domain_test.rb test/models/code_execution_test.rb && bin/rails test test/system/sign_in_test.rb:12'
 
 # RubyLLM: the Bubblewrap sandbox spec from its ci stage, required to run.
-rubyllm sandbox spec  | local    | repo:ruby_llm     |        | 4G | 2 | RUBYLLM_REQUIRE_SANDBOX=true SKIP_COVERAGE=true | bundle exec rspec spec/ruby_llm/sandbox_spec.rb
-rubyllm sandbox spec  | mac-mini | repo:ruby_llm     |        | 4G | 2 | RUBYLLM_REQUIRE_SANDBOX=true SKIP_COVERAGE=true | bundle exec rspec spec/ruby_llm/sandbox_spec.rb
+rubyllm sandboxes     | local    | repo:ruby_llm     |        | 4G | 2 | RUBYLLM_REQUIRE_SANDBOX=true SKIP_COVERAGE=true | bundle exec rspec spec/ruby_llm/sandbox/mxc_spec.rb spec/ruby_llm/generators/chat_message_controller_spec.rb
+rubyllm sandboxes     | mac-mini | repo:ruby_llm     |        | 4G | 2 | RUBYLLM_REQUIRE_SANDBOX=true SKIP_COVERAGE=true | bundle exec rspec spec/ruby_llm/sandbox/mxc_spec.rb spec/ruby_llm/generators/chat_message_controller_spec.rb
 
-# fastframe: a crate check and a Windows cross clippy, through mbx.
-fastframe check+xwin  | flow     | repo:fastframe    |        | 6G | 4 |  | cargo check -p fastframe-dirs && cargo xwin clippy -p fastframe-dirs --target x86_64-pc-windows-msvc
+# fastframe (fastframe-91's picks): the workspace with its tests, holding to
+# Cargo.lock, and clippy on a crate with real Windows code paths, through mbx.
+fastframe check+xwin  | flow     | repo:fastframe    |        | 6G | 4 |  | cargo check --locked --workspace --all-targets && cargo xwin clippy --locked -p fastframe-update --target x86_64-pc-windows-msvc -- -D warnings
 
 # Bubblewrap as the job's user on every Linux machine type.
 sandbox probe         | local    | fixture:sandbox   |        | 1G | 1 |  | id -u && bwrap --unshare-all --ro-bind / / --proc /proc --dev /dev true
