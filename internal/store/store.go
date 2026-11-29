@@ -285,6 +285,10 @@ func TeachesSizing(outcome string, durationSec float64) bool {
 	return false
 }
 
+// MaxSaneCores drops core measurements no machine could produce (a run once
+// recorded 122,212 cores), so one bad sample can't size a job.
+const MaxSaneCores = 512
+
 func (s *Store) LoadHistoryStats() (map[string]model.HistoryStats, error) {
 	rows, err := s.db.Query(
 		`SELECT project, kind, machine, duration_sec, peak_mem_mb, sidecar_peak_mb, avg_cpu_cores, peak_cpu_cores, outcome FROM job_history ORDER BY recorded_at DESC LIMIT 2000`,
@@ -336,11 +340,13 @@ func (s *Store) LoadHistoryStats() (map[string]model.HistoryStats, error) {
 			if sidecarPeak > b.sidecarPeak {
 				b.sidecarPeak = sidecarPeak
 			}
-			cVal := peakC
+			// A run's average is what it keeps busy; its peak is a moment of
+			// a link or a test boot, and reserving that idled whole machines.
+			cVal := avgC
 			if cVal <= 0 {
-				cVal = avgC
+				cVal = peakC
 			}
-			if cVal > 0 && outcome != "oom" {
+			if cVal > 0 && cVal <= MaxSaneCores && outcome != "oom" {
 				b.cores = append(b.cores, cVal)
 			}
 		}
@@ -365,7 +371,7 @@ func (s *Store) LoadHistoryStats() (map[string]model.HistoryStats, error) {
 			PeakMemMB:     b.peakMem,
 			P95MemMB:      int(percentile(b.mems, 0.95)),
 			SidecarPeakMB: b.sidecarPeak,
-			P95Cores:      percentile(b.cores, 0.95),
+			P95AvgCores:   percentile(b.cores, 0.95),
 			PassCount:     b.pass,
 			InfraFails:    b.infra,
 		}

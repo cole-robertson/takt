@@ -240,8 +240,12 @@ func ExplainRefusal(m model.Machine, u MachineUsage, j model.Job, n model.Needs,
 	if n.Exclusive && u.Jobs > 0 {
 		return "waiting for idle machine (exclusive)"
 	}
-	if free := m.EffectiveCores() - u.Cores; free < minElasticCores {
-		return fmt.Sprintf("%d of %d cores free, needs %d", max(free, 0), m.EffectiveCores(), minElasticCores)
+	if elastic := (model.Needs{Cores: minElasticCores}); !coresFit(m, usage{cores: u.Cores}, elastic) {
+		busy := ""
+		if m.CPUUsePct > 0 {
+			busy = fmt.Sprintf(" and CPU %.0f%% busy", m.CPUUsePct)
+		}
+		return fmt.Sprintf("%d of %d cores free%s, needs %d", max(m.EffectiveCores()-u.Cores, 0), m.EffectiveCores(), busy, minElasticCores)
 	}
 	if free := m.MemTotalMB - u.MemMB; m.MemTotalMB > 0 && free < n.MemMB {
 		return fmt.Sprintf("%s of %s memory unreserved, needs %s", fmtGB(max(free, 0)), fmtGB(m.MemTotalMB), fmtGB(n.MemMB))
@@ -295,7 +299,7 @@ func LearnedNeeds(j model.Job, history map[string]model.HistoryStats) (learnedMe
 		return 0, 0, 0, 0
 	}
 	var p95Mem int
-	var p95Cores float64
+	var p95AvgCores float64
 	for _, h := range history {
 		if h.Kind != j.Kind {
 			continue
@@ -314,8 +318,8 @@ func LearnedNeeds(j model.Job, history map[string]model.HistoryStats) (learnedMe
 		if m > p95Mem {
 			p95Mem = m
 		}
-		if h.P95Cores > p95Cores {
-			p95Cores = h.P95Cores
+		if h.P95AvgCores > p95AvgCores {
+			p95AvgCores = h.P95AvgCores
 		}
 	}
 	baseMem := p95Mem
@@ -330,8 +334,10 @@ func LearnedNeeds(j model.Job, history map[string]model.HistoryStats) (learnedMe
 			learnedMemMB = MinLearnedMemMB
 		}
 	}
-	if p95Cores > 0 {
-		learnedCores = int(p95Cores*1.2 + 0.99)
+	if p95AvgCores > 0 {
+		// Cores are a weight, not a cap: a burst above this slows neighbours
+		// for a moment and kills nothing, so reserve the average plus 25%.
+		learnedCores = int(p95AvgCores*1.25 + 0.99)
 		if learnedCores < 1 {
 			learnedCores = 1
 		}
@@ -425,15 +431,8 @@ func MachineFitsStatic(m model.Machine, j model.Job, n model.Needs, now time.Tim
 	if j.SnapshotRef == "" && j.WorkDir != "" && m.SSHHost != "local" && m.Name != "local" {
 		return false
 	}
-	for _, req := range n.Features {
-		if !m.HasFeature(req) {
-			return false
-		}
-		for _, denied := range m.Constraints.DenyFeatures {
-			if denied == req {
-				return false
-			}
-		}
+	if !featuresFit(m, n) {
+		return false
 	}
 	if !fitsDocker(m, j, n) {
 		return false
@@ -459,6 +458,43 @@ func MachineFitsStatic(m model.Machine, j model.Job, n model.Needs, now time.Tim
 	return true
 }
 
+// featuresFit says whether m has every feature n needs and refuses none of them.
+func featuresFit(m model.Machine, n model.Needs) bool {
+	for _, req := range n.Features {
+		if !m.HasFeature(req) {
+			return false
+		}
+		for _, denied := range m.Constraints.DenyFeatures {
+			if denied == req {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// CPUOvercommit is how far past its cores a machine's reservations may go
+// while its real CPU use stays under MaxCPUUsePct. Cores are a weight, not a
+// cap: an overcommitted machine runs jobs a little slower, never kills them,
+// and a higher priority keeps its larger weight.
+const (
+	CPUOvercommit = 1.5
+	MaxCPUUsePct  = 85.0
+)
+
+// coresFit says whether a job's cores fit: within the machine's cores, or
+// past them up to CPUOvercommit while measured CPU leaves room for the job.
+func coresFit(m model.Machine, u usage, n model.Needs) bool {
+	cores := m.EffectiveCores()
+	if cores <= 0 || cores-u.cores >= n.Cores {
+		return true
+	}
+	if float64(u.cores+n.Cores) > float64(cores)*CPUOvercommit || m.CPUUsePct <= 0 {
+		return false
+	}
+	return m.CPUUsePct+100*float64(n.Cores)/float64(cores) <= MaxCPUUsePct
+}
+
 // MachineFitsNow checks both static fit and live reserved + MemAvailable/PSI capacity.
 func MachineFitsNow(m model.Machine, u usage, j model.Job, n model.Needs, now time.Time) bool {
 	if !MachineFitsStatic(m, j, n, now) {
@@ -467,7 +503,7 @@ func MachineFitsNow(m model.Machine, u usage, j model.Job, n model.Needs, now ti
 	if u.exclusive || (n.Exclusive && u.jobs > 0) {
 		return false
 	}
-	if m.EffectiveCores()-u.cores < n.Cores {
+	if !coresFit(m, u, n) {
 		return false
 	}
 	if m.MemTotalMB > 0 && m.MemTotalMB-u.memMB < n.MemMB {

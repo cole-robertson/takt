@@ -34,12 +34,13 @@ func TestUnsizedJobsStayUnsizedAndReserveWhatHistoryShows(t *testing.T) {
 	}
 	hist, _ := c.store.LoadHistoryStats()
 	eff := sched.EffectiveNeeds(j, hist)
-	if eff.MemMB < 13170 || eff.Cores < 11 {
-		t.Fatalf("reserved %dc/%dMB for a job that used up to 11 cores and 13.2G", eff.Cores, eff.MemMB)
+	// Memory covers the peak; cores cover the average (7.5) plus 25%, not the 11-core bursts.
+	if eff.MemMB < 13170 || eff.Cores != 10 {
+		t.Fatalf("reserved %dc/%dMB for a job that used 7.5 cores on average and up to 13.2G", eff.Cores, eff.MemMB)
 	}
 	// An explicit ask below what it uses is raised too.
 	j.Needs = model.Needs{Cores: 1, MemMB: 512}
-	if eff := sched.EffectiveNeeds(j, hist); eff.MemMB < 13170 || eff.Cores < 11 {
+	if eff := sched.EffectiveNeeds(j, hist); eff.MemMB < 13170 || eff.Cores != 10 {
 		t.Fatalf("explicit under-ask reserved %dc/%dMB", eff.Cores, eff.MemMB)
 	}
 	// Nothing known: the defaults, not 512M.

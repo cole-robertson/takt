@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -651,6 +652,11 @@ func (c *Coordinator) Submit(j model.Job) (model.Job, error) {
 		inputs := strings.Join(j.Inputs, "\x01")
 		sum := sha256.Sum256([]byte(j.Command + "\x00" + j.GitCommit + "\x00" + j.EnvHash + "\x00" + feats + "\x00" + envs + "\x00" + inputs))
 		j.DedupeKey = hex.EncodeToString(sum[:8])
+	}
+	if machines, err := c.store.ListMachines(); err == nil {
+		if why := sched.RefuseOversized(machines, j); why != "" {
+			return j, errors.New(why)
+		}
 	}
 	j.CreatedAt = now
 	j.State = model.StateQueued

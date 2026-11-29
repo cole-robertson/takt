@@ -89,3 +89,48 @@ func ClampNeeds(machines []model.Machine, usageOf func(string) MachineUsage, j m
 	}
 	return n, note
 }
+
+// SystemReserveMB is the memory a machine always keeps for its own system
+// (desktop, agents, services): 10% of its RAM, between 2 GB and 8 GB.
+func SystemReserveMB(m model.Machine) int {
+	r := m.MemTotalMB / 10
+	if r < 2048 {
+		r = 2048
+	}
+	if r > 8192 {
+		r = 8192
+	}
+	return r
+}
+
+// MemLimit is the most memory any machine that could run j will ever give
+// it, online or not: its RAM less SystemReserveMB, or its Docker VM's memory.
+// ok is false when no known machine could run j at all.
+func MemLimit(machines []model.Machine, j model.Job) (limitMB int, on string, ok bool) {
+	for _, m := range machines {
+		if m.MemTotalMB <= 0 || !featuresFit(m, j.Needs) || !fitsDocker(m, j, model.Needs{}) {
+			continue
+		}
+		usable := m.MemTotalMB - SystemReserveMB(m)
+		if InDockerVM(m, j) {
+			usable = m.Docker.MemMB
+		}
+		if usable > limitMB {
+			limitMB, on, ok = usable, m.Name, true
+		}
+	}
+	return limitMB, on, ok
+}
+
+// RefuseOversized says why j can never run, or "": it asks for more memory
+// than any machine that could run it will ever have.
+func RefuseOversized(machines []model.Machine, j model.Job) string {
+	asked := j.Needs.MemMB
+	limit, on, ok := MemLimit(machines, j)
+	if asked <= 0 || !ok || asked <= limit {
+		return ""
+	}
+	gb := func(mb int) string { return fmt.Sprintf("%.1f GB", float64(mb)/1024) }
+	return fmt.Sprintf("%s asked, but no machine that can run this job ever has that much: the most is %s on %s (its RAM less what the system keeps). Ask for at most %dG, or leave --mem out to size it from history",
+		gb(asked), gb(limit), on, limit/1024)
+}

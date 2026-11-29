@@ -433,7 +433,7 @@ type HistoryStats struct {
 	PeakMemMB     int     `json:"peak_mem_mb"`
 	P95MemMB      int     `json:"p95_mem_mb"`
 	SidecarPeakMB int     `json:"sidecar_peak_mb,omitempty"` // highest compose sidecar total measured
-	P95Cores      float64 `json:"p95_cores"`
+	P95AvgCores   float64 `json:"p95_avg_cores"`             // p95 of each run's average cores: what it keeps busy, not its bursts
 	PassCount     int     `json:"pass_count"`
 	InfraFails    int     `json:"infra_fails"`
 }

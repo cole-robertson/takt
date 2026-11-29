@@ -262,14 +262,14 @@ func TestRequiresToolBlocksPlacementWithHint(t *testing.T) {
 func TestLearnedSizingAndOverAskHint(t *testing.T) {
 	hist := map[string]model.HistoryStats{
 		"unit\x00flow": {
-			Project:   "chatwithwork",
-			Kind:      "unit",
-			Machine:   "flow",
-			Samples:   10,
-			SizeRuns:  10,
-			PeakMemMB: 3174,
-			P95MemMB:  3100,
-			P95Cores:  4.2,
+			Project:     "chatwithwork",
+			Kind:        "unit",
+			Machine:     "flow",
+			Samples:     10,
+			SizeRuns:    10,
+			PeakMemMB:   3174,
+			P95MemMB:    3100,
+			P95AvgCores: 4.2,
 		},
 	}
 	// Omitted --mem/--cores: auto-sized from p95 + margin.

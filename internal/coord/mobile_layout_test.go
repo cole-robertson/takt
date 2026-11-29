@@ -91,8 +91,8 @@ func TestDashboardMobileNoHorizontalOverflow(t *testing.T) {
 	for i, s := range small {
 		j := model.Job{
 			ID: "20261129-033000-" + s.id, Project: s.project, Kind: s.kind, RequestedBy: s.who,
-			Command:  "script/takt-ci " + s.id,
-			WorkDir:  "/home/carmine/Code/" + s.project, SnapshotRef: "refs/takt/snap-" + s.id,
+			Command: "script/takt-ci " + s.id,
+			WorkDir: "/home/carmine/Code/" + s.project, SnapshotRef: "refs/takt/snap-" + s.id,
 			Priority: s.prio, State: model.StateRunning, Machine: "flow",
 			Needs:     model.Needs{Cores: s.cores, MemMB: s.mem},
 			CreatedAt: now.Add(-time.Duration(i+1) * time.Minute), StartedAt: now.Add(-time.Duration(i+1) * 47 * time.Second),

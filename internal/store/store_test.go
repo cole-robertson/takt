@@ -44,3 +44,21 @@ func TestHistoryKeepsTheHighestSidecarPeak(t *testing.T) {
 		t.Fatalf("sidecar peak = %d, want 1400", got)
 	}
 }
+
+func TestHistorySizesCoresByAverageAndDropsImpossibleSamples(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "takt.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	now := time.Now()
+	_ = s.RecordHistoryRun("cww", "lint", "local", 120, 3000, 0, 1.5, 18.4, "done", now)
+	_ = s.RecordHistoryRun("cww", "lint", "local", 120, 3000, 0, 122212.8, 122212.8, "done", now)
+	h, err := s.LoadHistoryStats()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := h["lint\x00local"].P95AvgCores; got != 1.5 {
+		t.Fatalf("p95 average cores %.1f, want 1.5", got)
+	}
+}
