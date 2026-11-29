@@ -153,6 +153,12 @@ func (c *Client) Cancel(ctx context.Context, jobID string) error {
 	return c.doJSON(ctx, "POST", "/jobs/"+jobID+"/cancel", nil, nil)
 }
 
+func (c *Client) Unpin(ctx context.Context, jobID string) (model.Job, error) {
+	var out model.Job
+	err := c.doJSON(ctx, "POST", "/jobs/"+jobID+"/unpin", nil, &out)
+	return out, err
+}
+
 func (c *Client) CancelGroup(ctx context.Context, groupID string) error {
 	return c.doJSON(ctx, "POST", "/groups/"+groupID+"/cancel", nil, nil)
 }

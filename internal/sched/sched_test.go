@@ -228,7 +228,7 @@ func TestExplainRefusalNamesRealCheck(t *testing.T) {
 	}
 	m.MemPSI = 0.2
 	m.MemAvailMB = 3000
-	if got := ExplainRefusal(m, MachineUsage{Cores: 8, MemMB: 14336}, j, j.Needs, nil, now); got != "low free RAM (3000MB avail, needs 6144MB)" {
+	if got := ExplainRefusal(m, MachineUsage{Cores: 8, MemMB: 14336}, j, j.Needs, nil, now); got != "low free RAM (3000MB avail < 4096MB asked + 2048MB headroom)" {
 		t.Fatalf("expected low free RAM reason, got %q", got)
 	}
 	m.MemAvailMB = 30000

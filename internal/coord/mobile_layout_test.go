@@ -53,7 +53,7 @@ func TestDashboardMobileNoHorizontalOverflow(t *testing.T) {
 	now := time.Now()
 	_ = c.store.SaveJob(model.Job{
 		ID: "20261129-033000-run1", Project: "chatwithwork", Kind: "Chat with Work: system tests, shard 1/2",
-		Command: "script/takt-ci shard-system 0 2 --extra-very-long-command-argument-that-must-not-overflow-viewport",
+		Command:     "script/takt-ci shard-system 0 2 --extra-very-long-command-argument-that-must-not-overflow-viewport",
 		RequestedBy: "Claude Code (w1:pBV)", WorkDir: "/home/carmine/Work/chatwithwork",
 		Priority: model.PriorityShip, State: model.StateRunning, Machine: "local",
 		Needs: model.Needs{Cores: 4, MemMB: 8192, Features: []string{"browser"}}, CreatedAt: now.Add(-2 * time.Minute), StartedAt: now.Add(-2 * time.Minute),

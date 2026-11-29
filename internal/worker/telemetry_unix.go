@@ -21,17 +21,17 @@ import (
 )
 
 type probeCounters struct {
-	Timestamp  int64            `json:"ts"`
-	CPUUser    uint64           `json:"cpu_user"`
-	CPUSys     uint64           `json:"cpu_sys"`
-	CPUIdle    uint64           `json:"cpu_idle"`
-	CPUTotal   uint64           `json:"cpu_total"`
-	CoreTotal  []uint64         `json:"core_total,omitempty"`
-	CoreIdle   []uint64         `json:"core_idle,omitempty"`
-	DiskReadB  uint64           `json:"disk_read_b"`
-	DiskWriteB uint64           `json:"disk_write_b"`
-	NetRxB     uint64           `json:"net_rx_b"`
-	NetTxB     uint64           `json:"net_tx_b"`
+	Timestamp  int64    `json:"ts"`
+	CPUUser    uint64   `json:"cpu_user"`
+	CPUSys     uint64   `json:"cpu_sys"`
+	CPUIdle    uint64   `json:"cpu_idle"`
+	CPUTotal   uint64   `json:"cpu_total"`
+	CoreTotal  []uint64 `json:"core_total,omitempty"`
+	CoreIdle   []uint64 `json:"core_idle,omitempty"`
+	DiskReadB  uint64   `json:"disk_read_b"`
+	DiskWriteB uint64   `json:"disk_write_b"`
+	NetRxB     uint64   `json:"net_rx_b"`
+	NetTxB     uint64   `json:"net_tx_b"`
 }
 
 var counterMu sync.Mutex

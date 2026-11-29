@@ -18,8 +18,11 @@ import (
 	"syscall"
 	"time"
 
+	"takt.now/takt/internal/config"
+	"takt.now/takt/internal/gitship"
 	"takt.now/takt/internal/model"
 	"takt.now/takt/internal/sched"
+	"takt.now/takt/internal/secrets"
 	taktssh "takt.now/takt/internal/ssh"
 	"takt.now/takt/internal/store"
 	"takt.now/takt/internal/worker"
@@ -48,8 +51,8 @@ var defaultInfraPatterns = []string{
 type Config struct {
 	StateDir          string
 	KeyPath           string
-	HeartbeatInterval time.Duration                                             // Optional override (default 5s)
-	OfflineThreshold  time.Duration                                             // Optional override (default 12s)
+	HeartbeatInterval time.Duration                                                     // Optional override (default 5s)
+	OfflineThreshold  time.Duration                                                     // Optional override (default 12s)
 	ProbeFn           func(ctx context.Context, m model.Machine) (model.Machine, error) // Optional test hook
 }
 
@@ -66,16 +69,16 @@ func SocketPath(stateDir string) string {
 }
 
 type Coordinator struct {
-	stateDir      string
-	logsDir       string
-	store         *store.Store
-	sshPool       *taktssh.Pool
-	mu            sync.Mutex
-	nominations   map[string]sched.Nomination
-	cancels       map[string]context.CancelFunc
-	waiters       map[string][]chan model.Job
-	attached      map[string][]string // primaryJobID -> attachedJobIDs
-	sealedSecrets map[string]map[string]string
+	stateDir          string
+	logsDir           string
+	store             *store.Store
+	sshPool           *taktssh.Pool
+	mu                sync.Mutex
+	nominations       map[string]sched.Nomination
+	cancels           map[string]context.CancelFunc
+	waiters           map[string][]chan model.Job
+	attached          map[string][]string // primaryJobID -> attachedJobIDs
+	sealedSecrets     map[string]map[string]string
 	draining          bool
 	stopping          bool
 	startedAt         time.Time
@@ -85,16 +88,17 @@ type Coordinator struct {
 	hbState           map[string]*machineHeartbeat
 	telemetryLatest   map[string]*model.MachineTelemetry
 	telemetryHist     map[string][]model.TelemetryPoint
+	extraTools        map[string]map[string]bool // machine -> dynamically checked tool -> present
 	tickCh            chan struct{}
 	stopCh            chan struct{}
 }
 
 type machineHeartbeat struct {
-	lastSeen      time.Time
-	missed        int
-	nextRetryAt   time.Time
-	retryBackoff  time.Duration
-	probing       bool
+	lastSeen     time.Time
+	missed       int
+	nextRetryAt  time.Time
+	retryBackoff time.Duration
+	probing      bool
 }
 
 func New(cfg Config) (*Coordinator, error) {
@@ -134,6 +138,7 @@ func New(cfg Config) (*Coordinator, error) {
 		hbState:           map[string]*machineHeartbeat{},
 		telemetryLatest:   map[string]*model.MachineTelemetry{},
 		telemetryHist:     map[string][]model.TelemetryPoint{},
+		extraTools:        map[string]map[string]bool{},
 		tickCh:            make(chan struct{}, 1),
 		stopCh:            make(chan struct{}),
 	}
@@ -340,6 +345,7 @@ func (c *Coordinator) probeAllMachines() {
 			updated.WarmEnvs = m.WarmEnvs
 			updated.Online = true
 			updated.OfflineSince = time.Time{}
+			c.mergeExtraTools(&updated)
 			_ = c.store.UpsertMachine(updated)
 			continue
 		}
@@ -421,6 +427,7 @@ func (c *Coordinator) probeRemoteMachine(m model.Machine) {
 		updated.Online = true
 		updated.OfflineSince = time.Time{}
 		updated.LastProbeAt = now
+		c.mergeExtraTools(&updated)
 		_ = c.store.UpsertMachine(updated)
 		return
 	}
@@ -567,8 +574,111 @@ func (c *Coordinator) Submit(j model.Job) (model.Job, error) {
 	}
 	c.mu.Unlock()
 
+	if len(j.Needs.RequiredTools) > 0 {
+		c.ensureToolsChecked(j.Needs.RequiredTools)
+	}
 	c.triggerTick()
 	return j, nil
+}
+
+// toolSet turns the found tools into a present/absent map, so tools that
+// were checked and missing are remembered too.
+func toolSet(found []string) map[string]bool {
+	m := map[string]bool{}
+	for _, t := range found {
+		m[t] = true
+	}
+	return m
+}
+
+func (c *Coordinator) mergeExtraTools(m *model.Machine) {
+	c.mu.Lock()
+	extras := c.extraTools[m.Name]
+	c.mu.Unlock()
+	if len(extras) == 0 {
+		return
+	}
+	for tool, present := range extras {
+		if present && !m.HasTool(tool) {
+			m.Tools = append(m.Tools, tool)
+		}
+	}
+}
+
+// ensureToolsChecked dynamically resolves any required tools not yet known on online machines
+// via the worker's live login PATH, caching results per machine.
+func (c *Coordinator) ensureToolsChecked(required []string) {
+	if len(required) == 0 {
+		return
+	}
+	machines, err := c.store.ListMachines()
+	if err != nil {
+		return
+	}
+	var wg sync.WaitGroup
+	for _, m := range machines {
+		if !m.Online {
+			continue
+		}
+		c.mu.Lock()
+		known := c.extraTools[m.Name]
+		var toCheck []string
+		for _, tool := range required {
+			if tool == "" || m.HasTool(tool) {
+				continue
+			}
+			if known != nil {
+				if _, checked := known[tool]; checked {
+					continue
+				}
+			}
+			toCheck = append(toCheck, tool)
+		}
+		c.mu.Unlock()
+		if len(toCheck) == 0 {
+			continue
+		}
+		m := m
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			var res map[string]bool
+			if m.SSHHost == "" || m.SSHHost == "local" {
+				res = toolSet(worker.CheckTools(toCheck))
+			} else {
+				ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+				c.sshPool.SetTargetOS(m.SSHHost, m.OS)
+				r, err := c.sshPool.CheckTools(ctx, m.SSHHost, toCheck)
+				cancel()
+				if err != nil {
+					return
+				}
+				res = toolSet(r)
+			}
+			if len(res) == 0 {
+				return
+			}
+			c.mu.Lock()
+			if c.extraTools[m.Name] == nil {
+				c.extraTools[m.Name] = map[string]bool{}
+			}
+			anyNew := false
+			for tool, present := range res {
+				c.extraTools[m.Name][tool] = present
+				if present {
+					anyNew = true
+				}
+			}
+			c.mu.Unlock()
+			if anyNew {
+				if fresh, ok, _ := c.store.GetMachine(m.Name); ok {
+					c.mergeExtraTools(&fresh)
+					_ = c.store.UpsertMachine(fresh)
+				}
+			}
+		}()
+	}
+	wg.Wait()
 }
 
 func (c *Coordinator) scheduleTick() {
@@ -703,6 +813,9 @@ func (c *Coordinator) scheduleTick() {
 			j, ok, _ := c.store.GetJob(act.JobID)
 			if !ok || j.State != model.StateQueued {
 				continue
+			}
+			if act.GrantedCores > 0 && act.GrantedCores < j.Needs.Cores {
+				j.Needs.Cores = act.GrantedCores
 			}
 			j.State = model.StateRunning
 			j.Machine = act.Machine
@@ -845,10 +958,13 @@ func (c *Coordinator) runJob(j model.Job, m model.Machine) {
 
 	c.sshPool.SetTargetOS(m.SSHHost, m.OS)
 	if j.SnapshotRef != "" && j.RepoID != "" {
+		shipStart := time.Now()
 		if err := c.shipBundleOverSSH(ctx, m, j); err != nil {
 			c.handleInfraFailure(j, m, "ship git bundle: "+err.Error(), 0)
 			return
 		}
+		j.ShipSec = time.Since(shipStart).Seconds()
+		_ = c.store.SaveJob(j)
 		// Remote worker fetches from its local mirror (already populated by shipBundleOverSSH).
 		req.RemoteGitURL = ""
 	}
@@ -965,6 +1081,14 @@ func (c *Coordinator) completeJobExecution(ctx context.Context, j model.Job, m m
 	if infraReason != "" {
 		c.handleInfraFailure(cur, m, infraReason, res.PeakMemMB)
 		return
+	}
+	if res.PrepareSec > 0 || res.PrepareCached || res.RunSec > 0 {
+		if latest, ok, _ := c.store.GetJob(j.ID); ok {
+			latest.PrepareSec = res.PrepareSec
+			latest.PrepareCached = res.PrepareCached
+			latest.RunSec = res.RunSec
+			_ = c.store.SaveJob(latest)
+		}
 	}
 	if res.ExitCode == 0 {
 		if len(j.Artifacts) > 0 {
@@ -1150,6 +1274,121 @@ func (c *Coordinator) Cancel(jobID, reason string) error {
 	c.mu.Unlock()
 	c.triggerTick()
 	return err
+}
+
+// Unpin removes the "local" feature pin from a queued job, snapshots its git repo
+// if needed, and triggers scheduling so it can run on any eligible machine.
+func (c *Coordinator) Unpin(jobID string) (model.Job, error) {
+	c.mu.Lock()
+	j, ok, err := c.store.GetJob(jobID)
+	if err != nil || !ok {
+		c.mu.Unlock()
+		return model.Job{}, fmt.Errorf("job %s not found", jobID)
+	}
+	if j.State != model.StateQueued {
+		c.mu.Unlock()
+		return model.Job{}, fmt.Errorf("job %s is %s (only queued jobs can be unpinned)", jobID, j.State)
+	}
+	var filtered []string
+	for _, f := range j.Needs.Features {
+		if f != "local" {
+			filtered = append(filtered, f)
+		}
+	}
+	j.Needs.Features = filtered
+	j.PinSource = ""
+	c.mu.Unlock()
+
+	if j.SnapshotRef == "" {
+		if j.WorkDir == "" {
+			return model.Job{}, fmt.Errorf("job %s has no working directory to snapshot", jobID)
+		}
+		repoRoot, rerr := gitship.RepoRoot(j.WorkDir)
+		cfg, cfgRoot, cfgErr := config.FindAndLoad(j.WorkDir)
+		if (rerr != nil || repoRoot == "") && cfgErr == nil && cfgRoot != "" {
+			repoRoot = cfgRoot
+		}
+		if repoRoot == "" {
+			return model.Job{}, fmt.Errorf("job %s working directory %s is not a git repository", jobID, j.WorkDir)
+		}
+		snapSHA, snapErr := gitship.SnapshotCommit(repoRoot)
+		if snapErr != nil {
+			return model.Job{}, fmt.Errorf("snapshot repo %s: %w", repoRoot, snapErr)
+		}
+		repoID := gitship.RepoID(repoRoot)
+		bareRepo := filepath.Join(c.stateDir, "repos", repoID+".git")
+		snapRef := fmt.Sprintf("refs/takt/snap-%d", time.Now().UnixNano())
+		if pushErr := gitship.PushSnapshot(repoRoot, bareRepo, snapRef, snapSHA); pushErr != nil {
+			return model.Job{}, fmt.Errorf("push snapshot: %w", pushErr)
+		}
+		j.GitRepo = repoRoot
+		j.RepoID = repoID
+		j.SnapshotRef = snapRef
+		j.ResultRef = snapRef + "-result"
+		j.GitCommit = snapSHA
+		if rel, relErr := filepath.Rel(repoRoot, j.WorkDir); relErr == nil && rel != "." && !strings.HasPrefix(rel, "..") {
+			j.WorkSubdir = rel
+		}
+		if cfgErr == nil && cfg != nil {
+			if j.PrepareCmd == "" {
+				j.PrepareCmd = cfg.Prepare.Command
+				j.EnvHash, _ = cfg.PrepareInputsHash(repoRoot)
+			}
+			for _, t := range cfg.Requires {
+				found := false
+				for _, existing := range j.Needs.RequiredTools {
+					if existing == t {
+						found = true
+						break
+					}
+				}
+				if !found {
+					j.Needs.RequiredTools = append(j.Needs.RequiredTools, t)
+				}
+			}
+			if plainSecrets, secErr := cfg.ResolveSecrets(repoRoot); secErr == nil && len(plainSecrets) > 0 {
+				names := make([]string, 0, len(plainSecrets))
+				for k := range plainSecrets {
+					names = append(names, k)
+				}
+				sort.Strings(names)
+				j.SecretNames = names
+				if machines, mErr := c.store.ListMachines(); mErr == nil {
+					sealed := map[string]string{}
+					for _, m := range machines {
+						if m.PubKey != "" {
+							if ct, sErr := secrets.Seal(m.PubKey, plainSecrets); sErr == nil && ct != "" {
+								sealed[m.Name] = ct
+							}
+						}
+					}
+					if len(sealed) > 0 {
+						c.mu.Lock()
+						c.sealedSecrets[j.ID] = sealed
+						c.mu.Unlock()
+					}
+				}
+			}
+		}
+	}
+
+	c.mu.Lock()
+	cur, ok, _ := c.store.GetJob(jobID)
+	if !ok || cur.State != model.StateQueued {
+		c.mu.Unlock()
+		return model.Job{}, fmt.Errorf("job %s is no longer queued", jobID)
+	}
+	if err := c.store.SaveJob(j); err != nil {
+		c.mu.Unlock()
+		return model.Job{}, err
+	}
+	c.mu.Unlock()
+
+	if len(j.Needs.RequiredTools) > 0 {
+		c.ensureToolsChecked(j.Needs.RequiredTools)
+	}
+	c.triggerTick()
+	return j, nil
 }
 
 func (c *Coordinator) cancelLocked(jobID, reason, wasteCause string) error {
@@ -1445,6 +1684,10 @@ func (c *Coordinator) routes() http.Handler {
 	}))
 	mux.HandleFunc("POST /jobs/{id}/cancel", withVersion(func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]string{"status": "cancelled"}, c.Cancel(r.PathValue("id"), "cancelled by user"))
+	}))
+	mux.HandleFunc("POST /jobs/{id}/unpin", withVersion(func(w http.ResponseWriter, r *http.Request) {
+		j, err := c.Unpin(r.PathValue("id"))
+		writeJSON(w, j, err)
 	}))
 	mux.HandleFunc("POST /groups/{id}/cancel", withVersion(func(w http.ResponseWriter, r *http.Request) {
 		jobs, _ := c.store.ListGroupJobs(r.PathValue("id"))

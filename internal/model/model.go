@@ -81,19 +81,19 @@ type Constraints struct {
 
 // Machine is a local or SSH-reachable worker host.
 type Machine struct {
-	Name          string      `json:"name"`
-	Hostname      string      `json:"hostname,omitempty"`
-	SSHHost       string      `json:"ssh_host"` // "local" for coordinator host
-	OS            string      `json:"os"`
-	Arch          string      `json:"arch"`
-	Cores         int         `json:"cores"`
-	CPUUsePct     float64     `json:"cpu_use_pct"`
-	Load1         float64     `json:"load_1"`
-	MemTotalMB    int         `json:"mem_total_mb"`
-	MemAvailMB    int         `json:"mem_avail_mb"`
-	MemPSI        float64     `json:"mem_psi"` // Linux cgroup/system memory pressure some avg10
-	GPUs          []GPU       `json:"gpus,omitempty"`
-	FreeDiskGB    int         `json:"free_disk_gb"`
+	Name          string            `json:"name"`
+	Hostname      string            `json:"hostname,omitempty"`
+	SSHHost       string            `json:"ssh_host"` // "local" for coordinator host
+	OS            string            `json:"os"`
+	Arch          string            `json:"arch"`
+	Cores         int               `json:"cores"`
+	CPUUsePct     float64           `json:"cpu_use_pct"`
+	Load1         float64           `json:"load_1"`
+	MemTotalMB    int               `json:"mem_total_mb"`
+	MemAvailMB    int               `json:"mem_avail_mb"`
+	MemPSI        float64           `json:"mem_psi"` // Linux cgroup/system memory pressure some avg10
+	GPUs          []GPU             `json:"gpus,omitempty"`
+	FreeDiskGB    int               `json:"free_disk_gb"`
 	Features      []string          `json:"features,omitempty"`
 	Tools         []string          `json:"tools,omitempty"`       // Installed CLI binaries probed on this worker
 	PkgManager    string            `json:"pkg_manager,omitempty"` // pacman | apt | dnf | brew | winget
@@ -233,7 +233,7 @@ type Environment struct {
 
 // Job is a single unit of work submitted by an agent or CLI.
 type Job struct {
-	ID            string    `json:"id"`
+	ID            string            `json:"id"`
 	Command       string            `json:"command"`
 	WorkDir       string            `json:"work_dir,omitempty"`
 	WorkSubdir    string            `json:"work_subdir,omitempty"` // Relative subdir inside shipped repo snapshot
@@ -257,37 +257,41 @@ type Job struct {
 	SecretNames   []string          `json:"secret_names,omitempty"`
 	SealedSecrets map[string]string `json:"-"` // In-memory only: machineName -> base64 NaCl sealed box; never persisted.
 	Kind          string            `json:"kind"`
-	Needs         Needs     `json:"needs"`
-	EnvName       string    `json:"env_name,omitempty"`
-	EnvHash       string    `json:"env_hash,omitempty"`
-	Priority      Priority  `json:"priority"`
-	GroupID       string    `json:"group_id,omitempty"`
-	FailFast      bool      `json:"fail_fast,omitempty"`
-	SupersedeKey  string    `json:"supersede_key,omitempty"`
-	DedupeKey     string    `json:"dedupe_key,omitempty"`
-	NoCache       bool      `json:"no_cache,omitempty"`
-	Preemptible   bool      `json:"preemptible"`
-	Owner         string    `json:"owner,omitempty"`
-	TimeoutSec    int       `json:"timeout_sec,omitempty"`
-	InfraPatterns []string  `json:"infra_patterns,omitempty"`
-	State         JobState  `json:"state"`
-	Machine       string    `json:"machine,omitempty"`
-	ExitCode      int       `json:"exit_code"`
-	Reason        string    `json:"reason,omitempty"`
-	WasteCause    string    `json:"waste_cause,omitempty"` // superseded, fail_fast, infra, cancelled
-	Retries       int       `json:"retries"`
-	TriedMachines []string  `json:"tried_machines,omitempty"`
-	PeakMemMB     int       `json:"peak_mem_mb,omitempty"`
-	ReservedMemMB int       `json:"reserved_mem_mb,omitempty"`
-	AvgCPUCores   float64   `json:"avg_cpu_cores,omitempty"`
-	PeakCPUCores  float64   `json:"peak_cpu_cores,omitempty"`
-	SizingHint    string    `json:"sizing_hint,omitempty"`
-	CachedFrom    string    `json:"cached_from,omitempty"`
-	AttachedTo    string    `json:"attached_to,omitempty"`
-	LogPath       string    `json:"log_path,omitempty"`
-	CreatedAt     time.Time `json:"created_at"`
-	StartedAt     time.Time `json:"started_at"`
-	EndedAt       time.Time `json:"ended_at"`
+	Needs         Needs             `json:"needs"`
+	EnvName       string            `json:"env_name,omitempty"`
+	EnvHash       string            `json:"env_hash,omitempty"`
+	Priority      Priority          `json:"priority"`
+	GroupID       string            `json:"group_id,omitempty"`
+	FailFast      bool              `json:"fail_fast,omitempty"`
+	SupersedeKey  string            `json:"supersede_key,omitempty"`
+	DedupeKey     string            `json:"dedupe_key,omitempty"`
+	NoCache       bool              `json:"no_cache,omitempty"`
+	Preemptible   bool              `json:"preemptible"`
+	Owner         string            `json:"owner,omitempty"`
+	TimeoutSec    int               `json:"timeout_sec,omitempty"`
+	InfraPatterns []string          `json:"infra_patterns,omitempty"`
+	State         JobState          `json:"state"`
+	Machine       string            `json:"machine,omitempty"`
+	ExitCode      int               `json:"exit_code"`
+	Reason        string            `json:"reason,omitempty"`
+	WasteCause    string            `json:"waste_cause,omitempty"` // superseded, fail_fast, infra, cancelled
+	Retries       int               `json:"retries"`
+	TriedMachines []string          `json:"tried_machines,omitempty"`
+	PeakMemMB     int               `json:"peak_mem_mb,omitempty"`
+	ReservedMemMB int               `json:"reserved_mem_mb,omitempty"`
+	AvgCPUCores   float64           `json:"avg_cpu_cores,omitempty"`
+	PeakCPUCores  float64           `json:"peak_cpu_cores,omitempty"`
+	ShipSec       float64           `json:"ship_sec,omitempty"`
+	PrepareSec    float64           `json:"prepare_sec,omitempty"`
+	PrepareCached bool              `json:"prepare_cached,omitempty"`
+	RunSec        float64           `json:"run_sec,omitempty"`
+	SizingHint    string            `json:"sizing_hint,omitempty"`
+	CachedFrom    string            `json:"cached_from,omitempty"`
+	AttachedTo    string            `json:"attached_to,omitempty"`
+	LogPath       string            `json:"log_path,omitempty"`
+	CreatedAt     time.Time         `json:"created_at"`
+	StartedAt     time.Time         `json:"started_at"`
+	EndedAt       time.Time         `json:"ended_at"`
 }
 
 // UsageSummary returns a human-readable summary of what a finished job used vs what it asked.
@@ -319,6 +323,23 @@ func (j Job) UsageSummary() string {
 	if !j.StartedAt.IsZero() && !j.EndedAt.IsZero() && j.EndedAt.After(j.StartedAt) {
 		dur := j.EndedAt.Sub(j.StartedAt).Seconds()
 		parts = append(parts, fmtDurShort(dur))
+	}
+	if j.ShipSec > 0 || j.PrepareSec > 0 || j.PrepareCached || j.RunSec > 0 {
+		var phases []string
+		if j.ShipSec > 0 {
+			phases = append(phases, "ship "+fmtDurShort(j.ShipSec))
+		}
+		if j.PrepareCached {
+			phases = append(phases, "prepare 0s (cached)")
+		} else if j.PrepareSec > 0 {
+			phases = append(phases, "prepare "+fmtDurShort(j.PrepareSec))
+		}
+		if j.RunSec > 0 {
+			phases = append(phases, "run "+fmtDurShort(j.RunSec))
+		}
+		if len(phases) > 0 {
+			parts = append(parts, "["+strings.Join(phases, ", ")+"]")
+		}
 	}
 	if len(parts) == 0 {
 		return ""

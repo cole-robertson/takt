@@ -58,6 +58,8 @@ func main() {
 		runLogs(stateDir, args)
 	case "cancel":
 		runCancel(stateDir, args)
+	case "unpin":
+		runUnpin(stateDir, args)
 	case "pull":
 		runPull(stateDir, args)
 	case "skill":
@@ -105,6 +107,7 @@ Commands:
   takt skill install [flags]    Install the version-matched Takt skill for your coding agents
   takt logs <job-id>            Print a job's output log
   takt cancel <job-id>          Cancel a queued or running job
+  takt unpin <job-id|--all>     Drop --feature local from queued job(s) and ship to any worker
   takt status [--json]          Show fleet status, latency, and wasted machine-hours
   takt mcp                      Run the stdio MCP server
   takt worker <probe|exec|...>  Worker subcommands invoked over SSH`)
@@ -593,6 +596,56 @@ func runCancel(stateDir string, args []string) {
 		fatal(err)
 	}
 	fmt.Printf("cancelled %s\n", args[0])
+}
+
+func runUnpin(stateDir string, args []string) {
+	fs := flag.NewFlagSet("unpin", flag.ExitOnError)
+	all := fs.Bool("all", false, "Unpin all queued jobs pinned to local whose repo is a git repository")
+	fs.Usage = func() {
+		fmt.Fprintln(os.Stderr, "usage: takt unpin <job-id> | takt unpin --all")
+		fmt.Fprintln(os.Stderr, "Remove --feature local from queued job(s) and snapshot their git repo so they can run on any eligible worker.")
+	}
+	_ = fs.Parse(args)
+	client := coord.NewClient(stateDir)
+	ctx := context.Background()
+	if *all {
+		st, err := client.Status(ctx)
+		if err != nil {
+			fatal(err)
+		}
+		unpinned := 0
+		for _, j := range st.Queued {
+			hasLocal := false
+			for _, f := range j.Needs.Features {
+				if f == "local" {
+					hasLocal = true
+					break
+				}
+			}
+			if !hasLocal {
+				continue
+			}
+			if _, err := client.Unpin(ctx, j.ID); err != nil {
+				fmt.Fprintf(os.Stderr, "skip %s: %v\n", j.ID, err)
+				continue
+			}
+			fmt.Printf("unpinned %s (%s)\n", j.ID, j.Kind)
+			unpinned++
+		}
+		fmt.Printf("unpinned %d queued job(s)\n", unpinned)
+		return
+	}
+	if fs.NArg() < 1 {
+		fs.Usage()
+		os.Exit(2)
+	}
+	for _, id := range fs.Args() {
+		j, err := client.Unpin(ctx, id)
+		if err != nil {
+			fatal(err)
+		}
+		fmt.Printf("unpinned %s (%s)\n", j.ID, j.Kind)
+	}
 }
 
 func runStatus(stateDir string, args []string) {

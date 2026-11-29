@@ -7,11 +7,13 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"time"
 
 	"takt.now/takt/internal/config"
 	"takt.now/takt/internal/coord"
 	"takt.now/takt/internal/model"
 	"takt.now/takt/internal/pkgmap"
+	taktssh "takt.now/takt/internal/ssh"
 	"takt.now/takt/internal/worker"
 )
 
@@ -35,7 +37,7 @@ func runDoctor(stateDir string, args []string) {
 		}
 	} else {
 		cwd, _ := os.Getwd()
-		if cfg, err := config.Load(cwd); err == nil {
+		if cfg, _, err := config.FindAndLoad(cwd); err == nil && cfg != nil {
 			required = cfg.Requires
 		}
 	}
@@ -99,6 +101,37 @@ func checkAndReportMachine(m model.Machine, required []string, fix bool) bool {
 			missing = append(missing, tool)
 		}
 	}
+	// Dynamically check any tools not in the default probe list against the worker's live login PATH.
+	if len(missing) > 0 {
+		var live map[string]bool
+		if m.SSHHost == "" || m.SSHHost == "local" {
+			live = map[string]bool{}
+			for _, t := range worker.CheckTools(missing) {
+				live[t] = true
+			}
+		} else {
+			pool := taktssh.NewPool("")
+			pool.SetTargetOS(m.SSHHost, m.OS)
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			if res, err := pool.CheckTools(ctx, m.SSHHost, missing); err == nil {
+				live = map[string]bool{}
+				for _, t := range res {
+					live[t] = true
+				}
+			}
+			cancel()
+			pool.Close()
+		}
+		if len(live) > 0 {
+			var stillMissing []string
+			for _, tool := range missing {
+				if !live[tool] {
+					stillMissing = append(stillMissing, tool)
+				}
+			}
+			missing = stillMissing
+		}
+	}
 	if len(missing) == 0 {
 		fmt.Printf("  %-22s ok (%d/%d tools)\n", label, len(required), len(required))
 		return false
@@ -156,8 +189,8 @@ func doctorAfterAdd(m model.Machine) {
 	if err != nil {
 		return
 	}
-	cfg, err := config.Load(cwd)
-	if err != nil || len(cfg.Requires) == 0 {
+	cfg, _, err := config.FindAndLoad(cwd)
+	if err != nil || cfg == nil || len(cfg.Requires) == 0 {
 		return
 	}
 	fmt.Printf("Checking takt.toml requires (%d tools) on %s:\n", len(cfg.Requires), m.Name)

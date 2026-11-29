@@ -32,6 +32,9 @@ func DefaultKeyPath() string {
 
 // EnsureKey generates an Ed25519 keypair at keyPath if it does not exist.
 func EnsureKey(keyPath string) (pubAuthorized string, created bool, err error) {
+	if keyPath == "" {
+		keyPath = DefaultKeyPath()
+	}
 	if _, err := os.Stat(keyPath); err == nil {
 		pub, err := os.ReadFile(keyPath + ".pub")
 		return strings.TrimSpace(string(pub)), false, err
@@ -325,6 +328,30 @@ func (p *Pool) DeployBinary(ctx context.Context, target, localBinPath string) er
 		return fmt.Errorf("deploy binary to %s: %w (%s)", target, err, strings.TrimSpace(stderr.String()))
 	}
 	return nil
+}
+
+// CheckTools asks a remote worker which of the requested CLI tools exist on its PATH.
+func (p *Pool) CheckTools(ctx context.Context, target string, tools []string) ([]string, error) {
+	if len(tools) == 0 {
+		return nil, nil
+	}
+	var quoted []string
+	for _, t := range tools {
+		quoted = append(quoted, fmt.Sprintf("%q", t))
+	}
+	var stdout, stderr bytes.Buffer
+	cmd := fmt.Sprintf("sh -c '\"$HOME/.local/bin/takt\" worker check-tools %s'", strings.Join(quoted, " "))
+	if p.isWindows(target) {
+		cmd = fmt.Sprintf(`cmd /c "%%USERPROFILE%%\.local\bin\takt.exe" worker check-tools %s`, strings.Join(tools, " "))
+	}
+	if err := p.Run(ctx, target, cmd, nil, &stdout, &stderr); err != nil {
+		return nil, err
+	}
+	var found []string
+	if err := json.Unmarshal(bytes.TrimSpace(stdout.Bytes()), &found); err != nil {
+		return nil, err
+	}
+	return found, nil
 }
 
 // Probe runs `takt worker probe` on target and returns its Machine record.

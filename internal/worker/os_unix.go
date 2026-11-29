@@ -20,9 +20,9 @@ import (
 )
 
 var (
-	cpuSampleMu   sync.Mutex
-	prevCPUTotal  uint64
-	prevCPUIdle   uint64
+	cpuSampleMu  sync.Mutex
+	prevCPUTotal uint64
+	prevCPUIdle  uint64
 )
 
 func probeCPUAndLoad() (cpuPct float64, load1 float64) {
@@ -318,9 +318,23 @@ func Exec(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 	}
 	env := os.Environ()
 	if home, err := os.UserHomeDir(); err == nil {
-		shims := filepath.Join(home, ".local", "share", "mise", "shims")
-		if _, err := os.Stat(shims); err == nil {
-			env = append(env, "PATH="+shims+":"+os.Getenv("PATH"))
+		extra := []string{
+			filepath.Join(home, ".local", "bin"),
+			filepath.Join(home, ".local", "share", "mise", "shims"),
+			filepath.Join(home, ".cargo", "bin"),
+			filepath.Join(home, ".nix-profile", "bin"),
+			"/opt/homebrew/bin",
+			"/usr/local/bin",
+			"/nix/var/nix/profiles/default/bin",
+		}
+		var present []string
+		for _, d := range extra {
+			if st, err := os.Stat(d); err == nil && st.IsDir() {
+				present = append(present, d)
+			}
+		}
+		if len(present) > 0 {
+			env = append(env, "PATH="+strings.Join(present, ":")+":"+os.Getenv("PATH"))
 		}
 	}
 	if req.Cores > 0 {

@@ -51,12 +51,32 @@ const (
 )
 
 type Action struct {
-	Kind        ActionKind
-	JobID       string
-	Machine     string
-	Reason      string
-	PreemptMode PreemptMode
-	ExpectedAt  time.Time
+	Kind         ActionKind
+	JobID        string
+	Machine      string
+	GrantedCores int // Elastic core grant (<= asked cores); 0 means EffectiveNeeds.Cores
+	Reason       string
+	PreemptMode  PreemptMode
+	ExpectedAt   time.Time
+}
+
+func memHeadroomMB(m model.Machine) int {
+	// macOS probeMemory() already reserves 1.5 GB desktop floor + active agent RSS;
+	// keep only a small 512 MB buffer here so we don't double-count the desktop reserve.
+	if m.OS == "darwin" {
+		return 512
+	}
+	if m.MemTotalMB > 0 {
+		prop := m.MemTotalMB / 20 // 5% of total RAM
+		if prop < 512 {
+			prop = 512
+		}
+		if prop > DefaultMemHeadroomMB {
+			prop = DefaultMemHeadroomMB
+		}
+		return prop
+	}
+	return DefaultMemHeadroomMB
 }
 
 type usage struct {
@@ -121,7 +141,11 @@ func ExplainRefusal(m model.Machine, u MachineUsage, j model.Job, n model.Needs,
 			return "lacks " + tool
 		}
 	}
-	if m.EffectiveCores() < n.Cores {
+	minElasticCores := (n.Cores + 1) / 2
+	if minElasticCores < 1 {
+		minElasticCores = 1
+	}
+	if m.EffectiveCores() < minElasticCores {
 		return fmt.Sprintf("needs %dc (max %dc)", n.Cores, m.EffectiveCores())
 	}
 	if m.MemTotalMB > 0 && m.MemTotalMB < n.MemMB {
@@ -136,14 +160,15 @@ func ExplainRefusal(m model.Machine, u MachineUsage, j model.Job, n model.Needs,
 	if n.Exclusive && u.Jobs > 0 {
 		return "waiting for idle machine (exclusive)"
 	}
-	if m.EffectiveCores()-u.Cores < n.Cores {
+	if m.EffectiveCores()-u.Cores < minElasticCores {
 		return fmt.Sprintf("cores full (%d/%d)", u.Cores, m.EffectiveCores())
 	}
 	if m.MemTotalMB > 0 && m.MemTotalMB-u.MemMB < n.MemMB {
 		return fmt.Sprintf("reserved RAM full (%d/%dMB)", u.MemMB, m.MemTotalMB)
 	}
-	if m.MemAvailMB > 0 && m.MemAvailMB < n.MemMB+DefaultMemHeadroomMB {
-		return fmt.Sprintf("low free RAM (%dMB avail, needs %dMB)", m.MemAvailMB, n.MemMB+DefaultMemHeadroomMB)
+	headroom := memHeadroomMB(m)
+	if m.MemAvailMB > 0 && m.MemAvailMB < n.MemMB+headroom {
+		return fmt.Sprintf("low free RAM (%dMB avail < %dMB asked + %dMB headroom)", m.MemAvailMB, n.MemMB, headroom)
 	}
 	if m.MemPSI >= MaxMemPSI {
 		return fmt.Sprintf("memory pressure %.0f%%", m.MemPSI)
@@ -231,10 +256,10 @@ func LearnedNeeds(j model.Job, history map[string]model.HistoryStats) (learnedMe
 }
 
 // EffectiveNeeds returns the admission sizing for j:
-// - When --mem or --cores are omitted (<= 0), sizes from history (p95 + margin) or 512 MB / 1 core.
-// - When history has >= 3 runs and measured peak is well below an over-asked --mem, admission reserves
-//   the learned memory so idle RAM gets used (while the worker cgroup cap keeps max(asked, learned)).
-// - When history shows a higher peak than asked, bumps admission RAM up so we don't OOM.
+//   - When --mem or --cores are omitted (<= 0), sizes from history (p95 + margin) or 512 MB / 1 core.
+//   - When history has >= 3 runs and measured peak is well below an over-asked --mem, admission reserves
+//     the learned memory so idle RAM gets used (while the worker cgroup cap keeps max(asked, learned)).
+//   - When history shows a higher peak than asked, bumps admission RAM up so we don't OOM.
 func EffectiveNeeds(j model.Job, history map[string]model.HistoryStats) model.Needs {
 	n := j.Needs
 	learnedMem, learnedCores, samples, maxMem := LearnedNeeds(j, history)
@@ -244,6 +269,8 @@ func EffectiveNeeds(j model.Job, history map[string]model.HistoryStats) model.Ne
 		} else {
 			n.Cores = 1
 		}
+	} else if learnedCores > 0 && ((samples >= 2 && n.Cores > learnedCores*2) || (samples >= 3 && learnedCores < n.Cores)) {
+		n.Cores = learnedCores
 	}
 	if n.MemMB <= 0 {
 		if learnedMem > 0 {
@@ -314,7 +341,11 @@ func MachineFitsStatic(m model.Machine, j model.Job, n model.Needs, now time.Tim
 			return false
 		}
 	}
-	if m.EffectiveCores() < n.Cores {
+	minElasticCores := (n.Cores + 1) / 2
+	if minElasticCores < 1 {
+		minElasticCores = 1
+	}
+	if m.EffectiveCores() < minElasticCores {
 		return false
 	}
 	if m.MemTotalMB > 0 && m.MemTotalMB < n.MemMB {
@@ -341,7 +372,7 @@ func MachineFitsNow(m model.Machine, u usage, j model.Job, n model.Needs, now ti
 		return false
 	}
 	// Live memory floor: never place if actual MemAvailable cannot cover the job + headroom.
-	if m.MemAvailMB > 0 && m.MemAvailMB < n.MemMB+DefaultMemHeadroomMB {
+	if m.MemAvailMB > 0 && m.MemAvailMB < n.MemMB+memHeadroomMB(m) {
 		return false
 	}
 	if m.MemPSI >= MaxMemPSI {
@@ -470,8 +501,12 @@ func Plan(snap Snapshot) []Action {
 		}
 		n := EffectiveNeeds(j, snap.History)
 
-		// 1. Find all feasible machines right now.
-		var candidates []model.Machine
+		// 1. Find all feasible machines right now (full asked cores first, then elastic >= ceil(cores/2)).
+		type cand struct {
+			m            model.Machine
+			grantedCores int
+		}
+		var candidates []cand
 		for _, m := range snap.Machines {
 			if !MachineFitsNow(m, used[m.Name], j, n, now) {
 				continue
@@ -483,35 +518,61 @@ func Plan(snap Snapshot) []Action {
 					continue
 				}
 			}
-			candidates = append(candidates, m)
+			candidates = append(candidates, cand{m: m, grantedCores: n.Cores})
+		}
+		if len(candidates) == 0 && n.Cores > 1 {
+			minCores := (n.Cores + 1) / 2
+			for _, m := range snap.Machines {
+				freeCores := m.EffectiveCores() - used[m.Name].cores
+				if freeCores < minCores {
+					continue
+				}
+				grant := freeCores
+				if grant > n.Cores {
+					grant = n.Cores
+				}
+				elasticNeeds := n
+				elasticNeeds.Cores = grant
+				if !MachineFitsNow(m, used[m.Name], j, elasticNeeds, now) {
+					continue
+				}
+				if nom, ok := nominations[m.Name]; ok && nom.JobID != j.ID {
+					p80 := time.Duration(expectedDuration(j, m.Name, snap.History, true) * float64(time.Second))
+					if now.Add(p80).After(nom.ExpectedStartAt) {
+						continue
+					}
+				}
+				candidates = append(candidates, cand{m: m, grantedCores: grant})
+			}
 		}
 
 		if len(candidates) > 0 {
 			best := candidates[0]
-			bestScore := ScoreMachine(best, used[best.Name], j, snap.History)
-			for _, m := range candidates[1:] {
-				sc := ScoreMachine(m, used[m.Name], j, snap.History)
-				if sc > bestScore || (sc == bestScore && m.Name < best.Name) {
-					best = m
+			bestScore := ScoreMachine(best.m, used[best.m.Name], j, snap.History)
+			for _, c := range candidates[1:] {
+				sc := ScoreMachine(c.m, used[c.m.Name], j, snap.History)
+				if sc > bestScore || (sc == bestScore && c.m.Name < best.m.Name) {
+					best = c
 					bestScore = sc
 				}
 			}
 			actions = append(actions, Action{
-				Kind:    ActionStart,
-				JobID:   j.ID,
-				Machine: best.Name,
+				Kind:         ActionStart,
+				JobID:        j.ID,
+				Machine:      best.m.Name,
+				GrantedCores: best.grantedCores,
 			})
 			// Account for reservation immediately so subsequent placements in this tick see it.
-			u := used[best.Name]
-			u.cores += n.Cores
+			u := used[best.m.Name]
+			u.cores += best.grantedCores
 			u.memMB += n.MemMB
 			u.gpuMemMB += n.GPUMemMB
 			u.jobs++
 			if n.Exclusive {
 				u.exclusive = true
 			}
-			used[best.Name] = u
-			delete(nominations, best.Name)
+			used[best.m.Name] = u
+			delete(nominations, best.m.Name)
 			continue
 		}
 

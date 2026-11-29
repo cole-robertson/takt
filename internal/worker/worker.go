@@ -46,13 +46,16 @@ type ExecRequest struct {
 
 // ExecResult is the final status of a worker execution.
 type ExecResult struct {
-	ExitCode     int     `json:"exit_code"`
-	PeakMemMB    int     `json:"peak_mem_mb"`
-	AvgCPUCores  float64 `json:"avg_cpu_cores,omitempty"`
-	PeakCPUCores float64 `json:"peak_cpu_cores,omitempty"`
-	InfraError   string  `json:"infra_error,omitempty"`
-	FailReason   string  `json:"fail_reason,omitempty"`
-	ResultCommit string  `json:"result_commit,omitempty"`
+	ExitCode      int     `json:"exit_code"`
+	PeakMemMB     int     `json:"peak_mem_mb"`
+	AvgCPUCores   float64 `json:"avg_cpu_cores,omitempty"`
+	PeakCPUCores  float64 `json:"peak_cpu_cores,omitempty"`
+	PrepareSec    float64 `json:"prepare_sec,omitempty"`
+	PrepareCached bool    `json:"prepare_cached,omitempty"`
+	RunSec        float64 `json:"run_sec,omitempty"`
+	InfraError    string  `json:"infra_error,omitempty"`
+	FailReason    string  `json:"fail_reason,omitempty"`
+	ResultCommit  string  `json:"result_commit,omitempty"`
 }
 
 // Probe collects live machine specs, free memory, PSI, GPUs, and features.
@@ -144,21 +147,72 @@ func appendServiceFeatures(features []string) []string {
 
 var probedToolBinaries = []string{
 	"mutool", "pdftoppm", "pdftotext", "vips", "ffmpeg", "ffprobe", "magick", "soffice", "tesseract", "gs",
-	"gitleaks", "shellcheck", "python3", "uv", "psql", "pg_ctl", "sqlite3", "jq", "rg", "gh",
+	"gitleaks", "shellcheck", "python3", "uv", "psql", "pg_ctl", "sqlite3", "jq", "rg", "gh", "mise",
 	"git", "go", "ruby", "bundle", "node", "npm", "pnpm", "bun", "cargo", "rustc", "nix",
 	"clang", "gcc", "g++", "cmake", "make", "ninja", "pkg-config", "swift", "zig", "java",
-	"gradle", "xcodebuild", "terraform", "ansible", "pandoc", "exiftool", "docker",
+	"gradle", "xcodebuild", "terraform", "ansible", "ansible-playbook", "pandoc", "exiftool", "docker",
+}
+
+// CheckTools resolves arbitrary CLI command names on the worker's PATH (including
+// ~/.local/bin, mise shims, cargo, nix, homebrew, and login shell PATH) and returns
+// the subset of tools that exist.
+func CheckTools(tools []string) []string {
+	home, _ := os.UserHomeDir()
+	extraDirs := []string{
+		filepath.Join(home, ".local", "bin"),
+		filepath.Join(home, ".local", "share", "mise", "shims"),
+		filepath.Join(home, ".cargo", "bin"),
+		filepath.Join(home, ".nix-profile", "bin"),
+		"/opt/homebrew/bin",
+		"/usr/local/bin",
+		"/usr/bin",
+		"/nix/var/nix/profiles/default/bin",
+	}
+	pathEnv := strings.Join(extraDirs, string(os.PathListSeparator)) + string(os.PathListSeparator) + os.Getenv("PATH")
+	var found []string
+	seen := map[string]bool{}
+	for _, t := range tools {
+		t = strings.TrimSpace(t)
+		if t == "" || seen[t] {
+			continue
+		}
+		ok := false
+		if _, err := exec.LookPath(t); err == nil {
+			ok = true
+		} else {
+			for _, d := range extraDirs {
+				if st, err := os.Stat(filepath.Join(d, t)); err == nil && !st.IsDir() {
+					ok = true
+					break
+				}
+			}
+		}
+		if !ok && runtime.GOOS != "windows" {
+			// Fallback: ask login-like POSIX sh with enriched PATH.
+			cmd := exec.Command("sh", "-c", "command -v -- \"$1\" >/dev/null 2>&1", "_", t)
+			cmd.Env = append(os.Environ(), "PATH="+pathEnv)
+			if cmd.Run() == nil {
+				ok = true
+			}
+		}
+		if ok {
+			seen[t] = true
+			found = append(found, t)
+		}
+	}
+	return found
 }
 
 func probeTools(features []string) []string {
 	home, _ := os.UserHomeDir()
 	extraDirs := []string{
-		"/opt/homebrew/bin",
-		"/usr/local/bin",
-		"/usr/bin",
+		filepath.Join(home, ".local", "bin"),
 		filepath.Join(home, ".local", "share", "mise", "shims"),
 		filepath.Join(home, ".cargo", "bin"),
 		filepath.Join(home, ".nix-profile", "bin"),
+		"/opt/homebrew/bin",
+		"/usr/local/bin",
+		"/usr/bin",
 		"/nix/var/nix/profiles/default/bin",
 	}
 	hasBin := func(name string) bool {
@@ -239,6 +293,8 @@ func RunExec(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 		wrappedOut = &redactingWriter{dst: out, values: secretVals}
 	}
 
+	var prepSec float64
+	var prepCached bool
 	var baselineStatus string
 	if req.SnapshotRef != "" && req.RepoID != "" {
 		workDir, err := gitship.WorkerCheckout("", req.RepoID, req.RemoteGitURL, req.SnapshotRef, req.JobID)
@@ -266,12 +322,15 @@ func RunExec(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 				stampDir := filepath.Join(gitship.WorkerCacheDir(), "prepared")
 				miseStamp := filepath.Join(stampDir, fmt.Sprintf("%s-mise-%s", req.RepoID, miseHash))
 				if _, err := os.Stat(miseStamp); os.IsNotExist(err) {
+					t0 := time.Now()
 					miseReq := req
 					miseReq.WorkDir = workDir
 					miseReq.JobID = req.JobID + "-mise"
 					miseReq.Command = fmt.Sprintf("%q install -y", miseBin)
 					miseRes := Exec(ctx, miseReq, wrappedOut)
+					prepSec += time.Since(t0).Seconds()
 					if miseRes.ExitCode != 0 {
+						miseRes.PrepareSec = prepSec
 						return miseRes
 					}
 					_ = os.MkdirAll(stampDir, 0o755)
@@ -296,21 +355,31 @@ func RunExec(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 			stampDir := filepath.Join(gitship.WorkerCacheDir(), "prepared")
 			stampFile := filepath.Join(stampDir, fmt.Sprintf("%s-%s", req.RepoID, req.EnvHash))
 			if _, err := os.Stat(stampFile); os.IsNotExist(err) {
+				t0 := time.Now()
 				prepReq := req
+				prepReq.WorkDir = workDir
 				prepReq.JobID = req.JobID + "-prep"
 				prepReq.Command = req.PrepareCmd
 				prepRes := Exec(ctx, prepReq, wrappedOut)
+				prepSec += time.Since(t0).Seconds()
 				if prepRes.ExitCode != 0 {
+					prepRes.PrepareSec = prepSec
 					return prepRes
 				}
 				_ = os.MkdirAll(stampDir, 0o755)
 				_ = os.WriteFile(stampFile, []byte("ok\n"), 0o644)
+			} else {
+				prepCached = true
 			}
 		}
 		baselineStatus = gitship.WorktreeStatus(req.WorkDir)
 	}
 
+	runStart := time.Now()
 	res := Exec(ctx, req, wrappedOut)
+	res.RunSec = time.Since(runStart).Seconds()
+	res.PrepareSec = prepSec
+	res.PrepareCached = prepCached
 	if res.ExitCode == 0 && req.ResultRef != "" && req.RemoteGitURL != "" && req.WorkDir != "" {
 		if sha, err := gitship.WorkerCommitResultSince(req.WorkDir, req.RemoteGitURL, req.ResultRef, baselineStatus); err == nil && sha != "" {
 			res.ResultCommit = sha
@@ -513,6 +582,10 @@ func RunCLI(args []string) int {
 		b, _ := json.Marshal(res)
 		fmt.Fprintf(os.Stderr, "\n__TAKT_RESULT__%s\n", string(b))
 		return res.ExitCode
+	case "check-tools":
+		found := CheckTools(args[1:])
+		_ = json.NewEncoder(os.Stdout).Encode(found)
+		return 0
 	case "freeze":
 		if len(args) < 2 || Freeze(args[1]) != nil {
 			return 1
