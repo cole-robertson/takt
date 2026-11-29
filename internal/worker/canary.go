@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -12,6 +13,7 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"syscall"
 	"time"
 
 	"takt.now/takt/internal/gitship"
@@ -107,7 +109,16 @@ func FetchCanary(version string) error {
 			return err
 		}
 	}
-	out, err := exec.Command(tmp, "worker", "version").Output()
+	// Running a file just written can briefly fail with "text file busy":
+	// a process forked at that moment may still hold it open for writing.
+	var out []byte
+	for try := 0; ; try++ {
+		out, err = exec.Command(tmp, "worker", "version").Output()
+		if err == nil || !errors.Is(err, syscall.ETXTBSY) || try == 20 {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 	if err != nil || strings.TrimSpace(string(out)) != version {
 		_ = os.Remove(tmp)
 		return fmt.Errorf("staged build says %q, not %q", strings.TrimSpace(string(out)), version)
