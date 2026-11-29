@@ -1,0 +1,823 @@
+//go:build !windows
+
+package worker
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"takt.now/takt/internal/container"
+	"takt.now/takt/internal/gitship"
+	"takt.now/takt/internal/model"
+)
+
+// dockerBin finds the docker CLI; workers run with a minimal PATH over SSH.
+func dockerBin() string {
+	if p, err := exec.LookPath("docker"); err == nil {
+		return p
+	}
+	for _, p := range []string{"/opt/homebrew/bin/docker", "/usr/local/bin/docker", "/usr/bin/docker"} {
+		if _, err := os.Stat(p); err == nil {
+			return p
+		}
+	}
+	return "docker"
+}
+
+func dockerEnv() []string {
+	env := os.Environ()
+	path := os.Getenv("PATH")
+	for _, d := range []string{"/opt/homebrew/bin", "/usr/local/bin"} {
+		if !strings.Contains(path, d) {
+			path = d + ":" + path
+		}
+	}
+	return append(env, "PATH="+path, "DOCKER_BUILDKIT=1", "DOCKER_CLI_HINTS=false")
+}
+
+func docker(ctx context.Context, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, dockerBin(), args...)
+	cmd.Env = dockerEnv()
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		msg := strings.TrimSpace(stderr.String())
+		if len(msg) > 400 {
+			msg = msg[len(msg)-400:]
+		}
+		return strings.TrimSpace(string(out)), fmt.Errorf("docker %s: %v: %s", args[0], err, msg)
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+func dockerStream(ctx context.Context, out io.Writer, args ...string) error {
+	cmd := exec.CommandContext(ctx, dockerBin(), args...)
+	cmd.Env = dockerEnv()
+	cmd.Stdout = out
+	cmd.Stderr = out
+	return cmd.Run()
+}
+
+// ProbeDocker reports the machine's Docker daemon, or nil when none answers.
+func ProbeDocker() *model.DockerEngine {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	out, err := docker(ctx, "info", "--format", "{{.OSType}}/{{.Architecture}} {{.NCPU}} {{.MemTotal}} {{json .Runtimes}}")
+	if err != nil {
+		return nil
+	}
+	f := strings.SplitN(out, " ", 4)
+	if len(f) < 3 {
+		return nil
+	}
+	e := &model.DockerEngine{Platform: normalizePlatform(f[0])}
+	e.CPUs, _ = strconv.Atoi(f[1])
+	if b, err := strconv.ParseInt(f[2], 10, 64); err == nil {
+		e.MemMB = int(b / (1024 * 1024))
+	}
+	if len(f) == 4 && strings.Contains(f[3], "nvidia") {
+		e.GPU = true
+	}
+	return e
+}
+
+func normalizePlatform(p string) string {
+	p = strings.ToLower(p)
+	p = strings.Replace(p, "x86_64", "amd64", 1)
+	p = strings.Replace(p, "aarch64", "arm64", 1)
+	return p
+}
+
+// lowerName makes a string safe for docker image, container and project names.
+func lowerName(s string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(s) {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-' || r == '_' || r == '.' {
+			b.WriteRune(r)
+		} else {
+			b.WriteByte('-')
+		}
+	}
+	return b.String()
+}
+
+func containerName(jobID string, attempt int) string {
+	return lowerName(fmt.Sprintf("takt-%s-r%d", sanitizeUnit(jobID), attempt))
+}
+
+// composeService is the part of `docker compose config --format json` Takt reads.
+type composeService struct {
+	Image string `json:"image"`
+	Build *struct {
+		Context    string            `json:"context"`
+		Dockerfile string            `json:"dockerfile"`
+		Target     string            `json:"target"`
+		Args       map[string]string `json:"args"`
+	} `json:"build"`
+	Environment map[string]*string        `json:"environment"`
+	DependsOn   map[string]map[string]any `json:"depends_on"`
+}
+
+// resolveCompose fills c's image or build from its compose service and
+// returns the sidecar services to start and the service's environment.
+func resolveCompose(ctx context.Context, repoRoot string, c *model.Container) (sidecars []string, env map[string]string, err error) {
+	args := []string{"compose", "--project-directory", repoRoot}
+	for _, f := range c.Compose {
+		args = append(args, "-f", filepath.Join(repoRoot, f))
+	}
+	args = append(args, "config", "--format", "json")
+	out, err := docker(ctx, args...)
+	if err != nil {
+		return nil, nil, err
+	}
+	var cfg struct {
+		Services map[string]composeService `json:"services"`
+	}
+	if err := json.Unmarshal([]byte(out), &cfg); err != nil {
+		return nil, nil, fmt.Errorf("read compose config: %w", err)
+	}
+	svc, ok := cfg.Services[c.Service]
+	if !ok {
+		return nil, nil, fmt.Errorf("compose has no service %q", c.Service)
+	}
+	env = map[string]string{}
+	for k, v := range svc.Environment {
+		if v != nil {
+			env[k] = *v
+		}
+	}
+	if svc.Build != nil {
+		ctxDir := svc.Build.Context
+		if !filepath.IsAbs(ctxDir) {
+			ctxDir = filepath.Join(repoRoot, ctxDir)
+		}
+		df := svc.Build.Dockerfile
+		if df == "" {
+			df = "Dockerfile"
+		}
+		if !filepath.IsAbs(df) {
+			df = filepath.Join(ctxDir, df)
+		}
+		relCtx, err1 := filepath.Rel(repoRoot, ctxDir)
+		relDF, err2 := filepath.Rel(repoRoot, df)
+		if err1 != nil || err2 != nil || strings.HasPrefix(relCtx, "..") || strings.HasPrefix(relDF, "..") {
+			return nil, nil, fmt.Errorf("compose service %s builds outside the repository", c.Service)
+		}
+		c.Context, c.Dockerfile, c.Target, c.BuildArgs = relCtx, relDF, svc.Build.Target, svc.Build.Args
+	} else {
+		c.Image = svc.Image
+	}
+	sidecars = c.RunServices
+	if len(sidecars) == 0 {
+		for name := range svc.DependsOn {
+			sidecars = append(sidecars, name)
+		}
+	}
+	if len(sidecars) == 0 {
+		for name := range cfg.Services {
+			if name != c.Service {
+				sidecars = append(sidecars, name)
+			}
+		}
+	}
+	sort.Strings(sidecars)
+	return sidecars, env, nil
+}
+
+// imageTag names the image built from c: the repo, then a hash of the
+// Dockerfile, its lockfiles and COPY sources, target and build args.
+func imageTag(repoRoot, repoID string, c *model.Container) string {
+	h := sha256.New()
+	fmt.Fprintf(h, "dockerfile=%s\ncontext=%s\ntarget=%s\n", c.Dockerfile, c.Context, c.Target)
+	keys := make([]string, 0, len(c.BuildArgs))
+	for k := range c.BuildArgs {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		fmt.Fprintf(h, "arg %s=%s\n", k, c.BuildArgs[k])
+	}
+	for _, rel := range container.HashInputs(repoRoot, c) {
+		data, _ := os.ReadFile(filepath.Join(repoRoot, rel))
+		fmt.Fprintf(h, "file %s %d\n", rel, len(data))
+		h.Write(data)
+	}
+	name := lowerName(repoID)
+	if name == "" {
+		name = "project"
+	}
+	return "takt/" + name + ":" + hex.EncodeToString(h.Sum(nil))[:16]
+}
+
+// ensureImage returns an image for c on this machine, building or pulling it
+// once; later jobs with the same inputs reuse it.
+func ensureImage(ctx context.Context, repoRoot, repoID string, c *model.Container, out io.Writer) (string, error) {
+	if c.Dockerfile == "" {
+		if c.Image == "" {
+			return "", fmt.Errorf("no image to run")
+		}
+		if _, err := docker(ctx, "image", "inspect", "--format", "{{.Id}}", c.Image); err == nil {
+			return c.Image, nil
+		}
+		fmt.Fprintf(out, "takt: pulling %s\n", c.Image)
+		if err := dockerStream(ctx, out, "pull", c.Image); err != nil {
+			return "", fmt.Errorf("pull %s: %w", c.Image, err)
+		}
+		return c.Image, nil
+	}
+	tag := imageTag(repoRoot, repoID, c)
+	unlock := lockFile(filepath.Join(gitship.WorkerCacheDir(), "locks", lowerName(tag)+".lock"))
+	defer unlock()
+	if _, err := docker(ctx, "image", "inspect", "--format", "{{.Id}}", tag); err == nil {
+		return tag, nil
+	}
+	fmt.Fprintf(out, "takt: building %s from %s (once per machine until it changes)\n", tag, c.Dockerfile)
+	args := []string{"build", "--progress=plain", "-f", filepath.Join(repoRoot, c.Dockerfile), "-t", tag,
+		"--label", "takt.repo=" + lowerName(repoID)}
+	if c.Target != "" {
+		args = append(args, "--target", c.Target)
+	}
+	keys := make([]string, 0, len(c.BuildArgs))
+	for k := range c.BuildArgs {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		args = append(args, "--build-arg", k+"="+c.BuildArgs[k])
+	}
+	args = append(args, filepath.Join(repoRoot, c.Context))
+	if err := dockerStream(ctx, out, args...); err != nil {
+		return "", fmt.Errorf("build %s: %w", c.Dockerfile, err)
+	}
+	pruneImages(tag)
+	return tag, nil
+}
+
+// pruneImages keeps the three newest images of a repo.
+func pruneImages(tag string) {
+	repo := strings.SplitN(tag, ":", 2)[0]
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	out, err := docker(ctx, "image", "ls", "--format", "{{.Repository}}:{{.Tag}}", repo)
+	if err != nil {
+		return
+	}
+	lines := strings.Fields(out)
+	for i, ref := range lines {
+		if i >= 3 && ref != tag {
+			_, _ = docker(ctx, "image", "rm", ref)
+		}
+	}
+}
+
+func lockFile(path string) func() {
+	_ = os.MkdirAll(filepath.Dir(path), 0o755)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o644)
+	if err != nil {
+		return func() {}
+	}
+	_ = syscall.Flock(int(f.Fd()), syscall.LOCK_EX)
+	return func() {
+		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+		_ = f.Close()
+	}
+}
+
+// cacheMounts gives every project warm package and build caches that live
+// beside the image, never inside the checkout: named volumes, or directories
+// on /mnt/scratch-disk where it exists (so builds never fill a root disk).
+func cacheMounts(ctx context.Context, repoRoot, repoID, image string, env map[string]string) []string {
+	base := lowerName(repoID)
+	scratch := ""
+	if runtime.GOOS == "linux" {
+		if st, err := os.Stat("/mnt/scratch-disk"); err == nil && st.IsDir() {
+			scratch = filepath.Join("/mnt/scratch-disk", "takt", "cache", base)
+		}
+	}
+	mount := func(name, dst string) string {
+		if scratch != "" {
+			src := filepath.Join(scratch, name)
+			_ = os.MkdirAll(src, 0o755)
+			return "type=bind,src=" + src + ",dst=" + dst
+		}
+		return "type=volume,src=takt-" + base + "-" + name + ",dst=" + dst
+	}
+	mounts := []string{mount("cache", "/takt-cache")}
+	set := func(k, v string) {
+		if _, ok := env[k]; !ok {
+			env[k] = v
+		}
+	}
+	set("CCACHE_DIR", "/takt-cache/ccache")
+	set("SCCACHE_DIR", "/takt-cache/sccache")
+	set("GRADLE_USER_HOME", "/takt-cache/gradle")
+	set("npm_config_cache", "/takt-cache/npm")
+	set("YARN_CACHE_FOLDER", "/takt-cache/yarn")
+	set("npm_config_store_dir", "/takt-cache/pnpm")
+	set("BUN_INSTALL_CACHE_DIR", "/takt-cache/bun")
+	set("PIP_CACHE_DIR", "/takt-cache/pip")
+	set("UV_CACHE_DIR", "/takt-cache/uv")
+	set("GOMODCACHE", "/takt-cache/go/mod")
+	set("GOCACHE", "/takt-cache/go/build")
+	set("BUNDLE_USER_CACHE", "/takt-cache/bundler")
+	if _, err := os.Stat(filepath.Join(repoRoot, "Cargo.toml")); err == nil {
+		set("CARGO_TARGET_DIR", "/takt-cache/cargo-target")
+		cargoHome := imageEnv(ctx, image, "CARGO_HOME")
+		if cargoHome == "" {
+			home := imageEnv(ctx, image, "HOME")
+			if home == "" {
+				home = "/root"
+			}
+			cargoHome = home + "/.cargo"
+		}
+		mounts = append(mounts, mount("cargo-registry", cargoHome+"/registry"), mount("cargo-git", cargoHome+"/git"))
+	}
+	return mounts
+}
+
+func imageEnv(ctx context.Context, image, key string) string {
+	out, err := docker(ctx, "image", "inspect", "--format", "{{json .Config.Env}}", image)
+	if err != nil {
+		return ""
+	}
+	var env []string
+	_ = json.Unmarshal([]byte(out), &env)
+	for _, kv := range env {
+		if strings.HasPrefix(kv, key+"=") {
+			return strings.TrimPrefix(kv, key+"=")
+		}
+	}
+	return ""
+}
+
+// runInContainer runs req.Command in the project's image with the checkout
+// mounted at its own path, the job's memory cap and CPU weight, its compose
+// sidecars, and warm cache volumes.
+func runInContainer(ctx context.Context, req ExecRequest, repoRoot string, out io.Writer) ExecResult {
+	if req.TimeoutSec > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, time.Duration(req.TimeoutSec)*time.Second)
+		defer cancel()
+	}
+	c := *req.Container
+	prepStart := time.Now()
+	name := containerName(req.JobID, req.Attempt)
+	env := map[string]string{}
+
+	var network string
+	if len(c.Compose) > 0 {
+		sidecars, svcEnv, err := resolveCompose(ctx, repoRoot, &c)
+		if err != nil {
+			return ExecResult{ExitCode: 1, FailReason: err.Error()}
+		}
+		for k, v := range svcEnv {
+			env[k] = v
+		}
+		if len(sidecars) > 0 {
+			project := name
+			args := []string{"compose", "-p", project, "--project-directory", repoRoot}
+			for _, f := range c.Compose {
+				args = append(args, "-f", filepath.Join(repoRoot, f))
+			}
+			defer func() {
+				dctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+				defer cancel()
+				_, _ = docker(dctx, "compose", "-p", project, "down", "-v", "--remove-orphans", "--timeout", "5")
+			}()
+			fmt.Fprintf(out, "takt: starting %s\n", strings.Join(sidecars, ", "))
+			upArgs := append(append([]string(nil), args...), "up", "-d", "--wait", "--quiet-pull")
+			upArgs = append(upArgs, sidecars...)
+			if err := dockerStream(ctx, out, upArgs...); err != nil {
+				return ExecResult{ExitCode: 1, InfraError: "start sidecars: " + err.Error()}
+			}
+			network = project + "_default"
+		}
+	}
+
+	image, err := ensureImage(ctx, repoRoot, req.RepoID, &c, out)
+	if err != nil {
+		if ctx.Err() != nil {
+			return ExecResult{ExitCode: 124, InfraError: "timeout"}
+		}
+		return ExecResult{ExitCode: 1, FailReason: err.Error()}
+	}
+	for k, v := range c.Env {
+		env[k] = v
+	}
+	mounts := cacheMounts(ctx, repoRoot, req.RepoID, image, env)
+	for _, kv := range req.Env {
+		if k, v, ok := strings.Cut(kv, "="); ok {
+			env[k] = v
+		}
+	}
+	if req.Cores > 0 {
+		env["TAKT_CORES"] = strconv.Itoa(req.Cores)
+	}
+	if req.MemMB > 0 {
+		env["TAKT_MEM_MB"] = strconv.Itoa(req.MemMB)
+	}
+	// Git in the container runs as another user over the mounted checkout.
+	env["GIT_CONFIG_COUNT"] = "1"
+	env["GIT_CONFIG_KEY_0"] = "safe.directory"
+	env["GIT_CONFIG_VALUE_0"] = "*"
+
+	shares := req.Cores * 1024
+	if shares < 1024 {
+		shares = 1024
+	}
+	if req.Priority <= model.PriorityExplore {
+		shares = 256
+	}
+	args := []string{"create", "--name", name, "--init",
+		"--label", "takt.job=" + sanitizeUnit(req.JobID),
+		"--label", fmt.Sprintf("takt.attempt=%d", req.Attempt),
+		"--cpu-shares", strconv.Itoa(shares),
+		"--add-host", "host.docker.internal:host-gateway",
+		"--entrypoint=",
+		"-w", req.WorkDir,
+		"-v", repoRoot + ":" + repoRoot,
+	}
+	if req.MemMB > 0 {
+		args = append(args, "--memory", fmt.Sprintf("%dm", req.MemMB), "--memory-swap", fmt.Sprintf("%dm", req.MemMB))
+	}
+	// The worktree's .git points into the worker's mirror; mount it so git works.
+	if req.RepoID != "" {
+		mirror := filepath.Join(gitship.WorkerCacheDir(), "mirrors", req.RepoID+".git")
+		if _, err := os.Stat(mirror); err == nil {
+			args = append(args, "-v", mirror+":"+mirror)
+		}
+	}
+	for _, m := range mounts {
+		args = append(args, "--mount", m)
+	}
+	if c.GPU {
+		args = append(args, "--gpus", "all")
+	}
+	if network != "" {
+		args = append(args, "--network", network)
+	}
+	keys := make([]string, 0, len(env))
+	for k := range env {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	cliEnv := dockerEnv()
+	for _, k := range keys {
+		// Values reach the container through the CLI's environment, never its arguments.
+		args = append(args, "-e", k)
+		cliEnv = append(cliEnv, k+"="+env[k])
+	}
+	args = append(args, image, "sh", "-c", req.Command)
+
+	_, _ = docker(context.Background(), "rm", "-f", name)
+	create := exec.CommandContext(ctx, dockerBin(), args...)
+	create.Env = cliEnv
+	var createErr bytes.Buffer
+	create.Stderr = &createErr
+	idOut, err := create.Output()
+	if err != nil {
+		return ExecResult{ExitCode: 1, InfraError: "docker create: " + strings.TrimSpace(createErr.String())}
+	}
+	id := strings.TrimSpace(string(idOut))
+	defer func() {
+		dctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		defer cancel()
+		_, _ = docker(dctx, "rm", "-f", "-v", id)
+	}()
+	prepSec := time.Since(prepStart).Seconds()
+
+	start := time.Now()
+	stats := watchContainer(id)
+	runCtx, stopKill := context.WithCancel(context.Background())
+	go func() {
+		select {
+		case <-ctx.Done():
+			kctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			_, _ = docker(kctx, "kill", id)
+			cancel()
+		case <-runCtx.Done():
+		}
+	}()
+	runErr := dockerStream(context.Background(), out, "start", "-a", id)
+	stopKill()
+	peakMB, avgCores, peakCores := stats.stop(time.Since(start))
+
+	res := ExecResult{PrepareSec: prepSec, PeakMemMB: peakMB, AvgCPUCores: avgCores, PeakCPUCores: peakCores}
+	ictx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	state, _ := docker(ictx, "inspect", "--format", "{{.State.ExitCode}} {{.State.OOMKilled}}", id)
+	cancel()
+	fixOwnership(image, repoRoot)
+	f := strings.Fields(state)
+	if len(f) == 2 {
+		res.ExitCode, _ = strconv.Atoi(f[0])
+		if f[1] == "true" && req.MemMB > 0 {
+			res.ExitCode = 137
+			if res.PeakMemMB < req.MemMB {
+				res.PeakMemMB = req.MemMB // the kernel only kills at the cap
+			}
+			res.FailReason = fmt.Sprintf("killed: memory cap %s reached", formatMemCap(req.MemMB))
+			fmt.Fprintf(out, "\ntakt: %s\n", res.FailReason)
+			return res
+		}
+	} else if runErr != nil {
+		res.ExitCode = 1
+		res.InfraError = "docker start: " + runErr.Error()
+	}
+	if ctx.Err() == context.DeadlineExceeded {
+		res.ExitCode = 124
+		res.InfraError = "timeout"
+	}
+	return res
+}
+
+// fixOwnership hands files a root container wrote in the checkout back to
+// the worker's user, so the worktree can be cleaned up.
+func fixOwnership(image, root string) {
+	uid, gid := os.Getuid(), os.Getgid()
+	if uid == 0 || runtime.GOOS != "linux" {
+		return
+	}
+	found := false
+	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || found {
+			return filepath.SkipAll
+		}
+		if info, ierr := d.Info(); ierr == nil {
+			if st, ok := info.Sys().(*syscall.Stat_t); ok && int(st.Uid) != uid {
+				found = true
+				return filepath.SkipAll
+			}
+		}
+		return nil
+	})
+	if !found {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	_, _ = docker(ctx, "run", "--rm", "--entrypoint=", "--network", "none", "-v", root+":"+root, image,
+		"chown", "-R", fmt.Sprintf("%d:%d", uid, gid), root)
+}
+
+// containerStats samples a running container's memory and CPU: from its
+// cgroup when the daemon runs on this kernel, else from `docker stats`.
+type containerStats struct {
+	mu        sync.Mutex
+	peakMB    int
+	peakCores float64
+	cpuUsec   int64
+	sumCores  float64
+	samples   int
+	done      chan struct{}
+	wg        sync.WaitGroup
+	statsCmd  *exec.Cmd
+}
+
+func cgroupDirFor(id string) string {
+	for _, p := range []string{
+		"/sys/fs/cgroup/system.slice/docker-" + id + ".scope",
+		"/sys/fs/cgroup/docker/" + id,
+	} {
+		if _, err := os.Stat(filepath.Join(p, "cpu.stat")); err == nil {
+			return p
+		}
+	}
+	return ""
+}
+
+func watchContainer(id string) *containerStats {
+	s := &containerStats{done: make(chan struct{})}
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		t := time.NewTicker(500 * time.Millisecond)
+		defer t.Stop()
+		var cg string
+		tries := 0
+		var prevUsec int64
+		var prevAt time.Time
+		for {
+			select {
+			case <-s.done:
+				return
+			case now := <-t.C:
+				if cg == "" {
+					// The cgroup appears once the container starts; a daemon in a
+					// VM (colima) never shows one here, so fall back to docker stats.
+					if cg = cgroupDirFor(id); cg == "" {
+						tries++
+						if tries >= 6 {
+							s.startDockerStats(id)
+							return
+						}
+						continue
+					}
+				}
+				peak := readIntFile(filepath.Join(cg, "memory.peak"))
+				if peak == 0 {
+					peak = readIntFile(filepath.Join(cg, "memory.current"))
+				}
+				usec := readCPUStatUsec(filepath.Join(cg, "cpu.stat"))
+				s.mu.Lock()
+				if mb := int(peak / (1024 * 1024)); mb > s.peakMB {
+					s.peakMB = mb
+				}
+				if usec > 0 {
+					if prevUsec > 0 && usec > prevUsec {
+						if dt := now.Sub(prevAt).Seconds(); dt > 0.1 {
+							if cores := float64(usec-prevUsec) / 1e6 / dt; cores > s.peakCores {
+								s.peakCores = cores
+							}
+						}
+					}
+					s.cpuUsec = usec
+					prevUsec, prevAt = usec, now
+				}
+				s.mu.Unlock()
+			}
+		}
+	}()
+	return s
+}
+
+// startDockerStats streams `docker stats` for daemons in a VM (colima).
+func (s *containerStats) startDockerStats(id string) {
+	cmd := exec.Command(dockerBin(), "stats", "--format", "{{.MemUsage}}|{{.CPUPerc}}", id)
+	cmd.Env = dockerEnv()
+	pipe, err := cmd.StdoutPipe()
+	if err != nil || cmd.Start() != nil {
+		return
+	}
+	s.mu.Lock()
+	s.statsCmd = cmd
+	s.mu.Unlock()
+	sc := bufio.NewScanner(pipe)
+	for sc.Scan() {
+		line := stripANSI(sc.Text())
+		mem, cpu, ok := strings.Cut(line, "|")
+		if !ok {
+			continue
+		}
+		used := strings.TrimSpace(strings.SplitN(mem, "/", 2)[0])
+		mb := parseDockerSize(used)
+		pct, _ := strconv.ParseFloat(strings.TrimSuffix(strings.TrimSpace(cpu), "%"), 64)
+		s.mu.Lock()
+		if mb > s.peakMB {
+			s.peakMB = mb
+		}
+		cores := pct / 100
+		if cores > s.peakCores {
+			s.peakCores = cores
+		}
+		if mb > 0 || cores > 0 {
+			s.sumCores += cores
+			s.samples++
+		}
+		s.mu.Unlock()
+	}
+	_ = cmd.Wait()
+}
+
+func (s *containerStats) stop(wall time.Duration) (peakMB int, avgCores, peakCores float64) {
+	close(s.done)
+	s.mu.Lock()
+	if s.statsCmd != nil && s.statsCmd.Process != nil {
+		_ = s.statsCmd.Process.Kill()
+	}
+	s.mu.Unlock()
+	s.wg.Wait()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.cpuUsec > 0 && wall.Seconds() > 0.05 {
+		avgCores = float64(s.cpuUsec) / 1e6 / wall.Seconds()
+	} else if s.samples > 0 {
+		avgCores = s.sumCores / float64(s.samples)
+	}
+	round := func(v float64) float64 { return float64(int(v*10+0.5)) / 10 }
+	peakCores = s.peakCores
+	if peakCores < avgCores {
+		peakCores = avgCores
+	}
+	return s.peakMB, round(avgCores), round(peakCores)
+}
+
+func readIntFile(p string) int64 {
+	data, err := os.ReadFile(p)
+	if err != nil {
+		return 0
+	}
+	v, _ := strconv.ParseInt(strings.TrimSpace(string(data)), 10, 64)
+	return v
+}
+
+func readCPUStatUsec(p string) int64 {
+	data, err := os.ReadFile(p)
+	if err != nil {
+		return 0
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		if strings.HasPrefix(line, "usage_usec ") {
+			v, _ := strconv.ParseInt(strings.TrimSpace(strings.TrimPrefix(line, "usage_usec ")), 10, 64)
+			return v
+		}
+	}
+	return 0
+}
+
+func stripANSI(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] == 0x1b {
+			for i++; i < len(s) && !((s[i] >= 'A' && s[i] <= 'Z') || (s[i] >= 'a' && s[i] <= 'z')); i++ {
+			}
+			continue
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}
+
+// parseDockerSize reads docker's "1.5GiB" / "512MiB" / "800kB" into MB.
+func parseDockerSize(s string) int {
+	s = strings.TrimSpace(s)
+	units := []struct {
+		suffix string
+		mb     float64
+	}{{"TiB", 1024 * 1024}, {"GiB", 1024}, {"MiB", 1}, {"KiB", 1.0 / 1024}, {"GB", 1e9 / 1048576.0}, {"MB", 1000000 / 1048576.0}, {"kB", 1000 / 1048576.0}, {"B", 1 / 1048576.0}}
+	for _, u := range units {
+		if strings.HasSuffix(s, u.suffix) {
+			v, err := strconv.ParseFloat(strings.TrimSuffix(s, u.suffix), 64)
+			if err != nil {
+				return 0
+			}
+			return int(v * u.mb)
+		}
+	}
+	return 0
+}
+
+// StopContainers removes a job's containers and its sidecar projects.
+func StopContainers(jobID string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	clean := sanitizeUnit(jobID)
+	if ids, err := docker(ctx, "ps", "-aq", "--filter", "label=takt.job="+clean); err == nil && ids != "" {
+		_, _ = docker(ctx, append([]string{"rm", "-f", "-v"}, strings.Fields(ids)...)...)
+	}
+	prefix := lowerName("takt-" + clean + "-r")
+	if out, err := docker(ctx, "compose", "ls", "-a", "-q"); err == nil {
+		for _, p := range strings.Fields(out) {
+			if strings.HasPrefix(p, prefix) {
+				_, _ = docker(ctx, "compose", "-p", p, "down", "-v", "--remove-orphans", "--timeout", "5")
+			}
+		}
+	}
+}
+
+// PauseContainers freezes (or thaws) a job's containers.
+func PauseContainers(jobID string, pause bool) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	ids, err := docker(ctx, "ps", "-q", "--filter", "label=takt.job="+sanitizeUnit(jobID))
+	if err != nil || ids == "" {
+		return
+	}
+	verb := "unpause"
+	if pause {
+		verb = "pause"
+	}
+	_, _ = docker(ctx, append([]string{verb}, strings.Fields(ids)...)...)
+}
+
+// ListJobContainers returns the sanitized job ids of Takt containers on this machine.
+func ListJobContainers() map[string]bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	out, err := docker(ctx, "ps", "-a", "--filter", "label=takt.job", "--format", `{{.Label "takt.job"}}`)
+	if err != nil {
+		return nil
+	}
+	ids := map[string]bool{}
+	for _, id := range strings.Fields(out) {
+		ids[id] = true
+	}
+	return ids
+}

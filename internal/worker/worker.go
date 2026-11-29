@@ -25,23 +25,24 @@ import (
 
 // ExecRequest is passed to `takt worker exec` as JSON on stdin or in-process.
 type ExecRequest struct {
-	JobID         string         `json:"job_id"`
-	Attempt       int            `json:"attempt,omitempty"`
-	Command       string         `json:"command"`
-	WorkDir       string         `json:"work_dir,omitempty"`
-	WorkSubdir    string         `json:"work_subdir,omitempty"`
-	Cores         int            `json:"cores"`
-	MemMB         int            `json:"mem_mb"`
-	Priority      model.Priority `json:"priority"`
-	TimeoutSec    int            `json:"timeout_sec,omitempty"`
-	Env           []string       `json:"env,omitempty"`
-	SealedSecrets string         `json:"sealed_secrets,omitempty"` // NaCl sealed box to this worker's PubKey
-	RepoID        string         `json:"repo_id,omitempty"`
-	SnapshotRef   string         `json:"snapshot_ref,omitempty"`
-	ResultRef     string         `json:"result_ref,omitempty"`
-	RemoteGitURL  string         `json:"remote_git_url,omitempty"`
-	PrepareCmd    string         `json:"prepare_cmd,omitempty"`
-	EnvHash       string         `json:"env_hash,omitempty"`
+	JobID         string           `json:"job_id"`
+	Attempt       int              `json:"attempt,omitempty"`
+	Command       string           `json:"command"`
+	WorkDir       string           `json:"work_dir,omitempty"`
+	WorkSubdir    string           `json:"work_subdir,omitempty"`
+	Cores         int              `json:"cores"`
+	MemMB         int              `json:"mem_mb"`
+	Priority      model.Priority   `json:"priority"`
+	TimeoutSec    int              `json:"timeout_sec,omitempty"`
+	Env           []string         `json:"env,omitempty"`
+	SealedSecrets string           `json:"sealed_secrets,omitempty"` // NaCl sealed box to this worker's PubKey
+	RepoID        string           `json:"repo_id,omitempty"`
+	SnapshotRef   string           `json:"snapshot_ref,omitempty"`
+	ResultRef     string           `json:"result_ref,omitempty"`
+	RemoteGitURL  string           `json:"remote_git_url,omitempty"`
+	PrepareCmd    string           `json:"prepare_cmd,omitempty"`
+	EnvHash       string           `json:"env_hash,omitempty"`
+	Container     *model.Container `json:"container,omitempty"`
 }
 
 // ExecResult is the final status of a worker execution.
@@ -91,6 +92,9 @@ func Probe(name, sshHost string) model.Machine {
 		}
 	}
 	m.Features = probeFeatures()
+	if m.Docker = ProbeDocker(); m.Docker != nil {
+		m.Features = append(m.Features, "docker")
+	}
 	if len(m.GPUs) > 0 {
 		m.Features = append(m.Features, "gpu", "cuda", "nvenc")
 	}
@@ -307,6 +311,15 @@ func RunExec(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 			if !filepath.IsAbs(cleanSub) && !strings.HasPrefix(cleanSub, "..") {
 				req.WorkDir = filepath.Join(workDir, cleanSub)
 			}
+		}
+		if req.Container != nil {
+			res := runInContainer(ctx, req, workDir, wrappedOut)
+			if res.ExitCode == 0 && req.ResultRef != "" && req.RemoteGitURL != "" {
+				if sha, err := gitship.WorkerCommitResultSince(req.WorkDir, req.RemoteGitURL, req.ResultRef, ""); err == nil && sha != "" {
+					res.ResultCommit = sha
+				}
+			}
+			return res
 		}
 		// Trust all Takt snapshot worktrees in mise (snapshots come from the submitter's trusted repo).
 		worktreesDir := filepath.Join(gitship.WorkerCacheDir(), "worktrees")

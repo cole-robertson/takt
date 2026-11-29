@@ -237,7 +237,6 @@ func probeFeatures() []string {
 	feats := []string{runtime.GOOS, runtime.GOARCH}
 	probes := map[string]string{
 		"kvm":           "test -w /dev/kvm",
-		"docker":        "command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1",
 		"xcode":         "xcode-select -p >/dev/null 2>&1",
 		"ios-simulator": "xcrun simctl list devices >/dev/null 2>&1",
 		"ruby":          "command -v ruby >/dev/null 2>&1 || test -x \"$HOME/.local/share/mise/shims/ruby\"",
@@ -485,6 +484,7 @@ func Freeze(jobID string) error {
 	if runtime.GOOS != "linux" {
 		return fmt.Errorf("cgroup freeze only supported on linux")
 	}
+	PauseContainers(jobID, true)
 	cg := cgroupPath("takt-" + sanitizeUnit(jobID))
 	if err := os.WriteFile(filepath.Join(cg, "cgroup.freeze"), []byte("1"), 0o644); err != nil {
 		return err
@@ -498,6 +498,7 @@ func Thaw(jobID string) error {
 	if runtime.GOOS != "linux" {
 		return nil
 	}
+	PauseContainers(jobID, false)
 	cg := cgroupPath("takt-" + sanitizeUnit(jobID))
 	return os.WriteFile(filepath.Join(cg, "cgroup.freeze"), []byte("0"), 0o644)
 }
@@ -505,6 +506,7 @@ func Thaw(jobID string) error {
 // Stop terminates a job's systemd scope on Linux.
 func Stop(jobID string) error {
 	clean := sanitizeUnit(jobID)
+	defer StopContainers(jobID)
 	if hasSystemdUser() {
 		units := []string{"takt-" + clean + ".scope"}
 		for att := 0; att <= 5; att++ {

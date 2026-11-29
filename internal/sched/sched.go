@@ -60,6 +60,28 @@ type Action struct {
 	ExpectedAt   time.Time
 }
 
+// fitsDocker checks a container job against the machine's Docker engine,
+// which on macOS is a VM smaller than the machine.
+func fitsDocker(m model.Machine, j model.Job, n model.Needs) bool {
+	if j.Container == nil {
+		return true
+	}
+	if m.Docker == nil {
+		return false
+	}
+	if j.Container.GPU && !m.Docker.GPU {
+		return false
+	}
+	minCores := (n.Cores + 1) / 2
+	if m.Docker.CPUs > 0 && m.Docker.CPUs < minCores {
+		return false
+	}
+	if m.Docker.MemMB > 0 && m.Docker.MemMB < n.MemMB {
+		return false
+	}
+	return true
+}
+
 func memHeadroomMB(m model.Machine) int {
 	// macOS probeMemory() already reserves 1.5 GB desktop floor + active agent RSS;
 	// keep only a small 512 MB buffer here so we don't double-count the desktop reserve.
@@ -131,6 +153,16 @@ func ExplainRefusal(m model.Machine, u MachineUsage, j model.Job, n model.Needs,
 			if denied == req {
 				return "denies feature " + req
 			}
+		}
+	}
+	if !fitsDocker(m, j, n) {
+		switch {
+		case m.Docker == nil:
+			return "no Docker daemon"
+		case j.Container.GPU && !m.Docker.GPU:
+			return "Docker has no GPU runtime"
+		default:
+			return fmt.Sprintf("Docker VM too small (%dc/%dMB)", m.Docker.CPUs, m.Docker.MemMB)
 		}
 	}
 	for _, tool := range n.RequiredTools {
@@ -335,6 +367,9 @@ func MachineFitsStatic(m model.Machine, j model.Job, n model.Needs, now time.Tim
 				return false
 			}
 		}
+	}
+	if !fitsDocker(m, j, n) {
+		return false
 	}
 	for _, tool := range n.RequiredTools {
 		if !m.HasTool(tool) {

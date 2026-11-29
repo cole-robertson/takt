@@ -16,9 +16,11 @@ import (
 // Config represents a repository's project-only takt.toml.
 // Takt is a pure job runner: takt.toml declares requires, [prepare], and [secrets].
 type Config struct {
-	Requires []string                `toml:"requires"`
-	Prepare  PrepareConfig           `toml:"prepare"`
-	Secrets  map[string]SecretSource `toml:"secrets"`
+	Image      string                  `toml:"image"`      // run jobs in this image instead of a detected one
+	Dockerfile string                  `toml:"dockerfile"` // build jobs' image from this Dockerfile
+	Requires   []string                `toml:"requires"`   // host mode only
+	Prepare    PrepareConfig           `toml:"prepare"`    // host mode only
+	Secrets    map[string]SecretSource `toml:"secrets"`
 }
 
 // PrepareConfig defines the one-time per-worker setup keyed by input file hashes.
@@ -75,6 +77,9 @@ func Load(path string) (*Config, error) {
 			keys[i] = k.String()
 		}
 		return nil, fmt.Errorf("%s: unknown keys: %s", path, strings.Join(keys, ", "))
+	}
+	if cfg.Image != "" && cfg.Dockerfile != "" {
+		return nil, fmt.Errorf("%s: set image or dockerfile, not both", path)
 	}
 	for name, src := range cfg.Secrets {
 		if src.FromEnv == "" && src.FromFile == "" {

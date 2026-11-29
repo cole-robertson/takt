@@ -9,7 +9,6 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
-	"sort"
 	"strconv"
 	"strings"
 	"syscall"
@@ -21,7 +20,6 @@ import (
 	"takt.now/takt/internal/install"
 	mcpserver "takt.now/takt/internal/mcp"
 	"takt.now/takt/internal/model"
-	"takt.now/takt/internal/secrets"
 	taktssh "takt.now/takt/internal/ssh"
 	"takt.now/takt/internal/worker"
 )
@@ -335,7 +333,8 @@ func runSubmit(stateDir string, args []string, block bool) {
 	supersede := fs.String("supersede", "", "Supersede key")
 	noCache := fs.Bool("no-cache", false, "Bypass pass cache and dedupe")
 	timeoutSec := fs.Int("timeout", 3600, "Timeout in seconds")
-	forceLocal := fs.Bool("local", false, "Run locally even if takt.toml is present")
+	forceLocal := fs.Bool("local", false, "Run on this machine, on the host, from the working directory as it is")
+	hostMode := fs.Bool("host", false, "Run on a worker's host instead of the project's container")
 	afterJob := fs.String("after", "", "Start from this earlier job's result commit")
 	var inputs, artifacts, envSpecs stringListFlag
 	fs.Var(&envSpecs, "env", "Forward plain env var NAME or NAME=VALUE to the job (repeatable; secrets stay in [secrets])")
@@ -415,80 +414,16 @@ func runSubmit(stateDir string, args []string, block bool) {
 		},
 	}
 
-	// Ship ANY git repo to any eligible worker (takt.toml is optional; [prepare] and [secrets]
-	// are applied when takt.toml exists). Auto-detect required tools from the command too.
+	// Ship any git repo to any eligible worker, in the project's own container
+	// by default (its Dockerfile, devcontainer or takt.toml image).
 	client := coord.NewClient(stateDir)
 	if !hasLocalFeature {
-		repoRoot, rerr := gitship.RepoRoot(*cwd)
-		cfg, cfgRoot, cfgErr := config.FindAndLoad(*cwd)
-		if cfgErr != nil {
-			fmt.Fprintf(os.Stderr, "takt: warning: failed to parse takt.toml: %v\n", cfgErr)
+		machines, _ := client.Machines(context.Background())
+		sealed, shipErr := coord.ShipProject(stateDir, machines, &jobReq, *hostMode)
+		if shipErr != nil {
+			fatal(shipErr)
 		}
-		if rerr != nil || repoRoot == "" {
-			if cfgErr == nil && cfgRoot != "" {
-				repoRoot = cfgRoot
-			}
-		}
-		if repoRoot != "" {
-			if snapSHA, snapErr := gitship.SnapshotCommit(repoRoot); snapErr == nil {
-				repoID := gitship.RepoID(repoRoot)
-				sd := stateDir
-				if sd == "" {
-					sd = coord.DefaultStateDir()
-				}
-				bareRepo := filepath.Join(sd, "repos", repoID+".git")
-				snapRef := fmt.Sprintf("refs/takt/snap-%d", time.Now().UnixNano())
-				if pushErr := gitship.PushSnapshot(repoRoot, bareRepo, snapRef, snapSHA); pushErr != nil {
-					fatal(fmt.Errorf("ship git snapshot: %w", pushErr))
-				}
-				jobReq.GitRepo = repoRoot
-				jobReq.RepoID = repoID
-				jobReq.SnapshotRef = snapRef
-				jobReq.ResultRef = snapRef + "-result"
-				jobReq.GitCommit = snapSHA
-				if rel, relErr := filepath.Rel(repoRoot, *cwd); relErr == nil && rel != "." && !strings.HasPrefix(rel, "..") {
-					jobReq.WorkSubdir = rel
-				}
-				if cfgErr == nil && cfg != nil {
-					jobReq.PrepareCmd = cfg.Prepare.Command
-					jobReq.EnvHash, _ = cfg.PrepareInputsHash(repoRoot)
-					if len(cfg.Requires) > 0 {
-						jobReq.Needs.RequiredTools = append(jobReq.Needs.RequiredTools, cfg.Requires...)
-					}
-					if plainSecrets, secErr := cfg.ResolveSecrets(repoRoot); secErr == nil && len(plainSecrets) > 0 {
-						names := make([]string, 0, len(plainSecrets))
-						for k := range plainSecrets {
-							names = append(names, k)
-						}
-						sort.Strings(names)
-						jobReq.SecretNames = names
-						if machines, mErr := client.Machines(context.Background()); mErr == nil {
-							sealed := map[string]string{}
-							for _, m := range machines {
-								if m.PubKey != "" {
-									if ct, sErr := secrets.Seal(m.PubKey, plainSecrets); sErr == nil && ct != "" {
-										sealed[m.Name] = ct
-									}
-								}
-							}
-							jobReq.SealedSecrets = sealed
-						}
-					}
-				}
-			}
-		}
-		for _, tool := range detectToolsFromCommand(commandStr) {
-			seen := false
-			for _, have := range jobReq.Needs.RequiredTools {
-				if have == tool {
-					seen = true
-					break
-				}
-			}
-			if !seen {
-				jobReq.Needs.RequiredTools = append(jobReq.Needs.RequiredTools, tool)
-			}
-		}
+		jobReq.SealedSecrets = sealed
 	}
 
 	j, err := client.Submit(context.Background(), jobReq)
@@ -704,43 +639,6 @@ func runStatus(stateDir string, args []string) {
 		}
 		fmt.Println()
 	}
-}
-
-func detectToolsFromCommand(cmd string) []string {
-	tokens := strings.FieldsFunc(cmd, func(r rune) bool {
-		return r == ' ' || r == '\t' || r == '\n' || r == ';' || r == '&' || r == '|' || r == '\'' || r == '"' || r == '(' || r == ')'
-	})
-	toolMap := map[string]string{
-		"cargo":      "cargo",
-		"rustc":      "cargo",
-		"nix":        "nix",
-		"nix-build":  "nix",
-		"nix-shell":  "nix",
-		"go":         "go",
-		"node":       "node",
-		"npm":        "node",
-		"npx":        "node",
-		"pnpm":       "node",
-		"bun":        "node",
-		"ruby":       "ruby",
-		"bundle":     "ruby",
-		"rails":      "ruby",
-		"python3":    "python3",
-		"pytest":     "python3",
-		"uv":         "uv",
-		"gradle":     "gradle",
-		"xcodebuild": "xcodebuild",
-	}
-	seen := map[string]bool{}
-	var out []string
-	for _, tok := range tokens {
-		base := filepath.Base(tok)
-		if tool, ok := toolMap[base]; ok && !seen[tool] {
-			seen[tool] = true
-			out = append(out, tool)
-		}
-	}
-	return out
 }
 
 func parseMemMB(s string) int {

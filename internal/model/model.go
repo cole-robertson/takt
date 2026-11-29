@@ -72,6 +72,32 @@ type Needs struct {
 	Exclusive     bool     `json:"exclusive,omitempty"`
 }
 
+// Container says how a job runs in Docker: which image (a ref, or built from the
+// project's own Dockerfile) and which compose sidecars start beside it. Paths are
+// relative to the repository root.
+type Container struct {
+	Source      string            `json:"source"` // what it was detected from, e.g. "Dockerfile" or ".devcontainer/devcontainer.json"
+	Image       string            `json:"image,omitempty"`
+	Dockerfile  string            `json:"dockerfile,omitempty"`
+	Context     string            `json:"context,omitempty"`
+	Target      string            `json:"target,omitempty"`
+	BuildArgs   map[string]string `json:"build_args,omitempty"`
+	Compose     []string          `json:"compose,omitempty"` // compose files whose services run as sidecars
+	Service     string            `json:"service,omitempty"` // the compose service the job itself is
+	RunServices []string          `json:"run_services,omitempty"`
+	Env         map[string]string `json:"env,omitempty"`
+	GPU         bool              `json:"gpu,omitempty"`
+}
+
+// DockerEngine is what a machine's Docker daemon offers. On macOS it is a VM
+// (colima), so its CPUs and memory are smaller than the machine's.
+type DockerEngine struct {
+	Platform string `json:"platform"` // e.g. linux/arm64
+	CPUs     int    `json:"cpus"`
+	MemMB    int    `json:"mem_mb"`
+	GPU      bool   `json:"gpu,omitempty"` // nvidia runtime available
+}
+
 // Constraints are machine-side policies limiting what a host will accept.
 type Constraints struct {
 	DenyFeatures []string `json:"deny_features,omitempty"`
@@ -107,6 +133,7 @@ type Machine struct {
 	LastProbeAt   time.Time         `json:"last_probe_at"`
 	LastSuccessAt time.Time         `json:"last_success_at"`
 	ConsecInfra   int               `json:"consec_infra"`
+	Docker        *DockerEngine     `json:"docker,omitempty"` // Reachable Docker daemon, if any
 	CooldownUntil time.Time         `json:"cooldown_until"`
 }
 
@@ -245,6 +272,7 @@ type Job struct {
 	ResultRef     string            `json:"result_ref,omitempty"`
 	ResultCommit  string            `json:"result_commit,omitempty"`
 	PrepareCmd    string            `json:"prepare_cmd,omitempty"`
+	Container     *Container        `json:"container,omitempty"` // Set when the job runs in a Docker container
 	Inputs        []string          `json:"inputs,omitempty"`
 	Artifacts     []string          `json:"artifacts,omitempty"`
 	AfterJobID    string            `json:"after_job_id,omitempty"` // Chain: start from this job's result commit

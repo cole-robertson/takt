@@ -18,11 +18,8 @@ import (
 	"syscall"
 	"time"
 
-	"takt.now/takt/internal/config"
-	"takt.now/takt/internal/gitship"
 	"takt.now/takt/internal/model"
 	"takt.now/takt/internal/sched"
-	"takt.now/takt/internal/secrets"
 	taktssh "takt.now/takt/internal/ssh"
 	"takt.now/takt/internal/store"
 	"takt.now/takt/internal/worker"
@@ -926,6 +923,7 @@ func (c *Coordinator) runJob(j model.Job, m model.Machine) {
 		ResultRef:     j.ResultRef,
 		PrepareCmd:    j.PrepareCmd,
 		EnvHash:       j.EnvHash,
+		Container:     j.Container,
 	}
 	if j.RepoID != "" {
 		req.RemoteGitURL = filepath.Join(c.stateDir, "repos", j.RepoID+".git")
@@ -1303,72 +1301,18 @@ func (c *Coordinator) Unpin(jobID string) (model.Job, error) {
 		if j.WorkDir == "" {
 			return model.Job{}, fmt.Errorf("job %s has no working directory to snapshot", jobID)
 		}
-		repoRoot, rerr := gitship.RepoRoot(j.WorkDir)
-		cfg, cfgRoot, cfgErr := config.FindAndLoad(j.WorkDir)
-		if (rerr != nil || repoRoot == "") && cfgErr == nil && cfgRoot != "" {
-			repoRoot = cfgRoot
+		machines, _ := c.store.ListMachines()
+		sealed, err := ShipProject(c.stateDir, machines, &j, false)
+		if err != nil {
+			return model.Job{}, err
 		}
-		if repoRoot == "" {
+		if j.SnapshotRef == "" {
 			return model.Job{}, fmt.Errorf("job %s working directory %s is not a git repository", jobID, j.WorkDir)
 		}
-		snapSHA, snapErr := gitship.SnapshotCommit(repoRoot)
-		if snapErr != nil {
-			return model.Job{}, fmt.Errorf("snapshot repo %s: %w", repoRoot, snapErr)
-		}
-		repoID := gitship.RepoID(repoRoot)
-		bareRepo := filepath.Join(c.stateDir, "repos", repoID+".git")
-		snapRef := fmt.Sprintf("refs/takt/snap-%d", time.Now().UnixNano())
-		if pushErr := gitship.PushSnapshot(repoRoot, bareRepo, snapRef, snapSHA); pushErr != nil {
-			return model.Job{}, fmt.Errorf("push snapshot: %w", pushErr)
-		}
-		j.GitRepo = repoRoot
-		j.RepoID = repoID
-		j.SnapshotRef = snapRef
-		j.ResultRef = snapRef + "-result"
-		j.GitCommit = snapSHA
-		if rel, relErr := filepath.Rel(repoRoot, j.WorkDir); relErr == nil && rel != "." && !strings.HasPrefix(rel, "..") {
-			j.WorkSubdir = rel
-		}
-		if cfgErr == nil && cfg != nil {
-			if j.PrepareCmd == "" {
-				j.PrepareCmd = cfg.Prepare.Command
-				j.EnvHash, _ = cfg.PrepareInputsHash(repoRoot)
-			}
-			for _, t := range cfg.Requires {
-				found := false
-				for _, existing := range j.Needs.RequiredTools {
-					if existing == t {
-						found = true
-						break
-					}
-				}
-				if !found {
-					j.Needs.RequiredTools = append(j.Needs.RequiredTools, t)
-				}
-			}
-			if plainSecrets, secErr := cfg.ResolveSecrets(repoRoot); secErr == nil && len(plainSecrets) > 0 {
-				names := make([]string, 0, len(plainSecrets))
-				for k := range plainSecrets {
-					names = append(names, k)
-				}
-				sort.Strings(names)
-				j.SecretNames = names
-				if machines, mErr := c.store.ListMachines(); mErr == nil {
-					sealed := map[string]string{}
-					for _, m := range machines {
-						if m.PubKey != "" {
-							if ct, sErr := secrets.Seal(m.PubKey, plainSecrets); sErr == nil && ct != "" {
-								sealed[m.Name] = ct
-							}
-						}
-					}
-					if len(sealed) > 0 {
-						c.mu.Lock()
-						c.sealedSecrets[j.ID] = sealed
-						c.mu.Unlock()
-					}
-				}
-			}
+		if len(sealed) > 0 {
+			c.mu.Lock()
+			c.sealedSecrets[j.ID] = sealed
+			c.mu.Unlock()
 		}
 	}
 

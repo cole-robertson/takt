@@ -25,7 +25,7 @@ type SubmitInput struct {
 	Cores        int      `json:"cores,omitempty" jsonschema:"CPU cores needed (default 1)"`
 	MemMB        int      `json:"mem_mb,omitempty" jsonschema:"RAM needed in MB (default 512)"`
 	GPUMemMB     int      `json:"gpu_mem_mb,omitempty" jsonschema:"GPU VRAM needed in MB"`
-	Features     []string `json:"features,omitempty" jsonschema:"Required machine features (e.g. linux, docker, xcode, cuda)"`
+	Features     []string `json:"features,omitempty" jsonschema:"Required machine features, e.g. darwin or xcode for Mac builds (host), local for this machine's services, cuda for a GPU"`
 	Exclusive    bool     `json:"exclusive,omitempty" jsonschema:"Run alone on the machine (for benchmarks)"`
 	Priority     string   `json:"priority,omitempty" jsonschema:"Priority class: P0 (urgent/ship), P1 (check, default), P2 (explore), or P3 (idle)"`
 	GroupID      string   `json:"group_id,omitempty" jsonschema:"Shared group ID for related jobs"`
@@ -35,6 +35,7 @@ type SubmitInput struct {
 	TimeoutSec   int      `json:"timeout_sec,omitempty" jsonschema:"Hard timeout in seconds"`
 	Env          []string `json:"env,omitempty" jsonschema:"Plain environment variables (NAME or NAME=VALUE) to forward; secrets stay in [secrets]"`
 	Artifacts    []string `json:"artifacts,omitempty" jsonschema:"Output artifact paths or globs to copy back to work_dir after completion"`
+	Host         bool     `json:"host,omitempty" jsonschema:"Run on a worker's host instead of the project's container (default: container when the repo has a Dockerfile or devcontainer)"`
 }
 
 type WaitInput struct {
@@ -87,7 +88,7 @@ func ServeStdio(ctx context.Context, stateDir string) error {
 		if in.WorkDir != "" {
 			project = filepath.Base(in.WorkDir)
 		}
-		j, err := client.Submit(ctx, model.Job{
+		job := model.Job{
 			Command:      in.Command,
 			WorkDir:      in.WorkDir,
 			Env:          in.Env,
@@ -109,7 +110,16 @@ func ServeStdio(ctx context.Context, stateDir string) error {
 				Features:  in.Features,
 				Exclusive: in.Exclusive,
 			},
-		})
+		}
+		if !hasFeature(in.Features, "local") {
+			machines, _ := client.Machines(ctx)
+			sealed, err := coord.ShipProject(stateDir, machines, &job, in.Host)
+			if err != nil {
+				return nil, nil, err
+			}
+			job.SealedSecrets = sealed
+		}
+		j, err := client.Submit(ctx, job)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -229,4 +239,13 @@ func tailLines(s string, n int) string {
 		return s
 	}
 	return fmt.Sprintf("... (%d lines omitted)\n%s", len(lines)-n, strings.Join(lines[len(lines)-n:], "\n"))
+}
+
+func hasFeature(list []string, f string) bool {
+	for _, x := range list {
+		if x == f {
+			return true
+		}
+	}
+	return false
 }
