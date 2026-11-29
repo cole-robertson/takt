@@ -426,34 +426,16 @@ func runInContainer(ctx context.Context, req ExecRequest, repoRoot string, out i
 	env := map[string]string{}
 
 	var network string
-	var runOpts []string
+	var runOpts, sidecars []string
 	if len(c.Compose) > 0 {
-		sidecars, svcEnv, opts, err := resolveCompose(ctx, repoRoot, &c)
-		runOpts = opts
+		var svcEnv map[string]string
+		var err error
+		sidecars, svcEnv, runOpts, err = resolveCompose(ctx, repoRoot, &c)
 		if err != nil {
 			return ExecResult{ExitCode: 1, FailReason: err.Error()}
 		}
 		for k, v := range svcEnv {
 			env[k] = v
-		}
-		if len(sidecars) > 0 {
-			project := name
-			args := []string{"compose", "-p", project}
-			for _, f := range c.Compose {
-				args = append(args, "-f", filepath.Join(repoRoot, f))
-			}
-			defer func() {
-				dctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-				defer cancel()
-				_, _ = docker(dctx, "compose", "-p", project, "down", "-v", "--remove-orphans", "--timeout", "5")
-			}()
-			fmt.Fprintf(out, "takt: starting %s\n", strings.Join(sidecars, ", "))
-			upArgs := append(append([]string(nil), args...), "up", "-d", "--wait", "--quiet-pull")
-			upArgs = append(upArgs, sidecars...)
-			if err := dockerStream(ctx, out, upArgs...); err != nil {
-				return ExecResult{ExitCode: 1, InfraError: "start sidecars: " + err.Error()}
-			}
-			network = project + "_default"
 		}
 	}
 
@@ -463,6 +445,27 @@ func runInContainer(ctx context.Context, req ExecRequest, repoRoot string, out i
 			return ExecResult{ExitCode: 124, InfraError: "timeout"}
 		}
 		return ExecResult{ExitCode: 1, FailReason: err.Error()}
+	}
+
+	// Sidecars start once the image is ready, so they don't idle through a build.
+	if len(sidecars) > 0 {
+		sidecarProject := name
+		args := []string{"compose", "-p", sidecarProject}
+		for _, f := range c.Compose {
+			args = append(args, "-f", filepath.Join(repoRoot, f))
+		}
+		defer func() {
+			dctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+			defer cancel()
+			_, _ = docker(dctx, "compose", "-p", sidecarProject, "down", "-v", "--remove-orphans", "--timeout", "5")
+		}()
+		fmt.Fprintf(out, "takt: starting %s\n", strings.Join(sidecars, ", "))
+		upArgs := append(append([]string(nil), args...), "up", "-d", "--wait", "--quiet-pull")
+		upArgs = append(upArgs, sidecars...)
+		if err := dockerStream(ctx, out, upArgs...); err != nil {
+			return ExecResult{ExitCode: 1, InfraError: "start sidecars: " + err.Error()}
+		}
+		network = sidecarProject + "_default"
 	}
 	fmt.Fprintf(out, "takt: running in %s\n", image)
 	for k, v := range c.Env {
@@ -584,6 +587,10 @@ func runInContainer(ctx context.Context, req ExecRequest, repoRoot string, out i
 			fmt.Fprintf(out, "\ntakt: %s\n", res.FailReason)
 			return res
 		}
+	} else if exitErr, ok := runErr.(*exec.ExitError); ok {
+		// The container is gone (removed under us); docker start passed on its exit code.
+		res.ExitCode = exitErr.ExitCode()
+		res.InfraError = "container removed before Takt read its state"
 	} else if runErr != nil {
 		res.ExitCode = 1
 		res.InfraError = "docker start: " + runErr.Error()
@@ -851,7 +858,7 @@ func init() {
 			return
 		}
 		for id := range ListJobContainers() {
-			if !keep[id] {
+			if !keep[id] && coordinatorJobID.MatchString(id) {
 				StopContainers(id, -1)
 			}
 		}
@@ -864,7 +871,7 @@ func init() {
 		}
 		for _, p := range strings.Fields(out) {
 			id, ok := jobFromProject(p)
-			if ok && !keep[id] {
+			if ok && !keep[id] && coordinatorJobID.MatchString(id) {
 				StopContainers(id, -1)
 			}
 		}

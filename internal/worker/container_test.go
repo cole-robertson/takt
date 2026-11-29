@@ -103,3 +103,25 @@ func TestContainerCancelKillsIt(t *testing.T) {
 		t.Fatal("container left behind")
 	}
 }
+
+func TestContainerStartsComposeSidecars(t *testing.T) {
+	dir := dockerTest(t)
+	_ = os.MkdirAll(filepath.Join(dir, ".devcontainer"), 0o755)
+	compose := "services:\n  app:\n    image: alpine:3.20\n    environment:\n      SIDE_HOST: side\n    depends_on: [side]\n    shm_size: 256mb\n  side:\n    image: alpine:3.20\n    command: sleep 300\n"
+	if err := os.WriteFile(filepath.Join(dir, ".devcontainer", "compose.yaml"), []byte(compose), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	id := "compose-" + time.Now().Format("150405.000")
+	var out bytes.Buffer
+	res := runInContainer(context.Background(), ExecRequest{JobID: id, WorkDir: dir, RepoID: "takt-test",
+		Command:   `getent hosts "$SIDE_HOST" >/dev/null && df -m /dev/shm | tail -1 | awk '{print "shm=" $2}'`,
+		Container: &model.Container{Compose: []string{".devcontainer/compose.yaml"}, Service: "app"}}, dir, &out)
+	if res.ExitCode != 0 || !strings.Contains(out.String(), "shm=256") {
+		t.Fatalf("exit %d %q %q: %s", res.ExitCode, res.FailReason, res.InfraError, out.String())
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if left, _ := docker(ctx, "compose", "ls", "-a", "-q"); strings.Contains(left, containerName(id, 0)) {
+		t.Fatal("sidecar project left behind")
+	}
+}
