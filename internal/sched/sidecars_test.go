@@ -50,3 +50,14 @@ func TestSidecarsCanKeepAJobOffAMachine(t *testing.T) {
 		t.Fatalf("expected the sidecars to keep it waiting, got %+v", actions)
 	}
 }
+
+func TestUnmeasuredSidecarsMayUseTheJobsCap(t *testing.T) {
+	j := composeJob(0, false)
+	if got := SidecarCapMB(j, nil, 1024, 8192); got != 8192 {
+		t.Fatalf("unmeasured sidecar capped at %d, want the job's 8192", got)
+	}
+	hist := map[string]model.HistoryStats{"k": {Kind: j.Kind, Project: j.Project, SidecarPeakMB: 2000}}
+	if got := SidecarCapMB(j, hist, 2560, 8192); got != 2560 {
+		t.Fatalf("measured sidecar capped at %d, want its reservation 2560", got)
+	}
+}

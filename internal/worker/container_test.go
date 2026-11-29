@@ -199,3 +199,20 @@ func TestSidecarLimitOverrideLimitsOnlyUnlimitedServices(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
+
+func TestASidecarKilledAtItsCapIsNamedInTheLog(t *testing.T) {
+	dir := dockerTest(t)
+	_ = os.MkdirAll(filepath.Join(dir, ".devcontainer"), 0o755)
+	// side fills 200 MB under a 64 MB limit, so the kernel kills it.
+	compose := "services:\n  app:\n    image: alpine:3.20\n    depends_on: [side]\n  side:\n    image: alpine:3.20\n    mem_limit: 64m\n    command: sh -c 'sleep 1; x=$$(head -c 200000000 /dev/zero | tr \"\\\\0\" a); sleep 300'\n"
+	if err := os.WriteFile(filepath.Join(dir, ".devcontainer", "compose.yaml"), []byte(compose), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	res := runInContainer(context.Background(), ExecRequest{JobID: "oomside-" + time.Now().Format("150405.000"), WorkDir: dir, RepoID: "takt-test",
+		Command:   `sleep 6; exit 1`,
+		Container: &model.Container{Compose: []string{".devcontainer/compose.yaml"}, Service: "app"}}, dir, &out)
+	if !strings.Contains(out.String(), "side was killed at its") || !strings.Contains(res.FailReason, "side was killed") {
+		t.Fatalf("exit %d %q:\n%s", res.ExitCode, res.FailReason, out.String())
+	}
+}

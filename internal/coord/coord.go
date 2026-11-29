@@ -1070,7 +1070,7 @@ func (c *Coordinator) runJob(j model.Job, m model.Machine) {
 		WorkSubdir:    j.WorkSubdir,
 		Cores:         capCores,
 		MemMB:         capMem,
-		SidecarMemMB:  eff.SidecarMemMB,
+		SidecarMemMB:  sched.SidecarCapMB(j, history, eff.SidecarMemMB, capMem),
 		Priority:      j.Priority,
 		TimeoutSec:    j.TimeoutSec,
 		Env:           append([]string(nil), j.Env...),

@@ -771,6 +771,7 @@ func runInContainer(ctx context.Context, req ExecRequest, repoRoot string, out i
 	}()
 	runErr := dockerStream(context.Background(), out, "start", "-a", id)
 	stopKill()
+	sidecarKilled := reportSidecarOOM(name, len(sidecars) > 0, out)
 	peakMB, avgCores, peakCores := stats.stop(time.Since(start))
 
 	res := ExecResult{PrepareSec: prepSec, PeakMemMB: peakMB, SidecarPeakMB: stopSidecarStats(), AvgCPUCores: avgCores, PeakCPUCores: peakCores}
@@ -802,7 +803,43 @@ func runInContainer(ctx context.Context, req ExecRequest, repoRoot string, out i
 		res.ExitCode = 124
 		res.InfraError = "timeout"
 	}
+	if sidecarKilled != "" && res.ExitCode != 0 && res.FailReason == "" {
+		res.FailReason = sidecarKilled
+	}
 	return res
+}
+
+// reportSidecarOOM says in the job's log which sidecars the kernel killed at
+// their memory cap, and returns that sentence ("" when none was).
+func reportSidecarOOM(project string, any bool, out io.Writer) string {
+	if !any {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	ids, err := docker(ctx, "compose", "-p", project, "ps", "-a", "-q")
+	if err != nil || strings.TrimSpace(ids) == "" {
+		return ""
+	}
+	args := append([]string{"inspect", "--format", `{{index .Config.Labels "com.docker.compose.service"}} {{.State.OOMKilled}} {{.HostConfig.Memory}}`}, strings.Fields(ids)...)
+	info, err := docker(ctx, args...)
+	if err != nil {
+		return ""
+	}
+	var killed []string
+	for _, line := range strings.Split(info, "\n") {
+		f := strings.Fields(line)
+		if len(f) == 3 && f[1] == "true" {
+			limit, _ := strconv.ParseInt(f[2], 10, 64)
+			killed = append(killed, fmt.Sprintf("%s was killed at its %s memory cap", f[0], formatMemCap(int(limit>>20))))
+		}
+	}
+	if len(killed) == 0 {
+		return ""
+	}
+	msg := strings.Join(killed, "; ")
+	fmt.Fprintf(out, "\ntakt: %s (give it a mem_limit in the compose file, or Takt learns its size from runs that finish)\n", msg)
+	return msg
 }
 
 // fixOwnership hands files a root container wrote in the checkout back to
