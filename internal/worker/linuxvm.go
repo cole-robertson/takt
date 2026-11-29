@@ -13,7 +13,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"takt.now/takt/internal/gitship"
@@ -87,7 +89,9 @@ func runContainerInLinuxVM(ctx context.Context, req ExecRequest, repoRoot string
 	jobs := filepath.Join(linuxVMStateDir(), "jobs")
 	_ = os.MkdirAll(jobs, 0o755)
 	mark := filepath.Join(jobs, sanitizeUnit(req.JobID))
-	_ = os.WriteFile(mark, nil, 0o644)
+	// The marker names this process: a job stopped from outside (cancelled,
+	// killed) never removes it, and the idle check drops it once it's gone.
+	_ = os.WriteFile(mark, []byte(strconv.Itoa(os.Getpid())), 0o644)
 	defer func() {
 		_ = os.Remove(mark)
 		touchLinuxVMActive()
@@ -295,6 +299,19 @@ fi
 	return b.String()
 }
 
+// markerAlive says whether the process a job marker names still runs.
+func markerAlive(path string) bool {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
+	if err != nil || pid <= 0 {
+		return false // an old marker without a process
+	}
+	return syscall.Kill(pid, 0) == nil
+}
+
 // stopIdleLinuxVM stops the VM once no job has used it for LinuxVMIdle.
 // Job marks older than a day are leftovers of a crashed worker.
 func stopIdleLinuxVM() {
@@ -304,12 +321,11 @@ func stopIdleLinuxVM() {
 	dir := linuxVMStateDir()
 	entries, _ := os.ReadDir(filepath.Join(dir, "jobs"))
 	for _, e := range entries {
-		if info, err := e.Info(); err == nil {
-			if time.Since(info.ModTime()) < 24*time.Hour {
-				return // a job is running in it
-			}
-			_ = os.Remove(filepath.Join(dir, "jobs", e.Name()))
+		path := filepath.Join(dir, "jobs", e.Name())
+		if markerAlive(path) {
+			return // a job is running in it
 		}
+		_ = os.Remove(path)
 	}
 	info, err := os.Stat(filepath.Join(dir, "last-active"))
 	if err != nil || time.Since(info.ModTime()) < LinuxVMIdle {

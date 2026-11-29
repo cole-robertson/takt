@@ -4,6 +4,9 @@ package worker
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -30,5 +33,24 @@ func TestMarkerFilterKeepsTheResultLineOutOfTheLog(t *testing.T) {
 	_, _ = f.Write([]byte("\n__TAKT_RESULT__{\"exit_code\":0}\n"))
 	if log.String() != "warning: slow\n\n" {
 		t.Fatalf("log %q", log.String())
+	}
+}
+
+func TestAMarkerOfAJobThatIsGoneDoesNotKeepTheVMUp(t *testing.T) {
+	dir := t.TempDir()
+	stale := filepath.Join(dir, "old")
+	_ = os.WriteFile(stale, nil, 0o644) // written before markers named a process
+	if markerAlive(stale) {
+		t.Fatal("an empty marker kept the VM up")
+	}
+	gone := filepath.Join(dir, "gone")
+	_ = os.WriteFile(gone, []byte("999999999"), 0o644)
+	if markerAlive(gone) {
+		t.Fatal("a marker of a dead process kept the VM up")
+	}
+	live := filepath.Join(dir, "live")
+	_ = os.WriteFile(live, []byte(strconv.Itoa(os.Getpid())), 0o644)
+	if !markerAlive(live) {
+		t.Fatal("a running job's marker was ignored")
 	}
 }
