@@ -81,8 +81,38 @@ func probeMemory() (totalMB, availMB int, psi float64) {
 				availMB = int(((free + inactive + spec + purge) * pageSize) / (1024 * 1024))
 			}
 		}
+		// macOS memory_pressure accounts for reclaimable file-backed cache like the kernel does.
+		if totalMB > 0 {
+			if out, err := exec.Command("memory_pressure").Output(); err == nil {
+				if pct := parseDarwinMemoryPressurePct(string(out)); pct > 0 {
+					mpAvail := totalMB * pct / 100
+					if mpAvail > availMB {
+						availMB = mpAvail
+					}
+				}
+			}
+			// Always keep a small desktop floor (1.5 GB) reserved on macOS.
+			if maxAvail := totalMB - 1536; maxAvail > 0 && availMB > maxAvail {
+				availMB = maxAvail
+			}
+		}
 	}
 	return
+}
+
+func parseDarwinMemoryPressurePct(out string) int {
+	for _, line := range strings.Split(out, "\n") {
+		if strings.Contains(line, "System-wide memory free percentage:") {
+			parts := strings.Split(line, ":")
+			if len(parts) == 2 {
+				s := strings.TrimSuffix(strings.TrimSpace(parts[1]), "%")
+				if pct, err := strconv.Atoi(s); err == nil && pct >= 0 && pct <= 100 {
+					return pct
+				}
+			}
+		}
+	}
+	return 0
 }
 
 func probeFreeDiskGB() int {
