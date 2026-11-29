@@ -29,6 +29,32 @@ func RepoID(repoRoot string) string {
 	return fmt.Sprintf("%s-%s", base, hex.EncodeToString(sum[:])[:8])
 }
 
+// ProjectKey names a project the same in every worktree and clone: the main
+// checkout's directory name and its first root commit. Caches and images are
+// shared under it; RepoID stays per checkout.
+func ProjectKey(repoRoot string) string {
+	name := filepath.Base(repoRoot)
+	if out, err := exec.Command("git", "-C", repoRoot, "rev-parse", "--path-format=absolute", "--git-common-dir").Output(); err == nil {
+		common := filepath.Clean(strings.TrimSpace(string(out)))
+		if filepath.Base(common) == ".git" {
+			name = filepath.Base(filepath.Dir(common))
+		} else {
+			name = strings.TrimSuffix(filepath.Base(common), ".git")
+		}
+	}
+	root := ""
+	if out, err := exec.Command("git", "-C", repoRoot, "rev-list", "--max-parents=0", "HEAD").Output(); err == nil {
+		roots := strings.Fields(string(out))
+		if len(roots) > 0 {
+			root = roots[len(roots)-1]
+		}
+	}
+	if len(root) >= 8 {
+		return name + "-" + root[:8]
+	}
+	return RepoID(repoRoot)
+}
+
 // SnapshotCommit creates a throwaway commit object containing HEAD plus all uncommitted
 // tracked changes and untracked non-gitignored files, without touching the local stash,
 // index, or working tree.

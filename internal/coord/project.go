@@ -94,6 +94,7 @@ func ShipProject(stateDir string, machines []model.Machine, j *model.Job, host b
 			if j.Needs.GPUMemMB > 0 || hasAny(j.Needs.Features, "gpu", "cuda", "nvenc") {
 				spec.GPU = true
 			}
+			spec.Project = gitship.ProjectKey(repoRoot)
 			j.Container = spec
 		}
 	}

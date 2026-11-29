@@ -76,7 +76,8 @@ type Needs struct {
 // project's own Dockerfile) and which compose sidecars start beside it. Paths are
 // relative to the repository root.
 type Container struct {
-	Source      string            `json:"source"` // what it was detected from, e.g. "Dockerfile" or ".devcontainer/devcontainer.json"
+	Source      string            `json:"source"`            // what it was detected from, e.g. "Dockerfile" or ".devcontainer/devcontainer.json"
+	Project     string            `json:"project,omitempty"` // names its image and cache volumes, the same in every worktree
 	Image       string            `json:"image,omitempty"`
 	Dockerfile  string            `json:"dockerfile,omitempty"`
 	Context     string            `json:"context,omitempty"`
@@ -204,7 +205,11 @@ type GPU struct {
 	FanPct    int    `json:"fan_pct,omitempty"`
 }
 
+// HasFeature reports a probed feature; "on:<name>" pins a job to one machine.
 func (m Machine) HasFeature(f string) bool {
+	if name, ok := strings.CutPrefix(f, "on:"); ok {
+		return name == m.Name || (name == m.Hostname && m.Hostname != "")
+	}
 	for _, have := range m.Features {
 		if have == f {
 			return true

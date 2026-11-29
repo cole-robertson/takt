@@ -134,29 +134,56 @@ type composeService struct {
 	} `json:"build"`
 	Environment map[string]*string        `json:"environment"`
 	DependsOn   map[string]map[string]any `json:"depends_on"`
+	ShmSize     string                    `json:"shm_size"`
+	CapAdd      []string                  `json:"cap_add"`
+	SecurityOpt []string                  `json:"security_opt"`
+	Privileged  bool                      `json:"privileged"`
+	User        string                    `json:"user"`
+}
+
+// runOptions are the main compose service's settings Takt carries over to the job's container.
+func (s composeService) runOptions() []string {
+	var args []string
+	if s.ShmSize != "" {
+		args = append(args, "--shm-size", s.ShmSize)
+	}
+	for _, c := range s.CapAdd {
+		args = append(args, "--cap-add", c)
+	}
+	for _, o := range s.SecurityOpt {
+		args = append(args, "--security-opt", o)
+	}
+	if s.Privileged {
+		args = append(args, "--privileged")
+	}
+	if s.User != "" {
+		args = append(args, "--user", s.User)
+	}
+	return args
 }
 
 // resolveCompose fills c's image or build from its compose service and
 // returns the sidecar services to start and the service's environment.
-func resolveCompose(ctx context.Context, repoRoot string, c *model.Container) (sidecars []string, env map[string]string, err error) {
-	args := []string{"compose", "--project-directory", repoRoot}
+func resolveCompose(ctx context.Context, repoRoot string, c *model.Container) (sidecars []string, env map[string]string, runOpts []string, err error) {
+	// Relative paths resolve from the first compose file's folder, as compose does.
+	args := []string{"compose"}
 	for _, f := range c.Compose {
 		args = append(args, "-f", filepath.Join(repoRoot, f))
 	}
 	args = append(args, "config", "--format", "json")
 	out, err := docker(ctx, args...)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	var cfg struct {
 		Services map[string]composeService `json:"services"`
 	}
 	if err := json.Unmarshal([]byte(out), &cfg); err != nil {
-		return nil, nil, fmt.Errorf("read compose config: %w", err)
+		return nil, nil, nil, fmt.Errorf("read compose config: %w", err)
 	}
 	svc, ok := cfg.Services[c.Service]
 	if !ok {
-		return nil, nil, fmt.Errorf("compose has no service %q", c.Service)
+		return nil, nil, nil, fmt.Errorf("compose has no service %q", c.Service)
 	}
 	env = map[string]string{}
 	for k, v := range svc.Environment {
@@ -179,7 +206,7 @@ func resolveCompose(ctx context.Context, repoRoot string, c *model.Container) (s
 		relCtx, err1 := filepath.Rel(repoRoot, ctxDir)
 		relDF, err2 := filepath.Rel(repoRoot, df)
 		if err1 != nil || err2 != nil || strings.HasPrefix(relCtx, "..") || strings.HasPrefix(relDF, "..") {
-			return nil, nil, fmt.Errorf("compose service %s builds outside the repository", c.Service)
+			return nil, nil, nil, fmt.Errorf("compose service %s builds outside the repository", c.Service)
 		}
 		c.Context, c.Dockerfile, c.Target, c.BuildArgs = relCtx, relDF, svc.Build.Target, svc.Build.Args
 	} else {
@@ -199,7 +226,7 @@ func resolveCompose(ctx context.Context, repoRoot string, c *model.Container) (s
 		}
 	}
 	sort.Strings(sidecars)
-	return sidecars, env, nil
+	return sidecars, env, svc.runOptions(), nil
 }
 
 // imageTag names the image built from c: the repo, then a hash of the
@@ -378,13 +405,19 @@ func runInContainer(ctx context.Context, req ExecRequest, repoRoot string, out i
 		defer cancel()
 	}
 	c := *req.Container
+	project := c.Project
+	if project == "" {
+		project = req.RepoID
+	}
 	prepStart := time.Now()
 	name := containerName(req.JobID, req.Attempt)
 	env := map[string]string{}
 
 	var network string
+	var runOpts []string
 	if len(c.Compose) > 0 {
-		sidecars, svcEnv, err := resolveCompose(ctx, repoRoot, &c)
+		sidecars, svcEnv, opts, err := resolveCompose(ctx, repoRoot, &c)
+		runOpts = opts
 		if err != nil {
 			return ExecResult{ExitCode: 1, FailReason: err.Error()}
 		}
@@ -393,7 +426,7 @@ func runInContainer(ctx context.Context, req ExecRequest, repoRoot string, out i
 		}
 		if len(sidecars) > 0 {
 			project := name
-			args := []string{"compose", "-p", project, "--project-directory", repoRoot}
+			args := []string{"compose", "-p", project}
 			for _, f := range c.Compose {
 				args = append(args, "-f", filepath.Join(repoRoot, f))
 			}
@@ -412,7 +445,7 @@ func runInContainer(ctx context.Context, req ExecRequest, repoRoot string, out i
 		}
 	}
 
-	image, err := ensureImage(ctx, repoRoot, req.RepoID, &c, out)
+	image, err := ensureImage(ctx, repoRoot, project, &c, out)
 	if err != nil {
 		if ctx.Err() != nil {
 			return ExecResult{ExitCode: 124, InfraError: "timeout"}
@@ -423,7 +456,7 @@ func runInContainer(ctx context.Context, req ExecRequest, repoRoot string, out i
 	for k, v := range c.Env {
 		env[k] = v
 	}
-	mounts := cacheMounts(ctx, repoRoot, req.RepoID, image, env)
+	mounts := cacheMounts(ctx, repoRoot, project, image, env)
 	for _, kv := range req.Env {
 		if k, v, ok := strings.Cut(kv, "="); ok {
 			env[k] = v
@@ -475,6 +508,10 @@ func runInContainer(ctx context.Context, req ExecRequest, repoRoot string, out i
 	if network != "" {
 		args = append(args, "--network", network)
 	}
+	if !strings.Contains(strings.Join(runOpts, " "), "--shm-size") {
+		args = append(args, "--shm-size", "1g") // browsers need more than Docker's 64 MB
+	}
+	args = append(args, runOpts...)
 	keys := make([]string, 0, len(env))
 	for k := range env {
 		keys = append(keys, k)
