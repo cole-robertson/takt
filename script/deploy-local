@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Single atomic deploy path for Takt on this fleet:
 # runs tests, builds versioned binaries, drains and restarts takt.service,
-# deploys to mac-mini and zenbook, and verifies Coordinator == Client version.
+# deploys to zenbook and flow (the Mac mini stays stock until it joins through the v2 installer), and verifies Coordinator == Client version.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -19,8 +19,7 @@ mkdir -p dist
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags "$LDFLAGS" -o dist/takt-linux-amd64 ./cmd/takt
 CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -ldflags "$LDFLAGS" -o dist/takt-darwin-arm64 ./cmd/takt
 
-echo "Deploying worker binaries to mac-mini, zenbook, and flow..."
-ssh -o ConnectTimeout=5 -i ~/.ssh/takt_ed25519 carmines-mac-mini.local 'sh -c "cat > \"\$HOME/.local/bin/takt.new\" && chmod 755 \"\$HOME/.local/bin/takt.new\" && mv \"\$HOME/.local/bin/takt.new\" \"\$HOME/.local/bin/takt\""' < dist/takt-darwin-arm64 || echo "warning: mac-mini unreachable (skipped)"
+echo "Deploying worker binaries to zenbook and flow..."
 ssh -o ConnectTimeout=5 -i ~/.ssh/takt_ed25519 zenbook.local 'sh -c "cat > \"\$HOME/.local/bin/takt.new\" && chmod 755 \"\$HOME/.local/bin/takt.new\" && mv \"\$HOME/.local/bin/takt.new\" \"\$HOME/.local/bin/takt\""' < dist/takt-linux-amd64 || echo "warning: zenbook unreachable (skipped)"
 ssh -o ConnectTimeout=5 -i ~/.ssh/takt_ed25519 flow.local 'sh -c "cat > \"\$HOME/.local/bin/takt.new\" && chmod 755 \"\$HOME/.local/bin/takt.new\" && mv \"\$HOME/.local/bin/takt.new\" \"\$HOME/.local/bin/takt\""' < dist/takt-linux-amd64 || echo "warning: flow unreachable (skipped)"
 
