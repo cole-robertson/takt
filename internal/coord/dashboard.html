@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Takt</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -185,11 +185,12 @@ header {
   align-items: start;
   position: relative;
 }
-@media (max-width: 980px) { .board { grid-template-columns: 1fr; } }
-.lanes { display: flex; flex-direction: column; gap: 18px; }
+@media (max-width: 980px) { .board { grid-template-columns: minmax(0, 1fr); gap: 20px; } }
+.lanes { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
 .lane {
   padding-bottom: 18px;
   border-bottom: 1px solid var(--line);
+  min-width: 0;
 }
 .lane:last-child { border-bottom: none; }
 .lane-head {
@@ -520,7 +521,8 @@ header {
   position: absolute;
   inset: 0;
   pointer-events: none;
-  overflow: visible;
+  overflow: hidden;
+  max-width: 100%;
   z-index: 5;
 }
 .log-panel {
@@ -583,6 +585,74 @@ header {
   width: 100%;
   border-collapse: collapse;
   font: 500 11.5px/1.35 "JetBrains Mono", monospace;
+}
+.oma-card, .queue-col, .log-panel, .log-body { min-width: 0; max-width: 100%; }
+.oma-graph { max-width: 100%; }
+@media (max-width: 640px) {
+  .wrap {
+    padding: 14px max(16px, env(safe-area-inset-right)) max(28px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  }
+  header { gap: 10px; padding-bottom: 12px; }
+  .summary-line { gap: 6px 12px; padding: 10px 0 14px; font-size: 11.5px; }
+  .lane-stats {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px 10px;
+    padding: 8px 10px;
+  }
+  .oma-sep { display: none; }
+  .oma-mod { min-width: 0; gap: 5px; }
+  .oma-fig { min-width: 0; overflow: hidden; }
+  .oma-fig strong, .oma-fig .sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .oma-toggle {
+    grid-column: 1 / -1;
+    margin-left: 0;
+    justify-self: end;
+  }
+  .oma-drawer.open { grid-template-columns: minmax(0, 1fr); padding: 10px; gap: 8px; }
+  .oma-rings { gap: 6px; justify-content: space-between; }
+  .oma-rings > div { transform: scale(0.88); transform-origin: center; }
+  .oma-card-hdr { flex-wrap: wrap; gap: 4px 8px; }
+  .timeline {
+    flex-direction: column;
+    min-height: 0;
+    padding: 6px;
+    gap: 6px;
+  }
+  .tl-spacer { display: none; }
+  .block { flex: none !important; width: 100%; padding: 8px 10px; gap: 3px; }
+  .block-sub { display: none; }
+  .log-panel > summary { padding: 10px 12px; gap: 8px; flex-wrap: wrap; }
+  .log-body { padding: 10px 12px 12px; }
+  .log-search { min-width: 0; width: 100%; }
+  .log-filters { flex-wrap: wrap; }
+  .log-table thead { display: none; }
+  .log-table, .log-table tbody { display: block; width: 100%; }
+  .log-table tr {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 3px 8px;
+    padding: 8px 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .log-table td {
+    display: block;
+    padding: 0;
+    border: none;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .log-table td:nth-child(1) { grid-column: 3; grid-row: 1; color: var(--muted); font-size: 10.5px; text-align: right; }
+  .log-table td:nth-child(2) { grid-column: 1; grid-row: 1; }
+  .log-table td:nth-child(3) { grid-column: 2; grid-row: 1; font-weight: 600; }
+  .log-table td:nth-child(4) { display: none; }
+  .log-table td:nth-child(5) { grid-column: 1; grid-row: 2; color: var(--muted); font-size: 10.5px; }
+  .log-table td:nth-child(6) { grid-column: 3; grid-row: 2; color: var(--muted); font-size: 10.5px; text-align: right; }
+  .log-table td:nth-child(7) { grid-column: 2; grid-row: 2; color: var(--muted); font-size: 10.5px; }
+  .log-table td:nth-child(8) { grid-column: 1 / -1; grid-row: 3; color: var(--muted); font-size: 10.5px; }
+  #chain-svg { display: none; }
 }
 .log-table th {
   text-align: left;
@@ -1324,16 +1394,18 @@ function drawChains() {
 }
 
 fetch('/api/status').then(r => r.json()).then(render).catch(() => {});
-const es = new EventSource('/events');
-es.onmessage = (ev) => {
-  document.getElementById('live-dot').classList.remove('off');
-  document.getElementById('live-txt').textContent = 'live';
-  try { render(JSON.parse(ev.data)); } catch (_) {}
-};
-es.onerror = () => {
-  document.getElementById('live-dot').classList.add('off');
-  document.getElementById('live-txt').textContent = 'reconnecting';
-};
+if (!new URLSearchParams(location.search).has('nosse')) {
+  const es = new EventSource('/events');
+  es.onmessage = (ev) => {
+    document.getElementById('live-dot').classList.remove('off');
+    document.getElementById('live-txt').textContent = 'live';
+    try { render(JSON.parse(ev.data)); } catch (_) {}
+  };
+  es.onerror = () => {
+    document.getElementById('live-dot').classList.add('off');
+    document.getElementById('live-txt').textContent = 'reconnecting';
+  };
+}
 window.addEventListener('resize', drawChains);
 </script>
 </body>
