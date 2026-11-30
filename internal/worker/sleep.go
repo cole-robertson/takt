@@ -80,10 +80,12 @@ func stayAwake() int {
 		return 0
 	}
 	_ = os.Remove(filepath.Join(keepAwakeDir(), "paused"))
-	if err := exec.Command("caffeinate", "-u", "-t", "10").Start(); err != nil {
+	c := exec.Command("caffeinate", "-u", "-t", "10")
+	if err := c.Start(); err != nil {
 		fmt.Fprintln(os.Stderr, "takt worker stay-awake:", err)
 		return 1
 	}
+	go c.Wait() // reap it when its 10 seconds are up
 	return 0
 }
 

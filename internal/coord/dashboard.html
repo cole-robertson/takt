@@ -1403,14 +1403,15 @@ function renderAlloc(m, rows) {
   const coreTotal = Math.max(1, m.cores || 0, resCores);
   const memSegs = rows.map(f => segHTML(f, f.mem, memTotal, fmtMem(f.mem))).join('');
   const coreSegs = rows.map(f => segHTML(f, f.cores, coreTotal, `${f.cores}c`)).join('');
-  const mark = (v, t, what) => `<span class="use-mark" style="left:${Math.min(100, v / t * 100).toFixed(2)}%" title="${esc(what)}"></span>`;
+  const live = m.online; // an offline machine's use is hours old: show only what its jobs reserve
+  const mark = (v, t, what) => !live ? '' : `<span class="use-mark" style="left:${Math.min(100, v / t * 100).toFixed(2)}%" title="${esc(what)}"></span>`;
   return `
     <span class="alloc-lbl">CPU</span>
     <div class="strip" aria-label="cores reserved by job, and cores in use">${coreSegs}${mark(useCores, coreTotal, `${useCores.toFixed(1)} cores in use`)}</div>
-    <span class="alloc-cap"><strong>${useCores.toFixed(0)}</strong> used · ${resCores}/${m.cores || 0} reserved</span>
+    <span class="alloc-cap">${live ? `<strong>${useCores.toFixed(0)}</strong> used · ` : ''}${resCores}/${m.cores || 0} reserved</span>
     <span class="alloc-lbl">MEM</span>
     <div class="strip" aria-label="memory reserved by job, and memory in use">${memSegs}${mark(useMem, memTotal, `${fmtMem(useMem)} in use`)}</div>
-    <span class="alloc-cap"><strong>${fmtMem(useMem)}</strong> used · ${fmtMem(resMem)}/${fmtMem(m.mem_total_mb)} reserved</span>`;
+    <span class="alloc-cap">${live ? `<strong>${fmtMem(useMem)}</strong> used · ` : ''}${fmtMem(resMem)}/${fmtMem(m.mem_total_mb)} reserved</span>`;
 }
 
 // The project tag, unless the job's name or requester line already names it.

@@ -710,6 +710,9 @@ func RunCLI(args []string) int {
 		fmt.Fprintf(os.Stderr, "\n__TAKT_RESULT__%s\n", string(b))
 		return res.ExitCode
 	case "start":
+		// A Mac woken by network packet can stay in a dark wake, which macOS
+		// ends by sleeping mid-job; starting a job makes it a full wake.
+		stayAwake()
 		var req ExecRequest
 		var raw []byte
 		var err error
