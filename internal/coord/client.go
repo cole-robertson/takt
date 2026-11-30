@@ -340,8 +340,8 @@ func (c *Client) SetAutoSleep(ctx context.Context, name string, on bool) error {
 	return c.doJSON(ctx, "POST", "/machines/"+url.PathEscape(name)+"/settings", map[string]bool{"auto_sleep": on}, nil)
 }
 
-// SetPaused pauses or resumes a machine. An empty name means this
-// machine, which works on a joined machine (its token names it).
+// SetPaused stops using a machine (on), or uses it again. An empty name
+// means this machine, which works on a joined machine (its token names it).
 func (c *Client) SetPaused(ctx context.Context, name string, on bool) (PauseResult, error) {
 	path := "/resume"
 	if on {
@@ -349,6 +349,14 @@ func (c *Client) SetPaused(ctx context.Context, name string, on bool) (PauseResu
 	}
 	var out PauseResult
 	err := c.doJSON(ctx, "POST", path, map[string]string{"machine": name}, &out)
+	return out, err
+}
+
+// CheckAgain has a machine probed now, its power settings detected afresh,
+// and returns it as status shows it.
+func (c *Client) CheckAgain(ctx context.Context, name string) (model.MachineStatus, error) {
+	var out model.MachineStatus
+	err := c.doJSON(ctx, "POST", "/machines/"+url.PathEscape(name)+"/check", nil, &out)
 	return out, err
 }
 

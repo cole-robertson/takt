@@ -19,7 +19,9 @@ import (
 // remote is how the coordinator reaches one worker machine: over the link
 // its worker dialed in on.
 type remote interface {
-	Probe(ctx context.Context) (model.Machine, error)
+	// Probe reads the machine's specs and live numbers; fresh detects its
+	// power settings again instead of reusing a recent reading.
+	Probe(ctx context.Context, fresh bool) (model.Machine, error)
 	StartDetachedJob(ctx context.Context, req worker.ExecRequest) error
 	AttachJob(ctx context.Context, jobID string, attempt int, offset int64, out io.Writer) worker.ExecResult
 	StopJob(ctx context.Context, jobID string) error
@@ -61,9 +63,13 @@ func (r *linkRemote) run(ctx context.Context, args []string, stdin io.Reader, st
 	return stderr.String(), nil
 }
 
-func (r *linkRemote) Probe(ctx context.Context) (model.Machine, error) {
+func (r *linkRemote) Probe(ctx context.Context, fresh bool) (model.Machine, error) {
 	var out bytes.Buffer
-	if _, err := r.run(ctx, []string{"probe", r.name, ""}, nil, &out); err != nil {
+	args := []string{"probe", r.name, ""}
+	if fresh {
+		args = append(args, "--fresh-power") // a worker older than this ignores it
+	}
+	if _, err := r.run(ctx, args, nil, &out); err != nil {
 		return model.Machine{}, err
 	}
 	var m model.Machine

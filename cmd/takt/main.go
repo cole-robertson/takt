@@ -77,7 +77,8 @@ func main() {
 			fatal(err)
 		}
 		fmt.Printf("takt: %s is awake (%s)\n", args[0], took.Round(time.Second))
-	case "pause", "resume":
+	case "stop-using", "use-again", "pause", "resume":
+		// pause and resume are the names these had first.
 		if len(args) > 1 {
 			fatal(fmt.Errorf("usage: takt %s [machine] (no machine: this one, on a joined machine)", sub))
 		}
@@ -85,7 +86,7 @@ func main() {
 		if len(args) == 1 {
 			name = args[0]
 		}
-		runPause(stateDir, name, sub == "pause")
+		runPause(stateDir, name, sub == "stop-using" || sub == "pause")
 	case "machine":
 		runMachineSet(stateDir, args)
 	case "remove":
@@ -161,10 +162,12 @@ Machines:
   takt machines                 List machines, their state and what they still need
   takt remove <machine>         Remove a machine; its worker uninstalls itself
   takt sleep|wake <machine>     Put a machine to sleep, or wake it with a magic packet
-  takt pause|resume [machine]   Stop placing new jobs on a machine (running ones finish), or take them again;
-                                no machine: this one, on a joined machine
+  takt stop-using [machine]     Run nothing on a machine: its running jobs go back to the queue and run
+                                elsewhere; no machine: this one, on a joined machine (alias: takt pause)
+  takt use-again [machine]      Run jobs on a stopped machine again (alias: takt resume)
   takt machine set <m> --auto-sleep on|off   Sleep it when idle, wake it when work needs it
-  takt machine set <m> --paused on|off       The same as takt pause|resume <m>
+  takt machine set <m> --paused on|off       The same as takt stop-using|use-again <m>
+  takt machine check <m>        Read its power settings again now (after a fix), and say if it can auto-sleep
   takt drain                    Stop starting jobs and wait for running ones (before a restart)
 
 Agents:
@@ -821,13 +824,25 @@ func runSkill(args []string) {
 }
 
 func runMachineSet(stateDir string, args []string) {
+	if len(args) == 2 && args[0] == "check" {
+		ms, err := coord.NewClient(stateDir).CheckAgain(context.Background(), args[1])
+		if err != nil {
+			fatal(err)
+		}
+		if ms.SleepWhyNot != "" {
+			fmt.Printf("takt: %s can't auto-sleep: %s\n", displayMachineName(ms.Machine), ms.SleepWhyNot)
+			return
+		}
+		fmt.Printf("takt: %s can auto-sleep\n", displayMachineName(ms.Machine))
+		return
+	}
 	if len(args) < 2 || args[0] != "set" {
 		fatal(fmt.Errorf("usage: takt machine set <machine> --auto-sleep on|off | --paused on|off"))
 	}
 	name := args[1]
 	fs := flag.NewFlagSet("machine set", flag.ExitOnError)
 	auto := fs.String("auto-sleep", "", "on or off: sleep it when idle for 30 minutes, wake it when queued work needs it")
-	paused := fs.String("paused", "", "on or off: start no new jobs there (running ones finish), or take them again")
+	paused := fs.String("paused", "", "on or off: stop using it (its running jobs go back to the queue), or use it again")
 	_ = fs.Parse(args[2:])
 	if *auto == "" && *paused == "" {
 		fatal(fmt.Errorf("usage: takt machine set <machine> --auto-sleep on|off | --paused on|off"))
@@ -848,7 +863,8 @@ func runMachineSet(stateDir string, args []string) {
 	}
 }
 
-// runPause pauses or resumes a machine; an empty name is this machine.
+// runPause stops using a machine (on) or uses it again; an empty name is
+// this machine.
 func runPause(stateDir, name string, on bool) {
 	res, err := coord.NewClient(stateDir).SetPaused(context.Background(), name, on)
 	if err != nil {
@@ -857,17 +873,17 @@ func runPause(stateDir, name string, on bool) {
 	m := res.Machine
 	label := displayMachineName(m)
 	if !on {
-		fmt.Printf("takt: resumed %s; it takes jobs again\n", label)
+		fmt.Printf("takt: using %s again; it takes jobs\n", label)
 		return
 	}
-	running := "nothing runs there now"
-	if res.Running == 1 {
-		running = "the 1 job running there finishes"
-	} else if res.Running > 1 {
-		running = fmt.Sprintf("the %d jobs running there finish", res.Running)
+	requeued := "nothing was running there"
+	if res.Requeued == 1 {
+		requeued = "the 1 job running there went back to the queue"
+	} else if res.Requeued > 1 {
+		requeued = fmt.Sprintf("the %d jobs running there went back to the queue", res.Requeued)
 	}
-	fmt.Printf("takt: paused %s since %s: no new jobs start there and Takt doesn't sleep or wake it; %s. takt resume %s takes jobs again\n",
-		label, sinceClock(m.PausedSince), running, m.Name)
+	fmt.Printf("takt: stopped using %s since %s: Takt runs nothing there and doesn't sleep or wake it; %s. takt use-again %s lets it run jobs again\n",
+		label, sinceClock(m.PausedSince), requeued, m.Name)
 }
 
 // sinceClock writes when something happened for "since ...": the time
@@ -901,10 +917,10 @@ func machineStateLine(m model.Machine) string {
 			state = "offline"
 		}
 		if m.Paused() {
-			state += ", paused"
+			state += ", stopped"
 		}
 	} else if m.Paused() {
-		state = "paused since " + sinceClock(m.PausedSince)
+		state = "stopped since " + sinceClock(m.PausedSince)
 	} else if time.Now().Before(m.CooldownUntil) {
 		state = "cooldown"
 	} else if st := m.MachineState(); st != model.StateReady {

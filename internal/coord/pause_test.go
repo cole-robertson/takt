@@ -57,7 +57,7 @@ func TestAPauseOutlastsARestartAndResumeEndsIt(t *testing.T) {
 	}
 	st, _ := c2.Status()
 	for _, m := range st.Machines {
-		if m.Name == "flow" && m.State != model.StateMachinePaused {
+		if m.Name == "flow" && m.State != model.StateMachineStopped {
 			t.Fatalf("status calls paused flow %q", m.State)
 		}
 	}
@@ -179,30 +179,35 @@ func TestTheDashboardPausesFromThisMachineOnly(t *testing.T) {
 	}
 }
 
-func TestAJobThatFitsOnlyPausedMachinesSaysSo(t *testing.T) {
+func TestAJobThatFitsOnlyStoppedMachinesSaysSo(t *testing.T) {
 	now := time.Now()
 	ms := []model.MachineStatus{
-		{Machine: model.Machine{Name: "local", SSHHost: "local", OS: "linux", Cores: 24, MemTotalMB: 61440, MemAvailMB: 50000, Online: true, Features: []string{"linux"}}},
+		{Machine: model.Machine{Name: "local", Hostname: "chalk", SSHHost: "local", OS: "linux", Cores: 24, MemTotalMB: 61440, MemAvailMB: 50000, Online: true, Features: []string{"linux", "local"}}},
 		{Machine: model.Machine{Name: "mac-mini", OS: "darwin", Cores: 10, MemTotalMB: 16384, MemAvailMB: 12000, Online: true,
 			Features: []string{"darwin", "macos-vm"}, PausedSince: now.Add(-time.Hour)}},
 	}
 	usage := map[string]sched.MachineUsage{}
 	mac := model.Job{ID: "ios", Needs: model.Needs{Cores: 2, MemMB: 4096, Features: []string{"darwin"}}}
-	if got := explainWaitReason(mac, ms, usage, "", nil, false, now); got != "needs darwin: mac-mini is paused" {
+	if got := explainWaitReason(mac, ms, usage, "", nil, false, now); got != "waits for mac-mini to be used again" {
 		t.Fatalf("wait reason %q", got)
 	}
-	// Every machine paused, no feature asked.
+	// Every machine stopped, no feature asked.
 	ms[0].PausedSince = now
 	plain := model.Job{ID: "any", Needs: model.Needs{Cores: 1, MemMB: 512}}
-	if got := explainWaitReason(plain, ms, usage, "", nil, false, now); got != "local and mac-mini are paused" {
+	if got := explainWaitReason(plain, ms, usage, "", nil, false, now); got != "waits for chalk or mac-mini to be used again" {
 		t.Fatalf("wait reason %q", got)
 	}
-	// With one machine free, what holds it says more; the paused one comes last.
+	// A --here job only the coordinator's machine runs names it by its hostname.
+	here := model.Job{ID: "here", Here: true, Needs: model.Needs{Cores: 1, MemMB: 512, Features: []string{"local"}}}
+	if got := explainWaitReason(here, ms, usage, "", nil, false, now); got != "waits for chalk to be used again" {
+		t.Fatalf("wait reason %q", got)
+	}
+	// With one machine free, what holds it says more; the stopped one comes last.
 	ms[0].PausedSince = time.Time{}
 	usage["local"] = sched.MachineUsage{Cores: 48}
 	ms[0].CPUUsePct = 99
 	got := explainWaitReason(plain, ms, usage, "", nil, false, now)
-	if !strings.HasPrefix(got, "local: ") || !strings.Contains(got, "mac-mini: paused since") {
+	if !strings.HasPrefix(got, "local: ") || !strings.Contains(got, "mac-mini: stopped since") {
 		t.Fatalf("wait reason %q", got)
 	}
 }

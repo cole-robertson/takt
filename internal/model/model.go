@@ -128,7 +128,7 @@ type Machine struct {
 	Readiness     []ReadyItem       `json:"readiness,omitempty"`    // what it still needs before it takes some or all jobs
 	State         string            `json:"state,omitempty"`        // filled in for status: see MachineState
 	AutoSleep     bool              `json:"auto_sleep,omitempty"`   // sleep it when idle, wake it when work needs it
-	PausedSince   time.Time         `json:"paused_since,omitempty"` // someone paused it: no new jobs, never slept or woken by Takt
+	PausedSince   time.Time         `json:"paused_since,omitempty"` // someone stopped using it ("paused" before): it runs nothing, and Takt never sleeps or wakes it
 	ShutDownAt    time.Time         `json:"shut_down_at,omitempty"` // its worker said the system was shutting down
 	OS            string            `json:"os"`
 	Arch          string            `json:"arch"`
@@ -248,18 +248,18 @@ type ReadyItem struct {
 
 // Machine states, as takt status and the dashboard show them.
 const (
-	StateReady         = "ready"
-	StateGettingReady  = "getting ready"
-	StateNeedsSetup    = "needs setup"
-	StateAsleep        = "asleep"
-	StateMachinePaused = "paused"
-	StateWaitingLogin  = "waiting for login"
-	StateOffline       = "offline"
+	StateReady          = "ready"
+	StateGettingReady   = "getting ready"
+	StateNeedsSetup     = "needs setup"
+	StateAsleep         = "asleep"
+	StateMachineStopped = "stopped"
+	StateWaitingLogin   = "waiting for login"
+	StateOffline        = "offline"
 )
 
 // MachineState is what m is doing: ready for jobs, getting ready (a
 // download), needing setup (someone runs a fix), asleep, waiting for a
-// login (FileVault), offline or paused.
+// login (FileVault), offline or stopped (someone stopped using it).
 func (m Machine) MachineState() string {
 	switch {
 	case m.Asleep():
@@ -269,7 +269,7 @@ func (m Machine) MachineState() string {
 	case !m.Online:
 		return StateOffline
 	case m.Paused():
-		return StateMachinePaused
+		return StateMachineStopped
 	}
 	setup, getting := false, false
 	for _, r := range m.Readiness {
@@ -296,8 +296,8 @@ func (m Machine) Asleep() bool {
 	return !m.AsleepSince.IsZero()
 }
 
-// Paused says whether someone paused m: Takt starts no new jobs there and
-// neither sleeps nor wakes it, while the jobs it already runs finish.
+// Paused says whether someone stopped using m: Takt runs nothing there
+// (the jobs it ran went back to the queue) and neither sleeps nor wakes it.
 func (m Machine) Paused() bool {
 	return !m.PausedSince.IsZero()
 }
@@ -369,6 +369,8 @@ type Job struct {
 	Reason        string            `json:"reason,omitempty"`
 	WasteCause    string            `json:"waste_cause,omitempty"` // superseded, fail_fast, infra, cancelled
 	Retries       int               `json:"retries"`
+	Requeues      int               `json:"requeues,omitempty"`    // times it went back to the queue because its machine was stopped
+	AskedCores    int               `json:"asked_cores,omitempty"` // the cores it asked for, when a machine granted fewer
 	TriedMachines []string          `json:"tried_machines,omitempty"`
 	PeakMemMB     int               `json:"peak_mem_mb,omitempty"`
 	SidecarPeakMB int               `json:"sidecar_peak_mb,omitempty"` // compose sidecars' measured peak, summed
@@ -388,6 +390,11 @@ type Job struct {
 	StartedAt     time.Time         `json:"started_at"`
 	EndedAt       time.Time         `json:"ended_at"`
 }
+
+// Attempt numbers one run of the job: each infra retry and each trip back
+// to the queue starts a new one, so a run never shares its scope, container,
+// or worker log with the one before it.
+func (j Job) Attempt() int { return j.Retries + j.Requeues }
 
 // UsageSummary returns a human-readable summary of what a finished job used vs what it asked.
 func (j Job) UsageSummary() string {

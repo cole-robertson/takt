@@ -27,8 +27,8 @@ func (c *Coordinator) WebHandler() http.Handler {
 		st, err := c.Status()
 		writeJSON(w, st, err)
 	})
-	// Waking, pausing, resuming and auto-sleep are what the dashboard
-	// changes. They answer only this machine, and only requests with a header a
+	// Waking, stopping and using a machine again, auto-sleep and checking
+	// a machine's power again are what the dashboard changes. They answer only this machine, and only requests with a header a
 	// cross-site form or image can't send, so another site open in the
 	// browser can't trigger them.
 	type dashReq struct {
@@ -61,16 +61,30 @@ func (c *Coordinator) WebHandler() http.Handler {
 			if !ok {
 				return
 			}
-			m, err := c.SetPaused(req.Machine, on)
+			res, err := c.StopUsing(req.Machine, on)
 			if err != nil {
 				conflict(w, err)
 				return
 			}
-			writeJSON(w, map[string]any{"machine": m.Name, "paused_since": m.PausedSince}, nil)
+			writeJSON(w, map[string]any{"machine": res.Machine.Name, "paused_since": res.Machine.PausedSince, "requeued": res.Requeued}, nil)
 		}
 	}
-	mux.HandleFunc("POST /api/pause", pause(true, "pausing"))
-	mux.HandleFunc("POST /api/resume", pause(false, "resuming"))
+	mux.HandleFunc("POST /api/pause", pause(true, "stopping a machine"))
+	mux.HandleFunc("POST /api/resume", pause(false, "using a machine again"))
+	// "Check again" on the Can't auto-sleep card: probe the machine now,
+	// its power settings afresh, and answer it as status shows it.
+	mux.HandleFunc("POST /api/check-again", func(w http.ResponseWriter, r *http.Request) {
+		req, ok := machineFrom(w, r, "checking a machine again")
+		if !ok {
+			return
+		}
+		ms, err := c.CheckAgain(req.Machine)
+		if err != nil {
+			conflict(w, err)
+			return
+		}
+		writeJSON(w, ms, nil)
+	})
 	// The same as takt machine set <m> --auto-sleep on|off.
 	mux.HandleFunc("POST /api/auto-sleep", func(w http.ResponseWriter, r *http.Request) {
 		req, ok := machineFrom(w, r, "changing auto-sleep")

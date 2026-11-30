@@ -156,11 +156,27 @@ type MachineUsage struct {
 	Exclusive bool
 }
 
+// SinceClock writes when something happened for "since ...": the time
+// today, and the day as well when it was earlier.
+func SinceClock(t, now time.Time) string {
+	t, now = t.Local(), now.Local()
+	y, mo, d := now.Date()
+	today := time.Date(y, mo, d, 0, 0, 0, 0, now.Location())
+	switch {
+	case !t.Before(today):
+		return t.Format("15:04")
+	case !t.Before(today.AddDate(0, 0, -1)):
+		return "yesterday " + t.Format("15:04")
+	default:
+		return t.Format("2 Jan 15:04")
+	}
+}
+
 // ExplainRefusal returns the exact admission check that prevented j from starting on m right now,
 // or "" if j fits on m. Mirrors MachineFitsStatic and MachineFitsNow.
 func ExplainRefusal(m model.Machine, u MachineUsage, j model.Job, n model.Needs, now time.Time) string {
 	if m.Paused() {
-		return "paused since " + m.PausedSince.Local().Format("15:04")
+		return "stopped since " + SinceClock(m.PausedSince, now) + "; it runs jobs once someone uses it again"
 	}
 	if m.Asleep() {
 		return "asleep since " + m.AsleepSince.Local().Format("15:04") + "; Takt wakes it when work needs it"

@@ -1,6 +1,7 @@
 package sched
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -23,7 +24,7 @@ func TestAPausedMachineTakesNoNewJobs(t *testing.T) {
 	if len(actions) != 3 {
 		t.Fatalf("want all three on chalk, got %+v", actions)
 	}
-	if r := ExplainRefusal(*flow, MachineUsage{}, cwwJobs(now, 1)[0], model.Needs{Cores: 6, MemMB: 4096}, now); r == "" || r[:6] != "paused" {
+	if r := ExplainRefusal(*flow, MachineUsage{}, cwwJobs(now, 1)[0], model.Needs{Cores: 6, MemMB: 4096}, now); !strings.HasPrefix(r, "stopped since ") {
 		t.Fatalf("refusal for a paused machine: %q", r)
 	}
 }

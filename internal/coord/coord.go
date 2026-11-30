@@ -101,6 +101,9 @@ type Coordinator struct {
 	held              map[string]string    // job -> why it waits for a machine being woken, from the last tick
 	wakeSince         map[string]time.Time // when Takt began waking an asleep machine for work
 	cancels           map[string]context.CancelFunc
+	runDone           map[string]chan struct{}            // job attempt -> closed when the goroutine running it returns
+	requeueing        map[string]string                   // job -> why it waits: its stopped machine is still ending its last run
+	stopFn            func(m model.Machine, jobID string) // tests replace stopping a job on a worker
 	waiters           map[string][]chan model.Job
 	attached          map[string][]string // primaryJobID -> attachedJobIDs
 	sealedSecrets     map[string]map[string]string
@@ -152,6 +155,8 @@ func New(cfg Config) (*Coordinator, error) {
 		logsDir:           logsDir,
 		store:             st,
 		cancels:           map[string]context.CancelFunc{},
+		runDone:           map[string]chan struct{}{},
+		requeueing:        map[string]string{},
 		waiters:           map[string][]chan model.Job{},
 		attached:          map[string][]string{},
 		sealedSecrets:     map[string]map[string]string{},
@@ -296,13 +301,17 @@ func (c *Coordinator) reattachRunningJobs() {
 				continue
 			}
 			j, found, _ := c.store.GetJob(sc.JobID)
-			if !found || j.State == model.StateCancelled || worker.AttemptFinished(sc.JobID, sc.Attempt) {
-				// A finished attempt's scope only holds what it left behind; the reaper stops it.
+			if !found || j.State == model.StateCancelled || worker.AttemptFinished(sc.JobID, sc.Attempt) || sc.Attempt < j.Attempt() {
+				// A finished attempt's scope only holds what it left behind,
+				// and an earlier attempt was replaced (its machine was
+				// stopped, or it is being retried): the reaper stops both.
 				continue
 			}
 			j.State = model.StateRunning
 			j.Machine = "local"
-			j.Retries = sc.Attempt
+			if j.Retries = sc.Attempt - j.Requeues; j.Retries < 0 {
+				j.Requeues, j.Retries = sc.Attempt, 0
+			}
 			j.EndedAt = time.Time{}
 			j.Reason = ""
 			j.WasteCause = ""
@@ -358,7 +367,7 @@ func (c *Coordinator) reapAllMachines() {
 	keep := map[string][]string{}
 	for _, j := range live {
 		if j.Machine != "" {
-			keep[j.Machine] = append(keep[j.Machine], worker.AttemptKey(j.ID, j.Retries))
+			keep[j.Machine] = append(keep[j.Machine], worker.AttemptKey(j.ID, j.Attempt()))
 		}
 	}
 	var wg sync.WaitGroup
@@ -458,29 +467,7 @@ func (c *Coordinator) probeAllMachines() {
 	for _, m := range machines {
 		m := m
 		if m.SSHHost == "local" {
-			updated := worker.Probe(m.Name, "local")
-			c.recordTelemetry(updated)
-			updated.Telemetry = nil
-			updated.History = nil
-			updated.Constraints = m.Constraints
-			updated.LastSuccessAt = m.LastSuccessAt
-			updated.ConsecInfra = m.ConsecInfra
-			updated.CooldownUntil = m.CooldownUntil
-			updated.ShutDownAt = m.ShutDownAt
-			if updated.Power != nil && m.Power != nil && !power.PlausibleMAC(updated.Power.MAC) && power.PlausibleMAC(m.Power.MAC) {
-				// A probe taken while the machine went to sleep can report a
-				// placeholder address; keep the one a wake packet reaches.
-				updated.Power.MAC, updated.Power.Iface, updated.Power.Broadcast = m.Power.MAC, m.Power.Iface, m.Power.Broadcast
-			}
-			if cur, ok, _ := c.store.GetMachine(m.Name); ok {
-				keepCoordinatorFields(&updated, cur)
-			}
-			if updated.Version == "" {
-				updated.Version = m.Version
-			}
-			updated.Online = true
-			updated.OfflineSince = time.Time{}
-			_ = c.store.UpsertMachine(updated)
+			c.storeLocalProbe(m, worker.Probe(m.Name, "local"))
 			continue
 		}
 
@@ -528,7 +515,11 @@ func (c *Coordinator) probeAllMachines() {
 // long a reachable but busy worker may take to print its numbers.
 const ProbeTimeout = 15 * time.Second
 
-func (c *Coordinator) probeRemoteMachine(m model.Machine) {
+func (c *Coordinator) probeRemoteMachine(m model.Machine) { _ = c.probeRemote(m, false) }
+
+// probeRemote probes a joined machine and records what it found, or that
+// it didn't answer; fresh has it detect its power settings again.
+func (c *Coordinator) probeRemote(m model.Machine, fresh bool) error {
 	probeTimeout := ProbeTimeout
 	if c.heartbeatInterval < 2*time.Second && c.heartbeatInterval < probeTimeout {
 		probeTimeout = c.heartbeatInterval
@@ -539,7 +530,7 @@ func (c *Coordinator) probeRemoteMachine(m model.Machine) {
 	if c.probeFn != nil {
 		updated, err = c.probeFn(ctx, m)
 	} else {
-		updated, err = c.remoteFor(m).Probe(ctx)
+		updated, err = c.remoteFor(m).Probe(ctx, fresh)
 	}
 	cancel()
 
@@ -574,13 +565,13 @@ func (c *Coordinator) probeRemoteMachine(m model.Machine) {
 		updated.OfflineSince = time.Time{}
 		updated.LastProbeAt = now
 		_ = c.store.UpsertMachine(updated)
-		return
+		return nil
 	}
 
 	if m.Link && c.hub.Connected(m.Name) {
 		// Its link is up, so it is reachable, only slow to answer (busy).
 		// Keep its last numbers and never call it offline.
-		return
+		return err
 	}
 
 	// Heartbeat failed: mark offline after 2 missed heartbeats or OfflineThreshold without answer.
@@ -608,7 +599,7 @@ func (c *Coordinator) probeRemoteMachine(m model.Machine) {
 	c.mu.Unlock()
 
 	if !goOffline {
-		return
+		return err
 	}
 
 	wasOnline := m.Online
@@ -628,6 +619,63 @@ func (c *Coordinator) probeRemoteMachine(m model.Machine) {
 	if wasOnline {
 		c.failRunningJobsOnOfflineMachine(m)
 	}
+	return err
+}
+
+// storeLocalProbe records a probe of the coordinator's own machine.
+func (c *Coordinator) storeLocalProbe(m, updated model.Machine) {
+	c.recordTelemetry(updated)
+	updated.Telemetry = nil
+	updated.History = nil
+	updated.Constraints = m.Constraints
+	updated.LastSuccessAt = m.LastSuccessAt
+	updated.ConsecInfra = m.ConsecInfra
+	updated.CooldownUntil = m.CooldownUntil
+	updated.ShutDownAt = m.ShutDownAt
+	if updated.Power != nil && m.Power != nil && !power.PlausibleMAC(updated.Power.MAC) && power.PlausibleMAC(m.Power.MAC) {
+		// A probe taken while the machine went to sleep can report a
+		// placeholder address; keep the one a wake packet reaches.
+		updated.Power.MAC, updated.Power.Iface, updated.Power.Broadcast = m.Power.MAC, m.Power.Iface, m.Power.Broadcast
+	}
+	if cur, ok, _ := c.store.GetMachine(m.Name); ok {
+		keepCoordinatorFields(&updated, cur)
+	}
+	if updated.Version == "" {
+		updated.Version = m.Version
+	}
+	updated.Online = true
+	updated.OfflineSince = time.Time{}
+	_ = c.store.UpsertMachine(updated)
+}
+
+// CheckAgain probes a machine now, detecting its power settings afresh
+// (someone just installed the polkit rule or turned Wake-on-LAN on), and
+// returns it as status shows it.
+func (c *Coordinator) CheckAgain(name string) (model.MachineStatus, error) {
+	m, err := c.resolveMachine(name)
+	if err != nil {
+		return model.MachineStatus{}, err
+	}
+	if m.SSHHost == "local" {
+		c.storeLocalProbe(m, worker.ProbeWith(m.Name, "local", true))
+	} else {
+		if !m.Online {
+			return model.MachineStatus{}, fmt.Errorf("%s is %s; check again once it is back", m.Name, m.MachineState())
+		}
+		if err := c.probeRemote(m, true); err != nil {
+			return model.MachineStatus{}, fmt.Errorf("checking %s: %w", m.Name, err)
+		}
+	}
+	st, err := c.Status()
+	if err != nil {
+		return model.MachineStatus{}, err
+	}
+	for _, ms := range st.Machines {
+		if ms.Name == m.Name {
+			return ms, nil
+		}
+	}
+	return model.MachineStatus{}, fmt.Errorf("no machine named %q", name)
 }
 
 func (c *Coordinator) failRunningJobsOnOfflineMachine(m model.Machine) {
@@ -767,6 +815,9 @@ func (c *Coordinator) scheduleTick() {
 		if j.AttachedTo != "" {
 			continue
 		}
+		if _, ok := c.requeueing[j.ID]; ok {
+			continue // its stopped machine is still ending the last run
+		}
 		if !j.Detached {
 			if j.SubmitterPID > 0 && !processAlive(j.SubmitterPID) {
 				j.State = model.StateCancelled
@@ -813,6 +864,9 @@ func (c *Coordinator) scheduleTick() {
 		m   model.Machine
 	}
 	c.held = map[string]string{}
+	for id, why := range c.requeueing {
+		c.held[id] = why
+	}
 	for _, act := range actions {
 		switch act.Kind {
 		case sched.ActionWait:
@@ -823,6 +877,9 @@ func (c *Coordinator) scheduleTick() {
 				continue
 			}
 			if act.GrantedCores > 0 && act.GrantedCores < j.Needs.Cores {
+				if j.AskedCores == 0 {
+					j.AskedCores = j.Needs.Cores // asked again if it goes back to the queue
+				}
 				j.Needs.Cores = act.GrantedCores
 			}
 			if act.ClampMemMB > 0 {
@@ -862,6 +919,7 @@ func (c *Coordinator) scheduleTick() {
 const MinOwnMemMB = 512
 
 func (c *Coordinator) runJob(j model.Job, m model.Machine) {
+	defer c.trackRun(j)()
 	ctx, cancel := context.WithCancel(context.Background())
 	c.mu.Lock()
 	c.cancels[j.ID] = cancel
@@ -873,7 +931,15 @@ func (c *Coordinator) runJob(j model.Job, m model.Machine) {
 		c.mu.Unlock()
 	}()
 
-	logFile, err := os.Create(j.LogPath)
+	// A later attempt (an infra retry, or a run after its machine was
+	// stopped) adds to the log: what ran before, and why it ran again,
+	// stay readable. The attach offset counts only this attempt's output.
+	logFlags := os.O_CREATE | os.O_WRONLY | os.O_TRUNC
+	if j.Attempt() > 0 {
+		logFlags = os.O_CREATE | os.O_WRONLY | os.O_APPEND
+		_ = os.WriteFile(attachOffsetPath(j.LogPath), []byte("0"), 0o600)
+	}
+	logFile, err := os.OpenFile(j.LogPath, logFlags, 0o600)
 	if err != nil {
 		c.finishJob(j.ID, model.StateLost, 1, 0, 0, 0, "create log: "+err.Error(), "infra", m)
 		return
@@ -923,7 +989,7 @@ func (c *Coordinator) runJob(j model.Job, m model.Machine) {
 	}
 	req := worker.ExecRequest{
 		JobID:         j.ID,
-		Attempt:       j.Retries,
+		Attempt:       j.Attempt(),
 		Command:       j.Command,
 		WorkDir:       j.WorkDir,
 		WorkSubdir:    j.WorkSubdir,
@@ -959,7 +1025,7 @@ func (c *Coordinator) runJob(j model.Job, m model.Machine) {
 
 	if m.SSHHost == "local" {
 		req = c.withRegistry(req)
-		if worker.IsJobScopeActive(j.ID, j.Retries) {
+		if worker.IsJobScopeActive(j.ID, j.Attempt()) {
 			// Scope is already running (never start a second copy); adopt and attach.
 			offset := readAttachOffset(j.LogPath)
 			_ = logFile.Close()
@@ -1056,6 +1122,7 @@ func readAttachOffset(logPath string) int64 {
 }
 
 func (c *Coordinator) attachAndFinish(j model.Job, m model.Machine, offset int64, capMem int) {
+	defer c.trackRun(j)()
 	var ctx context.Context
 	var cancel context.CancelFunc
 	if j.TimeoutSec > 0 && !j.StartedAt.IsZero() {
@@ -1091,7 +1158,7 @@ func (c *Coordinator) attachAndFinish(j model.Job, m model.Machine, offset int64
 	var res worker.ExecResult
 	if m.SSHHost == "local" {
 		var ok bool
-		res, ok = worker.Attach(ctx, j.ID, j.Retries, offset, &countingWriter{w: logFile, base: offset, path: attachOffsetPath(j.LogPath)})
+		res, ok = worker.Attach(ctx, j.ID, j.Attempt(), offset, &countingWriter{w: logFile, base: offset, path: attachOffsetPath(j.LogPath)})
 		if !ok {
 			if ctx.Err() == context.DeadlineExceeded && !c.isStopping() {
 				c.stopOnWorker(m, j.ID)
@@ -1103,7 +1170,7 @@ func (c *Coordinator) attachAndFinish(j model.Job, m model.Machine, offset int64
 	} else {
 		for {
 			cw := &countingWriter{w: logFile, base: offset, path: attachOffsetPath(j.LogPath)}
-			res = c.remoteFor(m).AttachJob(ctx, j.ID, j.Retries, offset, cw)
+			res = c.remoteFor(m).AttachJob(ctx, j.ID, j.Attempt(), offset, cw)
 			offset += cw.n
 			// A dropped link (the worker restarting to update, a network blip)
 			// leaves the job running on the worker: attach again once the
@@ -1143,9 +1210,10 @@ func (c *Coordinator) completeJobExecution(ctx context.Context, j model.Job, m m
 	if c.isStopping() {
 		return
 	}
-	// If cancelled or preempted externally, do not overwrite state.
+	// If cancelled or preempted externally, or sent back to the queue
+	// (its machine was stopped), do not overwrite state.
 	cur, ok, _ := c.store.GetJob(j.ID)
-	if !ok || cur.State != model.StateRunning {
+	if !ok || cur.State != model.StateRunning || cur.Attempt() != j.Attempt() {
 		return
 	}
 
@@ -1246,6 +1314,11 @@ func (c *Coordinator) handleMemoryCapOOM(j model.Job, m model.Machine, capMemMB,
 }
 
 func (c *Coordinator) handleInfraFailure(j model.Job, m model.Machine, reason string, peakMemMB int) {
+	if cur, ok, _ := c.store.GetJob(j.ID); !ok || cur.State != model.StateRunning || cur.Attempt() != j.Attempt() {
+		// Cancelled, or back in the queue because its machine was stopped:
+		// this run ending is no failure, and uses up no retry.
+		return
+	}
 	now := time.Now()
 	dur := now.Sub(j.StartedAt).Seconds()
 	_ = c.store.RecordHistory(j.Kind, m.Name, dur, peakMemMB, "infra", now)
@@ -1292,7 +1365,9 @@ func (c *Coordinator) finishJob(jobID string, state model.JobState, exitCode, pe
 	now := time.Now()
 	c.mu.Lock()
 	j, ok, _ := c.store.GetJob(jobID)
-	if !ok || j.State.Terminal() {
+	if !ok || j.State != model.StateRunning {
+		// Already over, or back in the queue (its machine was stopped):
+		// the run that ended here no longer decides how the job ends.
 		c.mu.Unlock()
 		return
 	}
@@ -1611,9 +1686,9 @@ func (c *Coordinator) addRoutes(mux *http.ServeMux, remote bool) {
 		}
 		writeJSON(w, ms, err)
 	}))
-	// Pause, resume and auto-sleep: from the coordinator's machine for any
-	// machine; from another joined machine only for itself (a person at the
-	// zenbook pauses the zenbook).
+	// Stop using, use again, auto-sleep and check again: from the
+	// coordinator's machine for any machine; from another joined machine
+	// only for itself (a person at the zenbook stops using the zenbook).
 	onlyItself := func(w http.ResponseWriter, r *http.Request, name string) bool {
 		from := clientMachine(r)
 		if from == "" {
@@ -1642,18 +1717,25 @@ func (c *Coordinator) addRoutes(mux *http.ServeMux, remote bool) {
 				name = from
 			}
 			if name == "" {
-				http.Error(w, "name the machine (takt pause <machine>)", 400)
+				http.Error(w, "name the machine (takt stop-using <machine>)", 400)
 				return
 			}
 			if !onlyItself(w, r, name) {
 				return
 			}
-			m, err := c.SetPaused(name, on)
-			writeJSON(w, PauseResult{Machine: m, Running: c.runningOn(m.Name)}, err)
+			res, err := c.StopUsing(name, on)
+			writeJSON(w, res, err)
 		}
 	}
 	mux.HandleFunc("POST /pause", withVersion(pause(true)))
 	mux.HandleFunc("POST /resume", withVersion(pause(false)))
+	mux.HandleFunc("POST /machines/{name}/check", withVersion(func(w http.ResponseWriter, r *http.Request) {
+		if !onlyItself(w, r, r.PathValue("name")) {
+			return
+		}
+		ms, err := c.CheckAgain(r.PathValue("name"))
+		writeJSON(w, ms, err)
+	}))
 	mux.HandleFunc("POST /machines", withVersion(admin(func(w http.ResponseWriter, r *http.Request) {
 		var m model.Machine
 		dec := json.NewDecoder(r.Body)
@@ -1867,21 +1949,13 @@ func explainRefusals(j model.Job, n model.Needs, machines []model.MachineStatus,
 			featMatch = append(featMatch, m)
 		}
 	}
-	// Paused machines come last: what keeps the others busy says more.
+	// Stopped machines come last: what keeps the others busy says more.
 	if len(featMatch) == 0 && len(paused) > 0 {
 		names := make([]string, len(paused))
 		for i, m := range paused {
-			names[i] = m.Name
+			names[i] = machineLabelFor(m.Machine)
 		}
-		verb := " is paused"
-		if len(names) > 1 {
-			verb = " are paused"
-		}
-		why := joinAnd(names) + verb
-		if len(n.Features) > 0 {
-			return describeNeeds(n.Features, j.Here) + ": " + why
-		}
-		return why
+		return "waits for " + joinOr(names) + " to be used again"
 	}
 	featMatch = append(featMatch, paused...)
 	if len(featMatch) == 0 {
@@ -1907,12 +1981,12 @@ func explainRefusals(j model.Job, n model.Needs, machines []model.MachineStatus,
 	return fmt.Sprintf("%s (+%d more)", reasons[0], len(reasons)-1)
 }
 
-// joinAnd lists names for people: "a", "a and b", "a, b and c".
-func joinAnd(names []string) string {
+// joinOr lists names for people: "a", "a or b", "a, b or c".
+func joinOr(names []string) string {
 	if len(names) <= 1 {
 		return strings.Join(names, "")
 	}
-	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
+	return strings.Join(names[:len(names)-1], ", ") + " or " + names[len(names)-1]
 }
 
 func normalizeKind(cmd string) string {
