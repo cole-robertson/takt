@@ -197,16 +197,16 @@ func linkHosts() []string {
 	}
 	h, _ := os.Hostname()
 	name := strings.TrimSuffix(h, ".local") + ".local"
-	return defaultLinkHosts(name, nameResolves(name), lanIPv4s(), tailscaleHosts())
+	return defaultLinkHosts(name, announcesMDNS(), lanIPv4s(), tailscaleHosts())
 }
 
-// defaultLinkHosts puts the .local name first only when it resolves here:
-// a machine that can't resolve its own .local name isn't announcing it
-// over mDNS either (Ubuntu Server without avahi), so a join line naming it
-// would fail on every other machine. Its LAN addresses work either way.
-func defaultLinkHosts(name string, resolves bool, lan, tailscale []string) []string {
+// defaultLinkHosts names the coordinator by its .local name only when it
+// announces that name over mDNS: Ubuntu Server has no avahi, and a join
+// line naming vma.local failed on every other machine with "Could not
+// resolve host". Its LAN addresses work either way.
+func defaultLinkHosts(name string, announced bool, lan, tailscale []string) []string {
 	var hosts []string
-	if resolves {
+	if announced {
 		hosts = append(hosts, name)
 	}
 	hosts = append(hosts, lan...)
@@ -217,15 +217,24 @@ func defaultLinkHosts(name string, resolves bool, lan, tailscale []string) []str
 	return splitHosts(strings.Join(hosts, ","))
 }
 
-// nameResolves reports whether this machine resolves name. A Mac always
-// announces its .local name over Bonjour.
-func nameResolves(name string) bool {
-	if runtime.GOOS == "darwin" {
+// announcesMDNS reports whether this machine answers for its .local name
+// on the network: a Mac always does (Bonjour); Linux does when avahi runs
+// or systemd-resolved has mDNS on a link. Resolving the name here proves
+// nothing: Ubuntu resolves its own .local name with no announcer running.
+func announcesMDNS() bool {
+	switch runtime.GOOS {
+	case "darwin":
 		return true
+	case "linux":
+		if _, err := os.Stat("/run/avahi-daemon/socket"); err == nil {
+			return true
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		out, _ := exec.CommandContext(ctx, "resolvectl", "status").Output()
+		return strings.Contains(string(out), "+mDNS")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	return exec.CommandContext(ctx, "getent", "ahostsv4", name).Run() == nil
+	return false
 }
 
 // lanIPv4s are this machine's private IPv4 addresses on interfaces that are
