@@ -164,3 +164,38 @@ func TestWorkerCloneKeepsGitStateOutOfTheMirror(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A fresh git init with no commits is how a new project starts: its jobs
+// must still ship to other machines rather than fall back to --here.
+func TestSnapshotOfARepositoryWithNoCommits(t *testing.T) {
+	tmp := t.TempDir()
+	repo := filepath.Join(tmp, "repo")
+	bare := filepath.Join(tmp, "bare.git")
+	if out, err := exec.Command("git", "init", "-q", repo).CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v %s", err, out)
+	}
+	_ = os.WriteFile(filepath.Join(repo, ".gitignore"), []byte("ignored.txt\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(repo, "takt.yml"), []byte("image: alpine:3.20\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(repo, "ignored.txt"), []byte("no\n"), 0o644)
+
+	snap, err := SnapshotCommit(repo)
+	if err != nil {
+		t.Fatalf("SnapshotCommit: %v", err)
+	}
+	if err := PushSnapshot(repo, bare, "refs/takt/job-1", snap); err != nil {
+		t.Fatalf("PushSnapshot: %v", err)
+	}
+	workDir, err := WorkerCheckout(filepath.Join(tmp, "cache"), "fresh", bare, "refs/takt/job-1", "job-1")
+	if err != nil {
+		t.Fatalf("WorkerCheckout: %v", err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(workDir, "takt.yml")); string(got) != "image: alpine:3.20\n" {
+		t.Fatalf("takt.yml didn't travel: %q", got)
+	}
+	if _, err := os.Stat(filepath.Join(workDir, "ignored.txt")); !os.IsNotExist(err) {
+		t.Fatal("a gitignored file travelled")
+	}
+	if out, _ := exec.Command("git", "-C", repo, "status", "--porcelain").Output(); !strings.Contains(string(out), "?? takt.yml") {
+		t.Fatalf("the snapshot touched the index: %q", out)
+	}
+}

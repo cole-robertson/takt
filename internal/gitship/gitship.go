@@ -60,11 +60,14 @@ func ProjectKey(repoRoot string) string {
 // tracked changes and untracked non-gitignored files, without touching the local stash,
 // index, or working tree.
 func SnapshotCommit(repoRoot string) (string, error) {
-	headOut, err := exec.Command("git", "-C", repoRoot, "rev-parse", "HEAD").Output()
-	if err != nil {
-		return "", fmt.Errorf("git rev-parse HEAD: %w", err)
+	// A repository with no commits yet (fresh git init) has an unborn HEAD:
+	// its snapshot is a commit of the working tree with no parent.
+	head := ""
+	if headOut, err := exec.Command("git", "-C", repoRoot, "rev-parse", "--verify", "--quiet", "HEAD^{commit}").Output(); err == nil {
+		head = strings.TrimSpace(string(headOut))
+	} else if _, err := exec.Command("git", "-C", repoRoot, "rev-parse", "--git-dir").Output(); err != nil {
+		return "", fmt.Errorf("git rev-parse --git-dir: %w", err)
 	}
-	head := strings.TrimSpace(string(headOut))
 
 	tmpIndex, err := os.CreateTemp("", "takt-index-*")
 	if err != nil {
@@ -78,8 +81,10 @@ func SnapshotCommit(repoRoot string) (string, error) {
 	env := append(os.Environ(), "GIT_INDEX_FILE="+indexPath)
 
 	// Load HEAD into temp index, then stage working tree (tracked + untracked-not-ignored).
-	if err := runGitEnv(repoRoot, env, "read-tree", head); err != nil {
-		return "", fmt.Errorf("git read-tree: %w", err)
+	if head != "" {
+		if err := runGitEnv(repoRoot, env, "read-tree", head); err != nil {
+			return "", fmt.Errorf("git read-tree: %w", err)
+		}
 	}
 	if err := runGitEnv(repoRoot, env, "add", "-A"); err != nil {
 		return "", fmt.Errorf("git add -A: %w", err)
@@ -91,9 +96,11 @@ func SnapshotCommit(repoRoot string) (string, error) {
 	tree := strings.TrimSpace(treeOut)
 
 	// If tree matches HEAD's tree, reuse HEAD directly.
-	headTreeOut, err := exec.Command("git", "-C", repoRoot, "rev-parse", "HEAD^{tree}").Output()
-	if err == nil && strings.TrimSpace(string(headTreeOut)) == tree {
-		return head, nil
+	if head != "" {
+		headTreeOut, err := exec.Command("git", "-C", repoRoot, "rev-parse", "HEAD^{tree}").Output()
+		if err == nil && strings.TrimSpace(string(headTreeOut)) == tree {
+			return head, nil
+		}
 	}
 
 	commitEnv := append(env,
@@ -102,7 +109,11 @@ func SnapshotCommit(repoRoot string) (string, error) {
 		"GIT_COMMITTER_NAME=Takt Snapshot",
 		"GIT_COMMITTER_EMAIL=takt@localhost",
 	)
-	commitOut, err := outputGitEnv(repoRoot, commitEnv, "commit-tree", tree, "-p", head, "-m", "takt working-tree snapshot")
+	args := []string{"commit-tree", tree, "-m", "takt working-tree snapshot"}
+	if head != "" {
+		args = append(args, "-p", head)
+	}
+	commitOut, err := outputGitEnv(repoRoot, commitEnv, args...)
 	if err != nil {
 		return "", fmt.Errorf("git commit-tree: %w", err)
 	}

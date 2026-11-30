@@ -64,7 +64,7 @@ func ShipProject(ctx context.Context, cl *Client, machines []model.Machine, j *m
 		repoRoot = cfgRoot
 	}
 	if repoRoot == "" {
-		runHere(j, j.WorkDir+" is not in a git repository")
+		runHere(j, j.WorkDir+" is not in a git repository", "Run git init there, and add a Dockerfile with the project's tools, to run it on any machine.")
 		return nil, nil
 	}
 
@@ -78,14 +78,14 @@ func ShipProject(ctx context.Context, cl *Client, machines []model.Machine, j *m
 			return nil, err
 		}
 		if spec == nil {
-			runHere(j, filepath.Base(repoRoot)+" has no image (no .devcontainer, Dockerfile or takt.yml image)")
+			runHere(j, filepath.Base(repoRoot)+" has no image (no .devcontainer, Dockerfile or takt.yml image)", "Add a Dockerfile with the project's tools to run it on any machine.")
 			return sealSecrets(cfg, repoRoot, machines, j), nil
 		}
 	}
 
 	snapSHA, err := gitship.SnapshotCommit(repoRoot)
 	if err != nil {
-		runHere(j, "Takt couldn't snapshot "+filepath.Base(repoRoot)+" ("+err.Error()+")")
+		runHere(j, "Takt couldn't snapshot "+filepath.Base(repoRoot)+" ("+err.Error()+")", "")
 		return sealSecrets(cfg, repoRoot, machines, j), nil
 	}
 	repoID := gitship.RepoID(repoRoot)
@@ -124,9 +124,12 @@ func ShipProject(ctx context.Context, cl *Client, machines []model.Machine, j *m
 }
 
 // runHere makes j a --here job, saying why: Takt has nothing else to run it in.
-func runHere(j *model.Job, why string) {
+func runHere(j *model.Job, why, fix string) {
 	j.Here = true
-	fmt.Fprintf(os.Stderr, "takt: %s, so this job runs here (--here), in this checkout as it is. Add a Dockerfile with the project's tools to run it on any machine.\n", why)
+	if fix != "" {
+		fix = " " + fix
+	}
+	fmt.Fprintf(os.Stderr, "takt: %s, so this job runs here (--here), in this checkout as it is.%s\n", why, fix)
 }
 
 // sealSecrets resolves the secrets the project's config gives j (its own
