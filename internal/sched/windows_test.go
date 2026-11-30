@@ -9,7 +9,8 @@ import (
 )
 
 func winHost(name string, features ...string) model.Machine {
-	return model.Machine{Name: name, OS: "linux", Arch: "amd64", Link: true, Online: true, Cores: 24, MemTotalMB: 61440, MemAvailMB: 50000,
+	on := true
+	return model.Machine{Name: name, OS: "linux", Arch: "amd64", Link: true, Online: true, WindowsVMs: &on, Cores: 24, MemTotalMB: 61440, MemAvailMB: 50000,
 		Features: append([]string{"linux", "amd64", "kvm", "docker"}, features...), Docker: &model.DockerEngine{CPUs: 24, MemMB: 61440}}
 }
 
@@ -126,5 +127,15 @@ func TestWindowsWaitSaysWhatTheHostsAreDoing(t *testing.T) {
 	}
 	if _, ok := WindowsVMWait([]model.Machine{workstation}, []string{"cuda"}); ok {
 		t.Error("a job that doesn't ask for Windows")
+	}
+	// Windows VMs are off unless someone turns them on: with none on, the
+	// reason says how, whatever the KVM hosts are doing.
+	off := workstation
+	off.WindowsVMs = nil
+	if got, ok := WindowsVMWait([]model.Machine{off, {Name: "mac", OS: "darwin"}}, feats); !ok || got != WindowsVMsOff {
+		t.Errorf("none on: %q", got)
+	}
+	if !strings.Contains(WindowsVMsOff, "no machine has Windows VMs on") {
+		t.Error(WindowsVMsOff)
 	}
 }

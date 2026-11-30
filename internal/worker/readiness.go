@@ -28,12 +28,16 @@ import (
 // macImages are the Tart images a Mac keeps, in the order it downloads
 // them: the Linux VM and the macOS base image first (most jobs need one of
 // them), the 71 GB Xcode image last (only Xcode and simulator jobs wait).
+// What its settings turn off (the Linux VM, macOS VMs) it doesn't get.
 func macImages() []macImage {
-	return []macImage{
-		{LinuxVMImage, "Linux VM image", true},
-		{MacOSBaseImage, "macOS image", true},
-		{MacOSXcodeImage, "macOS Xcode image", false},
+	var imgs []macImage
+	if linuxVMOn() {
+		imgs = append(imgs, macImage{LinuxVMImage, "Linux VM image", true})
 	}
+	if macOSVMsOn() {
+		imgs = append(imgs, macImage{MacOSBaseImage, "macOS image", true}, macImage{MacOSXcodeImage, "macOS Xcode image", false})
+	}
+	return imgs
 }
 
 type macImage struct {
@@ -110,6 +114,9 @@ func gpuRuntimeReadiness(m model.Machine) (model.ReadyItem, bool) {
 }
 
 func macReadiness() []model.ReadyItem {
+	if len(macImages()) == 0 {
+		return nil // its VMs are off: it needs nothing
+	}
 	if tartBin() == "" {
 		return []model.ReadyItem{{What: "Tart", Detail: "not installed", Fix: "run the join line from takt join-command on this Mac again", Blocking: true}}
 	}

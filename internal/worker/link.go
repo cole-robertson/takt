@@ -34,7 +34,7 @@ var LinkCommands = map[string]bool{
 	"reap": true, "receive-bundle": true, "collect-artifacts": true,
 	"fetch-canary": true, "version": true, "sleep": true, "send-wake": true, "stay-awake": true,
 	"interactive": true, "desktop": true, // desktop: the name before Interactive, for one release
-	"windows-vm": true, "windows-image": true,
+	"windows-vm": true, "windows-image": true, "capabilities": true,
 }
 
 const serviceName = "takt-worker"

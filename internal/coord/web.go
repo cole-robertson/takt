@@ -29,13 +29,14 @@ func (c *Coordinator) WebHandler() http.Handler {
 		writeJSON(w, st, err)
 	})
 	// Waking and sleeping a machine, stopping and using it again, auto-sleep,
-	// Interactive mode and checking its power again are what the dashboard
+	// Interactive mode, what it runs and checking its power again are what the dashboard
 	// changes. They answer only this machine, and only requests with a
 	// header a cross-site form or image can't send, so another site open in
 	// the browser can't trigger them.
 	type dashReq struct {
 		Machine string `json:"machine"`
 		On      *bool  `json:"on"`
+		Key     string `json:"key,omitempty"` // which capability, for /api/capability
 	}
 	machineFrom := func(w http.ResponseWriter, r *http.Request, what string) (dashReq, bool) {
 		host, _, _ := net.SplitHostPort(r.RemoteAddr)
@@ -123,6 +124,24 @@ func (c *Coordinator) WebHandler() http.Handler {
 		m, _, _ := c.store.GetMachine(req.Machine)
 		writeJSON(w, map[string]any{"machine": req.Machine, "interactive": *req.On, "applied": m.InteractiveApplied}, nil)
 	}
+	// The same as takt machine set <m> --windows, --macos or --linux-vm on|off:
+	// one of what the machine runs besides containers, from its menu.
+	mux.HandleFunc("POST /api/capability", func(w http.ResponseWriter, r *http.Request) {
+		req, ok := machineFrom(w, r, "changing what a machine runs")
+		if !ok {
+			return
+		}
+		if req.On == nil || req.Key == "" {
+			http.Error(w, `{"error":"which setting, on or off?"}`, http.StatusBadRequest)
+			return
+		}
+		if err := c.SetCapabilityFrom(req.Machine, req.Key, *req.On, "the dashboard ("+r.RemoteAddr+")"); err != nil {
+			conflict(w, err)
+			return
+		}
+		m, _, _ := c.store.GetMachine(req.Machine)
+		writeJSON(w, map[string]any{"machine": req.Machine, "capabilities": m.Capabilities()}, nil)
+	})
 	mux.HandleFunc("POST /api/interactive", setInteractive)
 	mux.HandleFunc("POST /api/desktop", setInteractive)
 	// Sleep now: the same as takt sleep <m>.

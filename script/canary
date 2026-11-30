@@ -125,6 +125,12 @@ while IFS= read -r line; do
   if [[ $machine == @* ]]; then
     want=${machine#@}
     machine=$("$TAKT" status --json | python3 -c 'import json,sys; ms=[m["name"] for m in json.load(sys.stdin)["machines"] if sys.argv[1] in (m.get("features") or []) and m["online"] and m.get("state","ready")=="ready"]; print(ms[0] if ms else "")' "$want")
+    # Windows VMs are a machine setting, off unless someone turns them on:
+    # with none on, the Windows probe has nowhere to run, and says so.
+    if [ -z "$machine" ] && [[ $want == windows-vm ]] && ! "$TAKT" status --json | python3 -c 'import json,sys; sys.exit(0 if any(m.get("windows_vms") for m in json.load(sys.stdin)["machines"]) else 1)'; then
+      printf '%s\t%s\t%s\t%s\n' "$name" "@$want" "-" "skipped (no machine has Windows VMs on)" >> "$RUN/jobs"
+      continue
+    fi
     if [ -z "$machine" ]; then
       printf '%s\t%s\t%s\t%s\n' "$name" "@$want" "-" "skipped (no ready machine has $want)" >> "$RUN/jobs"
       continue

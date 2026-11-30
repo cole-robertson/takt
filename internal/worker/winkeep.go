@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -169,8 +170,10 @@ func onBatteryIn(root string) bool {
 // Windows VMs: from the coordinator's registry, or by building it when the
 // coordinator says this host is the one to. The build and the pull run as
 // processes of their own, so they survive worker restarts.
+// It runs on every machine that could have Windows VMs, and does nothing
+// while they are off: turning them on starts the image within a minute.
 func keepWindowsImage(ctx context.Context) {
-	if !windowsVMsWanted() {
+	if !windowsVMsCapable() {
 		return
 	}
 	for {
@@ -280,6 +283,93 @@ func spawnWindowsImageJob(dir string, args ...string) error {
 		return err
 	}
 	return cmd.Process.Release()
+}
+
+// removeWindowsImage is what turning Windows VMs off does here: it stops
+// the image build or download (by the PID in its lock) and the VMs that
+// build boots, and deletes the image, its downloads and its state. A job VM
+// still running keeps the jobs directory (its overlay) until it ends.
+func removeWindowsImage() []string {
+	return removeWindowsImageIn(windowsImageDir())
+}
+
+func removeWindowsImageIn(dir string) []string {
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) == 0 {
+		return nil
+	}
+	var lines []string
+	if winBuildRunning(dir) {
+		if pid := buildLockPID(dir); pid > 0 && pid != os.Getpid() {
+			_ = syscall.Kill(pid, syscall.SIGTERM)
+			for i := 0; i < 20 && winBuildRunning(dir); i++ {
+				time.Sleep(500 * time.Millisecond)
+			}
+			if winBuildRunning(dir) {
+				_ = syscall.Kill(pid, syscall.SIGKILL)
+			}
+			lines = append(lines, fmt.Sprintf("stopped the Windows image build or download (process %d)", pid))
+		}
+	}
+	jobsLive := false
+	if lookTool("virsh") {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		running := map[string]bool{}
+		if out, err := virsh(ctx, "list", "--name"); err == nil {
+			for _, n := range strings.Fields(out) {
+				running[n] = true
+			}
+		}
+		// Only the domains of this directory's builds: another Takt's on
+		// this machine (a test's, a second coordinator's) are not ours.
+		imgs, _ := os.ReadDir(filepath.Join(dir, "images"))
+		for _, e := range imgs {
+			for _, n := range []string{winBuildPrefix + e.Name(), winCheckPrefix + e.Name()} {
+				if running[n] {
+					_, _ = virsh(ctx, "destroy", n)
+					lines = append(lines, "stopped "+n)
+				}
+			}
+		}
+		jobs, _ := os.ReadDir(filepath.Join(dir, "jobs"))
+		for _, e := range jobs {
+			jobsLive = jobsLive || running[e.Name()]
+		}
+	}
+	size := dirSize(dir)
+	for _, e := range entries {
+		if e.Name() == "jobs" && jobsLive {
+			continue
+		}
+		_ = os.RemoveAll(filepath.Join(dir, e.Name()))
+	}
+	if !jobsLive {
+		_ = os.Remove(dir)
+	}
+	lines = append(lines, fmt.Sprintf("Windows VMs are off: deleted the Windows image and its downloads (%s)", humanBytes(size)))
+	return lines
+}
+
+// buildLockPID is the process holding dir's build lock, or 0.
+func buildLockPID(dir string) int {
+	raw, err := os.ReadFile(filepath.Join(dir, "build.lock"))
+	if err != nil {
+		return 0
+	}
+	pid, _ := strconv.Atoi(strings.TrimSpace(string(raw)))
+	return pid
+}
+
+func dirSize(dir string) int64 {
+	var n int64
+	_ = filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		if err == nil && d.Type().IsRegular() {
+			n += allocatedBytes(p) // disks are sparse: what they take on disk
+		}
+		return nil
+	})
+	return n
 }
 
 // pruneWindowsImages deletes images other than the current one once no

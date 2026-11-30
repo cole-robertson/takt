@@ -292,7 +292,39 @@ header {
 .pc-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
 .pc-status { color: var(--muted); font: 500 11px/1.3 "JetBrains Mono", monospace; overflow-wrap: anywhere; min-width: 0; }
 .c-power { grid-column: 1 / -1; min-width: 0; }
-.c-power .power-card { margin: 4px 0 0; }
+.c-power .power-card, .c-power .m-menu { margin: 4px 0 0; }
+/* A machine's menu (its ⋯ button), under its header like the card above:
+   Run jobs here, and what it runs besides containers, each a toggle with a
+   line on what it does. What the machine can't have is greyed, with why. */
+.menu-slot:empty { display: none; }
+.wake-btn.menu-btn { padding: 3px 6px; letter-spacing: 1px; }
+.wake-btn.menu-btn[aria-expanded="true"] { border-color: var(--muted); background: color-mix(in srgb, var(--text) 8%, var(--surface)); }
+.m-menu {
+  display: grid;
+  gap: 8px;
+  margin: 2px 0 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--muted);
+  border-radius: 6px;
+  font: 500 12px/1.45 "Inter", sans-serif;
+  min-width: 0;
+}
+.mm-head { font: 600 10.5px/1.2 "JetBrains Mono", monospace; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.mm-row { display: grid; grid-template-columns: minmax(9.5em, auto) minmax(0, 1fr); align-items: baseline; gap: 4px 10px; min-width: 0; }
+.mm-row .wake-btn { justify-self: start; padding: 5px 9px; }
+.mm-row .mm-info { justify-self: start; font: 600 10.5px/1 "JetBrains Mono", monospace; padding: 5px 0; }
+.mm-why { color: var(--muted); overflow-wrap: anywhere; min-width: 0; }
+.mm-row.unavailable .wake-btn { color: var(--muted); border-style: dashed; }
+.mm-row.unavailable .mm-why { font-style: italic; }
+.mm-sep { height: 1px; background: var(--line); }
+.mm-status { color: var(--muted); font: 500 11px/1.3 "JetBrains Mono", monospace; overflow-wrap: anywhere; }
+.mm-status:empty { display: none; }
+.c-away-menu:empty { display: none; }
+.c-away-menu { flex-basis: 100%; min-width: 0; }
+@media (max-width: 480px) {
+  .mm-row { grid-template-columns: minmax(0, 1fr); gap: 3px; }
+}
 .ready-list { display: grid; gap: 6px; margin: 2px 0 8px; }
 .ready-list:empty { display: none; }
 .ready-item {
@@ -1163,6 +1195,62 @@ document.addEventListener('click', async (e) => {
   btn.textContent = 'Sleep';
   btn.disabled = false;
 }, true);
+// A machine's menu: one open at a time, opened and closed by its ⋯ button,
+// closed by Escape or a click outside it.
+let menuOpen = params.get('menu') || '';
+const menuMsg = new Map(); // machine -> what its last change said
+function setMenu(name, focusBtn) {
+  const was = menuOpen;
+  menuOpen = name;
+  if (lastStatus) render(lastStatus);
+  const sel = (n) => `[data-menu="${CSS.escape(n)}"]`;
+  if (name) {
+    const first = [...document.querySelectorAll(`#menu-${CSS.escape(name)} button:not([disabled])`)].find(b => b.getClientRects().length);
+    if (first) first.focus();
+  } else if (focusBtn && was) {
+    const b = [...document.querySelectorAll(sel(was))].find(b => b.getClientRects().length);
+    if (b) b.focus();
+  }
+}
+document.addEventListener('click', (e) => {
+  const btn = e.target.closest('.wake-btn[data-menu]');
+  if (btn) {
+    setMenu(menuOpen === btn.dataset.menu ? '' : btn.dataset.menu, false);
+    return;
+  }
+  if (menuOpen && !e.target.closest('.m-menu')) setMenu('', false);
+}, true);
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && menuOpen) setMenu('', true);
+});
+// A capability's toggle in the menu, as takt machine set --windows, --macos
+// or --linux-vm on|off. Turning Windows VMs off deletes the machine's
+// Windows image: it is the user's toggle, so it doesn't ask.
+document.addEventListener('click', async (e) => {
+  const btn = e.target.closest('.wake-btn[data-cap]');
+  if (!btn || btn.disabled) return;
+  const name = btn.dataset.machine, key = btn.dataset.cap;
+  const on = btn.getAttribute('aria-pressed') !== 'true';
+  const label = btn.textContent;
+  btn.disabled = true;
+  let msg;
+  try {
+    const { ok, out } = await postJSON('/api/capability', { machine: name, key, on });
+    if (ok) {
+      msg = `${label} ${on ? 'on' : 'off'}` + (key === 'windows_vms' ? (on ? ': it gets the Windows image within a minute' : ': its Windows image is being deleted') : '');
+      menuMsg.set(name, msg);
+      patchMachine(name, { capabilities: out.capabilities || [], [key]: on });
+    } else {
+      menuMsg.set(name, out.error || `Turning ${label} ${on ? 'on' : 'off'} failed`);
+      if (lastStatus) render(lastStatus);
+    }
+  } catch (err) {
+    menuMsg.set(name, `Turning ${label} ${on ? 'on' : 'off'} failed`);
+    if (lastStatus) render(lastStatus);
+  }
+  const again = [...document.querySelectorAll(`.wake-btn[data-cap="${key}"][data-machine="${CSS.escape(name)}"]`)].find(b => b.getClientRects().length);
+  if (again) again.focus();
+}, true);
 // Open or close a machine's Can't auto-sleep card.
 const powerOpen = new Set((params.get('power') || '').split(',').filter(Boolean));
 const powerUi = new Map(); // machine -> { busy, msg, copied, copiedAt }: survives redraws
@@ -1257,7 +1345,7 @@ function machineCtls(m) {
   }
   // An offline machine, or one waiting for login, has nothing to set.
   const desk = (m.online || asleep) ? interactiveBtn(m) : '';
-  return `<span class="ctls">${sleep}${desk}${stopCtl(m)}</span>`;
+  return `<span class="ctls">${sleep}${desk}${menuBtn(m)}</span>`;
 }
 // Auto-sleep is a toggle: pressed and quietly filled when on.
 function autoBtn(m) {
@@ -1320,16 +1408,56 @@ function powerCardHTML(m) {
     <div class="pc-foot"><button class="wake-btn" type="button" data-check-again="${esc(m.name)}"${ui.busy ? ' disabled' : ''}>Check again</button><span class="pc-status" role="status">${esc(ui.msg || 'After the fix, check again.')}</span></div>
   </div>`;
 }
-// the rightmost control.
-// Use is a toggle like Auto-sleep and Interactive: pressed while Takt runs
-// jobs here. Turning it off stops the jobs running here and sends them back
-// to the queue, so they run elsewhere.
-function stopCtl(m) {
+// The machine's ⋯ button, its rightmost control: it opens the machine's
+// menu under its header, with the settings changed now and then (Run jobs
+// here, and what it runs besides containers), so the row keeps only the
+// everyday toggles. A machine that is offline has none.
+function menuBtn(m) {
+  const { asleep, paused } = machineState(m);
+  if (!m.online && !asleep && !paused) return '';
+  const open = menuOpen === m.name;
+  return `<button class="wake-btn menu-btn" type="button" data-menu="${esc(m.name)}" aria-expanded="${open}" aria-haspopup="true" aria-label="${esc(`Settings for ${machineLabel(m)}`)}" title="Run jobs here, and what it runs">⋯</button>`;
+}
+// A machine with Run jobs here off says so on its row, so it shows at a glance.
+function notUsedTag(m) {
+  return `<span class="paused-tag" title="${esc(`Not used since ${fmtHHMM(m.paused_since)}: Takt runs nothing here. Turn Run jobs here on in its ⋯ menu`)}">not used</span>`;
+}
+// What a machine runs besides containers, as its capabilities say, with a
+// line on what each does.
+const capNotes = {
+  windows_vms: [`Windows jobs, each in a fresh VM. It keeps a 25 GB Windows image; turning this off deletes it`, `Turn on to run Windows jobs here, each in a fresh VM; it first gets the 25 GB Windows image`],
+  macos_vms: [`macOS jobs, each in a fresh VM`, `Takt sends this Mac no macOS jobs and downloads no macOS images`],
+  linux_vm: [`Container jobs run in one Linux VM that starts when a job needs it`, `Takt sends this Mac no container jobs`],
+};
+// menuHTML is a machine's open menu: Run jobs here (turning it off stops
+// the jobs running here and sends them back to the queue), then what it
+// runs. Toggles that the machine can't have are greyed, with why.
+function menuHTML(m) {
+  if (menuOpen !== m.name) return '';
   const { paused } = machineState(m);
-  if (paused) {
-    return `<button class="wake-btn" type="button" data-resume="${esc(m.name)}" aria-pressed="false" title="${esc(`Not used since ${fmtHHMM(m.paused_since)}: Takt runs nothing here. Turn on to run jobs here again`)}">Use</button>`;
-  }
-  return m.online ? `<button class="wake-btn" type="button" data-pause="${esc(m.name)}" aria-pressed="true" title="Takt runs jobs here. Turn off to run nothing here: the jobs running here go back to the queue and run elsewhere">Use</button>` : '';
+  const name = machineLabel(m);
+  const use = paused
+    ? `<button class="wake-btn" type="button" data-resume="${esc(m.name)}" aria-pressed="false">Run jobs here</button><span class="mm-why">${esc(`Off since ${fmtHHMM(m.paused_since)}: Takt runs nothing here`)}</span>`
+    : `<button class="wake-btn" type="button" data-pause="${esc(m.name)}" aria-pressed="true">Run jobs here</button><span class="mm-why">Turning it off sends the jobs running here back to the queue, to run elsewhere</span>`;
+  const mac = m.os === 'darwin';
+  const containers = mac
+    ? `<span class="mm-info">Containers</span><span class="mm-why">in the Linux VM below</span>`
+    : `<span class="mm-info">Containers</span><span class="mm-why">always, in Docker${m.docker ? '' : ' (once Docker works here)'}</span>`;
+  const caps = (m.capabilities || []).map(c => {
+    if (c.why_not) {
+      return `<div class="mm-row unavailable"><button class="wake-btn" type="button" data-cap="${esc(c.key)}" data-machine="${esc(m.name)}" aria-pressed="false" disabled>${esc(c.label)}</button><span class="mm-why">${esc(sentence(c.why_not))}</span></div>`;
+    }
+    const note = (capNotes[c.key] || ['', ''])[c.on ? 0 : 1];
+    return `<div class="mm-row"><button class="wake-btn" type="button" data-cap="${esc(c.key)}" data-machine="${esc(m.name)}" aria-pressed="${!!c.on}">${esc(c.label)}</button><span class="mm-why">${esc(note)}</span></div>`;
+  }).join('');
+  return `<div class="m-menu" id="menu-${esc(m.name)}" role="group" aria-label="${esc(`Settings for ${name}`)}">
+    <div class="mm-row">${use}</div>
+    <div class="mm-sep"></div>
+    <div class="mm-head">Runs</div>
+    <div class="mm-row">${containers}</div>
+    ${caps}
+    <div class="mm-status" role="status">${esc(menuMsg.get(m.name) || '')}</div>
+  </div>`;
 }
 const esc = (s) => String(s||'').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const dirBase = (p) => {
@@ -2096,13 +2224,16 @@ function renderCompact(running, machines, nowMs) {
       const tip = ready.map(r => `${r.what}: ${r.detail}${r.fix ? ' (' + r.fix + ')' : ''}`).join('\n');
       stateTag = `<span class="warn-tag" title="${esc(tip)}">${esc(st)}${prog ? ' ' + Math.round(prog.percent) + '%' : ''}</span>`;
     }
-    const count = rows.length ? `<strong>${rows.length}</strong> ${rows.length === 1 ? 'job' : 'jobs'}` : (st === 'stopped' ? 'Stopped' : 'Idle');
+    const count = rows.length ? `<strong>${rows.length}</strong> ${rows.length === 1 ? 'job' : 'jobs'}` : (st === 'stopped' ? 'No jobs' : 'Idle');
     const card = powerCardHTML(m);
+    const menu = menuHTML(m);
+    const usedTag = machineState(m).paused ? notUsedTag(m) : '';
     return `<div class="c-mrow" data-machine="${esc(m.name)}">
-      <div class="c-id"><span class="dot ${dotClass}"></span><span class="c-name">${esc(machineLabel(m))}</span>${stateTag}${machineCtls(m)}</div>
+      <div class="c-id"><span class="dot ${dotClass}"></span><span class="c-name">${esc(machineLabel(m))}</span>${stateTag}${usedTag}${machineCtls(m)}</div>
       <div class="c-bar"><span class="alloc-lbl">CPU</span><div class="strip" aria-label="cores reserved by job">${a.coreSegs}</div><span class="alloc-cap" title="${a.resCores} of ${m.cores || 0} cores reserved"><strong>${a.resCores}</strong>/${m.cores || 0}</span></div>
       <div class="c-bar"><span class="alloc-lbl">MEM</span><div class="strip" aria-label="memory reserved by job">${a.memSegs}</div><span class="alloc-cap" title="${fmtMem(a.resMem)} of ${fmtMem(m.mem_total_mb)} reserved"><strong>${fmtMem(a.resMem)}</strong>/${fmtMem(m.mem_total_mb)}</span></div>
       <div class="c-count">${count}</div>
+      ${menu ? `<div class="c-power">${menu}</div>` : ''}
       ${card ? `<div class="c-power">${card}</div>` : ''}
       ${rows.length ? `<div class="c-jobs jobrows">${rows.map(renderJobRow).join('')}</div>` : ''}
     </div>`;
@@ -2117,9 +2248,11 @@ function renderCompact(running, machines, nowMs) {
     return `<span class="c-away-item" data-machine="${esc(m.name)}"><span class="dot ${waitLogin ? 'warn' : dotClass}"></span>${name} ${esc(offLabel)}${machineCtls(m)}</span>`;
   }).join('');
 
+  // The menu of an asleep machine opens under the line of away machines.
+  const away = machines.find(m => !m.online && m.name === menuOpen);
   setHTML(document.getElementById('compact'), `
     <div class="c-machines">${rowsHTML}</div>
-    <div class="c-away">${awayHTML}</div>`);
+    <div class="c-away">${awayHTML}<div class="c-away-menu">${away ? menuHTML(away) : ''}</div></div>`);
 }
 
 // The queue. Jobs that wait for the same room (every machine they could use
@@ -2243,7 +2376,7 @@ function render(st) {
       laneEl = document.createElement('section');
       laneEl.className = 'lane';
       laneEl.setAttribute('data-machine', m.name);
-      laneEl.innerHTML = `<div class="lane-head"></div><div class="ready-list"></div><div class="power-slot"></div><div class="lane-stats"></div><div class="oma-drawer"></div><div class="alloc"></div><div class="jobrows"></div><div class="exit-row"></div>`;
+      laneEl.innerHTML = `<div class="lane-head"></div><div class="menu-slot"></div><div class="ready-list"></div><div class="power-slot"></div><div class="lane-stats"></div><div class="oma-drawer"></div><div class="alloc"></div><div class="jobrows"></div><div class="exit-row"></div>`;
       laneEl.querySelector('.lane-stats').addEventListener('click', () => {
         if (expandedStats.has(m.name)) expandedStats.delete(m.name);
         else expandedStats.add(m.name);
@@ -2261,16 +2394,24 @@ function render(st) {
       : st === 'asleep'
         ? `<span class="asleep-tag">asleep since ${esc(fmtHHMM(m.asleep_since))}</span>`
         : '';
+    const usedTag = machineState(m).paused ? notUsedTag(m) : '';
 
     setHTML(laneEl.querySelector('.lane-head'), `
       <div class="lane-id">
         <span class="dot ${dotClass}"></span>
         <span class="lane-titles">
           <span class="lane-name">${esc(machineLabel(m))}</span>
-          ${offLabel ? `<span class="offline-tag">${esc(offLabel)}</span>` : ''}${stateTag}${machineCtls(m)}
+          ${offLabel ? `<span class="offline-tag">${esc(offLabel)}</span>` : ''}${stateTag}${usedTag}${machineCtls(m)}
         </span>
       </div>`);
 
+    let menuEl = laneEl.querySelector('.menu-slot');
+    if (!menuEl) {
+      menuEl = document.createElement('div');
+      menuEl.className = 'menu-slot';
+      laneEl.querySelector('.lane-head').after(menuEl);
+    }
+    setHTML(menuEl, menuHTML(m));
     let readyEl = laneEl.querySelector('.ready-list');
     if (!readyEl) {
       readyEl = document.createElement('div');
@@ -2301,7 +2442,7 @@ function render(st) {
     setHTML(allocEl, (m.online || rows.length) ? renderAlloc(m, rows) : '');
     setHTML(laneEl.querySelector('.jobrows'), rows.length
       ? rows.map(renderJobRow).join('')
-      : (m.online ? `<div class="tl-empty">${st === 'ready' ? 'Idle' : st === 'stopped' ? 'Stopped: runs nothing until someone uses it again' : 'Takes no jobs until it is ready'}</div>` : '')); // the head already says since when it is offline
+      : (m.online ? `<div class="tl-empty">${st === 'ready' ? 'Idle' : st === 'stopped' ? 'Not used: runs nothing until Run jobs here is on again (its ⋯ menu)' : 'Takes no jobs until it is ready'}</div>` : '')); // the head already says since when it is offline
   });
 
   existingLanes.forEach((el, name) => { if (!seenMachines.has(name)) el.remove(); });

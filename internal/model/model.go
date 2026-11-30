@@ -136,6 +136,9 @@ type Machine struct {
 	AutoSleep     bool              `json:"auto_sleep,omitempty"`    // sleep it when idle, wake it when work needs it
 	Interactive   *bool             `json:"interactive,omitempty"`   // someone uses it: keep it responsive (nil: never set, see InteractiveMode)
 	Laptop        bool              `json:"laptop,omitempty"`        // it has a battery: Interactive mode is on unless someone turned it off
+	WindowsVMs    *bool             `json:"windows_vms,omitempty"`   // it runs Windows jobs in VMs (nil: never set, off)
+	MacOSVMs      *bool             `json:"macos_vms,omitempty"`     // a Mac runs macOS jobs in VMs (nil: never set, on)
+	LinuxVM       *bool             `json:"linux_vm,omitempty"`      // a Mac runs container jobs in its Linux VM (nil: never set, on)
 	PausedSince   time.Time         `json:"paused_since,omitempty"`  // someone stopped using it ("paused" before): it runs nothing, and Takt never sleeps or wakes it
 	ShutDownAt    time.Time         `json:"shut_down_at,omitempty"`  // its worker said the system was shutting down
 	OS            string            `json:"os"`
@@ -405,6 +408,94 @@ func (m Machine) InteractiveMode() bool {
 	return m.Laptop
 }
 
+// WindowsVMsOn says whether someone turned Windows VMs on for m: only then
+// does it get the Windows image and run Windows jobs. Off unless turned on.
+func (m Machine) WindowsVMsOn() bool { return m.WindowsVMs != nil && *m.WindowsVMs }
+
+// MacOSVMsOn says whether a Mac runs macOS jobs in VMs. On unless turned off.
+func (m Machine) MacOSVMsOn() bool { return m.MacOSVMs == nil || *m.MacOSVMs }
+
+// LinuxVMOn says whether a Mac runs container jobs in its Linux VM. On
+// unless turned off.
+func (m Machine) LinuxVMOn() bool { return m.LinuxVM == nil || *m.LinuxVM }
+
+// Capability is one kind of work a machine can run besides containers, for
+// its settings: whether it is on, and why not when the machine can't have it.
+type Capability struct {
+	Key    string `json:"key"`               // windows_vms, macos_vms or linux_vm
+	Label  string `json:"label"`             // what the dashboard calls it
+	On     bool   `json:"on"`                // turned on (always off when the machine can't have it)
+	WhyNot string `json:"why_not,omitempty"` // set when the machine can't have it
+}
+
+// Capabilities lists what m can run besides containers and what is on.
+func (m Machine) Capabilities() []Capability {
+	if m.EphemeralJob != "" {
+		return nil // a Windows job's own VM
+	}
+	caps := []Capability{
+		{Key: "windows_vms", Label: "Windows VMs", WhyNot: m.WindowsVMsWhyNot()},
+		{Key: "macos_vms", Label: "macOS VMs", WhyNot: m.macWhyNot()},
+		{Key: "linux_vm", Label: "Linux VM for containers", WhyNot: m.macWhyNot()},
+	}
+	if caps[2].WhyNot != "" && m.OS != "" && m.OS != "darwin" {
+		caps[2].WhyNot = "only on a Mac (this machine runs containers itself)"
+	}
+	for i := range caps {
+		caps[i].On = caps[i].WhyNot == "" && m.CapabilityOn(caps[i].Key)
+	}
+	return caps
+}
+
+// WindowsVMsWhyNot says why m can't run Windows VMs, or "" when it can:
+// they need Linux on x86_64 with KVM.
+func (m Machine) WindowsVMsWhyNot() string {
+	switch {
+	case m.OS == "windows":
+		return "this machine runs Windows itself"
+	case m.OS != "linux":
+		return "needs a Linux machine with KVM"
+	case m.Arch != "amd64":
+		return "needs an x86_64 machine"
+	case !m.HasFeature("kvm"):
+		return "needs KVM (/dev/kvm)"
+	}
+	return ""
+}
+
+func (m Machine) macWhyNot() string {
+	switch {
+	case m.OS != "darwin":
+		return "only on a Mac"
+	case m.Arch != "arm64":
+		return "needs a Mac with Apple silicon"
+	}
+	return ""
+}
+
+// CapabilityWhyNot says why m can't have the capability key, or "".
+func (m Machine) CapabilityWhyNot(key string) string {
+	for _, c := range m.Capabilities() {
+		if c.Key == key {
+			return c.WhyNot
+		}
+	}
+	return "unknown setting " + key
+}
+
+// CapabilityOn says whether the capability key is turned on for m.
+func (m Machine) CapabilityOn(key string) bool {
+	switch key {
+	case "windows_vms":
+		return m.WindowsVMsOn()
+	case "macos_vms":
+		return m.MacOSVMsOn()
+	case "linux_vm":
+		return m.LinuxVMOn()
+	}
+	return false
+}
+
 func (m Machine) EffectiveCores() int {
 	if m.Constraints.MaxCores > 0 && m.Constraints.MaxCores < m.Cores {
 		return m.Constraints.MaxCores
@@ -643,6 +734,9 @@ type MachineStatus struct {
 	// SleepWhyNot says what keeps Takt from sleeping and waking it, for a
 	// machine other than the coordinator's own that can't; "" when it can.
 	SleepWhyNot string `json:"sleep_why_not,omitempty"`
+	// Runs is what the machine can run besides containers and what is on
+	// (Machine.Capabilities), for its menu on the dashboard.
+	Runs []Capability `json:"capabilities,omitempty"`
 }
 
 // ImageRepo is the registry repository a project's built images are pushed

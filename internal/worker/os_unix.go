@@ -240,10 +240,10 @@ func probeFeatures() []string {
 		"go":            "command -v go >/dev/null 2>&1",
 		"node":          "command -v node >/dev/null 2>&1 || test -x \"$HOME/.local/share/mise/shims/node\"",
 	}
-	if macVMReady() {
+	if macOSVMsOn() && macVMReady() {
 		feats = append(feats, "macos-vm") // macOS jobs run in fresh Tart VMs here
 	}
-	if macImagePulled(MacOSXcodeImage) {
+	if macOSVMsOn() && macImagePulled(MacOSXcodeImage) {
 		feats = append(feats, "macos-vm-xcode") // and jobs that need Xcode or a simulator
 	}
 	if windowsVMReady() {

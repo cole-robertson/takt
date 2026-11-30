@@ -340,6 +340,12 @@ func (c *Client) SetInteractive(ctx context.Context, name string, on bool) error
 	return c.doJSON(ctx, "POST", "/machines/"+url.PathEscape(name)+"/settings", map[string]bool{"interactive": on}, nil)
 }
 
+// SetCapability turns one of what a machine runs on or off: windows_vms,
+// macos_vms or linux_vm.
+func (c *Client) SetCapability(ctx context.Context, name, key string, on bool) error {
+	return c.doJSON(ctx, "POST", "/machines/"+url.PathEscape(name)+"/settings", map[string]bool{key: on}, nil)
+}
+
 // SetAutoSleep turns a machine's auto-sleep on or off.
 func (c *Client) SetAutoSleep(ctx context.Context, name string, on bool) error {
 	return c.doJSON(ctx, "POST", "/machines/"+url.PathEscape(name)+"/settings", map[string]bool{"auto_sleep": on}, nil)

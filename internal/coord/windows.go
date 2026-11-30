@@ -306,6 +306,9 @@ func (c *Coordinator) windowsImageLease(from string, req worker.WinLeaseRequest,
 		if m.Paused() {
 			return worker.WinLeaseReply{Action: "stop", Why: "stopped"}
 		}
+		if !m.WindowsVMsOn() {
+			return worker.WinLeaseReply{Action: "stop", Why: "Windows VMs are off"}
+		}
 		if c.registry != nil && c.registry.HasTag(worker.WinImageRepo, tag) {
 			return reply(worker.WinLeaseReply{Action: "pull", Tag: tag})
 		}
@@ -318,6 +321,9 @@ func (c *Coordinator) windowsImageLease(from string, req worker.WinLeaseRequest,
 		lease.Holder, lease.Updated, lease.Detail, lease.Percent = from, now, "", 0
 		return worker.WinLeaseReply{Action: "build"}
 	case "progress":
+		if !m.WindowsVMsOn() {
+			return worker.WinLeaseReply{Action: "stop", Why: "Windows VMs are off"}
+		}
 		if lease.Holder == "" || lease.Holder == from || now.Sub(lease.Updated) >= WinLeaseStale {
 			lease.Holder, lease.Updated, lease.Detail, lease.Percent = from, now, req.Detail, req.Percent
 		}

@@ -32,7 +32,8 @@ vaapi probe           | @vaapi   | fixture:vaapi     | vaapi  | 1G | 1 |  | id &
 # A macOS VM build on whichever Mac is ready.
 macos vm build        | @darwin  | fixture:macos     | darwin | 4G | 2 |  | sw_vers && cc main.c -o main && ./main && echo built
 
-# A Windows job in a fresh Windows VM on whichever KVM host has its image
-# ready ("windows-vm": a Windows machine's own "windows" is its host OS). Its
-# command goes to cmd.exe as it is, not through sh -c.
+# A Windows job in a fresh Windows VM on whichever KVM host has Windows VMs
+# on and its image ready ("windows-vm": a Windows machine's own "windows" is
+# its host OS); skipped when no machine has Windows VMs on. Its command goes
+# to cmd.exe as it is, not through sh -c.
 windows probe         | @windows-vm | fixture:windows | windows | 4G | 2 |  | cmd /c ver && type hello.txt

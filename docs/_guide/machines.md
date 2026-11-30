@@ -146,13 +146,36 @@ takt stop-using laptop
 takt use-again laptop
 ```
 
-Turn **Use** off on the dashboard (or run `takt stop-using`) for a machine you want to yourself for a while: a laptop you take on the road, a Mac you need for a demo. It takes effect at once. Takt stops every job running there, for real (its container, VM or process), and puts each back in the queue as if just submitted: the same job id, priority and sizing, and it counts as neither a failure nor a retry. Its log says "takt: laptop was stopped, so this job went back to the queue", then shows the new run. Another machine with room runs it.
+Turn **Run jobs here** off in the machine's ⋯ menu on the dashboard (or run `takt stop-using`) for a machine you want to yourself for a while: a laptop you take on the road, a Mac you need for a demo. It takes effect at once. Takt stops every job running there, for real (its container, VM or process), and puts each back in the queue as if just submitted: the same job id, priority and sizing, and it counts as neither a failure nor a retry. Its log says "takt: laptop was stopped, so this job went back to the queue", then shows the new run. Another machine with room runs it.
 
-Takt runs nothing on a stopped machine, and doesn't put it to sleep or wake it, for queued work or anything else. It stays joined and its stats keep showing; `takt machines` and `takt status` say "stopped since 14:05", and the dashboard shows Use unpressed. Turning Use back on (or `takt use-again`) lets Takt run jobs there again. `takt pause` and `takt resume` still work as other names for the same commands, and `takt machine set laptop --paused on|off` does the same.
+Takt runs nothing on a stopped machine, and doesn't put it to sleep or wake it, for queued work or anything else. It stays joined and its stats keep showing; `takt machines` and `takt status` say "stopped since 14:05", and the dashboard shows "not used" on its row. Turning Run jobs here back on (or `takt use-again`) lets Takt run jobs there again. `takt pause` and `takt resume` still work as other names for the same commands, and `takt machine set laptop --jobs on|off` (or `--paused off|on`) does the same.
 
-On a joined machine, `takt stop-using` and `takt use-again` with no machine name act on that machine. A joined machine can stop only itself; the coordinator's machine can stop any machine, including itself by its hostname. The dashboard has a Stop using button on each online machine, the rightmost of its controls, and a Use for jobs button on a stopped one.
+On a joined machine, `takt stop-using` and `takt use-again` with no machine name act on that machine. A joined machine can stop only itself; the coordinator's machine can stop any machine, including itself by its hostname. On the dashboard, each machine's row keeps only the everyday toggles, Auto-sleep and Interactive; its ⋯ button opens its menu under the row, with Run jobs here and [what it runs](#what-a-machine-runs). Escape or a click outside closes it.
 
 A queued job that only stopped machines could run, such as a `--here` job or one needing a feature only that machine has, says so, for example "waits for build-mac to be used again", and runs once someone uses it again. A stop lasts until someone uses the machine again, through restarts of the coordinator and the machine.
+
+## What a machine runs
+
+Every machine runs container jobs. What else it runs is a setting of its own, in its ⋯ menu on the dashboard or with `takt machine set`:
+
+| Setting | Flag | Where | Default |
+|---|---|---|---|
+| Windows VMs | `--windows on\|off` | Linux on x86_64 with KVM | off |
+| macOS VMs | `--macos on\|off` | a Mac with Apple silicon | on |
+| Linux VM for containers | `--linux-vm on\|off` | a Mac with Apple silicon | on |
+
+```sh
+takt machine set gpubox --windows on
+takt machine set studio --linux-vm off
+```
+
+The menu shows the settings a machine can't have greyed, with why ("needs KVM (/dev/kvm)", "only on a Mac"). A change is logged on the coordinator with who made it, takes effect at once and lasts through restarts. A joined machine can change its own; the coordinator's machine can change any machine's.
+
+- **Windows VMs off:** the machine never downloads, builds or pulls the Windows image, isn't handed the build, and gets no Windows jobs. Turning them off stops a build or download running there and deletes that machine's Windows image and downloads, without asking: a Windows job's VM still running there finishes first. The coordinator's registry keeps its copy, so turning them on again pulls it in about a minute and a half. With no machine that has them on, a Windows job waits with "needs windows: no machine has Windows VMs on".
+- **macOS VMs off:** the Mac takes no macOS jobs and downloads no macOS images. The images it already has stay; delete them with `tart delete` if you need the space.
+- **Linux VM off:** the Mac takes no container jobs, and doesn't download the Linux VM's image. A Mac with both off takes no jobs.
+
+Machines from before these settings keep what they had: a machine that already had a Windows image has Windows VMs on, every other machine has them off (and a download still going there stops, and what it left is deleted). `TAKT_WINDOWS_VMS=off` in a worker's environment keeps Windows VMs off whatever the setting says; Takt's tests use it.
 
 ## GPUs
 
@@ -181,11 +204,11 @@ Metal in a macOS VM is Apple's paravirtualized GPU: Metal works, but it is slowe
 
 A Mac runs `takt worker` and Tart, nothing else. Each macOS job runs in a fresh Tart VM that is deleted afterwards: the base image for most jobs, and an image with Xcode for jobs that need `xcode` or `ios-simulator`. A Mac runs at most two macOS VMs at a time, as Apple's licence allows. Linux container jobs run on the Mac too, in one Linux VM that starts on demand and stops after 15 minutes without jobs.
 
-A Mac downloads its VM images by itself after joining. It shows as getting ready until the images it needs are in.
+A Mac downloads its VM images by itself after joining. It shows as getting ready until the images it needs are in. Either kind of VM can be turned off in its ⋯ menu (see [What a machine runs](#what-a-machine-runs)), and a Mac doesn't download the images of the ones that are off.
 
 ## Windows
 
-Windows jobs (`--feature windows`, or `runs-on: windows` in `takt.yml`) run like GitHub's hosted Windows runners: each in a fresh Windows 11 VM that is thrown away afterwards, on a worker of its own. The VMs run on Linux x86_64 machines with KVM, at most two at a time on each.
+Windows jobs (`--feature windows`, or `runs-on: windows` in `takt.yml`) run like GitHub's hosted Windows runners: each in a fresh Windows 11 VM that is thrown away afterwards, on a worker of its own. The VMs run on Linux x86_64 machines with KVM that have [Windows VMs on](#what-a-machine-runs), at most two at a time on each.
 
 ```sh
 takt run --name "myapp: windows tests" --feature windows --cores 4 --mem 8G -- cargo test --workspace
@@ -207,11 +230,11 @@ A coordinator without a Windows build in its `bin` directory, or a host whose wo
 
 The image is Windows 11 Pro, the same Windows Omarchy's Windows VM installs through [dockur/windows](https://github.com/dockur/windows): the ISO from Microsoft's own download servers, installed unattended, with the virtio drivers from Fedora and Git for Windows and OpenSSH from GitHub. It isn't activated, so it runs indefinitely, which suits VMs that live for one job.
 
-It is built once in the fleet. The first KVM host to ask the coordinator gets the build; the others show "waiting for gpubox to build the Windows image (34%)" and Windows jobs say "needs windows: gpubox is building its Windows image (34%)". The builder checks that a copy of the image boots and answers, then pushes it, compressed, to the coordinator's registry, and the other hosts pull it from there. If the registry can't hold it without going under its free-space reserve, each host builds its own. Building takes about 10 minutes once Windows is downloaded (Setup about 9, the rest under a minute; the 8.5 GB download takes 10 minutes to an hour depending on the line), sharing under 2 minutes, and a pull about a minute and a half, test boot included. Other jobs run on the machines meanwhile.
+It is built once in the fleet. The first KVM host with Windows VMs on to ask the coordinator gets the build; the others show "waiting for gpubox to build the Windows image (34%)" and Windows jobs say "needs windows: gpubox is building its Windows image (34%)". The builder checks that a copy of the image boots and answers, then pushes it, compressed, to the coordinator's registry, and the other hosts pull it from there. If the registry can't hold it without going under its free-space reserve, each host builds its own. Building takes about 10 minutes once Windows is downloaded (Setup about 9, the rest under a minute; the 8.5 GB download takes 10 minutes to an hour depending on the line), sharing under 2 minutes, and a pull about a minute and a half, test boot included. Other jobs run on the machines meanwhile.
 
-A machine someone stopped using, and a laptop running on its battery, neither builds nor downloads the image. A build or download that fails is tried again quietly, after 10 minutes, 30 minutes, 2 hours and then every 6 hours, and shows once in the dashboard's event log, where Retry now starts it again at once. The whole log is in `build.log` next to the image.
+A machine with Windows VMs off, one someone stopped using, and a laptop running on its battery neither builds nor downloads the image. A build or download that fails is tried again quietly, after 10 minutes, 30 minutes, 2 hours and then every 6 hours, and shows once in the dashboard's event log, where Retry now starts it again at once. The whole log is in `build.log` next to the image.
 
-The image lives in Takt's cache directory, under `images/windows` (`TAKT_CACHE_DIR` moves it, with the rest of the cache), and a build needs 60 GB free there. `TAKT_WINDOWS_VMS=off` in the worker's environment keeps a machine out of Windows VMs.
+The image lives in Takt's cache directory, under `images/windows` (`TAKT_CACHE_DIR` moves it, with the rest of the cache), and a build needs 60 GB free there. Turning Windows VMs off deletes it.
 
 ### Setting up a KVM host
 

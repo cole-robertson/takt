@@ -865,17 +865,22 @@ func runMachineSet(stateDir string, args []string) {
 		fmt.Printf("takt: %s can auto-sleep\n", displayMachineName(ms.Machine))
 		return
 	}
+	const setUsage = "usage: takt machine set <machine> --auto-sleep on|off | --interactive on|off | --jobs on|off | --windows on|off | --macos on|off | --linux-vm on|off"
 	if len(args) < 2 || args[0] != "set" {
-		fatal(fmt.Errorf("usage: takt machine set <machine> --auto-sleep on|off | --paused on|off | --interactive on|off"))
+		fatal(errors.New(setUsage))
 	}
 	name := args[1]
 	fs := flag.NewFlagSet("machine set", flag.ExitOnError)
 	auto := fs.String("auto-sleep", "", "on or off: sleep it when idle for 30 minutes, wake it when queued work needs it")
-	paused := fs.String("paused", "", "on or off: stop using it (its running jobs go back to the queue), or use it again")
+	jobs := fs.String("jobs", "", "on or off: run jobs here, or run nothing here (its running jobs go back to the queue); the same as use-again and stop-using")
+	paused := fs.String("paused", "", "on or off: the opposite of --jobs")
 	interactive := fs.String("interactive", "", "on or off: someone is using this machine, so Takt keeps 2 cores (1 on 4 or fewer) and 4 GB free and runs jobs at the lowest priority")
+	windows := fs.String("windows", "", "on or off: run Windows jobs here in VMs (Linux on x86_64 with KVM; off by default). Off stops its image build and deletes its Windows image")
+	macos := fs.String("macos", "", "on or off: run macOS jobs here in VMs (a Mac; on by default)")
+	linuxVM := fs.String("linux-vm", "", "on or off: run container jobs in this Mac's Linux VM (a Mac; on by default)")
 	desktop := fs.String("desktop", "", "")
 	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: takt machine set <machine> --auto-sleep on|off | --paused on|off | --interactive on|off")
+		fmt.Fprintln(os.Stderr, setUsage)
 		fs.VisitAll(func(f *flag.Flag) {
 			if f.Name != "desktop" {
 				fmt.Fprintf(os.Stderr, "  --%s\n    \t%s\n", f.Name, f.Usage)
@@ -886,13 +891,30 @@ func runMachineSet(stateDir string, args []string) {
 	if *interactive == "" {
 		interactive = desktop
 	}
-	if *auto == "" && *paused == "" && *interactive == "" {
-		fatal(fmt.Errorf("usage: takt machine set <machine> --auto-sleep on|off | --paused on|off | --interactive on|off"))
+	if *jobs != "" && *paused == "" {
+		*paused = map[string]string{"on": "off", "off": "on"}[*jobs]
+		if *paused == "" {
+			fatal(errors.New("--jobs takes on or off"))
+		}
 	}
-	for flagName, v := range map[string]string{"--auto-sleep": *auto, "--paused": *paused, "--interactive": *interactive} {
+	caps := []struct{ flag, key, label, v string }{
+		{"--windows", "windows_vms", "Windows VMs", *windows},
+		{"--macos", "macos_vms", "macOS VMs", *macos},
+		{"--linux-vm", "linux_vm", "the Linux VM for containers", *linuxVM},
+	}
+	vals := map[string]string{"--auto-sleep": *auto, "--paused": *paused, "--interactive": *interactive}
+	for _, c := range caps {
+		vals[c.flag] = c.v
+	}
+	set := false
+	for flagName, v := range vals {
 		if v != "" && v != "on" && v != "off" {
 			fatal(fmt.Errorf("%s takes on or off", flagName))
 		}
+		set = set || v != ""
+	}
+	if !set {
+		fatal(errors.New(setUsage))
 	}
 	if *auto != "" {
 		if err := coord.NewClient(stateDir).SetAutoSleep(context.Background(), name, *auto == "on"); err != nil {
@@ -908,6 +930,18 @@ func runMachineSet(stateDir string, args []string) {
 			fmt.Printf("takt: Interactive on for %s: someone is using this machine; Takt keeps 2 cores (1 on 4 or fewer) and 4 GB free and runs jobs at the lowest priority, the running ones too\n", name)
 		} else {
 			fmt.Printf("takt: Interactive off for %s: jobs there, the running ones too, run at normal priority and may use all of it\n", name)
+		}
+	}
+	for _, c := range caps {
+		if c.v == "" {
+			continue
+		}
+		if err := coord.NewClient(stateDir).SetCapability(context.Background(), name, c.key, c.v == "on"); err != nil {
+			fatal(err)
+		}
+		fmt.Printf("takt: %s %s for %s\n", c.label, c.v, name)
+		if c.key == "windows_vms" && c.v == "off" {
+			fmt.Printf("takt: %s stops any Windows image build or download and deletes its Windows image\n", name)
 		}
 	}
 	if *paused != "" {

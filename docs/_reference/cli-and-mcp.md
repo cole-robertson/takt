@@ -71,10 +71,18 @@ Read a machine's power settings again now, after fixing what kept it from sleepi
 ```sh
 takt stop-using [machine]
 takt use-again [machine]
-takt machine set <machine> --paused on|off
+takt machine set <machine> --jobs on|off
 ```
 
-Turn a machine's Use off or on (the dashboard's Use toggle). Stopping takes effect at once: the jobs running there are stopped and go back to the queue under the same id, with no failure or retry counted, and run on another machine with room. Jobs only that machine can run wait until it is used again. Takt neither sleeps nor wakes a stopped machine. `takt pause` and `takt resume` are other names for the same commands. With no machine, on a joined machine, they act on that machine. Another joined machine can't stop it; the coordinator's machine can stop any. The MCP `machines` tool shows each machine's `state` (`stopped`) and, since when, `paused_since`. See [Machines](/machines/#stop-using-and-use-again).
+Turn Run jobs here off or on for a machine (in its ⋯ menu on the dashboard). `--paused on|off` is the same, the other way round. Stopping takes effect at once: the jobs running there are stopped and go back to the queue under the same id, with no failure or retry counted, and run on another machine with room. Jobs only that machine can run wait until it is used again. Takt neither sleeps nor wakes a stopped machine. `takt pause` and `takt resume` are other names for the same commands. With no machine, on a joined machine, they act on that machine. Another joined machine can't stop it; the coordinator's machine can stop any. The MCP `machines` tool shows each machine's `state` (`stopped`) and, since when, `paused_since`. See [Machines](/machines/#use).
+
+```sh
+takt machine set <machine> --windows on|off
+takt machine set <machine> --macos on|off
+takt machine set <machine> --linux-vm on|off
+```
+
+What a machine runs besides containers: Windows VMs (Linux on x86_64 with KVM; off unless turned on), macOS VMs and the Linux VM for container jobs (a Mac; on unless turned off). Turning Windows VMs off stops a Windows image build or download there and deletes that machine's Windows image. A machine that can't have one says why. A joined machine can set its own; the coordinator's machine can set any machine's. The dashboard has the same toggles in each machine's ⋯ menu. See [What a machine runs](/machines/#what-a-machine-runs).
 
 ```sh
 takt drain

@@ -57,10 +57,16 @@ const (
 
 var libvirtURI = "qemu:///session"
 
-// windowsVMsWanted says whether this machine is one that runs Windows VMs:
-// Linux on x86_64 with KVM. TAKT_WINDOWS_VMS=off opts a machine out.
+// windowsVMsWanted says whether this machine runs Windows VMs: it can
+// (windowsVMsCapable) and they are on in its settings (capabilities.go).
 func windowsVMsWanted() bool {
-	if os.Getenv("TAKT_WINDOWS_VMS") == "off" || runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
+	return windowsVMsCapable() && windowsVMsOn()
+}
+
+// windowsVMsCapable says whether this machine could run Windows VMs: Linux
+// on x86_64 with KVM.
+func windowsVMsCapable() bool {
+	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
 		return false
 	}
 	_, err := os.Stat("/dev/kvm")
@@ -760,7 +766,8 @@ func runInWindowsVM(ctx context.Context, img winImage, jobsDir string, req ExecR
 // coordinator no longer runs) and deletes their overlays, including those a
 // worker restart or a host reboot left behind. Tests set it to nil.
 var ReapWindowsVMs = func(reapable func(job string) bool) {
-	if !windowsVMsWanted() || !lookTool("virsh") {
+	// Capable, not wanted: a job's VM outlives Windows VMs being turned off.
+	if !windowsVMsCapable() || os.Getenv("TAKT_WINDOWS_VMS") == "off" || !lookTool("virsh") {
 		return
 	}
 	dir := windowsImageDir()

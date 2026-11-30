@@ -21,10 +21,14 @@ import (
 // Chromium at phone and desktop widths, in both themes and both views, and
 // checks that nothing overflows sideways and that the dashboard shows:
 //   - each machine's controls in one order: the Sleep and Auto box (Wake in
-//     Sleep's place while asleep), Interactive, then Use; "Can't
+//     Sleep's place while asleep), Interactive, then the ⋯ menu button; "Can't
 //     auto-sleep" as a small label that opens a card with each fix, Copy and
 //     Check again; none of the sleep controls on the coordinator's machine;
-//     a stopped machine shows Use unpressed, never "stopped since"
+//     a machine not used says "not used" on its row, never "stopped since"
+//   - the ⋯ menu under the machine's head: Run jobs here, Containers, and
+//     Windows VMs, macOS VMs and the Linux VM as toggles, greyed with why
+//     where the machine can't have them; a toggle asks the coordinator,
+//     Escape and a click outside close it
 //   - the stats strip's CPU as usage and "load", memory as "% · free" and
 //     "pressure", without reservations, and a Stats toggle without a glyph
 //   - one way to show a job in running rows, the queue and the event log:
@@ -55,19 +59,21 @@ func TestDashboardMobileNoHorizontalOverflow(t *testing.T) {
 	}
 	defer c.Close()
 
+	windowsOn := true
 	// A GPU machine with telemetry, auto-sleep on and several small jobs.
 	gpuBox := model.Machine{
 		Name: "gpu-box", Hostname: "gpu-box", SSHHost: "gpu-box.local", OS: "linux", Arch: "amd64",
 		Cores: 12, CPUUsePct: 90, Load1: 5.4, MemTotalMB: 32768, MemAvailMB: 24000, MemPSI: 0.1, FreeDiskGB: 400, Online: true,
 		Docker: &model.DockerEngine{Platform: "linux/amd64", CPUs: 12, MemMB: 31736, Compose: true},
 		Power:  &power.Info{Wakeable: true, CanSuspend: true, MAC: "30:c5:99:a8:ed:44", Broadcast: "192.168.1.255"}, AutoSleep: true,
+		WindowsVMs: &windowsOn, // a KVM host with Windows VMs on: its menu shows them pressed
 		// Two cards: the NVIDIA module as before, and an AMD one with its
 		// capabilities as tags (Polaris: no rocm).
 		GPUs: []model.GPU{
 			{Vendor: "nvidia", Driver: "nvidia", Model: "NVIDIA GeForce RTX 3090", MemMB: 24576, MemUsedMB: 1200, UtilPct: 35, TempC: 52, Caps: []string{"cuda", "nvenc", "vulkan", "opengl"}},
 			{Vendor: "amd", Driver: "amdgpu", Model: "AMD Radeon RX 570", Target: "gfx803", MemMB: 4096, MemUsedMB: 940, UtilPct: 12, TempC: 48, PowerW: 35, Caps: []string{"vaapi", "vulkan", "opengl"}},
 		},
-		Features: []string{"linux", "amd64", "docker", "cuda", "nvenc", "vaapi", "vulkan", "opengl"},
+		Features: []string{"linux", "amd64", "kvm", "docker", "cuda", "nvenc", "vaapi", "vulkan", "opengl"},
 		Telemetry: &model.MachineTelemetry{
 			CPUUserPct: 34, CPUSysPct: 8, PerCorePct: []float64{50, 40, 30, 60, 20, 80, 10, 45, 55, 25, 35, 70},
 			Load1: 5.4, Load5: 4.1, Load15: 3.2, UptimeSec: 18400, MemAppsMB: 7200, MemCachedMB: 4100,
@@ -242,7 +248,7 @@ func TestDashboardMobileNoHorizontalOverflow(t *testing.T) {
 		}
 		theme := r.URL.Query().Get("theme")
 		view := r.URL.Query().Get("view")
-		src := fmt.Sprintf("/?theme=%s&view=%s&expand=local,gpu-box&log=open&nosse=1&power=thinkpad", theme, view)
+		src := fmt.Sprintf("/?theme=%s&view=%s&expand=local,gpu-box&log=open&nosse=1&power=thinkpad&menu=gpu-box", theme, view)
 		html := fmt.Sprintf(`<!doctype html><html><body style="margin:0"><iframe id="f" src="%s" style="width:%spx;height:900px;border:0"></iframe><script>
 document.getElementById('f').addEventListener('load', () => {
   setTimeout(async () => {
@@ -347,6 +353,51 @@ document.getElementById('f').addEventListener('load', () => {
       const id = seg.getAttribute('data-job-id');
       res.hoverOK = !!scope('gpu-box').querySelector('.jrow.hl[data-job-id="' + id + '"]') && scope('gpu-box').querySelectorAll('.jrow.hl').length === 1;
       seg.dispatchEvent(new fw.MouseEvent('mouseleave', { bubbles: true }));
+    }
+    // A machine's menu: gpu-box's is open (menu=gpu-box), under its head:
+    // Run jobs here, Containers, then what it runs, a Mac's VMs greyed with
+    // why. thinkpad, not used, says so on its row.
+    const click = () => new fw.MouseEvent('click', { bubbles: true });
+    const menuOf = (n) => { const s = scope(n); return s ? [...s.querySelectorAll('.m-menu')].find(shown) : null; };
+    const menuRows = (mm) => mm ? [...mm.querySelectorAll('.mm-row')].map(r => {
+      const b = r.querySelector('button, .mm-info');
+      const on = b.getAttribute('aria-pressed');
+      return b.textContent + (b.disabled ? '(off: ' + r.querySelector('.mm-why').textContent + ')' : on === 'true' ? '(on)' : on === 'false' ? '(off)' : '');
+    }).join(',') : 'missing';
+    const menuBtnOf = (n) => head(n) && head(n).querySelector('[data-menu="' + n + '"]');
+    const gm = menuOf('gpu-box');
+    res.menu = {
+      open: shown(gm) && menuBtnOf('gpu-box').getAttribute('aria-expanded') === 'true' && !!(menuBtnOf('gpu-box').compareDocumentPosition(gm) & fw.Node.DOCUMENT_POSITION_FOLLOWING),
+      gpu: menuRows(gm),
+      notUsed: (() => { const t = scope('thinkpad') && scope('thinkpad').querySelector('.paused-tag'); return shown(t) && t.textContent === 'not used'; })() && !scope('gpu-box').querySelector('.paused-tag'),
+    };
+    // Toggling Windows VMs asks the coordinator and says what it does;
+    // Escape closes the menu and gives its button the focus back.
+    if (gm) {
+      let asked = '';
+      fw.fetch = async (url, opts) => {
+        asked = url + ' ' + opts.headers['X-Takt'] + ' ' + opts.body;
+        return { ok: true, json: async () => ({ machine: 'gpu-box', capabilities: [{ key: 'windows_vms', label: 'Windows VMs', on: false }, { key: 'macos_vms', label: 'macOS VMs', why_not: 'only on a Mac' }] }) };
+      };
+      gm.querySelector('[data-cap="windows_vms"]').dispatchEvent(click());
+      await new Promise(r => setTimeout(r, 40));
+      const now = menuOf('gpu-box');
+      res.menu.toggled = asked === '/api/capability 1 {"machine":"gpu-box","key":"windows_vms","on":false}' && !!now
+        && now.querySelector('[data-cap="windows_vms"]').getAttribute('aria-pressed') === 'false' && /deleted/.test(now.querySelector('.mm-status').textContent);
+      fd.dispatchEvent(new fw.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      res.menu.escape = !menuOf('gpu-box') && fd.activeElement === menuBtnOf('gpu-box') && menuBtnOf('gpu-box').getAttribute('aria-expanded') === 'false';
+    }
+    // A Mac's menu, opened by its button; a click outside closes it.
+    if (menuBtnOf('mac-studio')) {
+      menuBtnOf('mac-studio').dispatchEvent(click());
+      res.menu.mac = menuRows(menuOf('mac-studio'));
+      fd.body.dispatchEvent(click());
+      res.menu.outside = !menuOf('mac-studio');
+    }
+    if (menuBtnOf('thinkpad')) {
+      menuBtnOf('thinkpad').dispatchEvent(click());
+      res.menu.thinkpad = menuRows(menuOf('thinkpad')).split(',')[0];
+      fd.body.dispatchEvent(click());
     }
     // The queue: the room every machine lacks said once, each job only
     // what is its own, in a few words.
@@ -475,14 +526,18 @@ document.getElementById('f').addEventListener('load', () => {
 	if dir := os.Getenv("TAKT_DASHBOARD_SHOTS"); dir != "" {
 		for _, view := range []string{"full", "compact"} {
 			for _, shot := range []struct {
-				name, theme string
-				w, h        int
-			}{{"desktop-light", "light", 1280, 1700}, {"desktop-dark", "dark", 1280, 1700}, {"phone-light", "light", 390, 3200}, {"phone-dark", "dark", 390, 3200}} {
+				name, theme, menu string
+				w, h              int
+			}{{"desktop-light", "light", "", 1280, 1700}, {"desktop-dark", "dark", "", 1280, 1700}, {"phone-light", "light", "", 390, 3200}, {"phone-dark", "dark", "", 390, 3200},
+				// The ⋯ menu open: a Linux KVM host, a Mac, and a machine not used.
+				{"menu-linux-desktop-light", "light", "gpu-box", 1280, 1700}, {"menu-linux-phone-dark", "dark", "gpu-box", 390, 3200},
+				{"menu-mac-phone-light", "light", "mac-studio", 390, 3200}, {"menu-mac-desktop-dark", "dark", "mac-studio", 1280, 1700},
+				{"menu-notused-phone-light", "light", "thinkpad", 360, 3200}} {
 				path := filepath.Join(dir, "dashboard-"+view+"-"+shot.name+".png")
 				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 				err := exec.CommandContext(ctx, chromeBin, "--headless=new", "--disable-gpu", "--hide-scrollbars",
 					fmt.Sprintf("--window-size=%d,%d", shot.w, shot.h), "--virtual-time-budget=1500",
-					"--screenshot="+path, fmt.Sprintf("%s/?theme=%s&view=%s&nosse=1&power=thinkpad&log=open", mts.URL, shot.theme, view)).Run()
+					"--screenshot="+path, fmt.Sprintf("%s/?theme=%s&view=%s&nosse=1&power=thinkpad&log=open&menu=%s", mts.URL, shot.theme, view, shot.menu)).Run()
 				cancel()
 				if err != nil {
 					t.Fatalf("screenshot %s %s: %v", view, shot.name, err)
@@ -520,11 +575,15 @@ type layoutResult struct {
 	Run1         *struct {
 		Who, Pills, Meta string
 	} `json:"run1"`
-	GPUBPills string   `json:"gpuBPills"`
-	OffRow    []string `json:"offRow"`
-	StaleOK   bool     `json:"staleOK"`
-	HoverOK   bool     `json:"hoverOK"`
-	Queue     struct {
+	GPUBPills string `json:"gpuBPills"`
+	Menu      struct {
+		Open, NotUsed, Toggled, Escape, Outside bool
+		GPU, Mac, Thinkpad                      string
+	} `json:"menu"`
+	OffRow  []string `json:"offRow"`
+	StaleOK bool     `json:"staleOK"`
+	HoverOK bool     `json:"hoverOK"`
+	Queue   struct {
 		Rooms        int      `json:"rooms"`
 		RoomText     string   `json:"roomText"`
 		SharedOwnWhy int      `json:"sharedOwnWhy"`
@@ -602,13 +661,23 @@ func measure(t *testing.T, chromeBin, base, view string, width int, theme string
 
 	// The controls, in order. Sleep is disabled while gpu-box runs jobs, but there.
 	c := m.Ctls
-	check(c.GPU == "Auto-sleep,Interactive,Use", "gpu-box controls %q", c.GPU)
-	check(c.Laptop == "Auto-sleep,Interactive,Use", "laptop controls %q", c.Laptop)
-	check(c.Local == "Interactive,Use", "the coordinator's controls %q", c.Local)
-	check(c.Studio == "Can't auto-sleep,Interactive,Use", "mac-studio controls %q", c.Studio)
-	check(c.Nuc == "Wake,Auto-sleep,Interactive", "asleep nuc controls %q", c.Nuc)
-	check(c.Thinkpad == "Can't auto-sleep,Interactive,Use", "stopped thinkpad controls %q", c.Thinkpad)
+	check(c.GPU == "Auto-sleep,Interactive,⋯", "gpu-box controls %q", c.GPU)
+	check(c.Laptop == "Auto-sleep,Interactive,⋯", "laptop controls %q", c.Laptop)
+	check(c.Local == "Interactive,⋯", "the coordinator's controls %q", c.Local)
+	check(c.Studio == "Can't auto-sleep,Interactive,⋯", "mac-studio controls %q", c.Studio)
+	check(c.Nuc == "Wake,Auto-sleep,Interactive,⋯", "asleep nuc controls %q", c.Nuc)
+	check(c.Thinkpad == "Can't auto-sleep,Interactive,⋯", "stopped thinkpad controls %q", c.Thinkpad)
 	check(c.Builder == "", "offline mac-builder has controls %q, want none", c.Builder)
+	// The ⋯ menu: what the machine runs, with what it can't have greyed.
+	mm := m.Menu
+	check(mm.Open, "gpu-box's menu isn't open under its head with its button expanded")
+	check(mm.GPU == "Run jobs here(on),Containers,Windows VMs(on),macOS VMs(off: Only on a Mac.),Linux VM for containers(off: Only on a Mac (this machine runs containers itself).)", "gpu-box's menu %q", mm.GPU)
+	check(mm.Mac == "Run jobs here(on),Containers,Windows VMs(off: Needs a Linux machine with KVM.),macOS VMs(on),Linux VM for containers(on)", "mac-studio's menu %q", mm.Mac)
+	check(mm.Thinkpad == "Run jobs here(off)", "thinkpad's menu starts %q, want Run jobs here off", mm.Thinkpad)
+	check(mm.NotUsed, "thinkpad's row doesn't say \"not used\", or gpu-box's does")
+	check(mm.Toggled, "turning Windows VMs off from the menu didn't ask the coordinator and say the image is deleted")
+	check(mm.Escape, "Escape didn't close the menu and focus its button")
+	check(mm.Outside, "a click outside didn't close the menu")
 	if view == "compact" && width >= 1024 {
 		check(len(m.OffRow) == 0, "machines whose state, controls, bars or count leave the name's row: %q", m.OffRow)
 	}
