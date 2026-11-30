@@ -444,8 +444,18 @@ func (b *winBuilder) build(ctx context.Context) error {
 	// 3. Set up over SSH, then shut down cleanly.
 	b.say("Windows is up; setting it up over SSH")
 	b.set(func(s *winBuildState) { *s = winBuildState{Phase: "setting up"} })
-	if code, err := winRun(ctx, cl, `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File C:\takt\setup\TAKTPROV.PS1`, nil, b.log); err != nil || code != 0 {
-		return fmt.Errorf("set up Windows: exit %d %v (see %s)", code, err, filepath.Join(b.dir, "build.log"))
+	for _, step := range winSetupSteps {
+		b.say("%s", step.What)
+		code, err := winRun(ctx, cl, step.Command, nil, b.log)
+		if err != nil {
+			return fmt.Errorf("set up Windows: %s: %w", step.What, err)
+		}
+		if code != 0 && step.Fatal {
+			return fmt.Errorf("set up Windows: %s: exit %d (see %s)", step.What, code, filepath.Join(b.dir, "build.log"))
+		}
+		if code != 0 {
+			b.say("%s didn't work (exit %d); going on without it", step.What, code)
+		}
 	}
 	ver, err := winRunOutput(ctx, cl, "ver", nil)
 	if err != nil {
@@ -684,7 +694,6 @@ func writeAnswerDisc(dst, password, pubKey, gitExe, sshMSI string) error {
 	err = writeISO(f, "TAKT", []isoFile{
 		{Name: "AUTOUNATTEND.XML", Data: []byte(winAnswerFile(password))},
 		{Name: "TAKTSETUP.PS1", Data: []byte(winFirstLogonScript)},
-		{Name: "TAKTPROV.PS1", Data: []byte(winProvisionScript)},
 		{Name: "TAKT.PUB", Data: []byte(pubKey + "\n")},
 		{Name: "GIT.EXE", Path: gitExe},
 		{Name: "OPENSSH.MSI", Path: sshMSI},

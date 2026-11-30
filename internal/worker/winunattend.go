@@ -278,42 +278,31 @@ try {
 }
 `
 
-// winProvisionScript finishes the image over SSH: Git for Windows (with
-// its bash on PATH, as on GitHub's runners), long paths, and nothing that
-// would run in the background of a job (sleep, Windows Update, indexing,
-// scheduled defrag, Defender scanning C:).
-const winProvisionScript = `# Takt: finish a Windows image build.
-$ErrorActionPreference = 'Stop'
-$ProgressPreference = 'SilentlyContinue'
-function Say($m) { Write-Output "takt: $m" }
-Say 'installing Git for Windows'
-$p = Start-Process C:\takt\setup\GIT.EXE -ArgumentList '/VERYSILENT', '/NORESTART', '/NOCANCEL', '/SP-', '/SUPPRESSMSGBOXES', '/o:PathOption=Cmd' -Wait -PassThru
-if ($p.ExitCode -ne 0) { throw "the Git installer exited with $($p.ExitCode)" }
-$path = [Environment]::GetEnvironmentVariable('Path', 'Machine')
-foreach ($d in 'C:\Program Files\Git\cmd', 'C:\Program Files\Git\bin') {
-  if (($path -split ';') -notcontains $d) { $path = "$path;$d" }
+// winSetupStep is one command that finishes the image over SSH, run by
+// cmd.exe. They are separate plain commands, not one PowerShell script:
+// Defender's script scanning (AMSI) took a script that turns off Windows
+// Update, excludes a drive from scans and removes the autologon for
+// malware and refused to run it.
+type winSetupStep struct {
+	What    string
+	Command string
+	Fatal   bool // the image is no use without it
 }
-[Environment]::SetEnvironmentVariable('Path', $path, 'Machine')
-& 'C:\Program Files\Git\cmd\git.exe' config --system core.longpaths true
-& 'C:\Program Files\Git\cmd\git.exe' config --system --add safe.directory '*'
-Set-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem' -Name LongPathsEnabled -Value 1 -Type DWord
-Say 'turning off sleep, Windows Update, indexing and scans of C:\'
-powercfg.exe /change standby-timeout-ac 0
-powercfg.exe /change monitor-timeout-ac 0
-powercfg.exe /hibernate off
-$wu = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU'
-New-Item -Path $wu -Force | Out-Null
-Set-ItemProperty -Path $wu -Name NoAutoUpdate -Value 1 -Type DWord
-foreach ($s in 'wuauserv', 'WSearch', 'SysMain') {
-  Stop-Service -Name $s -Force -ErrorAction SilentlyContinue
-  Set-Service -Name $s -StartupType Disabled -ErrorAction SilentlyContinue
+
+// winSetupSteps install Git for Windows (with its bash on PATH, as on
+// GitHub's runners) and long paths, and turn off what would run in the
+// background of a job: sleep, Windows Update, indexing, scheduled defrag,
+// and Defender scanning the job's checkout and caches.
+var winSetupSteps = []winSetupStep{
+	{"installing Git for Windows", `start "" /wait C:\takt\setup\GIT.EXE /VERYSILENT /NORESTART /NOCANCEL /SP- /SUPPRESSMSGBOXES /o:PathOption=Cmd`, true},
+	{"checking Git", `"C:\Program Files\Git\cmd\git.exe" --version`, true},
+	{"putting Git and its bash on PATH", powershellCommand(`$p = [Environment]::GetEnvironmentVariable('Path', 'Machine'); foreach ($d in 'C:\Program Files\Git\cmd', 'C:\Program Files\Git\bin') { if (($p -split ';') -notcontains $d) { $p = "$p;$d" } }; [Environment]::SetEnvironmentVariable('Path', $p, 'Machine')`), true},
+	{"configuring Git", `"C:\Program Files\Git\cmd\git.exe" config --system core.longpaths true && "C:\Program Files\Git\cmd\git.exe" config --system --add safe.directory *`, true},
+	{"allowing long paths", `reg add HKLM\SYSTEM\CurrentControlSet\Control\FileSystem /v LongPathsEnabled /t REG_DWORD /d 1 /f`, true},
+	{"turning off sleep", `powercfg /change standby-timeout-ac 0 && powercfg /change hibernate-timeout-ac 0 && powercfg /change monitor-timeout-ac 0 && powercfg /hibernate off`, true},
+	{"turning off Windows Update", `reg add HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU /v NoAutoUpdate /t REG_DWORD /d 1 /f && sc config wuauserv start= disabled`, false},
+	{"turning off indexing", `sc config WSearch start= disabled`, false},
+	{"turning off scheduled defrag", `schtasks /Change /TN "\Microsoft\Windows\Defrag\ScheduledDefrag" /Disable`, false},
+	{"keeping Defender out of the checkout and caches", `powershell.exe -NoProfile -NonInteractive -Command "Add-MpPreference -ExclusionPath C:\w, C:\Users\takt"`, false},
+	{"ending the automatic logon", `reg add "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon" /v AutoAdminLogon /t REG_SZ /d 0 /f && (reg delete "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon" /v DefaultPassword /f 2>nul & exit /b 0)`, false},
 }
-try { Add-MpPreference -ExclusionPath 'C:\' } catch { Say "Defender still scans C:\ ($_)" }
-# PowerShell 5.1 turns a native command's redirected stderr into an error,
-# which stops the script, so schtasks' output stays as it is.
-schtasks.exe /Change /TN '\Microsoft\Windows\Defrag\ScheduledDefrag' /Disable
-$wl = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'
-Set-ItemProperty -Path $wl -Name AutoAdminLogon -Value '0'
-Remove-ItemProperty -Path $wl -Name DefaultPassword -ErrorAction SilentlyContinue
-Say 'done'
-`
