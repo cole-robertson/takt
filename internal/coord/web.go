@@ -27,22 +27,69 @@ func (c *Coordinator) WebHandler() http.Handler {
 		st, err := c.Status()
 		writeJSON(w, st, err)
 	})
-	// Wake is the one thing the dashboard changes. It answers only this
-	// machine, and only requests with a header a cross-site form or image
-	// can't send, so another site open in the browser can't trigger it.
-	mux.HandleFunc("POST /api/wake", func(w http.ResponseWriter, r *http.Request) {
+	// Waking, pausing, resuming and auto-sleep are what the dashboard
+	// changes. They answer only this machine, and only requests with a header a
+	// cross-site form or image can't send, so another site open in the
+	// browser can't trigger them.
+	type dashReq struct {
+		Machine string `json:"machine"`
+		On      *bool  `json:"on"`
+	}
+	machineFrom := func(w http.ResponseWriter, r *http.Request, what string) (dashReq, bool) {
 		host, _, _ := net.SplitHostPort(r.RemoteAddr)
 		if ip := net.ParseIP(host); ip == nil || !ip.IsLoopback() || r.Header.Get("X-Takt") != "1" {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusForbidden)
-			_, _ = w.Write([]byte(`{"error":"waking works only from this machine's dashboard"}`))
-			return
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": what + " works only from this machine's dashboard"})
+			return dashReq{}, false
 		}
-		var req struct {
-			Machine string `json:"machine"`
-		}
+		var req dashReq
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Machine == "" {
 			http.Error(w, `{"error":"which machine?"}`, http.StatusBadRequest)
+			return dashReq{}, false
+		}
+		return req, true
+	}
+	conflict := func(w http.ResponseWriter, err error) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusConflict)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+	}
+	pause := func(on bool, what string) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			req, ok := machineFrom(w, r, what)
+			if !ok {
+				return
+			}
+			m, err := c.SetPaused(req.Machine, on)
+			if err != nil {
+				conflict(w, err)
+				return
+			}
+			writeJSON(w, map[string]any{"machine": m.Name, "paused_since": m.PausedSince}, nil)
+		}
+	}
+	mux.HandleFunc("POST /api/pause", pause(true, "pausing"))
+	mux.HandleFunc("POST /api/resume", pause(false, "resuming"))
+	// The same as takt machine set <m> --auto-sleep on|off.
+	mux.HandleFunc("POST /api/auto-sleep", func(w http.ResponseWriter, r *http.Request) {
+		req, ok := machineFrom(w, r, "changing auto-sleep")
+		if !ok {
+			return
+		}
+		if req.On == nil {
+			http.Error(w, `{"error":"on or off?"}`, http.StatusBadRequest)
+			return
+		}
+		if err := c.SetAutoSleep(req.Machine, *req.On); err != nil {
+			conflict(w, err)
+			return
+		}
+		writeJSON(w, map[string]any{"machine": req.Machine, "auto_sleep": *req.On}, nil)
+	})
+	mux.HandleFunc("POST /api/wake", func(w http.ResponseWriter, r *http.Request) {
+		req, ok := machineFrom(w, r, "waking")
+		if !ok {
 			return
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 4*time.Minute)

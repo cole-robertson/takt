@@ -18,6 +18,8 @@ func TestMachineStates(t *testing.T) {
 		{Machine{AsleepSince: now}, StateAsleep},
 		{Machine{FileVault: true, ShutDownAt: now}, StateWaitingLogin},
 		{Machine{}, StateOffline},
+		{Machine{Online: true, PausedSince: now}, StateMachinePaused},
+		{Machine{PausedSince: now}, StateOffline}, // offline says more than paused
 	}
 	for i, c := range cases {
 		if got := c.m.MachineState(); got != c.want {

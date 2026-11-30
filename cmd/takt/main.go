@@ -77,6 +77,15 @@ func main() {
 			fatal(err)
 		}
 		fmt.Printf("takt: %s is awake (%s)\n", args[0], took.Round(time.Second))
+	case "pause", "resume":
+		if len(args) > 1 {
+			fatal(fmt.Errorf("usage: takt %s [machine] (no machine: this one, on a joined machine)", sub))
+		}
+		name := ""
+		if len(args) == 1 {
+			name = args[0]
+		}
+		runPause(stateDir, name, sub == "pause")
 	case "machine":
 		runMachineSet(stateDir, args)
 	case "remove":
@@ -152,7 +161,10 @@ Machines:
   takt machines                 List machines, their state and what they still need
   takt remove <machine>         Remove a machine; its worker uninstalls itself
   takt sleep|wake <machine>     Put a machine to sleep, or wake it with a magic packet
+  takt pause|resume [machine]   Stop placing new jobs on a machine (running ones finish), or take them again;
+                                no machine: this one, on a joined machine
   takt machine set <m> --auto-sleep on|off   Sleep it when idle, wake it when work needs it
+  takt machine set <m> --paused on|off       The same as takt pause|resume <m>
   takt drain                    Stop starting jobs and wait for running ones (before a restart)
 
 Agents:
@@ -273,22 +285,7 @@ func runMachines(stateDir string) {
 	}
 	for _, m := range ms {
 		label := displayMachineName(m)
-		state := "online"
-		if !m.Online {
-			if m.Asleep() {
-				state = "asleep since " + m.AsleepSince.Local().Format("15:04")
-			} else if m.WaitingForLogin() {
-				state = "waiting for login since " + m.ShutDownAt.Local().Format("15:04")
-			} else if !m.OfflineSince.IsZero() {
-				state = "offline since " + m.OfflineSince.Local().Format("15:04")
-			} else {
-				state = "offline"
-			}
-		} else if time.Now().Before(m.CooldownUntil) {
-			state = "cooldown"
-		} else if st := m.MachineState(); st != model.StateReady {
-			state = st
-		}
+		state := machineStateLine(m)
 		fmt.Printf("%-18s %-20s %s/%-6s %2d cores  %5d/%5d MB avail  features=%s\n",
 			label, state, m.OS, m.Arch, m.EffectiveCores(), m.MemAvailMB, m.MemTotalMB, strings.Join(m.Features, ","))
 		for _, r := range m.Readiness {
@@ -585,22 +582,7 @@ func runStatus(stateDir string, args []string) {
 	fmt.Printf("Machines (%d):\n", len(st.Machines))
 	for _, m := range st.Machines {
 		label := displayMachineName(m.Machine)
-		state := "online"
-		if !m.Online {
-			if m.Asleep() {
-				state = "asleep since " + m.AsleepSince.Local().Format("15:04")
-			} else if m.WaitingForLogin() {
-				state = "waiting for login since " + m.ShutDownAt.Local().Format("15:04")
-			} else if !m.OfflineSince.IsZero() {
-				state = "offline since " + m.OfflineSince.Local().Format("15:04")
-			} else {
-				state = "offline"
-			}
-		} else if time.Now().Before(m.CooldownUntil) {
-			state = "cooldown"
-		} else if st := m.MachineState(); st != model.StateReady {
-			state = st
-		}
+		state := machineStateLine(m.Machine)
 		fmt.Printf("  %-18s %-20s cores=%d/%d  mem_res=%dMB  mem_avail=%dMB  running=%d\n",
 			label, state, m.ReservedCores, m.EffectiveCores(), m.ReservedMemMB, m.MemAvailMB, m.RunningJobs)
 		for _, r := range m.Readiness {
@@ -840,17 +822,93 @@ func runSkill(args []string) {
 
 func runMachineSet(stateDir string, args []string) {
 	if len(args) < 2 || args[0] != "set" {
-		fatal(fmt.Errorf("usage: takt machine set <machine> --auto-sleep on|off"))
+		fatal(fmt.Errorf("usage: takt machine set <machine> --auto-sleep on|off | --paused on|off"))
 	}
 	name := args[1]
 	fs := flag.NewFlagSet("machine set", flag.ExitOnError)
 	auto := fs.String("auto-sleep", "", "on or off: sleep it when idle for 30 minutes, wake it when queued work needs it")
+	paused := fs.String("paused", "", "on or off: start no new jobs there (running ones finish), or take them again")
 	_ = fs.Parse(args[2:])
-	if *auto != "on" && *auto != "off" {
-		fatal(fmt.Errorf("--auto-sleep takes on or off"))
+	if *auto == "" && *paused == "" {
+		fatal(fmt.Errorf("usage: takt machine set <machine> --auto-sleep on|off | --paused on|off"))
 	}
-	if err := coord.NewClient(stateDir).SetAutoSleep(context.Background(), name, *auto == "on"); err != nil {
+	for flagName, v := range map[string]string{"--auto-sleep": *auto, "--paused": *paused} {
+		if v != "" && v != "on" && v != "off" {
+			fatal(fmt.Errorf("%s takes on or off", flagName))
+		}
+	}
+	if *auto != "" {
+		if err := coord.NewClient(stateDir).SetAutoSleep(context.Background(), name, *auto == "on"); err != nil {
+			fatal(err)
+		}
+		fmt.Printf("takt: auto-sleep %s for %s\n", *auto, name)
+	}
+	if *paused != "" {
+		runPause(stateDir, name, *paused == "on")
+	}
+}
+
+// runPause pauses or resumes a machine; an empty name is this machine.
+func runPause(stateDir, name string, on bool) {
+	res, err := coord.NewClient(stateDir).SetPaused(context.Background(), name, on)
+	if err != nil {
 		fatal(err)
 	}
-	fmt.Printf("takt: auto-sleep %s for %s\n", *auto, name)
+	m := res.Machine
+	label := displayMachineName(m)
+	if !on {
+		fmt.Printf("takt: resumed %s; it takes jobs again\n", label)
+		return
+	}
+	running := "nothing runs there now"
+	if res.Running == 1 {
+		running = "the 1 job running there finishes"
+	} else if res.Running > 1 {
+		running = fmt.Sprintf("the %d jobs running there finish", res.Running)
+	}
+	fmt.Printf("takt: paused %s since %s: no new jobs start there and Takt doesn't sleep or wake it; %s. takt resume %s takes jobs again\n",
+		label, sinceClock(m.PausedSince), running, m.Name)
+}
+
+// sinceClock writes when something happened for "since ...": the time
+// today, and the day as well when it was earlier.
+func sinceClock(t time.Time) string {
+	t = t.Local()
+	now := time.Now()
+	y, mo, d := now.Date()
+	today := time.Date(y, mo, d, 0, 0, 0, 0, now.Location())
+	switch {
+	case !t.Before(today):
+		return t.Format("15:04")
+	case !t.Before(today.AddDate(0, 0, -1)):
+		return "yesterday " + t.Format("15:04")
+	default:
+		return t.Format("2 Jan 15:04")
+	}
+}
+
+// machineStateLine is a machine's state for takt machines and takt status.
+func machineStateLine(m model.Machine) string {
+	state := "online"
+	if !m.Online {
+		if m.Asleep() {
+			state = "asleep since " + sinceClock(m.AsleepSince)
+		} else if m.WaitingForLogin() {
+			state = "waiting for login since " + sinceClock(m.ShutDownAt)
+		} else if !m.OfflineSince.IsZero() {
+			state = "offline since " + sinceClock(m.OfflineSince)
+		} else {
+			state = "offline"
+		}
+		if m.Paused() {
+			state += ", paused"
+		}
+	} else if m.Paused() {
+		state = "paused since " + sinceClock(m.PausedSince)
+	} else if time.Now().Before(m.CooldownUntil) {
+		state = "cooldown"
+	} else if st := m.MachineState(); st != model.StateReady {
+		state = st
+	}
+	return state
 }

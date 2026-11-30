@@ -175,6 +175,7 @@ func New(cfg Config) (*Coordinator, error) {
 	if existing, ok, _ := st.GetMachine("local"); ok {
 		local.Constraints = existing.Constraints
 		local.LastSuccessAt = existing.LastSuccessAt
+		local.PausedSince = existing.PausedSince
 	}
 	_ = st.UpsertMachine(local)
 	c.loadSealed()
@@ -472,7 +473,7 @@ func (c *Coordinator) probeAllMachines() {
 				updated.Power.MAC, updated.Power.Iface, updated.Power.Broadcast = m.Power.MAC, m.Power.Iface, m.Power.Broadcast
 			}
 			if cur, ok, _ := c.store.GetMachine(m.Name); ok {
-				updated.AsleepSince, updated.AutoSleep = cur.AsleepSince, cur.AutoSleep
+				keepCoordinatorFields(&updated, cur)
 			}
 			if updated.Version == "" {
 				updated.Version = m.Version
@@ -567,7 +568,7 @@ func (c *Coordinator) probeRemoteMachine(m model.Machine) {
 			updated.Power.MAC, updated.Power.Iface, updated.Power.Broadcast = m.Power.MAC, m.Power.Iface, m.Power.Broadcast
 		}
 		if cur, ok, _ := c.store.GetMachine(m.Name); ok {
-			updated.AsleepSince, updated.AutoSleep = cur.AsleepSince, cur.AutoSleep
+			keepCoordinatorFields(&updated, cur)
 		}
 		updated.Online = true
 		updated.OfflineSince = time.Time{}
@@ -614,7 +615,8 @@ func (c *Coordinator) probeRemoteMachine(m model.Machine) {
 	// This copy of m was read before the probe; keep what changed meanwhile
 	// (a machine marked asleep while the probe ran stays asleep).
 	if cur, ok, _ := c.store.GetMachine(m.Name); ok {
-		m.AsleepSince, m.AutoSleep, m.ShutDownAt = cur.AsleepSince, cur.AutoSleep, cur.ShutDownAt
+		keepCoordinatorFields(&m, cur)
+		m.ShutDownAt = cur.ShutDownAt
 	}
 	m.Online = false
 	if m.OfflineSince.IsZero() {
@@ -1492,6 +1494,9 @@ func (c *Coordinator) Status() (model.StatusSummary, error) {
 		}
 		item := model.MachineStatus{Machine: m}
 		item.State = m.MachineState()
+		if m.Name != "local" && m.SSHHost != "local" {
+			item.SleepWhyNot = m.Power.WhyNot()
+		}
 		var u sched.MachineUsage
 		for _, r := range running {
 			if r.Machine == m.Name {
@@ -1577,8 +1582,9 @@ func (c *Coordinator) routes() http.Handler {
 }
 
 // addRoutes registers the client API. Over the network (remote) the
-// fleet-administration routes (join-command, remove, add, settings, drain)
-// refuse: they stay with whoever sits at the coordinator.
+// fleet-administration routes (join-command, remove, add, drain) refuse:
+// they stay with whoever sits at the coordinator. A machine's own settings
+// (pause, auto-sleep) are its own to change from there too.
 func (c *Coordinator) addRoutes(mux *http.ServeMux, remote bool) {
 	withVersion := func(h http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
@@ -1600,8 +1606,54 @@ func (c *Coordinator) addRoutes(mux *http.ServeMux, remote bool) {
 	}))
 	mux.HandleFunc("GET /machines", withVersion(func(w http.ResponseWriter, r *http.Request) {
 		ms, err := c.store.ListMachines()
+		for i := range ms {
+			ms[i].State = ms[i].MachineState()
+		}
 		writeJSON(w, ms, err)
 	}))
+	// Pause, resume and auto-sleep: from the coordinator's machine for any
+	// machine; from another joined machine only for itself (a person at the
+	// zenbook pauses the zenbook).
+	onlyItself := func(w http.ResponseWriter, r *http.Request, name string) bool {
+		from := clientMachine(r)
+		if from == "" {
+			return true
+		}
+		if target, err := c.resolveMachine(name); err == nil && target.Name != from {
+			http.Error(w, fmt.Sprintf("%s can change only its own settings; change %s from the coordinator's machine or from %s", from, target.Name, target.Name), http.StatusForbidden)
+			return false
+		}
+		return true
+	}
+	pause := func(on bool) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			var in struct {
+				Machine string `json:"machine"`
+			}
+			if r.ContentLength != 0 {
+				if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&in); err != nil {
+					http.Error(w, err.Error(), 400)
+					return
+				}
+			}
+			from := clientMachine(r)
+			name := in.Machine
+			if name == "" {
+				name = from
+			}
+			if name == "" {
+				http.Error(w, "name the machine (takt pause <machine>)", 400)
+				return
+			}
+			if !onlyItself(w, r, name) {
+				return
+			}
+			m, err := c.SetPaused(name, on)
+			writeJSON(w, PauseResult{Machine: m, Running: c.runningOn(m.Name)}, err)
+		}
+	}
+	mux.HandleFunc("POST /pause", withVersion(pause(true)))
+	mux.HandleFunc("POST /resume", withVersion(pause(false)))
 	mux.HandleFunc("POST /machines", withVersion(admin(func(w http.ResponseWriter, r *http.Request) {
 		var m model.Machine
 		dec := json.NewDecoder(r.Body)
@@ -1624,7 +1676,10 @@ func (c *Coordinator) addRoutes(mux *http.ServeMux, remote bool) {
 		took, err := c.Wake(r.Context(), r.PathValue("name"))
 		writeJSON(w, map[string]any{"awake": r.PathValue("name"), "took_sec": took.Seconds()}, err)
 	}))
-	mux.HandleFunc("POST /machines/{name}/settings", withVersion(admin(func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /machines/{name}/settings", withVersion(func(w http.ResponseWriter, r *http.Request) {
+		if !onlyItself(w, r, r.PathValue("name")) {
+			return
+		}
 		var in struct {
 			AutoSleep *bool `json:"auto_sleep"`
 		}
@@ -1637,7 +1692,7 @@ func (c *Coordinator) addRoutes(mux *http.ServeMux, remote bool) {
 			err = c.SetAutoSleep(r.PathValue("name"), *in.AutoSleep)
 		}
 		writeJSON(w, map[string]string{"machine": r.PathValue("name")}, err)
-	})))
+	}))
 	mux.HandleFunc("DELETE /machines/{name}", withVersion(admin(func(w http.ResponseWriter, r *http.Request) {
 		err := c.RemoveMachine(r.PathValue("name"))
 		writeJSON(w, map[string]string{"removed": r.PathValue("name")}, err)
@@ -1787,9 +1842,9 @@ func explainWaitReason(
 }
 
 func explainRefusals(j model.Job, n model.Needs, machines []model.MachineStatus, usageByMachine map[string]sched.MachineUsage, now time.Time) string {
-	var featMatch []model.MachineStatus
+	var featMatch, paused []model.MachineStatus
 	for _, m := range machines {
-		if !m.Online {
+		if !m.Online && !m.Paused() {
 			continue
 		}
 		ok := true
@@ -1805,10 +1860,30 @@ func explainRefusals(j model.Job, n model.Needs, machines []model.MachineStatus,
 				}
 			}
 		}
-		if ok {
+		switch {
+		case ok && m.Paused():
+			paused = append(paused, m)
+		case ok:
 			featMatch = append(featMatch, m)
 		}
 	}
+	// Paused machines come last: what keeps the others busy says more.
+	if len(featMatch) == 0 && len(paused) > 0 {
+		names := make([]string, len(paused))
+		for i, m := range paused {
+			names[i] = m.Name
+		}
+		verb := " is paused"
+		if len(names) > 1 {
+			verb = " are paused"
+		}
+		why := joinAnd(names) + verb
+		if len(n.Features) > 0 {
+			return describeNeeds(n.Features, j.Here) + ": " + why
+		}
+		return why
+	}
+	featMatch = append(featMatch, paused...)
 	if len(featMatch) == 0 {
 		if len(n.Features) > 0 {
 			return describeNeeds(n.Features, j.Here) + " (no online machine)"
@@ -1830,6 +1905,14 @@ func explainRefusals(j model.Job, n model.Needs, machines []model.MachineStatus,
 		return strings.Join(reasons, "; ")
 	}
 	return fmt.Sprintf("%s (+%d more)", reasons[0], len(reasons)-1)
+}
+
+// joinAnd lists names for people: "a", "a and b", "a, b and c".
+func joinAnd(names []string) string {
+	if len(names) <= 1 {
+		return strings.Join(names, "")
+	}
+	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
 }
 
 func normalizeKind(cmd string) string {
