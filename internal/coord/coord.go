@@ -1992,6 +1992,8 @@ func shortState(r sched.Refusal) string {
 		return "resting"
 	case strings.HasPrefix(s, "has room"):
 		return "starting"
+	case strings.HasPrefix(s, "already tried"):
+		return "failed there once"
 	case r.Busy:
 		return "full"
 	case r.Need != "":

@@ -870,7 +870,9 @@ header {
 .jsize { white-space: nowrap; }
 .jrow:focus-visible, .q-line:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .jrow-why, .q-why { color: var(--accent-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.jrow-meta .jrow-why, .jrow-meta .q-why { flex: 0 1 auto; max-width: 100%; }
+.jrow-meta .jrow-why, .jrow-meta .q-why { flex: 0 1 auto; max-width: 100%; min-width: 0; }
+/* A queue card is narrow: its reason ellipsizes inside the card, never past it. */
+.q-item .jrow-meta { min-width: 0; max-width: 100%; overflow: hidden; }
 /* A job's details, under its row once clicked. */
 .jdetails {
   display: none;
