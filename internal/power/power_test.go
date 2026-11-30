@@ -63,7 +63,7 @@ func TestEthtoolWakeOn(t *testing.T) {
 }
 
 func TestNetworkManagerWakeOnLAN(t *testing.T) {
-	// flow, 2026-11-29: the connection uses NetworkManager's default (off).
+	// gpubox, 2026-11-29: the connection uses NetworkManager's default (off).
 	if NMMagic("default\n") {
 		t.Fatal("default read as magic")
 	}
@@ -82,7 +82,7 @@ func TestNetworkManagerWakeOnLAN(t *testing.T) {
 	}
 }
 
-// The Mac mini, 2026-11-29: on a USB adapter, the built-in port unplugged.
+// A Mac mini: on a USB adapter, the built-in port unplugged.
 const macPorts = `
 Hardware Port: Ethernet
 Device: en0

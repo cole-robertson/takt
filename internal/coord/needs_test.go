@@ -11,7 +11,7 @@ import (
 )
 
 func TestJobsAskForNeedsNotMachines(t *testing.T) {
-	j := model.Job{Needs: model.Needs{Features: []string{"on:flow"}}}
+	j := model.Job{Needs: model.Needs{Features: []string{"on:gpubox"}}}
 	if err := placeByNeeds(&j); !errors.Is(err, ErrPinnedToMachine) {
 		t.Fatalf("a machine pin got through: %v", err)
 	}
@@ -27,8 +27,8 @@ func TestJobsAskForNeedsNotMachines(t *testing.T) {
 	}
 
 	// Takt's own canary pins on purpose; the old plain gpu becomes cuda.
-	op := model.Job{PinMachine: "flow", Needs: model.Needs{Features: []string{"gpu"}}}
-	if err := placeByNeeds(&op); err != nil || !slices.Equal(op.Needs.Features, []string{"cuda", "on:flow"}) {
+	op := model.Job{PinMachine: "gpubox", Needs: model.Needs{Features: []string{"gpu"}}}
+	if err := placeByNeeds(&op); err != nil || !slices.Equal(op.Needs.Features, []string{"cuda", "on:gpubox"}) {
 		t.Fatalf("operator pin: %v %v", err, op.Needs.Features)
 	}
 	if got := describeNeeds([]string{"local"}, true); got != "runs here" {
@@ -39,12 +39,12 @@ func TestJobsAskForNeedsNotMachines(t *testing.T) {
 func TestHereJobsRunOnlyOnTheSubmittingMachine(t *testing.T) {
 	now := time.Now()
 	local := model.Machine{Name: "local", SSHHost: "local", OS: "linux", Cores: 24, MemTotalMB: 60000, MemAvailMB: 40000, Online: true, Features: []string{"linux", "local"}}
-	flow := model.Machine{Name: "flow", Link: true, OS: "linux", Cores: 12, MemTotalMB: 31000, MemAvailMB: 25000, Online: true, Features: []string{"linux", "gpu"}}
-	j := model.Job{Here: true, WorkDir: "/home/carmine/Work/app", Needs: model.Needs{Cores: 2, MemMB: 2048}}
+	gpubox := model.Machine{Name: "gpubox", Link: true, OS: "linux", Cores: 12, MemTotalMB: 31000, MemAvailMB: 25000, Online: true, Features: []string{"linux", "gpu"}}
+	j := model.Job{Here: true, WorkDir: "/home/dev/Work/app", Needs: model.Needs{Cores: 2, MemMB: 2048}}
 	if err := placeByNeeds(&j); err != nil {
 		t.Fatal(err)
 	}
-	if sched.MachineFitsStatic(flow, j, j.Needs, now) {
+	if sched.MachineFitsStatic(gpubox, j, j.Needs, now) {
 		t.Fatal("a here-job was moved to another machine")
 	}
 	if !sched.MachineFitsStatic(local, j, j.Needs, now) {
@@ -55,9 +55,9 @@ func TestHereJobsRunOnlyOnTheSubmittingMachine(t *testing.T) {
 func TestHereJobsFromAnotherMachineRunOnItsWorker(t *testing.T) {
 	now := time.Now()
 	local := model.Machine{Name: "local", SSHHost: "local", OS: "linux", Cores: 24, MemTotalMB: 60000, MemAvailMB: 40000, Online: true, Features: []string{"linux", "local"}}
-	flow := model.Machine{Name: "flow", Link: true, OS: "linux", Cores: 12, MemTotalMB: 31000, MemAvailMB: 25000, Online: true, Features: []string{"linux", "gpu"}}
-	mac := model.Machine{Name: "mac-mini", Link: true, OS: "darwin", Cores: 10, MemTotalMB: 16000, MemAvailMB: 12000, Online: true, Features: []string{"darwin", "macos-vm"}}
-	for _, m := range []model.Machine{flow, mac} {
+	gpubox := model.Machine{Name: "gpubox", Link: true, OS: "linux", Cores: 12, MemTotalMB: 31000, MemAvailMB: 25000, Online: true, Features: []string{"linux", "gpu"}}
+	mac := model.Machine{Name: "build-mac", Link: true, OS: "darwin", Cores: 10, MemTotalMB: 16000, MemAvailMB: 12000, Online: true, Features: []string{"darwin", "macos-vm"}}
+	for _, m := range []model.Machine{gpubox, mac} {
 		j := model.Job{Here: true, Submitter: m.Name, WorkDir: "/work/app", Needs: model.Needs{Cores: 2, MemMB: 2048}}
 		if err := placeByNeeds(&j); err != nil {
 			t.Fatal(err)
@@ -71,7 +71,7 @@ func TestHereJobsFromAnotherMachineRunOnItsWorker(t *testing.T) {
 	}
 	// Without --here, an unshipped checkout still never leaves the coordinator.
 	plain := model.Job{WorkDir: "/work/app", Needs: model.Needs{Cores: 1, MemMB: 512}}
-	if sched.MachineFitsStatic(flow, plain, plain.Needs, now) {
+	if sched.MachineFitsStatic(gpubox, plain, plain.Needs, now) {
 		t.Fatal("a job with no snapshot went to another machine")
 	}
 }

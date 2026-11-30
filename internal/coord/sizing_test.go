@@ -23,7 +23,7 @@ func TestUnsizedJobsStayUnsizedAndReserveWhatHistoryShows(t *testing.T) {
 		avg, pk float64
 		outcome string
 	}{{0.2, 40, 0, 0, "failed"}, {504, 11341, 7.5, 11.0, "done"}, {621, 13170, 7.4, 10.5, "done"}} {
-		_ = c.store.RecordHistoryFull("zapfast", "ZapFast: full checks before push", "flow", r.dur, r.peak, r.avg, r.pk, r.outcome, now)
+		_ = c.store.RecordHistoryFull("zapfast", "ZapFast: full checks before push", "gpubox", r.dur, r.peak, r.avg, r.pk, r.outcome, now)
 	}
 	j, err := c.Submit(model.Job{Command: "true", Kind: "ZapFast: full checks before push", Project: "zapfast", PinMachine: "none"})
 	if err != nil {

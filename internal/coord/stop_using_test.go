@@ -153,7 +153,7 @@ func TestAHereJobWaitsForItsStoppedMachineAndRunsWhenUsedAgain(t *testing.T) {
 	stops := &stopsOnWorker{}
 	c.stopFn = stops.stop
 	// Another machine with room, which a --here job must never use.
-	_ = c.store.UpsertMachine(model.Machine{Name: "flow", Link: true, Online: true, OS: "linux", Cores: 12, MemTotalMB: 32000, MemAvailMB: 30000, Features: []string{"linux"}})
+	_ = c.store.UpsertMachine(model.Machine{Name: "gpubox", Link: true, Online: true, OS: "linux", Cores: 12, MemTotalMB: 32000, MemAvailMB: 30000, Features: []string{"linux"}})
 	c.StartLoops()
 
 	dir := t.TempDir()
@@ -184,7 +184,7 @@ func TestAHereJobWaitsForItsStoppedMachineAndRunsWhenUsedAgain(t *testing.T) {
 	want := "waits for " + local.Hostname + " to be used again"
 	waitFor(t, "the wait reason "+want, 20*time.Second, func() bool { return reason() == want })
 	waitFor(t, "the first run's process to end", 10*time.Second, func() bool { return processGone(t, filepath.Join(dir, "pid")) })
-	time.Sleep(500 * time.Millisecond) // several ticks: it still waits, and never on flow
+	time.Sleep(500 * time.Millisecond) // several ticks: it still waits, and never on gpubox
 	if cur, _, _ := c.store.GetJob(j.ID); cur.State != model.StateQueued || reason() != want {
 		t.Fatalf("while %s is stopped: %+v, %q", local.Hostname, cur, reason())
 	}
@@ -203,29 +203,29 @@ func TestAHereJobWaitsForItsStoppedMachineAndRunsWhenUsedAgain(t *testing.T) {
 	}
 }
 
-// After Carmine installed the polkit rule on flow, Takt kept saying it
-// can't suspend: check again reads flow's power settings at once.
+// After its owner installed the polkit rule on gpubox, Takt kept saying it
+// can't suspend: check again reads gpubox's power settings at once.
 func TestCheckAgainReadsAMachinesPowerSettingsNow(t *testing.T) {
 	c, cfg := remoteFleet(t)
 	fixed := false
 	var mu sync.Mutex
 	c.probeFn = func(_ context.Context, m model.Machine) (model.Machine, error) {
-		if m.Name != "flow" {
+		if m.Name != "gpubox" {
 			return m, errors.New("unreachable")
 		}
 		mu.Lock()
 		defer mu.Unlock()
 		m.Power = &power.Info{Wakeable: true, MAC: "30:c5:99:a8:ed:44", CanSuspend: fixed}
 		if !fixed {
-			m.Power.SuspendFix = power.PolkitSuspendRule("carmine")
+			m.Power.SuspendFix = power.PolkitSuspendRule("dev")
 		}
 		return m, nil
 	}
-	_ = c.store.UpsertMachine(model.Machine{Name: "flow", Link: true, Online: true, Cores: 12,
-		Power: &power.Info{Wakeable: true, MAC: "30:c5:99:a8:ed:44", SuspendFix: power.PolkitSuspendRule("carmine")}})
-	_ = c.store.UpsertMachine(model.Machine{Name: "nuc", Link: true, Online: false, Cores: 4})
+	_ = c.store.UpsertMachine(model.Machine{Name: "gpubox", Link: true, Online: true, Cores: 12,
+		Power: &power.Info{Wakeable: true, MAC: "30:c5:99:a8:ed:44", SuspendFix: power.PolkitSuspendRule("dev")}})
+	_ = c.store.UpsertMachine(model.Machine{Name: "homeserver", Link: true, Online: false, Cores: 4})
 
-	ms, err := c.CheckAgain("flow")
+	ms, err := c.CheckAgain("gpubox")
 	if err != nil || ms.SleepWhyNot == "" || ms.Power.CanSuspend {
 		t.Fatalf("before the fix: %+v %v", ms, err)
 	}
@@ -250,28 +250,28 @@ func TestCheckAgainReadsAMachinesPowerSettingsNow(t *testing.T) {
 		_ = json.NewDecoder(resp.Body).Decode(&out)
 		return resp.StatusCode, out
 	}
-	if code, _ := post(`{"machine":"flow"}`, false); code != http.StatusForbidden {
+	if code, _ := post(`{"machine":"gpubox"}`, false); code != http.StatusForbidden {
 		t.Fatalf("check again without the X-Takt header: %d", code)
 	}
-	code, out := post(`{"machine":"flow"}`, true)
-	if code != 200 || out.SleepWhyNot != "" || out.Power == nil || !out.Power.CanSuspend || out.Name != "flow" {
+	code, out := post(`{"machine":"gpubox"}`, true)
+	if code != 200 || out.SleepWhyNot != "" || out.Power == nil || !out.Power.CanSuspend || out.Name != "gpubox" {
 		t.Fatalf("check again after the fix: %d %+v", code, out)
 	}
-	if m, _, _ := c.store.GetMachine("flow"); !m.Power.Ready() {
+	if m, _, _ := c.store.GetMachine("gpubox"); !m.Power.Ready() {
 		t.Fatalf("the fresh reading wasn't kept: %+v", m.Power)
 	}
-	if code, _ := post(`{"machine":"nuc"}`, true); code != http.StatusConflict {
+	if code, _ := post(`{"machine":"homeserver"}`, true); code != http.StatusConflict {
 		t.Fatalf("check again on an offline machine: %d", code)
 	}
 
-	// Over HTTPS flow checks itself, never another machine.
+	// Over HTTPS gpubox checks itself, never another machine.
 	cl := NewRemoteClient(cfg)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	if ms, err := cl.CheckAgain(ctx, "flow"); err != nil || ms.SleepWhyNot != "" {
-		t.Fatalf("flow checking itself: %+v %v", ms, err)
+	if ms, err := cl.CheckAgain(ctx, "gpubox"); err != nil || ms.SleepWhyNot != "" {
+		t.Fatalf("gpubox checking itself: %+v %v", ms, err)
 	}
-	if _, err := cl.CheckAgain(ctx, "nuc"); err == nil || !strings.Contains(err.Error(), "only its own") {
-		t.Fatalf("flow checking nuc: %v", err)
+	if _, err := cl.CheckAgain(ctx, "homeserver"); err == nil || !strings.Contains(err.Error(), "only its own") {
+		t.Fatalf("gpubox checking homeserver: %v", err)
 	}
 }

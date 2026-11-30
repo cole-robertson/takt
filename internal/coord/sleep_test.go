@@ -13,7 +13,7 @@ import (
 )
 
 func ready() *power.Info {
-	return &power.Info{Wakeable: true, CanSuspend: true, MAC: "30:c5:99:a8:ed:44", Broadcast: "192.168.8.255"}
+	return &power.Info{Wakeable: true, CanSuspend: true, MAC: "30:c5:99:a8:ed:44", Broadcast: "192.168.50.255"}
 }
 
 func powerCoord(t *testing.T) (*Coordinator, chan string, chan string) {
@@ -40,25 +40,25 @@ func got(ch chan string) string {
 func TestAnIdleAutoSleepMachineSleepsAndQueuedWorkWakesIt(t *testing.T) {
 	c, slept, woke := powerCoord(t)
 	now := time.Now()
-	flow := model.Machine{Name: "flow", OS: "linux", Link: true, Online: true, Cores: 12, MemTotalMB: 31000, MemAvailMB: 28000,
+	gpubox := model.Machine{Name: "gpubox", OS: "linux", Link: true, Online: true, Cores: 12, MemTotalMB: 31000, MemAvailMB: 28000,
 		Features: []string{"linux"}, Power: ready(), AutoSleep: true}
 	c.mu.Lock()
-	c.powerTickLocked([]model.Machine{flow}, nil, nil, nil, now) // first sight: idle counts from now
-	c.lastBusy["flow"] = now.Add(-AutoSleepAfter - time.Minute)
-	c.powerTickLocked([]model.Machine{flow}, nil, nil, nil, now)
+	c.powerTickLocked([]model.Machine{gpubox}, nil, nil, nil, now) // first sight: idle counts from now
+	c.lastBusy["gpubox"] = now.Add(-AutoSleepAfter - time.Minute)
+	c.powerTickLocked([]model.Machine{gpubox}, nil, nil, nil, now)
 	c.mu.Unlock()
-	if got(slept) != "flow" {
+	if got(slept) != "gpubox" {
 		t.Fatal("an idle auto-sleep machine didn't sleep")
 	}
 
 	// Asleep, and a job only it could run is queued: it's woken, once.
-	flow.Online, flow.AsleepSince = false, now
+	gpubox.Online, gpubox.AsleepSince = false, now
 	job := model.Job{ID: "j", Needs: model.Needs{Cores: 2, MemMB: 2048, Features: []string{"linux"}}}
 	c.mu.Lock()
-	c.powerTickLocked([]model.Machine{flow}, nil, []model.Job{job}, nil, now)
-	c.powerTickLocked([]model.Machine{flow}, nil, []model.Job{job}, nil, now.Add(time.Second))
+	c.powerTickLocked([]model.Machine{gpubox}, nil, []model.Job{job}, nil, now)
+	c.powerTickLocked([]model.Machine{gpubox}, nil, []model.Job{job}, nil, now.Add(time.Second))
 	c.mu.Unlock()
-	if got(woke) != "flow" || got(woke) != "" {
+	if got(woke) != "gpubox" || got(woke) != "" {
 		t.Fatal("queued work didn't wake it exactly once")
 	}
 }
@@ -86,19 +86,19 @@ func TestMachinesThatMustStayAwakeDont(t *testing.T) {
 
 func TestSleepRefusesWithTheFix(t *testing.T) {
 	c, _, _ := powerCoord(t)
-	_ = c.store.UpsertMachine(model.Machine{Name: "mac-mini", Link: true, Online: true,
+	_ = c.store.UpsertMachine(model.Machine{Name: "build-mac", Link: true, Online: true,
 		Power: &power.Info{CanSuspend: true, Reason: "it reaches the LAN through USB 10/100/1G/2.5G LAN", Fix: "plug the network cable into the Mac's built-in Ethernet port (en0)"}})
-	if err := c.Sleep("mac-mini"); err == nil || !strings.Contains(err.Error(), "isn't connected") {
+	if err := c.Sleep("build-mac"); err == nil || !strings.Contains(err.Error(), "isn't connected") {
 		t.Fatalf("not connected: %v", err) // no link in this test
 	}
 	err := c.Sleep("local")
 	if err == nil || !strings.Contains(err.Error(), "never sleeps") {
 		t.Fatalf("local: %v", err)
 	}
-	if err := c.SetAutoSleep("mac-mini", true); err == nil || !strings.Contains(err.Error(), "built-in Ethernet port") {
+	if err := c.SetAutoSleep("build-mac", true); err == nil || !strings.Contains(err.Error(), "built-in Ethernet port") {
 		t.Fatalf("auto-sleep on an unwakeable Mac: %v", err)
 	}
-	if _, err := c.Wake(context.Background(), "mac-mini"); err == nil || !strings.Contains(err.Error(), "USB") {
+	if _, err := c.Wake(context.Background(), "build-mac"); err == nil || !strings.Contains(err.Error(), "USB") {
 		t.Fatalf("wake an unwakeable Mac: %v", err)
 	}
 }
@@ -108,25 +108,25 @@ func TestAWakePacketIsSentFromTheSleepersNetwork(t *testing.T) {
 	pw := func(bcast string) *power.Info {
 		return &power.Info{Wakeable: true, MAC: "30:c5:99:a8:ed:44", Broadcast: bcast}
 	}
-	home := model.Machine{Name: "flow", Link: true, Power: pw("192.168.8.255")}
+	home := model.Machine{Name: "gpubox", Link: true, Power: pw("192.168.50.255")}
 	away := model.Machine{Name: "office-pc", Link: true, Power: pw("10.0.0.255")}
 	buddy := model.Machine{Name: "office-mac", Link: true, Online: true, Power: pw("10.0.0.255")}
 	machines := []model.Machine{home, away, buddy}
 
-	if r, err := wakeSender(home, "192.168.8.255", machines, on); err != nil || r != "" {
+	if r, err := wakeSender(home, "192.168.50.255", machines, on); err != nil || r != "" {
 		t.Fatalf("same network should be the coordinator: %q %v", r, err)
 	}
-	if r, err := wakeSender(away, "192.168.8.255", machines, on); err != nil || r != "office-mac" {
+	if r, err := wakeSender(away, "192.168.50.255", machines, on); err != nil || r != "office-mac" {
 		t.Fatalf("another network should relay: %q %v", r, err)
 	}
-	if _, err := wakeSender(away, "192.168.8.255", []model.Machine{home, away}, on); err == nil || !strings.Contains(err.Error(), "no awake machine there") {
+	if _, err := wakeSender(away, "192.168.50.255", []model.Machine{home, away}, on); err == nil || !strings.Contains(err.Error(), "no awake machine there") {
 		t.Fatalf("nobody to relay: %v", err)
 	}
 }
 
 func TestTailscaleNamesComeFromItsStatus(t *testing.T) {
-	got := parseTailscaleStatus([]byte(`{"BackendState":"Running","Self":{"DNSName":"chalk.tail1234.ts.net.","TailscaleIPs":["100.101.102.103","fd7a:115c::1"]}}`))
-	if len(got) != 2 || got[0] != "chalk.tail1234.ts.net" || got[1] != "100.101.102.103" {
+	got := parseTailscaleStatus([]byte(`{"BackendState":"Running","Self":{"DNSName":"workstation.tail1234.ts.net.","TailscaleIPs":["100.101.102.103","fd7a:115c::1"]}}`))
+	if len(got) != 2 || got[0] != "workstation.tail1234.ts.net" || got[1] != "100.101.102.103" {
 		t.Fatalf("%v", got)
 	}
 	if got := parseTailscaleStatus([]byte(`{"BackendState":"Stopped"}`)); got != nil {
@@ -157,7 +157,7 @@ func TestJoinHostsLeaveOutALocalNameThatDoesNotResolve(t *testing.T) {
 func TestReattachStartsFromTheJobsOwnOutputNotTheLogSize(t *testing.T) {
 	log := filepath.Join(t.TempDir(), "job.log")
 	f, _ := os.Create(log)
-	_, _ = f.WriteString("takt: lost the link to flow; waiting for it to reconnect\n") // Takt's note, not job output
+	_, _ = f.WriteString("takt: lost the link to gpubox; waiting for it to reconnect\n") // Takt's note, not job output
 	cw := &countingWriter{w: f, base: 0, path: attachOffsetPath(log)}
 	_, _ = cw.Write([]byte("hello\n")) // 6 bytes of the job's own output
 	f.Close()
@@ -184,13 +184,13 @@ func mustStat(t *testing.T, p string) os.FileInfo {
 func TestAnAutoSleepMachineThatDozedOffIsWokenForWork(t *testing.T) {
 	c, _, woke := powerCoord(t)
 	now := time.Now()
-	mac := model.Machine{Name: "mac-mini", OS: "darwin", Link: true, Online: false, Cores: 10, MemTotalMB: 16384,
+	mac := model.Machine{Name: "build-mac", OS: "darwin", Link: true, Online: false, Cores: 10, MemTotalMB: 16384,
 		Features: []string{"darwin", "macos-vm"}, Power: ready(), AutoSleep: true}
 	job := model.Job{ID: "j", Needs: model.Needs{Cores: 2, MemMB: 4096, Features: []string{"darwin"}}}
 	c.mu.Lock()
 	c.powerTickLocked([]model.Machine{mac}, nil, []model.Job{job}, nil, now)
 	c.mu.Unlock()
-	if got(woke) != "mac-mini" {
+	if got(woke) != "build-mac" {
 		t.Fatal("a dozed-off auto-sleep Mac wasn't woken for its work")
 	}
 	// Without auto-sleep, an offline machine is just offline: never poked.

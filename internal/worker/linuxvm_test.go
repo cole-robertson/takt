@@ -12,12 +12,12 @@ import (
 )
 
 func TestProvisionScriptMountsTheCacheAtTheMacsPath(t *testing.T) {
-	s := provisionScript("/Users/carmine/Library/Caches/takt", "192.168.8.136 chalk.local # takt", "0.1.0+x")
+	s := provisionScript("/Users/dev/Library/Caches/takt", "192.168.50.136 workstation.local # takt", "0.1.0+x")
 	for _, want := range []string{
 		"mount -t virtiofs com.apple.virtio-fs.automount /mnt/takt-share",
-		"sudo mkdir -p '/Users/carmine/Library/Caches'",
-		"sudo ln -sfn '/mnt/takt-share/takt' '/Users/carmine/Library/Caches/takt'",
-		"'192.168.8.136 chalk.local # takt'",
+		"sudo mkdir -p '/Users/dev/Library/Caches'",
+		"sudo ln -sfn '/mnt/takt-share/takt' '/Users/dev/Library/Caches/takt'",
+		"'192.168.50.136 workstation.local # takt'",
 		"docker.io",
 	} {
 		if !strings.Contains(s, want) {

@@ -10,6 +10,8 @@ import (
 
 func TestLoadStaticProbeServesFreshCache(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CACHE_HOME", "")
+	t.Setenv("TAKT_CACHE_DIR", "")
 	t.Setenv("TAKT_PROBE_NO_CACHE", "")
 	cached := staticProbe{Key: staticProbeKey(), At: time.Now(), Features: []string{"cached-feature"}}
 	writeStaticProbe(staticProbeCachePath(), cached)
@@ -21,6 +23,8 @@ func TestLoadStaticProbeServesFreshCache(t *testing.T) {
 
 func TestLoadStaticProbeRecomputesForOtherBinary(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CACHE_HOME", "")
+	t.Setenv("TAKT_CACHE_DIR", "")
 	t.Setenv("TAKT_PROBE_NO_CACHE", "")
 	writeStaticProbe(staticProbeCachePath(), staticProbe{Key: "some-older-binary", At: time.Now(), Features: []string{"cached-feature"}})
 	got := loadStaticProbe()
@@ -37,6 +41,8 @@ func TestLoadStaticProbeRecomputesForOtherBinary(t *testing.T) {
 
 func TestLoadStaticProbeRefreshesStaleCache(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CACHE_HOME", "")
+	t.Setenv("TAKT_CACHE_DIR", "")
 	t.Setenv("TAKT_PROBE_NO_CACHE", "")
 	old := time.Now().Add(-StaticProbeTTL - time.Minute)
 	writeStaticProbe(staticProbeCachePath(), staticProbe{Key: staticProbeKey(), At: old, Features: []string{"cached-feature"}})
@@ -67,6 +73,8 @@ func TestParsePSSnapshot(t *testing.T) {
 // check again.
 func TestPowerIsDetectedAgainAfterItsTTLAndOnCheckAgain(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CACHE_HOME", "")
+	t.Setenv("TAKT_CACHE_DIR", "")
 	t.Setenv("TAKT_PROBE_NO_CACHE", "")
 	if PowerProbeTTL > 2*time.Minute {
 		t.Fatalf("power is reused for %v; read it again at least every 2 minutes", PowerProbeTTL)

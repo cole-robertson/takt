@@ -27,7 +27,7 @@ func TestQueuedJobsSealedSecretsSurviveARestart(t *testing.T) {
 	j, err := c.Submit(model.Job{
 		Command: "true", Kind: "k", Detached: true, NoCache: true,
 		SecretNames:   []string{"API_KEY"},
-		SealedSecrets: map[string]string{"local": ct, "mac-mini": "other-box"},
+		SealedSecrets: map[string]string{"local": ct, "build-mac": "other-box"},
 		Needs:         model.Needs{Cores: 1, MemMB: 128, Features: []string{"no-such-feature"}},
 	})
 	if err != nil {
@@ -60,7 +60,7 @@ func TestQueuedJobsSealedSecretsSurviveARestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer c2.Close()
-	if got := c2.sealedSecrets[j.ID]; got["local"] != ct || got["mac-mini"] != "other-box" {
+	if got := c2.sealedSecrets[j.ID]; got["local"] != ct || got["build-mac"] != "other-box" {
 		t.Fatalf("sealed secrets not restored: %v", got)
 	}
 	if err := c2.Cancel(j.ID, "test"); err != nil {

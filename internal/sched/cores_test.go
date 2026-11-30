@@ -42,7 +42,7 @@ func TestBusyReservationsAdmitMoreWhileTheCPUIsIdle(t *testing.T) {
 }
 
 func TestLearnedCoresFollowTheAverageNotTheBurst(t *testing.T) {
-	hist := map[string]model.HistoryStats{"system\x00flow": {Kind: "system", Machine: "flow", Samples: 6, SizeRuns: 6, PeakMemMB: 9000, P95AvgCores: 1.2}}
+	hist := map[string]model.HistoryStats{"system\x00flow": {Kind: "system", Machine: "gpubox", Samples: 6, SizeRuns: 6, PeakMemMB: 9000, P95AvgCores: 1.2}}
 	n := EffectiveNeeds(model.Job{Kind: "system", Needs: model.Needs{Cores: 4, MemMB: 9216}}, hist)
 	if n.Cores != 2 {
 		t.Fatalf("got %d cores, want 2 (1.2 average + 25%%, rounded up)", n.Cores)
@@ -51,22 +51,22 @@ func TestLearnedCoresFollowTheAverageNotTheBurst(t *testing.T) {
 
 func TestAsksNoMachineWillEverHaveAreRefused(t *testing.T) {
 	machines := []model.Machine{
-		{Name: "chalk", Cores: 24, MemTotalMB: 61669, Features: []string{"linux"}},
-		{Name: "flow", Cores: 12, MemTotalMB: 31736, Features: []string{"linux", "gpu"}},
-		{Name: "mac-mini", OS: "darwin", Cores: 10, MemTotalMB: 16384, Features: []string{"darwin"}},
+		{Name: "workstation", Cores: 24, MemTotalMB: 61669, Features: []string{"linux"}},
+		{Name: "gpubox", Cores: 12, MemTotalMB: 31736, Features: []string{"linux", "gpu"}},
+		{Name: "build-mac", OS: "darwin", Cores: 10, MemTotalMB: 16384, Features: []string{"darwin"}},
 	}
 	job := func(mb int, feats ...string) model.Job {
 		return model.Job{Needs: model.Needs{MemMB: mb, Features: feats}}
 	}
-	// chalk: 61669 less 6166 kept for the system.
-	if why := RefuseOversized(machines, job(65536)); !strings.Contains(why, "64.0 GB asked") || !strings.Contains(why, "54.2 GB on chalk") || !strings.Contains(why, "at most 54G") {
+	// workstation: 61669 less 6166 kept for the system.
+	if why := RefuseOversized(machines, job(65536)); !strings.Contains(why, "64.0 GB asked") || !strings.Contains(why, "54.2 GB on workstation") || !strings.Contains(why, "at most 54G") {
 		t.Fatalf("64G: %q", why)
 	}
 	if why := RefuseOversized(machines, job(50000)); why != "" {
-		t.Fatalf("50G fits chalk: %q", why)
+		t.Fatalf("50G fits workstation: %q", why)
 	}
-	// Only flow has a GPU: 31736 less 3173.
-	if why := RefuseOversized(machines, job(30000, "gpu")); !strings.Contains(why, "on flow") {
+	// Only gpubox has a GPU: 31736 less 3173.
+	if why := RefuseOversized(machines, job(30000, "gpu")); !strings.Contains(why, "on gpubox") {
 		t.Fatalf("30G gpu: %q", why)
 	}
 	if why := RefuseOversized(machines, job(0)); why != "" {
@@ -78,7 +78,7 @@ func TestAsksNoMachineWillEverHaveAreRefused(t *testing.T) {
 }
 
 func TestStockMacTakesNoJobsUntilTartVMs(t *testing.T) {
-	mac := model.Machine{Name: "mac-mini", OS: "darwin", Link: true, Online: true, Cores: 10, MemTotalMB: 16384, MemAvailMB: 14000, Features: []string{"darwin", "ruby"}}
+	mac := model.Machine{Name: "build-mac", OS: "darwin", Link: true, Online: true, Cores: 10, MemTotalMB: 16384, MemAvailMB: 14000, Features: []string{"darwin", "ruby"}}
 	job := model.Job{Needs: model.Needs{Cores: 1, MemMB: 512}}
 	if MachineFitsStatic(mac, job, job.Needs, time.Now()) {
 		t.Fatal("a stock Mac took a host job")
@@ -89,7 +89,7 @@ func TestStockMacTakesNoJobsUntilTartVMs(t *testing.T) {
 }
 
 func TestAMacWithVMsTakesOnlyMacJobsTwoAtATime(t *testing.T) {
-	mac := model.Machine{Name: "mac-mini", OS: "darwin", Link: true, Online: true, Cores: 10, MemTotalMB: 16384, MemAvailMB: 12000, Features: []string{"darwin", "arm64", "macos-vm", "macos-vm-xcode"}}
+	mac := model.Machine{Name: "build-mac", OS: "darwin", Link: true, Online: true, Cores: 10, MemTotalMB: 16384, MemAvailMB: 12000, Features: []string{"darwin", "arm64", "macos-vm", "macos-vm-xcode"}}
 	ios := model.Job{Needs: model.Needs{Cores: 4, MemMB: 4096, Features: []string{"darwin", "xcode", "ios-simulator"}}}
 	linux := model.Job{Needs: model.Needs{Cores: 1, MemMB: 512}}
 	if !MachineFitsNow(mac, usage{}, ios, ios.Needs, time.Now()) {
@@ -113,7 +113,7 @@ func TestAMacWithVMsTakesOnlyMacJobsTwoAtATime(t *testing.T) {
 }
 
 func TestAMacRunsContainerJobsInItsLinuxVM(t *testing.T) {
-	mac := model.Machine{Name: "mac-mini", OS: "darwin", Arch: "arm64", Link: true, Online: true, Cores: 10, MemTotalMB: 16384, MemAvailMB: 14000,
+	mac := model.Machine{Name: "build-mac", OS: "darwin", Arch: "arm64", Link: true, Online: true, Cores: 10, MemTotalMB: 16384, MemAvailMB: 14000,
 		Features: []string{"darwin", "arm64", "linux-vm", "docker"},
 		Docker:   &model.DockerEngine{Platform: "linux/arm64", CPUs: 6, MemMB: 8192, Compose: true}}
 	box := model.Job{Container: &model.Container{Image: "alpine:3.20"}, Needs: model.Needs{Cores: 2, MemMB: 2048}}

@@ -50,13 +50,13 @@ func TestWorkerDialsInAndRunsCommands(t *testing.T) {
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	cfg := WorkerConfig{URL: "https://" + ln.Addr().String(), Token: "good", Pin: pin, Name: "flow"}
+	cfg := WorkerConfig{URL: "https://" + ln.Addr().String(), Token: "good", Pin: pin, Name: "gpubox"}
 	errc := make(chan error, 1)
-	go func() { errc <- Serve(ctx, cfg, Hello{Machine: "flow"}, handler, t.Logf) }()
+	go func() { errc <- Serve(ctx, cfg, Hello{Machine: "gpubox"}, handler, t.Logf) }()
 
 	select {
 	case name := <-connected:
-		if name != "flow" {
+		if name != "gpubox" {
 			t.Fatalf("connected as %q", name)
 		}
 	case <-time.After(10 * time.Second):
@@ -64,26 +64,26 @@ func TestWorkerDialsInAndRunsCommands(t *testing.T) {
 	}
 
 	var out, errOut bytes.Buffer
-	code, err := hub.Exec(context.Background(), "flow", []string{"echo", "hello"}, strings.NewReader("from stdin"), &out, &errOut)
+	code, err := hub.Exec(context.Background(), "gpubox", []string{"echo", "hello"}, strings.NewReader("from stdin"), &out, &errOut)
 	if err != nil || code != 3 || out.String() != "hello from stdin" || errOut.String() != "to stderr" {
 		t.Fatalf("code=%d err=%v out=%q stderr=%q", code, err, out.String(), errOut.String())
 	}
-	if _, err := hub.Exec(context.Background(), "flow", []string{"rm", "-rf"}, nil, nil, nil); err == nil || !strings.Contains(err.Error(), "doesn't run rm") {
+	if _, err := hub.Exec(context.Background(), "gpubox", []string{"rm", "-rf"}, nil, nil, nil); err == nil || !strings.Contains(err.Error(), "doesn't run rm") {
 		t.Fatalf("ran a command it shouldn't: %v", err)
 	}
-	if _, err := hub.Exec(context.Background(), "zenbook", []string{"echo"}, nil, nil, nil); !errors.Is(err, ErrNotConnected) {
+	if _, err := hub.Exec(context.Background(), "laptop", []string{"echo"}, nil, nil, nil); !errors.Is(err, ErrNotConnected) {
 		t.Fatalf("exec on an unconnected machine: %v", err)
 	}
 
 	// A wrong pin is refused before any token is sent.
 	bad := cfg
 	bad.Pin = "sha256//AAAA"
-	if err := serveOnce(ctx, bad, Hello{Machine: "flow"}, handler, nil); err == nil || !strings.Contains(err.Error(), "doesn't match the pinned") {
+	if err := serveOnce(ctx, bad, Hello{Machine: "gpubox"}, handler, nil); err == nil || !strings.Contains(err.Error(), "doesn't match the pinned") {
 		t.Fatalf("wrong pin: %v", err)
 	}
 
 	revoked = true
-	hub.Drop("flow")
+	hub.Drop("gpubox")
 	select {
 	case err := <-errc:
 		if !errors.Is(err, ErrRevoked) {

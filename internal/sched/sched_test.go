@@ -12,15 +12,15 @@ import (
 func TestPlacementSpreadsToTheMachineWithTheMostLeft(t *testing.T) {
 	now := time.Now()
 	machines := []model.Machine{
-		{Name: "chalk", OS: "linux", Cores: 24, MemTotalMB: 65536, MemAvailMB: 40000, Online: true},
-		{Name: "flow", OS: "linux", Cores: 12, MemTotalMB: 32768, MemAvailMB: 30000, Online: true},
+		{Name: "workstation", OS: "linux", Cores: 24, MemTotalMB: 65536, MemAvailMB: 40000, Online: true},
+		{Name: "gpubox", OS: "linux", Cores: 12, MemTotalMB: 32768, MemAvailMB: 30000, Online: true},
 	}
-	// chalk is busier: 16 of 24 cores reserved.
-	running := []model.Job{{ID: "r", Machine: "chalk", State: model.StateRunning, Needs: model.Needs{Cores: 16, MemMB: 8192}}}
+	// workstation is busier: 16 of 24 cores reserved.
+	running := []model.Job{{ID: "r", Machine: "workstation", State: model.StateRunning, Needs: model.Needs{Cores: 16, MemMB: 8192}}}
 	job := model.Job{ID: "j1", Kind: "unit", Priority: model.PriorityCheck, State: model.StateQueued, Needs: model.Needs{Cores: 4, MemMB: 4096}, CreatedAt: now}
 	actions := Plan(Snapshot{Now: now, Machines: machines, Running: running, Queued: []model.Job{job}})
-	if len(actions) != 1 || actions[0].Kind != ActionStart || actions[0].Machine != "flow" {
-		t.Fatalf("expected start on flow, the machine with the most left, got %+v", actions)
+	if len(actions) != 1 || actions[0].Kind != ActionStart || actions[0].Machine != "gpubox" {
+		t.Fatalf("expected start on gpubox, the machine with the most left, got %+v", actions)
 	}
 
 	// Four jobs on two idle machines of the same size land two and two.
@@ -45,12 +45,12 @@ func TestSpreadTiesGoAwayFromTheCoordinatorsMachine(t *testing.T) {
 	now := time.Now()
 	machines := []model.Machine{
 		{Name: "local", SSHHost: "local", OS: "linux", Cores: 12, MemTotalMB: 32768, MemAvailMB: 30000, Online: true},
-		{Name: "flow", OS: "linux", Cores: 12, MemTotalMB: 32768, MemAvailMB: 30000, Online: true},
+		{Name: "gpubox", OS: "linux", Cores: 12, MemTotalMB: 32768, MemAvailMB: 30000, Online: true},
 	}
 	job := model.Job{ID: "j", Priority: model.PriorityCheck, State: model.StateQueued, Needs: model.Needs{Cores: 2, MemMB: 2048}, CreatedAt: now}
 	actions := Plan(Snapshot{Now: now, Machines: machines, Queued: []model.Job{job}})
-	if len(actions) != 1 || actions[0].Machine != "flow" {
-		t.Fatalf("expected the tie to go to flow, not the coordinator's machine, got %+v", actions)
+	if len(actions) != 1 || actions[0].Machine != "gpubox" {
+		t.Fatalf("expected the tie to go to gpubox, not the coordinator's machine, got %+v", actions)
 	}
 }
 
@@ -103,11 +103,11 @@ func TestMemAvailableFloorAndLearnedPeakRAM(t *testing.T) {
 func TestShipWaitsForCapacityWithoutFreezingRunningJobs(t *testing.T) {
 	now := time.Now()
 	machines := []model.Machine{
-		{Name: "chalk", OS: "linux", Cores: 8, MemTotalMB: 32768, MemAvailMB: 16000, Online: true},
+		{Name: "workstation", OS: "linux", Cores: 8, MemTotalMB: 32768, MemAvailMB: 16000, Online: true},
 	}
 	running := []model.Job{
-		{ID: "old-check", Machine: "chalk", Priority: model.PriorityCheck, State: model.StateRunning, Preemptible: true, Needs: model.Needs{Cores: 4, MemMB: 4096}, StartedAt: now.Add(-8 * time.Minute)},
-		{ID: "new-check", Machine: "chalk", Priority: model.PriorityCheck, State: model.StateRunning, Preemptible: true, Needs: model.Needs{Cores: 4, MemMB: 4096}, StartedAt: now.Add(-30 * time.Second)},
+		{ID: "old-check", Machine: "workstation", Priority: model.PriorityCheck, State: model.StateRunning, Preemptible: true, Needs: model.Needs{Cores: 4, MemMB: 4096}, StartedAt: now.Add(-8 * time.Minute)},
+		{ID: "new-check", Machine: "workstation", Priority: model.PriorityCheck, State: model.StateRunning, Preemptible: true, Needs: model.Needs{Cores: 4, MemMB: 4096}, StartedAt: now.Add(-30 * time.Second)},
 	}
 	ship := model.Job{ID: "ship-1", Priority: model.PriorityShip, State: model.StateQueued, Needs: model.Needs{Cores: 6, MemMB: 30000}, CreatedAt: now}
 	actions := Plan(Snapshot{Now: now, Machines: machines, Running: running, Queued: []model.Job{ship}})
@@ -120,8 +120,8 @@ func TestGroupFailFastSupersedeAndDedupe(t *testing.T) {
 	active := []model.Job{
 		{ID: "g1-a", GroupID: "g1", FailFast: true, State: model.StateFailed},
 		{ID: "g1-b", GroupID: "g1", FailFast: true, State: model.StateRunning, Machine: "mba"},
-		{ID: "sup-old", SupersedeKey: "branch:foo", State: model.StateRunning, Machine: "chalk"},
-		{ID: "dup-1", DedupeKey: "abc123", State: model.StateRunning, Machine: "chalk"},
+		{ID: "sup-old", SupersedeKey: "branch:foo", State: model.StateRunning, Machine: "workstation"},
+		{ID: "dup-1", DedupeKey: "abc123", State: model.StateRunning, Machine: "workstation"},
 	}
 
 	ff := GroupFailFast(active[0], active)
@@ -218,7 +218,7 @@ func TestLearnedSizingAndOverAskHint(t *testing.T) {
 		"unit\x00flow": {
 			Project:     "chatwithwork",
 			Kind:        "unit",
-			Machine:     "flow",
+			Machine:     "gpubox",
 			Samples:     10,
 			SizeRuns:    10,
 			PeakMemMB:   3174,
@@ -263,40 +263,40 @@ func TestLearnedSizingAndOverAskHint(t *testing.T) {
 
 func TestLeastLoadedPrefersIdleRemoteOverBusyLocal(t *testing.T) {
 	now := time.Now()
-	chalk := model.Machine{
+	workstation := model.Machine{
 		Name: "local", SSHHost: "local", Cores: 24, CPUUsePct: 75, MemTotalMB: 60000, MemAvailMB: 20000,
 		Online: true, Features: []string{"linux", "local"},
 	}
-	flow := model.Machine{
-		Name: "flow", SSHHost: "flow.local", Cores: 12, CPUUsePct: 5, MemTotalMB: 32000, MemAvailMB: 26000,
+	gpubox := model.Machine{
+		Name: "gpubox", SSHHost: "gpubox.local", Cores: 12, CPUUsePct: 5, MemTotalMB: 32000, MemAvailMB: 26000,
 		Online: true, Features: []string{"linux"},
 	}
 	j := model.Job{ID: "j-spread", Kind: "unit", Priority: model.PriorityCheck, State: model.StateQueued, Needs: model.Needs{Cores: 4, MemMB: 4096}}
-	runningOnChalk := model.Job{ID: "j-busy", Machine: "local", State: model.StateRunning, Needs: model.Needs{Cores: 12, MemMB: 12000}}
+	runningLocally := model.Job{ID: "j-busy", Machine: "local", State: model.StateRunning, Needs: model.Needs{Cores: 12, MemMB: 12000}}
 
 	acts := Plan(Snapshot{
 		Now:      now,
-		Machines: []model.Machine{chalk, flow},
-		Running:  []model.Job{runningOnChalk},
+		Machines: []model.Machine{workstation, gpubox},
+		Running:  []model.Job{runningLocally},
 		Queued:   []model.Job{j},
 	})
-	if len(acts) != 1 || acts[0].Kind != ActionStart || acts[0].Machine != "flow" {
-		t.Fatalf("expected idle flow over busy chalk, got %+v", acts)
+	if len(acts) != 1 || acts[0].Kind != ActionStart || acts[0].Machine != "gpubox" {
+		t.Fatalf("expected idle gpubox over busy workstation, got %+v", acts)
 	}
 }
 
 func TestJobWithoutSnapshotNeverPlacedOnRemoteMachine(t *testing.T) {
 	now := time.Now()
 	mini := model.Machine{
-		Name: "mac-mini", SSHHost: "carmines-mac-mini.local", Cores: 10, MemTotalMB: 16000, MemAvailMB: 10000,
+		Name: "build-mac", SSHHost: "build-mac.local", Cores: 10, MemTotalMB: 16000, MemAvailMB: 10000,
 		Online: true, Features: []string{"darwin"},
 	}
 	local := model.Machine{
 		Name: "local", SSHHost: "local", Cores: 24, MemTotalMB: 60000, MemAvailMB: 30000,
 		Online: true, Features: []string{"linux", "local"},
 	}
-	// Job has a local WorkDir but no SnapshotRef: must never be placed on mac-mini.
-	noSnap := model.Job{ID: "j-nosnap", WorkDir: "/home/carmine/Code/fastframe", Needs: model.Needs{Cores: 2, MemMB: 2048}}
+	// Job has a local WorkDir but no SnapshotRef: must never be placed on build-mac.
+	noSnap := model.Job{ID: "j-nosnap", WorkDir: "/home/dev/Code/fastframe", Needs: model.Needs{Cores: 2, MemMB: 2048}}
 	if MachineFitsStatic(mini, noSnap, noSnap.Needs, now) {
 		t.Fatalf("job without snapshot must not fit remote machine")
 	}
@@ -394,12 +394,12 @@ func TestDockerVMJobsAdmitOnTheVMsMemory(t *testing.T) {
 func TestDockerRefusalNamesTheVMOnlyWhenThereIsOne(t *testing.T) {
 	now := time.Now()
 	j := model.Job{Container: &model.Container{}}
-	flow := model.Machine{Name: "flow", OS: "linux", Online: true, Cores: 12, MemTotalMB: 32768, MemAvailMB: 30000,
+	gpubox := model.Machine{Name: "gpubox", OS: "linux", Online: true, Cores: 12, MemTotalMB: 32768, MemAvailMB: 30000,
 		Docker: &model.DockerEngine{CPUs: 12, MemMB: 31736}}
-	if got := ExplainRefusal(flow, MachineUsage{}, j, model.Needs{Cores: 2, MemMB: 40960}, now); got != "Docker has 31 GB memory, needs 40 GB" {
+	if got := ExplainRefusal(gpubox, MachineUsage{}, j, model.Needs{Cores: 2, MemMB: 40960}, now); got != "Docker has 31 GB memory, needs 40 GB" {
 		t.Fatalf("linux docker memory reason = %q", got)
 	}
-	if got := ExplainRefusal(flow, MachineUsage{}, j, model.Needs{Cores: 32, MemMB: 4096}, now); got != "Docker has 12 cores, needs 16" {
+	if got := ExplainRefusal(gpubox, MachineUsage{}, j, model.Needs{Cores: 32, MemMB: 4096}, now); got != "Docker has 12 cores, needs 16" {
 		t.Fatalf("linux docker cores reason = %q", got)
 	}
 	mac := model.Machine{Name: "mini", OS: "darwin", Online: true, Cores: 10, MemTotalMB: 16384, MemAvailMB: 14000,
@@ -407,10 +407,10 @@ func TestDockerRefusalNamesTheVMOnlyWhenThereIsOne(t *testing.T) {
 	if got := ExplainRefusal(mac, MachineUsage{}, j, model.Needs{Cores: 2, MemMB: 12288}, now); got != "Linux VM has 7.7 GB memory, needs 12 GB" {
 		t.Fatalf("mac docker VM reason = %q", got)
 	}
-	if got := ExplainRefusal(flow, MachineUsage{Cores: 10, Jobs: 2}, j, model.Needs{Cores: 8, MemMB: 4096}, now); got != "2 of 12 cores free, needs 4" {
+	if got := ExplainRefusal(gpubox, MachineUsage{Cores: 10, Jobs: 2}, j, model.Needs{Cores: 8, MemMB: 4096}, now); got != "2 of 12 cores free, needs 4" {
 		t.Fatalf("cores reason = %q", got)
 	}
-	if got := ExplainRefusal(flow, MachineUsage{Cores: 2, MemMB: 28672, Jobs: 2}, j, model.Needs{Cores: 2, MemMB: 8192}, now); got != "4 GB of 32 GB memory unreserved, needs 8 GB" {
+	if got := ExplainRefusal(gpubox, MachineUsage{Cores: 2, MemMB: 28672, Jobs: 2}, j, model.Needs{Cores: 2, MemMB: 8192}, now); got != "4 GB of 32 GB memory unreserved, needs 8 GB" {
 		t.Fatalf("memory reason = %q", got)
 	}
 }

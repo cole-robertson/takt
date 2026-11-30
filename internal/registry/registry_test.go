@@ -21,7 +21,7 @@ import (
 	"takt.now/takt/internal/link"
 )
 
-const workerToken = "flow-token"
+const workerToken = "gpubox-token"
 
 type uses struct {
 	mu   sync.Mutex
@@ -53,7 +53,7 @@ func coordinator(t *testing.T) (*Server, Access, *uses) {
 		Dir: t.TempDir(),
 		Auth: func(r *http.Request) string {
 			if r.Header.Get("Authorization") == "Bearer "+workerToken {
-				return "flow"
+				return "gpubox"
 			}
 			return ""
 		},
@@ -193,7 +193,7 @@ func TestPushThenPullThroughTheProxy(t *testing.T) {
 	if digestOf(layer) != doc.Layers[0].Digest {
 		t.Fatal("pulled layer doesn't match its digest")
 	}
-	want := []string{"flow takt/chatwithwork:0123abcd-amd64 pushed=true", "flow takt/chatwithwork:0123abcd-amd64 pushed=false"}
+	want := []string{"gpubox takt/chatwithwork:0123abcd-amd64 pushed=true", "gpubox takt/chatwithwork:0123abcd-amd64 pushed=false"}
 	if fmt.Sprint(u.all()) != fmt.Sprint(want) {
 		t.Fatalf("uses = %q, want %q", u.all(), want)
 	}

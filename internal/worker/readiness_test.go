@@ -50,6 +50,8 @@ func TestDockerInstalledSinceTheCachedProbeIsPickedUp(t *testing.T) {
 	}
 	dir := t.TempDir()
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CACHE_HOME", "")
+	t.Setenv("TAKT_CACHE_DIR", "")
 	fake := "#!/bin/sh\ncase \"$1\" in info) echo 'linux/x86_64 3 3576000000 {}';; esac\nexit 0\n"
 	if err := os.WriteFile(filepath.Join(dir, "docker"), []byte(fake), 0o755); err != nil {
 		t.Fatal(err)
@@ -84,7 +86,7 @@ func TestTartPullProgressIsReadFromItsOutput(t *testing.T) {
 }
 
 func TestARunningPullIsFoundWhoeverStartedIt(t *testing.T) {
-	ps := "ARGS\n/Users/carmine/.local/bin/tart pull ghcr.io/cirruslabs/macos-tahoe-xcode:latest\nsh -c tart pull ghcr.io/cirruslabs/ubuntu:latest && tart pull x\n"
+	ps := "ARGS\n/Users/dev/.local/bin/tart pull ghcr.io/cirruslabs/macos-tahoe-xcode:latest\nsh -c tart pull ghcr.io/cirruslabs/ubuntu:latest && tart pull x\n"
 	if !pullInPS(ps, "ghcr.io/cirruslabs/macos-tahoe-xcode:latest") || !pullInPS(ps, "ghcr.io/cirruslabs/ubuntu:latest") {
 		t.Fatal("missed a running pull")
 	}
@@ -100,13 +102,13 @@ func TestDockerProblemsComeWithTheirFix(t *testing.T) {
 		detail  string
 		fix     string
 	}{
-		{"permission denied while trying to connect to the docker API at unix:///var/run/docker.sock", false, "can't use Docker", "usermod -aG docker carmine"},
+		{"permission denied while trying to connect to the docker API at unix:///var/run/docker.sock", false, "can't use Docker", "usermod -aG docker dev"},
 		// Takt's service lingers: logging out never restarts it, so the fix restarts it.
 		{"permission denied while trying to connect to the docker API", true, "service started before", "systemctl restart user@$(id -u)"},
 		{"Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?", false, "not running", "systemctl enable --now docker"},
 	}
 	for _, c := range cases {
-		item, ok := DockerProblem(c.out, c.inGroup, "carmine")
+		item, ok := DockerProblem(c.out, c.inGroup, "dev")
 		if !ok || !item.Blocking || !strings.Contains(item.Detail, c.detail) || !strings.Contains(item.Fix, c.fix) {
 			t.Errorf("%q: %+v", c.out, item)
 		}

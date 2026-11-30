@@ -40,7 +40,7 @@ func TestTheRegistryTakesWorkerAndLocalTokensOnTheLinkPort(t *testing.T) {
 		t.Fatal("a job on the coordinator's machine got no registry access")
 	}
 	tok, _ := c.tokens.mint()
-	if _, err := c.tokens.auth(tok, link.Hello{Machine: "flow"}); err != nil {
+	if _, err := c.tokens.auth(tok, link.Hello{Machine: "gpubox"}); err != nil {
 		t.Fatal(err)
 	}
 	urls := local.URLs
@@ -49,7 +49,7 @@ func TestTheRegistryTakesWorkerAndLocalTokensOnTheLinkPort(t *testing.T) {
 		t.Fatal("an unknown token reached the registry")
 	}
 
-	// flow pushes an image; the coordinator's own machine pulls it.
+	// gpubox pushes an image; the coordinator's own machine pulls it.
 	p, err := registry.OpenProxy(ctx, registry.Access{URLs: urls, Pin: c.linkPin, Token: tok})
 	if err != nil {
 		t.Fatal(err)
@@ -77,7 +77,7 @@ func TestTheRegistryTakesWorkerAndLocalTokensOnTheLinkPort(t *testing.T) {
 		t.Fatalf("local pull: %v %v", err, resp)
 	}
 	warm, _ := c.store.WarmImages()
-	if fmt.Sprint(warm["takt/chatwithwork"]) != "map[flow:true local:true]" {
+	if fmt.Sprint(warm["takt/chatwithwork"]) != "map[gpubox:true local:true]" {
 		t.Fatalf("warm = %v", warm)
 	}
 }
