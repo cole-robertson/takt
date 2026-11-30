@@ -58,7 +58,7 @@ Once a machine has joined, `takt run`, `takt status`, `takt wait`, `takt logs`, 
 `takt machines`, `takt status` and the dashboard show each machine as one of:
 
 - **ready**: takes jobs.
-- **getting ready** or **needs setup**: something is still downloading (a Mac's VM images), or something needs a fix, shown with the command to run.
+- **getting ready** or **needs setup**: something is still downloading (a Mac's VM images), or something needs a fix, shown with the command to run. What only some jobs need is a note instead, and the machine stays ready for the rest: a Mac's Xcode image downloading, or a KVM host building its Windows image.
 - **asleep**: Takt put it to sleep, and can wake it for work.
 - **stopped since**: someone stopped using it. It runs nothing until someone uses it again.
 - **offline** or **waiting for login**: its worker isn't connected. A Mac with FileVault that shut down cleanly waits for someone to log in after a reboot.
@@ -129,4 +129,40 @@ A Mac downloads its VM images by itself after joining. It shows as getting ready
 
 ## Windows
 
-Windows machines can't run jobs yet. Jobs that ask for `windows` are refused. Cross-compile Windows builds in a Linux image instead (for example with `cargo-xwin`).
+Windows jobs (`--feature windows`, or `runs-on: windows` in `takt.yml`) run like GitHub's hosted Windows runners: each in a fresh Windows 11 VM that is thrown away afterwards. The VMs run on Linux x86_64 machines with KVM (chalk and flow), at most two at a time on each.
+
+```sh
+takt run --name "fastframe: windows tests" --feature windows --cores 4 --mem 8G -- cargo test --workspace
+```
+
+- **The command** goes to `cmd.exe` as it is (`cmd /c` semantics): `takt run --feature windows -- cargo build` runs `cargo build`, and a command with `&&` or pipes can be one quoted string. PowerShell is there as `powershell`, and Git for Windows' `bash` as on GitHub's runners.
+- **The checkout** is copied into the VM as `C:\w`, uncommitted changes included, with a shallow `.git` (the snapshot and `origin/main`, like a checkout with fetch depth 1). Symlinks arrive as files naming their target, as Git for Windows checks them out. `--artifact` files come back before the VM goes.
+- **Secrets and `--env`** are set in the job's environment in the VM only. A `PATH` or `HOME` from Linux is left out.
+- **The image** has Git for Windows and OpenSSH (Takt reaches the VM over SSH on a localhost port), and no sleep, Windows Update, search indexing or Defender scans of `C:`. A project's `[prepare]` step, a POSIX command, doesn't run there.
+- **Sizes:** the VM gets the job's cores (at least 2) and memory (at least 4 GB, what Windows 11 needs); its memory is the job's cap.
+
+### Where the image comes from
+
+No image is kept anywhere: each KVM host builds its own, the way [dockur/windows](https://github.com/dockur/windows) does. It downloads Windows 11 Enterprise Evaluation from Microsoft's own servers (about 8 GB), the virtio drivers from Fedora, Git for Windows and OpenSSH from GitHub, and installs Windows unattended. That takes about an hour; the machine shows a note with how far it is ("Windows image: downloading Windows 34% of 7.7 GB", then installing, setting up, and a test boot), and Windows jobs wait for it: "needs windows: chalk is building its Windows image (34%)". Other jobs run there meanwhile.
+
+The evaluation runs 90 days, which suits throwaway test VMs. From day 85 the host builds a new image beside the old one, which serves jobs until the new one replaces it; at 90 days an image that couldn't be replaced stops taking jobs. A failed build is tried again after an hour, with the error in the note and the whole log in `build.log` next to the image.
+
+The image lives in `/mnt/scratch-disk/takt/images/windows` (or in the worker's cache when there is no scratch disk, which the note says), and needs 60 GB free to build. `TAKT_WINDOWS_IMAGE_DIR` moves it; `TAKT_WINDOWS_VMS=off` in the worker's environment keeps a machine out of Windows VMs.
+
+### Setting up a KVM host
+
+The worker needs libvirt, QEMU and the OVMF firmware, and the user in the `kvm` group (most distros open `/dev/kvm` to logged-in users already). Until they are in, the machine shows a note with the command, for example on Arch:
+
+```sh
+sudo pacman -S --needed libvirt qemu-system-x86 qemu-img edk2-ovmf
+```
+
+Takt uses libvirt's per-user session (`qemu:///session`): no system daemon to enable, no `libvirt` group, and no bridge or firewall changes, since jobs only need outbound network through QEMU. No TPM emulator or Secure Boot firmware is needed either: the answer file skips Windows 11's TPM and Secure Boot checks, as dockur's does. Each job's VM is named `takt-win-<job>-r<attempt>`; `virsh -c qemu:///session list` shows the running ones, and the worker destroys those of jobs that ended and deletes their disks.
+
+```sh
+takt worker windows-image status       # where the image is and how far a build got
+takt worker windows-image build        # build one now, in the foreground
+takt worker windows-run -- cmd /c ver  # this checkout in a fresh VM, without a coordinator
+```
+
+Windows machines themselves join as Linux-container workers through Docker Desktop. Windows-only software that needs real hardware attached stays outside Takt.
