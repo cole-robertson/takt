@@ -134,3 +134,15 @@ func TestReadyAndWhyNot(t *testing.T) {
 		t.Fatal("ready machine not ready")
 	}
 }
+
+func TestTheMacsPermanentAddressAndPlaceholders(t *testing.T) {
+	ports := "Hardware Port: Ethernet\nDevice: en0\nEthernet Address: D0:11:E5:E2:A4:5B\n\nHardware Port: Ethernet Adapter (en5)\nDevice: en5\nEthernet Address: c2:03:16:d8:b6:ab\n"
+	if got := MacHardwareAddress(ports, "en0"); got != "d0:11:e5:e2:a4:5b" {
+		t.Fatalf("got %q", got)
+	}
+	for mac, want := range map[string]bool{"d0:11:e5:e2:a4:5b": true, "02:00:00:00:00:00": false, "00:00:00:00:00:00": false, "": false} {
+		if PlausibleMAC(mac) != want {
+			t.Errorf("PlausibleMAC(%q) = %v", mac, !want)
+		}
+	}
+}

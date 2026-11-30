@@ -19,6 +19,7 @@ import (
 	"strings"
 	"sync"
 	"takt.now/takt/internal/link"
+	"takt.now/takt/internal/power"
 	"time"
 
 	"takt.now/takt/internal/model"
@@ -465,6 +466,11 @@ func (c *Coordinator) probeAllMachines() {
 			updated.CooldownUntil = m.CooldownUntil
 			updated.WarmEnvs = m.WarmEnvs
 			updated.ShutDownAt = m.ShutDownAt
+			if updated.Power != nil && m.Power != nil && !power.PlausibleMAC(updated.Power.MAC) && power.PlausibleMAC(m.Power.MAC) {
+				// A probe taken while the machine went to sleep can report a
+				// placeholder address; keep the one a wake packet reaches.
+				updated.Power.MAC, updated.Power.Iface, updated.Power.Broadcast = m.Power.MAC, m.Power.Iface, m.Power.Broadcast
+			}
 			if cur, ok, _ := c.store.GetMachine(m.Name); ok {
 				updated.AsleepSince, updated.AutoSleep = cur.AsleepSince, cur.AutoSleep
 			}
@@ -557,6 +563,11 @@ func (c *Coordinator) probeRemoteMachine(m model.Machine) {
 		updated.CooldownUntil = m.CooldownUntil
 		updated.WarmEnvs = m.WarmEnvs
 		updated.ShutDownAt = m.ShutDownAt
+		if updated.Power != nil && m.Power != nil && !power.PlausibleMAC(updated.Power.MAC) && power.PlausibleMAC(m.Power.MAC) {
+			// A probe taken while the machine went to sleep can report a
+			// placeholder address; keep the one a wake packet reaches.
+			updated.Power.MAC, updated.Power.Iface, updated.Power.Broadcast = m.Power.MAC, m.Power.Iface, m.Power.Broadcast
+		}
 		if cur, ok, _ := c.store.GetMachine(m.Name); ok {
 			updated.AsleepSince, updated.AutoSleep = cur.AsleepSince, cur.AutoSleep
 		}

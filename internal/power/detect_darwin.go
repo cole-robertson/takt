@@ -30,6 +30,9 @@ func Detect() *Info {
 	ports, _ := exec.CommandContext(ctx, "networksetup", "-listallhardwareports").Output()
 	pm, _ := exec.CommandContext(ctx, "pmset", "-g").Output()
 	port := MacPortName(string(ports), info.Iface)
+	if hw := MacHardwareAddress(string(ports), info.Iface); PlausibleMAC(hw) {
+		info.MAC = hw
+	}
 	var reasons, fixes []string
 	if !isBuiltInEthernet(port) {
 		if port == "" {

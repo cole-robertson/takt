@@ -162,6 +162,39 @@ func MacPortName(out, device string) string {
 }
 
 // MacBuiltInEthernet finds the built-in Ethernet port's device, if any.
+// MacHardwareAddress is the permanent "Ethernet Address" networksetup lists
+// for a device: what a magic packet must carry, whatever the interface
+// reports while the Mac is going to sleep.
+func MacHardwareAddress(out, device string) string {
+	dev := ""
+	for _, line := range strings.Split(out, "\n") {
+		line = strings.TrimSpace(line)
+		if v, ok := strings.CutPrefix(line, "Device: "); ok {
+			dev = v
+		} else if v, ok := strings.CutPrefix(line, "Ethernet Address: "); ok && dev == device {
+			return strings.ToLower(strings.TrimSpace(v))
+		}
+	}
+	return ""
+}
+
+// PlausibleMAC rejects addresses no magic packet can wake: empty, all zeros,
+// or a placeholder like 02:00:00:00:00:00 an interface reports while it goes
+// down.
+func PlausibleMAC(mac string) bool {
+	hw, err := net.ParseMAC(mac)
+	if err != nil || len(hw) != 6 {
+		return false
+	}
+	nonzero := 0
+	for _, b := range hw[1:] {
+		if b != 0 {
+			nonzero++
+		}
+	}
+	return nonzero > 0
+}
+
 func MacBuiltInEthernet(out string) string {
 	port := ""
 	for _, line := range strings.Split(out, "\n") {
