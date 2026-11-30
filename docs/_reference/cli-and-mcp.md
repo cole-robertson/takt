@@ -134,7 +134,7 @@ If the coordinator can't be reached, `takt run` runs the command on this machine
 | Flag | Default | Description |
 | :--- | :--- | :--- |
 | `--name` | normalized command | The job's name, in history, `takt status` and the dashboard. Repeated names are sized from their past runs |
-| `--priority` | `P1` | `P0` (landing), `P1` (checks), `P2` (explore), `P3` (idle). `ship`, `check`, `explore` and `idle` also work |
+| `--priority` | `P1` | `P0` (landing), `P1` (checks), `P2` (explore), `P3` (idle). `ship`, `check`, `explore` and `idle` also work. A `P2` or `P3` job that has waited 30 minutes queues one class higher |
 | `--cores` | from history, else 1 | CPU cores to reserve |
 | `--mem` | from history, else 2G | Memory to reserve and cap the job at (`512M`, `8G`) |
 | `--gpu-mem` | `0` | GPU memory in MB |

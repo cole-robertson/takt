@@ -344,11 +344,12 @@ func Plan(snap Snapshot) []Action {
 	// What jobs held this round for a machine being woken will take on it.
 	waking := map[string]Usage{}
 
-	// Queue order: priority, then age (older jobs first).
+	// Queue order: priority, aged (see queuePriority), then age.
 	queued := append([]model.Job(nil), snap.Queued...)
 	sort.SliceStable(queued, func(i, j int) bool {
-		if queued[i].Priority != queued[j].Priority {
-			return queued[i].Priority > queued[j].Priority
+		pi, pj := queuePriority(queued[i], now), queuePriority(queued[j], now)
+		if pi != pj {
+			return pi > pj
 		}
 		return queued[i].CreatedAt.Before(queued[j].CreatedAt)
 	})
@@ -472,6 +473,20 @@ func Plan(snap Snapshot) []Action {
 	}
 
 	return actions
+}
+
+// AgeAfter is how long a P2 or P3 job waits before it is queued one class
+// higher, so a steady stream of checks can't hold exploration back forever.
+const AgeAfter = 30 * time.Minute
+
+// queuePriority is the class j queues in: its own, or one higher once a
+// P2 or P3 job has waited AgeAfter. P1 never ages into P0, which is kept
+// for landing.
+func queuePriority(j model.Job, now time.Time) model.Priority {
+	if j.Priority < model.PriorityCheck && !j.CreatedAt.IsZero() && now.Sub(j.CreatedAt) >= AgeAfter {
+		return j.Priority + 1
+	}
+	return j.Priority
 }
 
 // wakeFor picks an asleep machine Takt may wake that takes j without
