@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -99,5 +100,39 @@ func TestCanaryBuildsAreServedWithTheirVersion(t *testing.T) {
 	c.serveCanaryBinary(rec, req)
 	if rec.Code != 200 || rec.Header().Get("X-Takt-Canary-Version") != "0.1.0+abc1234" || rec.Body.String() != "bin" {
 		t.Fatalf("got %d %q %q", rec.Code, rec.Header().Get("X-Takt-Canary-Version"), rec.Body.String())
+	}
+}
+
+func TestAFreshCoordinatorServesItsOwnBinaryToMachinesLikeIt(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	c, err := New(Config{StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	get := func(file string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest("GET", "/bin/"+file, nil)
+		req.SetPathValue("file", file)
+		c.serveBinary(rec, req)
+		return rec
+	}
+	own := "takt-" + runtime.GOOS + "-" + runtime.GOARCH
+	self, _ := os.Executable()
+	want, _ := os.ReadFile(self)
+	if rec := get(own); rec.Code != 200 || rec.Body.Len() != len(want) {
+		t.Fatalf("nothing in BinDir: own binary got %d, %d bytes, want %d", rec.Code, rec.Body.Len(), len(want))
+	}
+	other := "takt-linux-arm64"
+	if own == other {
+		other = "takt-linux-amd64"
+	}
+	if rec := get(other); rec.Code != 404 || !strings.Contains(rec.Body.String(), BinDir()) {
+		t.Fatalf("another platform with nothing in BinDir: %d %q", rec.Code, rec.Body.String())
+	}
+	_ = os.MkdirAll(BinDir(), 0o755)
+	_ = os.WriteFile(filepath.Join(BinDir(), own), []byte("published"), 0o755)
+	if rec := get(own); rec.Body.String() != "published" {
+		t.Fatalf("a published build lost to the coordinator's own: %q", rec.Body.String()[:min(20, rec.Body.Len())])
 	}
 }

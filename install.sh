@@ -6,7 +6,8 @@
 #
 # Usage:
 #   curl -fsSL https://takt.now/install | sh
-#   TAKT_VERSION=0.1.0 curl -fsSL https://takt.now/install | sh
+#   curl -fsSL https://takt.now/install | TAKT_VERSION=0.1.0 sh
+#   curl -fsSL https://takt.now/install | TAKT_RELEASE_URL=http://mirror/takt sh
 #   TAKT_FROM_DIR=./dist sh install.sh
 set -eu
 

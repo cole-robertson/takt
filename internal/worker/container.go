@@ -80,8 +80,10 @@ func dockerStream(ctx context.Context, out io.Writer, args ...string) error {
 }
 
 // ProbeDocker reports the machine's Docker daemon, or nil when none answers.
+// It is cached and refreshed in the background, so it can wait as long as
+// readiness's own docker info does: a shorter wait let the two disagree.
 func ProbeDocker() *model.DockerEngine {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	out, err := docker(ctx, "info", "--format", "{{.OSType}}/{{.Architecture}} {{.NCPU}} {{.MemTotal}} {{json .Runtimes}}")
 	if err != nil {

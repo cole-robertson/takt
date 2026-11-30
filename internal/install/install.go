@@ -79,6 +79,13 @@ WantedBy=default.target
 	}
 	fmt.Printf("Wrote systemd user service: %s\n", unitPath)
 	if _, err := exec.LookPath("systemctl"); err == nil {
+		// Without linger, systemd stops the user's services when their last
+		// session ends: on a server reached over ssh, the coordinator would
+		// stop at logout and not start again at boot.
+		user := os.Getenv("USER")
+		if err := exec.Command("loginctl", "enable-linger", user).Run(); err != nil {
+			fmt.Fprintf(os.Stderr, "warning: couldn't keep the coordinator running after logout; run: sudo loginctl enable-linger %s\n", user)
+		}
 		_ = exec.Command("systemctl", "--user", "daemon-reload").Run()
 		_ = exec.Command("systemctl", "--user", "enable", "--now", "takt.service").Run()
 		fmt.Println("Enabled and started takt.service")

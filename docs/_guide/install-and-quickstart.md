@@ -11,6 +11,15 @@ Takt is one static Go binary. One machine runs the coordinator; every other mach
 
 ## 1. Install the coordinator
 
+On Linux, every machine that runs jobs needs Docker with Compose and buildx that your user can use, and the coordinator's machine runs jobs too. Install it first, so Takt's services start with the `docker` group. On Debian or Ubuntu:
+
+```sh
+sudo apt install docker.io docker-compose-v2 docker-buildx
+sudo usermod -aG docker $USER   # then log out and back in
+```
+
+Then install Takt:
+
 ```sh
 curl -fsSL https://takt.now/install | sh
 takt setup
@@ -18,7 +27,7 @@ takt setup
 
 The installer puts `takt` in `~/.local/bin`. `takt setup`:
 
-1. installs and starts the coordinator as a user service (`systemd --user` on Linux, `launchd` on macOS),
+1. installs and starts the coordinator as a user service (`systemd --user` on Linux, `launchd` on macOS); on Linux it turns on lingering (`loginctl enable-linger`), so the coordinator keeps running after you log out and starts at boot,
 2. on Linux, sets up the `takt.slice` slices that keep agent sessions safe from jobs (see `takt protect`),
 3. installs the Takt skill for your coding agents,
 4. prints the commands that add Takt's MCP server to Claude Code and Codex.
@@ -41,7 +50,7 @@ Run the line it prints on each machine you want to add, in a terminal there or o
 takt machines
 ```
 
-A Linux worker needs Docker its user can use. A Mac needs nothing: the installer adds Tart, and the Mac downloads its VM images by itself. See [Machines](/machines/) for networks, removing a machine, and sleep and wake.
+A Linux machine needs Docker before it joins, as in step 1; if it joined without, `takt machines` names what's missing and the command that fixes it. A Mac needs nothing: the installer adds Tart, and the Mac downloads its VM images by itself. See [Machines](/machines/) for networks, removing a machine, and sleep and wake.
 
 ## 3. Run jobs
 

@@ -274,11 +274,26 @@ func TestUnknownTokensAndBadDigestsAreRefused(t *testing.T) {
 func TestUploadsAreRefusedWhenTheDiskIsNearlyFull(t *testing.T) {
 	s, acc, _ := coordinator(t)
 	s.FreeBytes = func(string) (uint64, bool) { return 10 << 30, true }
+	s.SizeBytes = func(string) (uint64, bool) { return 1 << 40, true }
 	base := openProxy(t, acc)
 	resp, _ := http.Post(base+"/v2/takt/x/blobs/uploads/", "", nil)
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusServiceUnavailable {
-		t.Fatalf("upload on a full disk: %s", resp.Status)
+		t.Fatalf("upload with 10 GB of 1 TB free: %s", resp.Status)
+	}
+	// A small disk keeps a tenth of itself, not 50 GB: on a 20 GB server
+	// every push was refused, so no other machine could pull the image.
+	s.SizeBytes = func(string) (uint64, bool) { return 20 << 30, true }
+	resp, _ = http.Post(base+"/v2/takt/x/blobs/uploads/", "", nil)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("upload with 10 GB of 20 GB free: %s", resp.Status)
+	}
+	s.FreeBytes = func(string) (uint64, bool) { return 1 << 30, true }
+	resp, _ = http.Post(base+"/v2/takt/x/blobs/uploads/", "", nil)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("upload with 1 GB of 20 GB free: %s", resp.Status)
 	}
 }
 
