@@ -424,6 +424,17 @@ header {
   vertical-align: middle;
 }
 .oma-legend strong { color: var(--text); }
+.gpu-caps { display: flex; flex-wrap: wrap; gap: 4px; }
+.gpu-cap {
+  font: 500 10px/1 "JetBrains Mono", monospace;
+  color: var(--accent-text);
+  border: 1px solid var(--line);
+  background: var(--bg);
+  padding: 2px 5px;
+  border-radius: 4px;
+  white-space: nowrap;
+}
+.gpu-cap.none { color: var(--muted); }
 .oma-rings {
   display: flex;
   align-items: center;
@@ -1528,6 +1539,31 @@ function stackLbl(letters) {
   return `<span class="oma-stack">${letters.split('').map(c => `<span>${c}</span>`).join('')}</span>`;
 }
 
+// A card's name with its vendor, once: "NVIDIA GeForce RTX 3090", "AMD Radeon RX 570".
+const gpuVendors = { nvidia: 'NVIDIA', amd: 'AMD', intel: 'Intel', apple: 'Apple' };
+function gpuName(g) {
+  const v = gpuVendors[g.vendor] || g.vendor || '';
+  const model = g.model || 'GPU';
+  return v && !model.toLowerCase().startsWith(v.toLowerCase()) ? `${v} ${model}` : model;
+}
+// The name without the vendor, for the strip: "Radeon RX 570".
+function gpuShort(g) {
+  const v = gpuVendors[g.vendor] || '';
+  const model = g.model || 'GPU';
+  return v && model.toLowerCase().startsWith(v.toLowerCase() + ' ') ? model.slice(v.length + 1) : model;
+}
+// NVIDIA and AMD cards report load and VRAM; an iGPU shares system memory.
+function gpuLive(g) { return !g.shared && (g.vendor === 'nvidia' || g.vendor === 'amd' || !g.vendor) && g.mem_mb > 0; }
+function gpuVram(g) {
+  if (g.shared) return 'shared memory';
+  return g.mem_used_mb ? `${fmtMem(g.mem_used_mb)}/${fmtMem(g.mem_mb)}` : fmtMem(g.mem_mb);
+}
+function gpuCapTags(g) {
+  const caps = g.caps || [];
+  if (!caps.length) return `<div class="gpu-caps"><span class="gpu-cap none">no job can use it yet</span></div>`;
+  return `<div class="gpu-caps">${caps.map(c => `<span class="gpu-cap">${esc(c)}</span>`).join('')}</div>`;
+}
+
 function renderOmaStrip(m) {
   const hist = m.history || [];
   const t = m.telemetry || {};
@@ -1563,17 +1599,29 @@ function renderOmaStrip(m) {
       <span class="oma-fig ${psiCls}"><strong>${memPct}% · ${fmtMem(m.mem_avail_mb)} free</strong><span class="sub">${fmtMem(m.reserved_mem_mb)} res${m.os==='linux' ? ' · PSI ' + (m.mem_psi||0).toFixed(1) + '%' : ''}</span></span>
     </span>`;
 
-  if (m.gpus && m.gpus.length > 0) {
-    const g = m.gpus[0];
-    const vram = g.mem_used_mb ? `${fmtMem(g.mem_used_mb)}/${fmtMem(g.mem_mb)}` : fmtMem(g.mem_mb);
-    html += `
-      <span class="oma-sep"></span>
-      <span class="oma-mod" title="GPU: ${esc(g.model)} · ${g.util_pct||0}% load · VRAM ${vram}${g.temp_c ? ' · ' + g.temp_c + '°C' : ''}">
+  // Every card: the history graph is the first one's (the telemetry ring
+  // keeps one GPU). A card with no live figures (an iGPU, the Mac's) shows
+  // what jobs can use it for instead.
+  (m.gpus || []).forEach((g, i) => {
+    const caps = (g.caps || []).join(' ');
+    const tip = `GPU: ${gpuName(g)}${caps ? ' · ' + caps : ' · no job can use it yet'}`;
+    html += `<span class="oma-sep"></span>`;
+    if (!gpuLive(g)) {
+      html += `
+      <span class="oma-mod" title="${esc(tip)}">
         ${stackLbl('GPU')}
-        ${svgHistoryGraph([gpuU], ['var(--oma-s3)'], { ceiling: 100, width: 36, height: 22 })}
-        <span class="oma-fig"><strong>${g.util_pct||0}%</strong><span class="sub">${vram}${g.temp_c ? ' · ' + g.temp_c + '°' : ''}</span></span>
+        <span class="oma-fig"><strong>${esc(caps || 'unused')}</strong><span class="sub">${esc(gpuShort(g))}</span></span>
       </span>`;
-  }
+      return;
+    }
+    const vram = gpuVram(g);
+    html += `
+      <span class="oma-mod" title="${esc(tip)} · ${g.util_pct||0}% load · VRAM ${vram}${g.temp_c ? ' · ' + g.temp_c + '°C' : ''}">
+        ${stackLbl('GPU')}
+        ${i === 0 ? svgHistoryGraph([gpuU], ['var(--oma-s3)'], { ceiling: 100, width: 36, height: 22 }) : ''}
+        <span class="oma-fig"><strong>${g.util_pct||0}%${i > 0 ? ' · ' + esc(gpuShort(g)) : ''}</strong><span class="sub">${vram}${g.temp_c ? ' · ' + g.temp_c + '°' : ''}</span></span>
+      </span>`;
+  });
 
   html += `
     <span class="oma-sep"></span>
@@ -1646,25 +1694,30 @@ function renderOmaDrawer(m) {
     </div>
   </div>`;
 
-  // GPU card (if present)
-  let gpuCard = '';
-  if (m.gpus && m.gpus.length > 0) {
-    const g = m.gpus[0];
+  // A card per GPU, with the capabilities jobs can ask for as tags.
+  const gpuCard = (m.gpus || []).map((g, i) => {
+    const hdr = `<div class="oma-card-hdr"><span>GPU</span><span class="right">${esc(gpuName(g))}${g.target ? ' · ' + esc(g.target) : ''}</span></div>`;
+    if (!gpuLive(g)) {
+      return `<div class="oma-card">${hdr}
+        <div class="oma-legend"><span>Memory <strong>${esc(gpuVram(g))}</strong></span>${g.util_pct ? `<span>Load <strong>${g.util_pct}%</strong></span>` : ''}</div>
+        ${gpuCapTags(g)}
+      </div>`;
+    }
     const vramPct = g.mem_mb > 0 ? Math.round((g.mem_used_mb || 0) / g.mem_mb * 100) : 0;
-    gpuCard = `<div class="oma-card">
-      <div class="oma-card-hdr"><span>GPU</span><span class="right">${esc(g.model)}</span></div>
+    return `<div class="oma-card">${hdr}
       <div class="oma-rings">
         ${svgRingGauge([{ value: (g.util_pct || 0) / 100, color: 'var(--oma-s3)' }], { valueText: `${g.util_pct || 0}%`, label: 'LOAD', sub: g.power_w ? `${g.power_w} W` : '' })}
         ${svgRingGauge([{ value: vramPct / 100, color: 'var(--oma-s2)' }], { valueText: `${vramPct}%`, label: 'VRAM', sub: `${fmtMem(g.mem_used_mb||0)}/${fmtMem(g.mem_mb)}` })}
       </div>
-      ${svgHistoryGraph([gpuU], ['var(--oma-s3)'], { ceiling: 100, width: 220, height: 30, barWidth: 3, gap: 1 })}
+      ${i === 0 ? svgHistoryGraph([gpuU], ['var(--oma-s3)'], { ceiling: 100, width: 220, height: 30, barWidth: 3, gap: 1 }) : ''}
       <div class="oma-legend">
         ${g.temp_c ? `<span>Temp <strong>${g.temp_c}°C</strong></span>` : ''}
         ${g.power_w ? `<span>Power <strong>${g.power_w} W</strong></span>` : ''}
         ${g.fan_pct ? `<span>Fan <strong>${g.fan_pct}%</strong></span>` : ''}
       </div>
+      ${gpuCapTags(g)}
     </div>`;
-  }
+  }).join('');
 
   // Disk & Network card
   const ioCard = `<div class="oma-card">

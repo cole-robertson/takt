@@ -58,7 +58,13 @@ func TestDashboardMobileNoHorizontalOverflow(t *testing.T) {
 		Cores: 12, CPUUsePct: 42, Load1: 5.4, MemTotalMB: 32768, MemAvailMB: 24000, FreeDiskGB: 400, Online: true,
 		Docker: &model.DockerEngine{Platform: "linux/amd64", CPUs: 12, MemMB: 31736, Compose: true},
 		Power:  &power.Info{Wakeable: true, CanSuspend: true, MAC: "30:c5:99:a8:ed:44", Broadcast: "192.168.8.255"}, AutoSleep: true,
-		GPUs: []model.GPU{{Vendor: "nvidia", Model: "NVIDIA GeForce RTX 3090", MemMB: 24576, MemUsedMB: 1200, UtilPct: 35, TempC: 52}},
+		// Two cards: the NVIDIA module as before, and an AMD one with its
+		// capabilities as tags (Polaris: no rocm).
+		GPUs: []model.GPU{
+			{Vendor: "nvidia", Driver: "nvidia", Model: "NVIDIA GeForce RTX 3090", MemMB: 24576, MemUsedMB: 1200, UtilPct: 35, TempC: 52, Caps: []string{"cuda", "nvenc", "vulkan", "opengl"}},
+			{Vendor: "amd", Driver: "amdgpu", Model: "AMD Radeon RX 570", Target: "gfx803", MemMB: 4096, MemUsedMB: 940, UtilPct: 12, TempC: 48, PowerW: 35, Caps: []string{"vaapi", "vulkan", "opengl"}},
+		},
+		Features: []string{"linux", "amd64", "docker", "cuda", "nvenc", "vaapi", "vulkan", "opengl"},
 		Telemetry: &model.MachineTelemetry{
 			CPUUserPct: 34, CPUSysPct: 8, PerCorePct: []float64{50, 40, 30, 60, 20, 80, 10, 45, 55, 25, 35, 70},
 			Load1: 5.4, Load5: 4.1, Load15: 3.2, UptimeSec: 18400, MemAppsMB: 7200, MemCachedMB: 4100,
@@ -98,6 +104,8 @@ func TestDashboardMobileNoHorizontalOverflow(t *testing.T) {
 		Name: "zenbook", OS: "linux", Arch: "amd64", Link: true, Cores: 24, MemTotalMB: 31180, MemAvailMB: 26000,
 		Online: true, LastProbeAt: now, LastSuccessAt: now, Power: &power.Info{Wakeable: true, CanSuspend: true},
 		Readiness: []model.ReadyItem{{What: "Docker", Detail: "not running", Fix: "sudo systemctl enable --now docker", Blocking: true}},
+		// An iGPU: shared memory, no live figures, its capabilities instead.
+		GPUs: []model.GPU{{Vendor: "intel", Driver: "xe", Model: "Intel Arc Graphics", Shared: true, Caps: []string{"vaapi", "vulkan", "opengl"}}},
 	}
 	_ = c.store.UpsertMachine(laptop)
 	// A machine Takt put to sleep: grey, with a Wake button.
@@ -307,6 +315,16 @@ document.getElementById('f').addEventListener('load', () => {
         && shown(cRow('mac-studio') && cRow('mac-studio').querySelector('.cant-sleep'))
         && !compact.querySelector('.c-mrow[data-machine="local"] [data-autosleep]'),
       cPowerOK: !!cRow('thinkpad') && cardOK(cRow('thinkpad'), cRow('thinkpad').querySelector('.c-id')),
+      gpuOK: (() => {
+        const lane = fd.querySelector('.lane[data-machine="flow"]');
+        if (!lane) return false;
+        const mods = [...lane.querySelectorAll('.lane-stats .oma-mod')].filter(m => /^GPU: /.test(m.title));
+        const caps = [...lane.querySelectorAll('.oma-drawer .gpu-cap')].map(c => c.textContent).join(',');
+        const hdrs = [...lane.querySelectorAll('.oma-drawer .oma-card-hdr .right')].map(h => h.textContent).join('|');
+        return mods.length === 2 && /AMD Radeon RX 570/.test(mods[1].title) && /vaapi/.test(mods[1].title)
+          && caps === 'cuda,nvenc,vulkan,opengl,vaapi,vulkan,opengl'
+          && /NVIDIA GeForce RTX 3090/.test(hdrs) && /AMD Radeon RX 570 · gfx803/.test(hdrs);
+      })(),
       cTags: tagsOf('20261129-033000-run1') + '|' + tagsOf('20261129-033000-flow-b'),
     };
     // Clicks change what is shown, so they come after the checks above.
@@ -439,6 +457,7 @@ func measure(t *testing.T, chromeBin, base, view string, width int, theme string
 		ExpandOK     bool     `json:"expandOK"`
 		CStatesOK    bool     `json:"cStatesOK"`
 		CTags        string   `json:"cTags"`
+		GPUOK        bool     `json:"gpuOK"`
 	}
 	if err := json.Unmarshal([]byte(strings.ReplaceAll(rest[:end], "&amp;", "&")), &m); err != nil {
 		t.Fatalf("parse overflow-result %q: %v", rest[:end], err)
@@ -479,6 +498,9 @@ func measure(t *testing.T, chromeBin, base, view string, width int, theme string
 		}
 		if !m.PausedOK {
 			t.Errorf("stopped thinkpad isn't shown with its dot, stopped since, Use again and no jobs, or flow has no Stop using right of Auto-sleep, in %s", at)
+		}
+		if !m.GPUOK {
+			t.Errorf("flow's stats strip and drawer in %s don't show both its GPUs, the AMD one's model and target, and each card's capabilities as tags", at)
 		}
 		if !m.PowerOK {
 			t.Errorf("thinkpad's Can't auto-sleep card isn't under its header with both problems, their fixes, Copy and Check again, in %s", at)
