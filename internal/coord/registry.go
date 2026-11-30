@@ -1,6 +1,7 @@
 package coord
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
@@ -95,4 +96,25 @@ func loadOrCreateSecret(path string) string {
 		fmt.Fprintf(os.Stderr, "takt: %v\n", err)
 	}
 	return tok
+}
+
+// KeepDisksTidy runs the workers' disk policy on the coordinator's own
+// machine, which runs no worker service, and collects the registry's
+// garbage on the same hourly cadence.
+func (c *Coordinator) KeepDisksTidy(ctx context.Context) {
+	if c.registry != nil {
+		go func() {
+			t := time.NewTicker(worker.DiskTidyEvery)
+			defer t.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-t.C:
+					c.registry.GC()
+				}
+			}
+		}()
+	}
+	worker.KeepDisksTidy(ctx)
 }

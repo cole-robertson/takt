@@ -8,8 +8,8 @@
 //   - The cache directory holds everything Takt can rebuild: the image
 //     registry, build caches, clones, job checkouts and VM images. It is
 //     the big one, and TAKT_CACHE_DIR moves it, for example to a larger
-//     disk. Before a job uses it, the worker frees space in it so its disk
-//     keeps KeepFreePercent free.
+//     disk. The worker's disk policy (worker/disk.go) removes what has
+//     gone unused, and more when its disk has less than KeepFreePercent free.
 //
 // Defaults follow each OS's conventions:
 //
@@ -29,8 +29,8 @@ import (
 	"runtime"
 )
 
-// KeepFreePercent is how much of the cache directory's disk the worker keeps
-// free by evicting the least recently used build caches.
+// KeepFreePercent is how much of each disk Takt writes to the worker keeps
+// free (its cache directory's and Docker's), and the registry's too.
 const KeepFreePercent = 15
 
 // env is what the defaults read: the OS, the environment and the home

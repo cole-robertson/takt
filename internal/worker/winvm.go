@@ -687,6 +687,7 @@ func runWindowsJob(ctx context.Context, req ExecRequest, out io.Writer) ExecResu
 	if !img.usable() {
 		return ExecResult{ExitCode: 1, InfraError: "this machine's Windows image isn't ready"}
 	}
+	markUsed(filepath.Join(dir, "last-used"))
 	checkout, _, err := gitship.WorkerClone("", req.RepoID, req.RemoteGitURL, req.SnapshotRef, req.JobID)
 	if err != nil {
 		return ExecResult{ExitCode: 1, InfraError: "git checkout: " + err.Error()}

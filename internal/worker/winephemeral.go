@@ -40,6 +40,7 @@ func StartWindowsVM(ctx context.Context, spec WinVMStart, log io.Writer) error {
 	if !img.usable() {
 		return errors.New("this machine's Windows image isn't ready")
 	}
+	markUsed(filepath.Join(dir, "last-used"))
 	if spec.Cores < 2 {
 		spec.Cores = 2
 	}

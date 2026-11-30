@@ -30,6 +30,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"takt.now/takt/internal/paths"
 )
 
 // Server serves /v2/ from Dir.
@@ -172,6 +174,17 @@ func (s *Server) freeBytes() (uint64, bool) {
 		return s.FreeBytes(s.Dir)
 	}
 	return diskFree(s.Dir)
+}
+
+// short says whether the registry's disk has less than
+// paths.KeepFreePercent free.
+func (s *Server) short() bool {
+	free, ok := s.freeBytes()
+	size, sok := diskSize(s.Dir)
+	if s.SizeBytes != nil {
+		size, sok = s.SizeBytes(s.Dir)
+	}
+	return ok && sok && size > 0 && free*100 < size*paths.KeepFreePercent
 }
 
 // minFree is the free space the registry leaves on its disk. A flat 50 GB
@@ -564,12 +577,17 @@ func (s *Server) repos() []string {
 
 // GC keeps the newest KeepPerArch tags of each repository and architecture,
 // then removes manifests and blobs no kept tag reaches, and stale uploads.
+// When its disk has less than paths.KeepFreePercent free, the same rule
+// the workers keep, it keeps only the newest of each.
 func (s *Server) GC() {
 	s.gcMu.Lock()
 	defer s.gcMu.Unlock()
 	keep := s.KeepPerArch
 	if keep <= 0 {
 		keep = 3
+	}
+	if s.short() {
+		keep = 1
 	}
 	s.mu.Lock()
 	var live []string

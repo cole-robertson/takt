@@ -341,3 +341,29 @@ func TestGCKeepsTheNewestTagsPerArchitecture(t *testing.T) {
 		t.Fatal("a blob the kept tag still uses was removed")
 	}
 }
+
+// With its disk short of the workers' free-space rule, GC keeps only the
+// newest tag of each architecture.
+func TestGCKeepsOnlyTheNewestWhenTheDiskIsShort(t *testing.T) {
+	s, acc, _ := coordinator(t)
+	var removed []string
+	s.OnRemove = func(repo, tag string) { removed = append(removed, tag) }
+	s.SizeBytes = func(string) (uint64, bool) { return 100 << 30, true }
+	s.FreeBytes = func(string) (uint64, bool) { return 40 << 30, true }
+	base := openProxy(t, acc)
+	repo := "takt/app"
+	putManifest(t, base, repo, "aaaa-amd64", image(t, base, repo, "amd64"))
+	past := time.Now().Add(-2 * time.Hour)
+	_ = os.Chtimes(s.tagPath(repo, "aaaa-amd64"), past, past)
+	putManifest(t, base, repo, "bbbb-amd64", image(t, base, repo, "amd64", "v2"))
+
+	s.GC()
+	if len(removed) != 0 {
+		t.Fatalf("removed %v with 40%% free", removed)
+	}
+	s.FreeBytes = func(string) (uint64, bool) { return 10 << 30, true }
+	s.GC()
+	if fmt.Sprint(removed) != "[aaaa-amd64]" {
+		t.Fatalf("removed %v with 10%% free, want the older tag", removed)
+	}
+}
