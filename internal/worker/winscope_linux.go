@@ -12,7 +12,7 @@ import (
 // A VM's QEMU process is a child of the user's libvirt daemon, which runs
 // wherever it was first started: Takt starts it in a unit of its own, but a
 // person's or an agent's `virsh` may have started it first, and then every
-// VM ran inside that terminal's or agent's scope (seen on chalk: a 4 GB
+// VM ran inside that terminal's or agent's scope (seen in practice: a 4 GB
 // Windows VM counted as an agent session, and would have died with it). So
 // the worker moves each VM's QEMU into a scope of its own in
 // takt-jobs.slice, capped at the VM's memory plus QEMU's overhead, wherever

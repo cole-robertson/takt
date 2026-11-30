@@ -8,7 +8,7 @@ import (
 )
 
 // WindowsVMWait words why a Windows job waits when no machine runs Windows
-// VMs yet: what each KVM host is doing about it ("needs windows: chalk is
+// VMs yet: what each KVM host is doing about it ("needs windows: workstation is
 // building its Windows image (34%)"), from the notes its worker reports.
 // ok is false when the job doesn't ask for Windows or a machine runs
 // Windows VMs, so the reason lies elsewhere.

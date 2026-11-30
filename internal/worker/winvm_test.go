@@ -48,7 +48,7 @@ func TestWindowsImageStateMachine(t *testing.T) {
 		pct        int
 	}{
 		{"none", nil, winBuildState{}, false, winKeeperNote{}, false, true, "", 0},
-		{"waiting on another host", nil, winBuildState{}, false, winKeeperNote{Detail: "waiting for chalk to build the Windows image (34%)"}, false, true, "waiting for chalk to build the Windows image (34%)", 0},
+		{"waiting on another host", nil, winBuildState{}, false, winKeeperNote{Detail: "waiting for workstation to build the Windows image (34%)"}, false, true, "waiting for workstation to build the Windows image (34%)", 0},
 		{"downloading", nil, winBuildState{Phase: "downloading", What: "Windows", Done: 34 << 20, Total: 100 << 20}, true, winKeeperNote{}, false, false, "downloading Windows 34% of 100 MB", 34},
 		{"pulling", nil, winBuildState{Phase: "downloading", What: "the Windows image from the coordinator", Done: 1 << 30, Total: 4 << 30}, true, winKeeperNote{}, false, false, "downloading the Windows image from the coordinator 25% of 4.0 GB", 25},
 		{"installing", nil, winBuildState{Phase: "installing", Done: 6 << 30}, true, winKeeperNote{}, false, false, "installing Windows, 6.0 GB written", 0},
@@ -122,7 +122,7 @@ func TestWindowsHostNeedsSetupWithTheFix(t *testing.T) {
 		{winHostCheck{KVMWritable: true, Missing: []string{"virsh", "virtqemud", "qemu-system-x86_64", "qemu-img", "OVMF"}, Distro: " arch"}, "sudo pacman -S --needed libvirt qemu-system-x86 qemu-img edk2-ovmf"},
 		{winHostCheck{KVMWritable: true, Missing: []string{"virsh", "OVMF"}, Distro: " ubuntu debian"}, "sudo apt install libvirt-clients ovmf"},
 		{winHostCheck{KVMWritable: true, Missing: []string{"qemu-img"}, Distro: " fedora"}, "sudo dnf install qemu-img"},
-		{winHostCheck{KVMWritable: false, User: "carmine", Distro: " arch"}, "sudo usermod -aG kvm carmine"},
+		{winHostCheck{KVMWritable: false, User: "alice", Distro: " arch"}, "sudo usermod -aG kvm alice"},
 	}
 	for _, c := range cases {
 		item, bad := winHostItem(c.check)

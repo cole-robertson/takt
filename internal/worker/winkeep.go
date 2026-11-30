@@ -23,7 +23,7 @@ import (
 // Before a host downloads anything it asks the coordinator, which hands out
 // one lease per architecture: the leaseholder builds, verifies and pushes
 // the image to the coordinator's registry, the others wait for it ("waiting
-// for chalk to build the Windows image (34%)") and then pull it. When the
+// for workstation to build the Windows image (34%)") and then pull it. When the
 // registry can't hold the image, every host builds its own. A machine
 // someone stopped using, or a laptop on battery, neither builds nor pulls:
 // only machines that could run Windows jobs get the image.

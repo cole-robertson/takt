@@ -19,7 +19,7 @@ import (
 // artifact; another host pulls the same files and the image's config back.
 // The registry checks the tag's architecture against the config.
 func TestWindowsImageRoundTripsThroughTheRegistry(t *testing.T) {
-	reg := &registry.Server{Dir: t.TempDir(), Auth: func(*http.Request) string { return "chalk" }, MinFreeBytes: 1}
+	reg := &registry.Server{Dir: t.TempDir(), Auth: func(*http.Request) string { return "workstation" }, MinFreeBytes: 1}
 	srv := httptest.NewServer(reg)
 	defer srv.Close()
 

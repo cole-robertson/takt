@@ -408,6 +408,7 @@ func (c *Coordinator) addWindowsRoutes(mux *http.ServeMux) {
 		return c.localMachineName()
 	}
 	mux.HandleFunc("POST /windows-image", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Takt-Version", model.BuildVersion)
 		var req worker.WinLeaseRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Arch == "" {
 			http.Error(w, "a lease request needs an op and an arch", http.StatusBadRequest)
@@ -416,6 +417,7 @@ func (c *Coordinator) addWindowsRoutes(mux *http.ServeMux) {
 		writeJSON(w, c.windowsImageLease(from(r), req, time.Now()), nil)
 	})
 	mux.HandleFunc("POST /worker/event", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Takt-Version", model.BuildVersion)
 		var e WorkerEvent
 		if err := json.NewDecoder(r.Body).Decode(&e); err != nil {
 			http.Error(w, "bad event", http.StatusBadRequest)

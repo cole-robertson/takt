@@ -32,7 +32,7 @@ func TestOneJobTokens(t *testing.T) {
 	if got, err := ts.auth(tok, link.Hello{Machine: "desktop-xyz"}); err != nil || got != name {
 		t.Fatalf("auth: %q %v", got, err)
 	}
-	if ts.ephemeralJob(name) != j.ID || ts.ephemeralJob("chalk") != "" {
+	if ts.ephemeralJob(name) != j.ID || ts.ephemeralJob("workstation") != "" {
 		t.Fatal("ephemeralJob")
 	}
 	ts.drop(name)
@@ -49,7 +49,7 @@ func leaseCoordinator(t *testing.T) *Coordinator {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { c.Close() })
-	for _, m := range []model.Machine{{Name: "chalk", SSHHost: "local", Online: true}, {Name: "flow", Link: true, Online: true}, {Name: "zenbook", Link: true, Online: true, PausedSince: time.Now()}} {
+	for _, m := range []model.Machine{{Name: "workstation", SSHHost: "local", Online: true}, {Name: "gpubox", Link: true, Online: true}, {Name: "laptop", Link: true, Online: true, PausedSince: time.Now()}} {
 		if err := c.store.UpsertMachine(m); err != nil {
 			t.Fatal(err)
 		}
@@ -72,45 +72,45 @@ func TestWindowsImageLease(t *testing.T) {
 		}
 		return c.windowsImageLease(from, req, now)
 	}
-	if r := ask("zenbook", "ask"); r.Action != "stop" {
+	if r := ask("laptop", "ask"); r.Action != "stop" {
 		t.Fatalf("stopped machine: %+v", r)
 	}
-	if r := ask("flow", "ask"); r.Action != "build" {
+	if r := ask("gpubox", "ask"); r.Action != "build" {
 		t.Fatalf("first: %+v", r)
 	}
-	ask("flow", "progress", func(r *worker.WinLeaseRequest) { r.Detail, r.Percent = "downloading Windows 34% of 7.7 GB", 34 })
-	if r := ask("chalk", "ask"); r.Action != "wait" || r.Holder != "flow" || r.Percent != 34 {
+	ask("gpubox", "progress", func(r *worker.WinLeaseRequest) { r.Detail, r.Percent = "downloading Windows 34% of 7.7 GB", 34 })
+	if r := ask("workstation", "ask"); r.Action != "wait" || r.Holder != "gpubox" || r.Percent != 34 {
 		t.Fatalf("second: %+v", r)
 	}
-	if r := ask("flow", "ask"); r.Action != "build" {
+	if r := ask("gpubox", "ask"); r.Action != "build" {
 		t.Fatalf("the holder asking again: %+v", r)
 	}
-	// flow goes silent; chalk takes over.
+	// gpubox goes silent; workstation takes over.
 	now = now.Add(WinLeaseStale + time.Minute)
-	if r := ask("chalk", "ask"); r.Action != "build" {
+	if r := ask("workstation", "ask"); r.Action != "build" {
 		t.Fatalf("stale lease: %+v", r)
 	}
-	// The registry holds the image: chalk pushes, everyone pulls; the
+	// The registry holds the image: workstation pushes, everyone pulls; the
 	// coordinator's own machine gets the registry's address with it.
-	r := ask("chalk", "share", func(r *worker.WinLeaseRequest) { r.Size = 1 << 20 })
+	r := ask("workstation", "share", func(r *worker.WinLeaseRequest) { r.Size = 1 << 20 })
 	if !r.Share {
 		t.Fatalf("share: %+v", r)
 	}
 	if err := writeTag(c.registry.Dir, worker.WinImageRepo, worker.WinImageTag(2, "amd64")); err != nil {
 		t.Fatal(err)
 	}
-	ask("chalk", "done")
-	if r := ask("flow", "ask"); r.Action != "pull" || r.Tag != "f2-amd64" || r.Registry != nil {
+	ask("workstation", "done")
+	if r := ask("gpubox", "ask"); r.Action != "pull" || r.Tag != "f2-amd64" || r.Registry != nil {
 		t.Fatalf("pull: %+v", r)
 	}
-	if r := ask("flow", "ask", func(r *worker.WinLeaseRequest) { r.Format = 3 }); r.Action != "build" {
+	if r := ask("gpubox", "ask", func(r *worker.WinLeaseRequest) { r.Format = 3 }); r.Action != "build" {
 		t.Fatalf("a new format builds anew: %+v", r)
 	}
 	// Too big for the registry: each host builds its own.
-	if r := ask("flow", "share", func(r *worker.WinLeaseRequest) { r.Format, r.Size = 3, 1<<62 }); r.Share {
+	if r := ask("gpubox", "share", func(r *worker.WinLeaseRequest) { r.Format, r.Size = 3, 1<<62 }); r.Share {
 		t.Fatalf("share too big: %+v", r)
 	}
-	if r := ask("chalk", "ask", func(r *worker.WinLeaseRequest) { r.Format = 3 }); r.Action != "build" {
+	if r := ask("workstation", "ask", func(r *worker.WinLeaseRequest) { r.Format = 3 }); r.Action != "build" {
 		t.Fatalf("local builds: %+v", r)
 	}
 }
@@ -130,7 +130,7 @@ func TestEventsAndJobVMsInStatus(t *testing.T) {
 	if err := c.store.UpsertMachine(model.Machine{Name: "win-ab12cd34-r0", Link: true, Online: true, OS: "windows", EphemeralJob: "20261201-101500-ab12cd34"}); err != nil {
 		t.Fatal(err)
 	}
-	id, err := c.addEvent("flow", WorkerEvent{Kind: "image", Text: "the Windows image build failed: no answer; Takt tries again at 15:04"})
+	id, err := c.addEvent("gpubox", WorkerEvent{Kind: "image", Text: "the Windows image build failed: no answer; Takt tries again at 15:04"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +138,7 @@ func TestEventsAndJobVMsInStatus(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(st.Events) != 1 || st.Events[0].ID != id || st.Events[0].Machine != "flow" || !st.Events[0].Retryable {
+	if len(st.Events) != 1 || st.Events[0].ID != id || st.Events[0].Machine != "gpubox" || !st.Events[0].Retryable {
 		t.Fatalf("events %+v", st.Events)
 	}
 	for _, m := range st.Machines {
@@ -147,7 +147,7 @@ func TestEventsAndJobVMsInStatus(t *testing.T) {
 		}
 	}
 	raw, _ := json.Marshal(st.Events[0])
-	for _, k := range []string{`"id":`, `"machine":"flow"`, `"kind":"image"`, `"text":`, `"at":`, `"retryable":true`} {
+	for _, k := range []string{`"id":`, `"machine":"gpubox"`, `"kind":"image"`, `"text":`, `"at":`, `"retryable":true`} {
 		if !strings.Contains(string(raw), k) {
 			t.Errorf("event JSON %s has no %s", raw, k)
 		}
@@ -177,17 +177,17 @@ func TestEventsAndJobVMsInStatus(t *testing.T) {
 		t.Fatalf("dismissed event still listed: %+v", st.Events)
 	}
 	// Retrying an event of a machine that isn't connected says so.
-	id2, _ := c.addEvent("flow", WorkerEvent{Kind: "image", Text: "failed again"})
+	id2, _ := c.addEvent("gpubox", WorkerEvent{Kind: "image", Text: "failed again"})
 	if code := post("/api/events/"+itoa(id2)+"/retry", true); code != http.StatusConflict {
 		t.Fatalf("retry on a disconnected machine: %d", code)
 	}
 	// The coordinator's own machine retries in place.
-	id3, _ := c.addEvent("chalk", WorkerEvent{Kind: "image", Text: "failed on chalk"})
+	id3, _ := c.addEvent("workstation", WorkerEvent{Kind: "image", Text: "failed on workstation"})
 	if code := post("/api/events/"+itoa(id3)+"/retry", true); code != http.StatusOK {
-		t.Fatalf("retry on chalk: %d", code)
+		t.Fatalf("retry on workstation: %d", code)
 	}
 	// An image that is ready clears its machine's events.
-	c.windowsImageLease("flow", worker.WinLeaseRequest{Op: "ready", Arch: "amd64", Format: 2}, time.Now())
+	c.windowsImageLease("gpubox", worker.WinLeaseRequest{Op: "ready", Arch: "amd64", Format: 2}, time.Now())
 	if st, _ := c.Status(); len(st.Events) != 0 {
 		t.Fatalf("events after the image is ready: %+v", st.Events)
 	}
