@@ -164,7 +164,9 @@ func userImage(ctx context.Context, image, dockerfile, what string, out io.Write
 		return tag, nil
 	}
 	fmt.Fprintf(out, "takt: %s (once per image)\n", what)
-	cmd := exec.CommandContext(ctx, dockerBin(), "build", "-q", "-t", tag, "--label", "takt.user-of="+lowerName(image), "-")
+	// takt.base lets the disk policy drop this image once its base is gone.
+	base, _ := docker(ctx, "image", "inspect", "--format", "{{.Id}}", image)
+	cmd := exec.CommandContext(ctx, dockerBin(), "build", "-q", "-t", tag, "--label", "takt.user-of="+lowerName(image), "--label", "takt.base="+strings.TrimSpace(base), "-")
 	cmd.Env = dockerEnv()
 	cmd.Stdin = strings.NewReader(dockerfile)
 	var stderr bytes.Buffer

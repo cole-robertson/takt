@@ -301,6 +301,7 @@ func runMacJob(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 	if !macVMReady() {
 		return ExecResult{ExitCode: 1, InfraError: "macOS VMs aren't ready on this Mac yet"}
 	}
+	tidyBeforeJob(out) // a VM clone needs room
 	workDir, err := gitship.WorkerCheckout("", req.RepoID, req.RemoteGitURL, req.SnapshotRef, req.JobID)
 	if err != nil {
 		return ExecResult{ExitCode: 1, InfraError: "git checkout: " + err.Error()}
@@ -406,6 +407,8 @@ func RunCLI(args []string) int {
 		return 0
 	case "vm-container":
 		return runVMContainer()
+	case "tidy-disk":
+		return runTidyDiskCLI()
 	case "windows-image":
 		return runWindowsImageCLI(args[1:])
 	case "windows-run":

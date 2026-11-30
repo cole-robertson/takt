@@ -354,31 +354,16 @@ func lockFile(path string) func() {
 	return unlock
 }
 
-// buildCacheDir is where a project's build and package caches live on a
-// Linux worker: in Takt's cache directory, which TAKT_CACHE_DIR can put on a
-// bigger disk, and which the worker evicts least recently used first.
-func buildCacheDir(project string) string {
-	return filepath.Join(gitship.WorkerCacheDir(), "cache", project)
-}
-
 // cacheMounts gives every project warm package and build caches that live
 // beside the image, never inside the checkout: directories in Takt's cache
-// directory on Linux, named volumes where Docker runs in a VM of its own
-// (macOS and Windows), whose disk is the VM's.
+// directory, which the disk policy (disk.go) tidies.
 func cacheMounts(ctx context.Context, repoRoot, repoID, image, home string, env map[string]string) []string {
-	base := lowerName(repoID)
-	cacheDir := ""
-	if runtime.GOOS == "linux" {
-		cacheDir = buildCacheDir(base)
-	}
+	cacheDir := buildCacheDir(lowerName(repoID))
 	mount := func(name, dst string) string {
-		if cacheDir != "" {
-			src := filepath.Join(cacheDir, name)
-			_ = os.MkdirAll(src, 0o755)
-			touchCache(src)
-			return "type=bind,src=" + src + ",dst=" + dst
-		}
-		return "type=volume,src=takt-" + base + "-" + name + ",dst=" + dst
+		src := filepath.Join(cacheDir, name)
+		_ = os.MkdirAll(src, 0o755)
+		touchCache(src)
+		return "type=bind,src=" + src + ",dst=" + dst
 	}
 	mounts := []string{mount("cache", "/takt-cache")}
 	set := func(k, v string) {
@@ -402,15 +387,10 @@ func cacheMounts(ctx context.Context, repoRoot, repoID, image, home string, env 
 	// toolchains) persists per project too: a fresh HOME lost it every job.
 	set("XDG_CACHE_HOME", "/takt-cache/xdg")
 	if _, err := os.Stat(filepath.Join(repoRoot, "Cargo.toml")); err == nil {
-		// Build output belongs to one image: a new toolchain or system library
-		// with an old target dir keeps stale build-script results (a failed
-		// CMake configure survived an image change), so each image gets its own.
 		if _, ok := env["CARGO_TARGET_DIR"]; !ok {
-			id := imageID(ctx, image)
-			name := "cargo-target-" + id
-			mounts = append(mounts, mount(name, "/takt-target"))
+			prepareCargoTarget(ctx, cacheDir, imageID(ctx, image))
+			mounts = append(mounts, mount(cargoTarget, "/takt-target"))
 			env["CARGO_TARGET_DIR"] = "/takt-target"
-			pruneTargetCaches(cacheDir, base, name)
 		}
 		cargoHome := imageEnv(ctx, image, "CARGO_HOME")
 		if cargoHome == "" {
@@ -425,6 +405,96 @@ func cacheMounts(ctx context.Context, repoRoot, repoID, image, home string, env 
 		mounts = append(mounts, mount("cargo-registry", cargoHome+"/registry"), mount("cargo-git", cargoHome+"/git"))
 	}
 	return mounts
+}
+
+// cargoTarget is a project's one cargo target dir. It was one per image,
+// and every Dockerfile change left another of tens of GB behind; cargo
+// itself rebuilds what a new toolchain changes.
+const cargoTarget = "cargo-target"
+
+// prepareCargoTarget makes the project's cargo target dir ready for a job
+// in image: a project that still has only per-image dirs gets its newest
+// one (the disk policy removes the rest), and when the image changed, every
+// build script runs again: build-script results such as a CMake configure
+// depend on the image's system libraries, which cargo can't see (a failed
+// configure survived an image change).
+func prepareCargoTarget(ctx context.Context, cacheDir, image string) {
+	dir := filepath.Join(cacheDir, cargoTarget)
+	if _, err := os.Stat(dir); os.IsNotExist(err) {
+		var newest string
+		var at time.Time
+		entries, _ := os.ReadDir(cacheDir)
+		for _, e := range entries {
+			if info, err := e.Info(); err == nil && e.IsDir() && strings.HasPrefix(e.Name(), cargoTarget+"-") && info.ModTime().After(at) {
+				newest, at = e.Name(), info.ModTime()
+			}
+		}
+		if newest != "" {
+			_ = os.Rename(filepath.Join(cacheDir, newest), dir)
+		}
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return
+	}
+	marker := filepath.Join(dir, ".takt-image")
+	if have, _ := os.ReadFile(marker); string(have) == image {
+		return
+	}
+	if err := rerunBuildScripts(dir); err != nil {
+		// A root job's files: drop the same fingerprints as root.
+		if _, err := docker(ctx, "run", "--rm", "--user", "0", "--entrypoint", "find", "-v", dir+":/t", "busybox:stable",
+			"/t", "-maxdepth", "5", "-path", "*/.fingerprint/*/run-build-script-*", "-delete"); err != nil {
+			return // the next job tries again
+		}
+	}
+	_ = os.WriteFile(marker, []byte(image), 0o644)
+}
+
+// rerunBuildScripts drops the fingerprints of build-script runs in a cargo
+// target dir, so cargo runs every build script again and rebuilds what
+// depends on their output, and nothing else.
+func rerunBuildScripts(target string) error {
+	var failed error
+	_ = filepath.WalkDir(target, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || !d.IsDir() {
+			return nil
+		}
+		if d.Name() == ".fingerprint" {
+			units, _ := os.ReadDir(p)
+			for _, u := range units {
+				files, _ := os.ReadDir(filepath.Join(p, u.Name()))
+				for _, f := range files {
+					if strings.HasPrefix(f.Name(), "run-build-script-") {
+						if err := os.Remove(filepath.Join(p, u.Name(), f.Name())); err != nil && !os.IsNotExist(err) {
+							failed = err
+						}
+					}
+				}
+			}
+			return filepath.SkipDir
+		}
+		// .fingerprint sits in <profile>/ or <triple>/<profile>/: look no deeper.
+		if rel, _ := filepath.Rel(target, p); strings.Count(rel, string(filepath.Separator)) >= 2 {
+			return filepath.SkipDir
+		}
+		return nil
+	})
+	return failed
+}
+
+// labelVolumes creates the named volumes in mounts with labels that say
+// they are a project's caches, before Docker would create them bare.
+func labelVolumes(ctx context.Context, project string, mounts []string) {
+	for _, m := range mounts {
+		if !strings.HasPrefix(m, "type=volume,") {
+			continue
+		}
+		for _, part := range strings.Split(m, ",") {
+			if name, ok := strings.CutPrefix(part, "src="); ok {
+				_, _ = docker(ctx, "volume", "create", "--label", "takt.cache=volume", "--label", "takt.project="+project, name)
+			}
+		}
+	}
 }
 
 // sidecarLimitOverride is a compose file (JSON is YAML) giving each named
@@ -525,51 +595,6 @@ func imageID(ctx context.Context, image string) string {
 	return id
 }
 
-// pruneTargetCaches keeps the three newest per-image cargo target caches of a
-// project (the current one always), so older images' build output goes.
-func pruneTargetCaches(cacheDir, base, current string) {
-	type entry struct {
-		name string
-		at   time.Time
-	}
-	var all []entry
-	prefix := "cargo-target-"
-	if cacheDir != "" {
-		dirs, _ := os.ReadDir(cacheDir)
-		for _, d := range dirs {
-			if info, err := d.Info(); err == nil && d.IsDir() && strings.HasPrefix(d.Name(), prefix) {
-				all = append(all, entry{d.Name(), info.ModTime()})
-			}
-		}
-	} else {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		out, _ := docker(ctx, "volume", "ls", "-q", "--filter", "name=takt-"+base+"-"+prefix)
-		for _, v := range strings.Fields(out) {
-			created, _ := docker(ctx, "volume", "inspect", "--format", "{{.CreatedAt}}", v)
-			at, _ := time.Parse(time.RFC3339, created)
-			all = append(all, entry{strings.TrimPrefix(v, "takt-"+base+"-"), at})
-		}
-	}
-	sort.Slice(all, func(i, j int) bool { return all[i].at.After(all[j].at) })
-	kept := 0
-	for _, e := range all {
-		if e.name == current {
-			continue
-		}
-		if kept++; kept < 3 {
-			continue
-		}
-		if cacheDir != "" {
-			_ = os.RemoveAll(filepath.Join(cacheDir, e.name))
-		} else {
-			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-			_, _ = docker(ctx, "volume", "rm", "takt-"+base+"-"+e.name) // refused while in use
-			cancel()
-		}
-	}
-}
-
 func imageEnv(ctx context.Context, image, key string) string {
 	out, err := docker(ctx, "image", "inspect", "--format", "{{json .Config.Env}}", image)
 	if err != nil {
@@ -667,6 +692,7 @@ func runInContainer(ctx context.Context, req ExecRequest, repoRoot string, out i
 		}
 	}
 
+	tidyBeforeJob(out) // before a build or a pull fills the disk further
 	image, err := ensureImage(ctx, repoRoot, project, &c, registryFor(req), out)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -714,8 +740,11 @@ func runInContainer(ctx context.Context, req ExecRequest, repoRoot string, out i
 			}
 		}
 	}
-	evictCaches(out)
 	user := resolveJobUser(ctx, image, c.User, out)
+	markImageUsed(ctx, image)
+	if user.Image != image {
+		markImageUsed(ctx, user.Image)
+	}
 	if user.Root {
 		fmt.Fprintf(out, "takt: running in %s as root\n", image)
 	} else {
@@ -728,7 +757,9 @@ func runInContainer(ctx context.Context, req ExecRequest, repoRoot string, out i
 		env["HOME"] = user.Home
 	}
 	mounts := cacheMounts(ctx, repoRoot, project, image, user.Home, env)
-	mounts = append(mounts, imageVolumeMounts(lowerName(project), imageVolumes(ctx, image), mounts, repoRoot, req.WorkDir)...)
+	volumeMounts := imageVolumeMounts(lowerName(project), imageVolumes(ctx, image), mounts, repoRoot, req.WorkDir)
+	labelVolumes(ctx, lowerName(project), volumeMounts)
+	mounts = append(mounts, volumeMounts...)
 	if !user.Root {
 		ownCaches(ctx, image, mounts, user.UID, user.GID, out)
 	}

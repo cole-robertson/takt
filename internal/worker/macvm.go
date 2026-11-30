@@ -76,6 +76,7 @@ func runInMacVM(ctx context.Context, req ExecRequest, checkout string, out io.Wr
 	start := time.Now()
 	_, _ = tart(context.Background(), "delete", vm) // left by an earlier try of this attempt
 	image := macImageFor(req.Features)
+	markUsed(tartUseMarker(cacheRoot(), image))
 	fmt.Fprintf(out, "takt: starting a macOS VM from %s\n", image)
 	if _, err := tart(ctx, "clone", image, vm); err != nil {
 		return ExecResult{ExitCode: 1, InfraError: "macOS VM: " + err.Error()}
