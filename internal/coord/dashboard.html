@@ -443,7 +443,8 @@ header {
   background: var(--track);
   overflow: hidden;
 }
-.strip.thin { height: 6px; border-radius: 3px; }
+.strip { position: relative; height: 12px; }
+.use-mark { position: absolute; top: -2px; bottom: -2px; width: 2px; margin-left: -1px; background: var(--text); border-radius: 1px; pointer-events: none; }
 .seg {
   flex: 0 0 auto;
   min-width: 3px;
@@ -821,7 +822,6 @@ header {
     </div>
     <div class="hdr-right">
       <span class="live-pill"><span id="live-dot" class="live-dot"></span><span id="live-txt">live</span></span>
-      <button class="theme-btn" id="theme-btn" type="button">Theme</button>
     </div>
   </header>
 
@@ -848,9 +848,9 @@ header {
       <div class="log-controls">
         <input class="log-search" id="log-search" type="search" placeholder="Filter by job, project, machine, agent...">
         <div class="log-filters" id="log-filters">
-          <button type="button" class="f-btn active" data-state="all">All</button>
+          <button type="button" class="f-btn" data-state="all">All</button>
           <button type="button" class="f-btn" data-state="done">Done</button>
-          <button type="button" class="f-btn" data-state="failed">Failed</button>
+          <button type="button" class="f-btn active" data-state="failed">Failed</button>
           <button type="button" class="f-btn" data-state="cancelled">Cancelled</button>
         </div>
       </div>
@@ -883,10 +883,6 @@ if (params.get('theme') === 'dark' || params.get('theme') === 'light') {
 if (params.get('log') === 'open') {
   document.getElementById('log-panel').open = true;
 }
-document.getElementById('theme-btn').addEventListener('click', () => {
-  const cur = document.documentElement.getAttribute('data-theme');
-  document.documentElement.setAttribute('data-theme', cur === 'dark' ? 'light' : 'dark');
-});
 
 const prioCode = {3:'P0', 2:'P1', 1:'P2', 0:'P3'};
 const prioCls  = {3:'p0', 2:'p1', 1:'p2', 0:'p3'};
@@ -957,7 +953,7 @@ const machineLabel = (m) => {
 const expandedJobs = new Set();
 const prevRunning = new Map(); // jobID -> {machine, label}
 let lastStatus = null;
-let logFilterState = 'all';
+let logFilterState = 'failed';
 
 const cleanName = (j) => {
   let k = (j.kind || '').replace(/['"]/g, '').trim();
@@ -1011,7 +1007,7 @@ function renderEventLog(st) {
     const hay = `${cleanName(j)} ${j.project||''} ${j.machine||''} ${j.requested_by||''} ${j.work_dir||''} ${j.reason||''} ${j.state||''}`.toLowerCase();
     return hay.includes(q);
   });
-  document.getElementById('log-count').textContent = `${recent.length} recent jobs · click to toggle`;
+  document.getElementById('log-count').textContent = `${filtered.length} ${logFilterState === 'failed' ? 'failed' : logFilterState === 'all' ? 'recent' : logFilterState} of the last ${recent.length} jobs`;
   const tbody = document.getElementById('log-tbody');
   if (!filtered.length) {
     tbody.innerHTML = `<tr><td colspan="8" style="color:var(--muted)">No matching jobs</td></tr>`;
@@ -1384,10 +1380,8 @@ function jobFacts(j, m, nowMs) {
 
 // Where a job runs, from what the job and machine say today.
 function whereItRuns(j, m) {
-  if (j.container) {
-    return (m.os === 'darwin' && m.docker) ? 'container in Docker VM' : 'container';
-  }
-  if (j.here) return 'here, in checkout';
+  if (j.container) return '';
+  if (j.here) return 'here';
   if (!j.snapshot_ref && j.work_dir) return 'host, in checkout';
   return 'host';
 }
@@ -1397,31 +1391,43 @@ function segHTML(f, value, total, unit) {
   return `<span class="seg ${f.pcls}" data-job-id="${esc(f.j.id)}" style="width:${pct.toFixed(3)}%" title="${esc(`${f.label}: ${unit}`)}"></span>`;
 }
 
+// One bar per resource: each job's reservation as a segment, and a mark at
+// what the machine really uses, so "full" and "busy" read apart.
 function renderAlloc(m, rows) {
-  const usedMem = rows.reduce((a, f) => a + f.mem, 0);
-  const usedCores = rows.reduce((a, f) => a + f.cores, 0);
+  const resMem = rows.reduce((a, f) => a + f.mem, 0);
+  const resCores = rows.reduce((a, f) => a + f.cores, 0);
+  const useMem = Math.max(0, (m.mem_total_mb || 0) - (m.mem_avail_mb || 0));
+  const useCores = (m.cpu_use_pct || 0) / 100 * (m.cores || 0);
   // Scale to the larger of capacity and reservations, so an overcommitted strip still fits.
-  const memTotal = Math.max(1, m.mem_total_mb || 0, usedMem);
-  const coreTotal = Math.max(1, m.cores || 0, usedCores);
+  const memTotal = Math.max(1, m.mem_total_mb || 0, resMem);
+  const coreTotal = Math.max(1, m.cores || 0, resCores);
   const memSegs = rows.map(f => segHTML(f, f.mem, memTotal, fmtMem(f.mem))).join('');
   const coreSegs = rows.map(f => segHTML(f, f.cores, coreTotal, `${f.cores}c`)).join('');
+  const mark = (v, t, what) => `<span class="use-mark" style="left:${Math.min(100, v / t * 100).toFixed(2)}%" title="${esc(what)}"></span>`;
   return `
-    <span class="alloc-lbl">MEM</span>
-    <div class="strip" aria-label="memory reserved by job">${memSegs}</div>
-    <span class="alloc-cap"><strong>${fmtMem(usedMem)}</strong> / ${fmtMem(m.mem_total_mb)}</span>
     <span class="alloc-lbl">CPU</span>
-    <div class="strip thin" aria-label="cores reserved by job">${coreSegs}</div>
-    <span class="alloc-cap"><strong>${usedCores}</strong> / ${m.cores || 0}c</span>`;
+    <div class="strip" aria-label="cores reserved by job, and cores in use">${coreSegs}${mark(useCores, coreTotal, `${useCores.toFixed(1)} cores in use`)}</div>
+    <span class="alloc-cap"><strong>${useCores.toFixed(0)}</strong> used · ${resCores}/${m.cores || 0} reserved</span>
+    <span class="alloc-lbl">MEM</span>
+    <div class="strip" aria-label="memory reserved by job, and memory in use">${memSegs}${mark(useMem, memTotal, `${fmtMem(useMem)} in use`)}</div>
+    <span class="alloc-cap"><strong>${fmtMem(useMem)}</strong> used · ${fmtMem(resMem)}/${fmtMem(m.mem_total_mb)} reserved</span>`;
+}
+
+// The project tag, unless the job's name or requester line already names it.
+function projTag(j, label, who) {
+  const p = (j.project || '').toLowerCase();
+  if (!p || label.toLowerCase().includes(p) || (who || '').toLowerCase().includes(p)) return '';
+  return `<span class="proj-tag">${esc(j.project)}</span>`;
 }
 
 function renderJobRow(f) {
   const j = f.j;
   const pc = prioCode[j.priority] || 'P1';
   const phelp = prioHelp[j.priority] || '';
-  const feats = (j.needs && j.needs.features) || [];
+  const feats = ((j.needs && j.needs.features) || []).filter(x => x !== 'local');
   const who = whoLine(j);
   const pin = pinExplain(j);
-  const proj = (j.project && !f.label.toLowerCase().includes(j.project.toLowerCase())) ? `<span class="proj-tag">${esc(j.project)}</span>` : '';
+  const proj = projTag(j, f.label, who);
   const tip = `${j.command}${who ? '\nRequested by: ' + who : ''}${pin ? '\nPinned: ' + pin : ''}`;
   const exp = expandedJobs.has(j.id) ? ' expanded' : '';
   return `<div class="jrow ${f.pcls}${exp}" data-job-id="${esc(j.id)}" data-after="${esc(j.after_job_id||'')}" title="${esc(tip)}">
@@ -1434,7 +1440,7 @@ function renderJobRow(f) {
       <span><strong>${f.cores}</strong> ${f.cores === 1 ? 'core' : 'cores'}</span>
       <span><strong>${fmtMem(f.mem)}</strong> mem</span>
       <span>${fmtDur(f.elapsed)}</span>
-      <span>${esc(f.where)}</span>
+      ${f.where ? `<span>${esc(f.where)}</span>` : ''}
       ${feats.length ? `<span>${esc(feats.join(', '))}</span>` : ''}
     </div>
     <div class="cmd-full">${esc(j.command)}</div>
@@ -1488,17 +1494,10 @@ function render(st) {
   const machines = st.machines || [];
   const nowMs = Date.now();
 
-  const offLocalJobs = [...running, ...recent].filter(j => j.machine && j.machine !== 'local');
-  const offloadSec = offLocalJobs.reduce((acc, j) => {
-    const start = j.started_at ? Date.parse(j.started_at) : 0;
-    const end = j.ended_at && !j.ended_at.startsWith('0001') ? Date.parse(j.ended_at) : nowMs;
-    return acc + (start && end > start ? (end - start) / 1000 : 0);
-  }, 0);
-  const offloadStr = offloadSec >= 60 ? `${(offloadSec / 60).toFixed(1)}m` : `${Math.round(offloadSec)}s`;
   document.getElementById('summary-left').innerHTML =
-    `<strong>${running.length}</strong> running · <strong>${queued.length}</strong> queued · <strong>${offLocalJobs.length}</strong> placed off this machine (${offloadStr} offloaded)`;
+    `<strong>${running.length}</strong> running · <strong>${queued.length}</strong> queued`;
   document.getElementById('summary-right').textContent =
-    `p50 ${fmtDur(st.median_submit_sec)} · p90 ${fmtDur(st.p90_submit_sec)} · ${st.cache_hits || 0} cache hits`;
+    `wait p50 ${fmtDur(st.median_submit_sec)} · p90 ${fmtDur(st.p90_submit_sec)}`;
   document.getElementById('q-count').textContent = queued.length;
   document.getElementById('beat-mark').classList.toggle('active', running.length > 0);
 
@@ -1559,7 +1558,6 @@ function render(st) {
         <span class="dot ${dotClass}"></span>
         <span class="lane-titles">
           <span class="lane-name">${esc(machineLabel(m))}</span>
-          <span class="os-tag">${esc(m.os)}/${esc(m.arch)}</span>
           ${offLabel ? `<span class="offline-tag">${esc(offLabel)}</span>` : ''}${stateTag}
         </span>
       </div>`;
@@ -1573,8 +1571,8 @@ function render(st) {
     readyEl.innerHTML = m.online ? (m.readiness || []).map(renderReadyItem).join('') : '';
 
     const statsEl = laneEl.querySelector('.lane-stats');
-    statsEl.classList.toggle('stale', !m.online);
-    statsEl.innerHTML = renderOmaStrip(m);
+    statsEl.style.display = m.online ? '' : 'none';
+    statsEl.innerHTML = m.online ? renderOmaStrip(m) : '';
     const drawerEl = laneEl.querySelector('.oma-drawer');
     const open = expandedStats.has(m.name);
     drawerEl.classList.toggle('open', open);
@@ -1606,7 +1604,7 @@ function render(st) {
     const pin = pinExplain(j);
     const who = whoLine(j);
     const label = cleanName(j);
-    const proj = (j.project && !label.toLowerCase().includes(j.project.toLowerCase())) ? `<span class="proj-tag">${esc(j.project)}</span>` : '';
+    const proj = projTag(j, label, who);
     const exp = expandedJobs.has(j.id) ? ' expanded' : '';
     return `<div class="q-item ${pcls}${exp}" data-job-id="${esc(j.id)}" data-after="${esc(j.after_job_id||'')}" title="${esc(j.command)}">
       <div class="block-top">

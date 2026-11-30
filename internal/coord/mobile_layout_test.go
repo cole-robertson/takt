@@ -173,7 +173,7 @@ document.getElementById('f').addEventListener('load', () => {
     const res = {
       innerWidth: fw.innerWidth, scrollWidth: fd.documentElement.scrollWidth,
       clipped, rows, segs, hoverOK,
-      staleOK: !!mini && mini.classList.contains('stale') && /as of \d\d:\d\d/.test(mini.textContent),
+      staleOK: !!mini && mini.style.display === 'none' && mini.textContent.trim() === '',
       statesOK: !!fd.querySelector('.lane[data-machine="mac-studio"] .dot.warn')
         && /downloading 45%% of 27.1 GB/.test(fd.querySelector('.lane[data-machine="mac-studio"] .ready-list').textContent)
         && !!fd.querySelector('.lane[data-machine="zenbook"] .ri-fix')
@@ -248,7 +248,7 @@ document.getElementById('f').addEventListener('load', () => {
 				t.Errorf("hovering a segment did not highlight just its row at %dpx (%s)", width, theme)
 			}
 			if !m.StaleOK {
-				t.Errorf("offline mac-mini's figures are not marked stale at %dpx (%s)", width, theme)
+				t.Errorf("offline mac-mini still shows its last-known figures at %dpx (%s)", width, theme)
 			}
 			if !m.StatesOK {
 				t.Errorf("getting ready, needs setup or asleep isn't shown with its dot, progress, fix and Wake button at %dpx (%s)", width, theme)
