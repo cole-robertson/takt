@@ -23,8 +23,10 @@ const (
 	AutoSleepAfter = 30 * time.Minute
 	// WakeTimeout is how long Wake waits for the worker to dial back in.
 	WakeTimeout = 3 * time.Minute
-	// rewakeAfter keeps auto-wake from sending packets every tick.
-	rewakeAfter = 5 * time.Minute
+	// rewakeAfter keeps auto-wake from sending packets every tick. Short: a
+	// packet that reaches a machine still going to sleep is lost, and a job
+	// then waited five minutes for the next one.
+	rewakeAfter = time.Minute
 )
 
 // Sleep puts a machine to sleep now.
