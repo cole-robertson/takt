@@ -52,6 +52,7 @@ func uninstallWindowsService(exe string) {
 	}
 	start := func(flags uint32) error {
 		cmd := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script)
+		cmd.Dir = os.TempDir() // never the folder it deletes
 		cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: flags}
 		return cmd.Start()
 	}

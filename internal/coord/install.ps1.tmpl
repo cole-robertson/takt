@@ -72,6 +72,10 @@ function Join-Takt {
 #   powershell -NoProfile -ExecutionPolicy Bypass -File "%LOCALAPPDATA%\takt\bin\uninstall.ps1"
 $ErrorActionPreference = 'SilentlyContinue'
 $dir = Join-Path $env:LOCALAPPDATA 'takt\bin'
+# Started from the worker, this process's working folder is the one it
+# deletes, and a folder in use can't be: work from the temp folder.
+Set-Location $env:TEMP
+[Environment]::CurrentDirectory = $env:TEMP
 Remove-Item (Join-Path $env:APPDATA 'takt\worker.json') -Force
 Stop-ScheduledTask -TaskName 'takt-worker'
 Unregister-ScheduledTask -TaskName 'takt-worker' -Confirm:$false
@@ -92,7 +96,8 @@ if (($kept -join ';') -ne $userPath) {
 $envKey.Close()
 # A program that just ended stays locked a moment.
 for ($i = 0; $i -lt 20 -and (Test-Path $dir); $i++) {
-  Remove-Item -Recurse -Force $dir
+  Get-ChildItem -Force $dir | Remove-Item -Recurse -Force
+  Remove-Item -Force $dir
   if (Test-Path $dir) { Start-Sleep -Milliseconds 500 }
 }
 $left = @()
