@@ -1498,7 +1498,7 @@ function render(st) {
   document.getElementById('summary-left').innerHTML =
     `<strong>${running.length}</strong> running · <strong>${queued.length}</strong> queued · <strong>${offLocalJobs.length}</strong> placed off this machine (${offloadStr} offloaded)`;
   document.getElementById('summary-right').textContent =
-    `p50 ${fmtDur(st.median_submit_sec)} · p90 ${fmtDur(st.p90_submit_sec)} · ${st.cache_hits || 0} cache hits`;
+    `p50 ${fmtDur(st.median_submit_sec)} · p90 ${fmtDur(st.p90_submit_sec)}`;
   document.getElementById('q-count').textContent = queued.length;
   document.getElementById('beat-mark').classList.toggle('active', running.length > 0);
 

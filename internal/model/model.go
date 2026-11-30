@@ -412,7 +412,6 @@ type Job struct {
 	PrepareCached bool              `json:"prepare_cached,omitempty"`
 	RunSec        float64           `json:"run_sec,omitempty"`
 	SizingHint    string            `json:"sizing_hint,omitempty"`
-	CachedFrom    string            `json:"cached_from,omitempty"`
 	AttachedTo    string            `json:"attached_to,omitempty"`
 	LogPath       string            `json:"log_path,omitempty"`
 	CreatedAt     time.Time         `json:"created_at"`
@@ -510,7 +509,6 @@ type HistoryStats struct {
 	Samples       int     `json:"samples"`             // passing runs (durations)
 	SizeRuns      int     `json:"size_runs,omitempty"` // runs that teach sizing (see store.TeachesSizing)
 	P50Sec        float64 `json:"p50_sec"`
-	P80Sec        float64 `json:"p80_sec"`
 	PeakMemMB     int     `json:"peak_mem_mb"`
 	P95MemMB      int     `json:"p95_mem_mb"`
 	SidecarPeakMB int     `json:"sidecar_peak_mb,omitempty"` // highest compose sidecar total measured
@@ -529,7 +527,6 @@ type StatusSummary struct {
 	MedianSubmitSec    float64            `json:"median_submit_sec"`
 	P90SubmitSec       float64            `json:"p90_submit_sec"`
 	WasteHours         map[string]float64 `json:"waste_hours"`
-	CacheHits          int                `json:"cache_hits"`
 	DedupeHits         int                `json:"dedupe_hits"`
 }
 

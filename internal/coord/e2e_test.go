@@ -79,7 +79,7 @@ func TestEndToEndTwoMachinesDedupeFailFastAndInfraRetry(t *testing.T) {
 		t.Fatalf("j2 did not finish done: err=%v job=%+v", err, d2)
 	}
 
-	// 2. Third identical submit with same GitCommit hits short-TTL pass cache immediately.
+	// 2. The same job after the first finished runs again: Takt keeps no cache of passes.
 	j3, err := client.Submit(ctx, model.Job{
 		Command:   "sleep 0.4 && echo hello-takt",
 		GitCommit: "commit-aaa111",
@@ -87,55 +87,11 @@ func TestEndToEndTwoMachinesDedupeFailFastAndInfraRetry(t *testing.T) {
 		Priority:  model.PriorityCheck,
 		Needs:     model.Needs{Cores: 1, MemMB: 128},
 	})
-	if err != nil || j3.CachedFrom != j1.ID || j3.State != model.StateDone {
-		t.Fatalf("expected pass cache hit from %s, got err=%v job=%+v", j1.ID, err, j3)
+	if err != nil || j3.AttachedTo != "" || j3.State != model.StateQueued {
+		t.Fatalf("expected a fresh queued run, got err=%v job=%+v", err, j3)
 	}
-
-	// 2b. No GitCommit (local job without snapshot) MUST NEVER false-green from pass cache.
-	jLocal1, err := client.Submit(ctx, model.Job{
-		Command:  "echo local-run",
-		Kind:     "local-nocache-test",
-		Priority: model.PriorityCheck,
-		Needs:    model.Needs{Cores: 1, MemMB: 128},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := client.Wait(wctx, jLocal1.ID); err != nil {
-		t.Fatal(err)
-	}
-	jLocal2, err := client.Submit(ctx, model.Job{
-		Command:  "echo local-run",
-		Kind:     "local-nocache-test",
-		Priority: model.PriorityCheck,
-		Needs:    model.Needs{Cores: 1, MemMB: 128},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if jLocal2.CachedFrom != "" {
-		t.Fatalf("CRITICAL: job without GitCommit falsely hit pass cache (%q)", jLocal2.CachedFrom)
-	}
-	if _, err := client.Wait(wctx, jLocal2.ID); err != nil {
-		t.Fatal(err)
-	}
-
-	// 2c. Different GitCommit (e.g. after rebase) MUST NOT hit pass cache.
-	jRebased, err := client.Submit(ctx, model.Job{
-		Command:   "sleep 0.4 && echo hello-takt",
-		GitCommit: "commit-bbb222",
-		Kind:      "echo-test",
-		Priority:  model.PriorityCheck,
-		Needs:     model.Needs{Cores: 1, MemMB: 128},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if jRebased.CachedFrom != "" {
-		t.Fatalf("CRITICAL: rebased commit falsely hit pass cache (%q)", jRebased.CachedFrom)
-	}
-	if _, err := client.Wait(wctx, jRebased.ID); err != nil {
-		t.Fatal(err)
+	if d3, err := client.Wait(wctx, j3.ID); err != nil || d3.State != model.StateDone {
+		t.Fatalf("j3 did not finish done: err=%v job=%+v", err, d3)
 	}
 
 	// 3. Group fail-fast: slow sibling is cancelled when fast sibling fails.
@@ -322,7 +278,7 @@ func TestEnvForwardingAndDedupeIsolation(t *testing.T) {
 		t.Fatalf("expected DB=cww_test_branch_a, got %q", logs1)
 	}
 
-	// Same command, different --env -> must NOT hit j1's pass cache.
+	// Same command, different --env: runs on its own with its own environment.
 	j2, err := client.Submit(ctx, model.Job{
 		Command:  `echo "DB=$TEST_DATABASE"`,
 		Kind:     "env-test",
@@ -332,9 +288,6 @@ func TestEnvForwardingAndDedupeIsolation(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
-	}
-	if j2.CachedFrom != "" {
-		t.Fatalf("expected different --env to miss pass cache, got CachedFrom=%q", j2.CachedFrom)
 	}
 	d2, err := client.Wait(wctx, j2.ID)
 	if err != nil || d2.State != model.StateDone {

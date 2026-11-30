@@ -59,7 +59,7 @@ takt submit [flags] -- <command>
 | `--group` | `""` | Shared group ID for related jobs |
 | `--fail-fast` | `false` | Cancel all active siblings in `--group` on failure |
 | `--supersede` | `""` | Cancel older queued or running jobs with the same key |
-| `--no-cache` | `false` | Skip short-TTL pass cache and in-flight deduplication |
+| `--no-cache` | `false` | Skip in-flight deduplication: never attach to an identical running job |
 | `--timeout` | `3600` | Hard timeout in seconds |
 
 ```sh

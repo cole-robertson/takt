@@ -72,13 +72,7 @@ CREATE TABLE IF NOT EXISTS job_history (
 	recorded_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_history_kind_machine ON job_history(kind, machine);
-CREATE TABLE IF NOT EXISTS pass_cache (
-	dedupe_key TEXT PRIMARY KEY,
-	job_id TEXT NOT NULL,
-	machine TEXT NOT NULL,
-	duration_sec REAL NOT NULL,
-	expires_at INTEGER NOT NULL
-);
+DROP TABLE IF EXISTS pass_cache;
 `
 	if _, err := s.db.Exec(schema); err != nil {
 		return err
@@ -373,7 +367,6 @@ func (s *Store) LoadHistoryStats() (map[string]model.HistoryStats, error) {
 			Samples:       len(b.durs),
 			SizeRuns:      b.sized,
 			P50Sec:        percentile(b.durs, 0.50),
-			P80Sec:        percentile(b.durs, 0.80),
 			PeakMemMB:     b.peakMem,
 			P95MemMB:      int(percentile(b.mems, 0.95)),
 			SidecarPeakMB: b.sidecarPeak,
@@ -385,46 +378,11 @@ func (s *Store) LoadHistoryStats() (map[string]model.HistoryStats, error) {
 	return out, nil
 }
 
-func (s *Store) PutPassCache(dedupeKey, jobID, machine string, durationSec float64, ttl time.Duration, now time.Time) error {
-	if dedupeKey == "" {
-		return nil
-	}
-	_, err := s.db.Exec(
-		`INSERT INTO pass_cache(dedupe_key, job_id, machine, duration_sec, expires_at)
-		 VALUES(?, ?, ?, ?, ?)
-		 ON CONFLICT(dedupe_key) DO UPDATE SET
-		   job_id=excluded.job_id, machine=excluded.machine,
-		   duration_sec=excluded.duration_sec, expires_at=excluded.expires_at`,
-		dedupeKey, jobID, machine, durationSec, now.Add(ttl).Unix(),
-	)
-	return err
-}
-
-func (s *Store) GetPassCache(dedupeKey string, now time.Time) (jobID, machine string, ok bool, err error) {
-	if dedupeKey == "" {
-		return "", "", false, nil
-	}
-	var expires int64
-	err = s.db.QueryRow(
-		`SELECT job_id, machine, expires_at FROM pass_cache WHERE dedupe_key = ?`, dedupeKey,
-	).Scan(&jobID, &machine, &expires)
-	if err == sql.ErrNoRows {
-		return "", "", false, nil
-	}
-	if err != nil {
-		return "", "", false, err
-	}
-	if now.Unix() > expires {
-		return "", "", false, nil
-	}
-	return jobID, machine, true, nil
-}
-
-// ComputeMetrics returns p50/p90 submit-to-result seconds, waste hours by cause, and dedupe/cache counts.
-func (s *Store) ComputeMetrics(since time.Time) (p50, p90 float64, waste map[string]float64, cacheHits, dedupeHits int, err error) {
+// ComputeMetrics returns p50/p90 submit-to-result seconds, waste hours by cause, and the dedupe count.
+func (s *Store) ComputeMetrics(since time.Time) (p50, p90 float64, waste map[string]float64, dedupeHits int, err error) {
 	rows, err := s.db.Query(`SELECT data FROM jobs WHERE created_at >= ?`, since.Unix())
 	if err != nil {
-		return 0, 0, nil, 0, 0, err
+		return 0, 0, nil, 0, err
 	}
 	defer rows.Close()
 	waste = map[string]float64{}
@@ -432,14 +390,11 @@ func (s *Store) ComputeMetrics(since time.Time) (p50, p90 float64, waste map[str
 	for rows.Next() {
 		var raw string
 		if err := rows.Scan(&raw); err != nil {
-			return 0, 0, nil, 0, 0, err
+			return 0, 0, nil, 0, err
 		}
 		var j model.Job
 		if err := json.Unmarshal([]byte(raw), &j); err != nil {
-			return 0, 0, nil, 0, 0, err
-		}
-		if j.CachedFrom != "" {
-			cacheHits++
+			return 0, 0, nil, 0, err
 		}
 		if j.AttachedTo != "" {
 			dedupeHits++
@@ -455,10 +410,10 @@ func (s *Store) ComputeMetrics(since time.Time) (p50, p90 float64, waste map[str
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return 0, 0, nil, 0, 0, err
+		return 0, 0, nil, 0, err
 	}
 	sort.Float64s(latencies)
-	return percentile(latencies, 0.50), percentile(latencies, 0.90), waste, cacheHits, dedupeHits, nil
+	return percentile(latencies, 0.50), percentile(latencies, 0.90), waste, dedupeHits, nil
 }
 
 func percentile(sorted []float64, p float64) float64 {

@@ -2,44 +2,39 @@ package sched
 
 import (
 	"fmt"
+	"math"
 	"sort"
 	"time"
 
 	"takt.now/takt/internal/model"
 	"takt.now/takt/internal/pkgmap"
-	"takt.now/takt/internal/store"
 )
 
 const (
 	DefaultMemHeadroomMB = 2048 // Keep 2 GB real MemAvailable floor for OS/desktop/agents.
 	MaxMemPSI            = 10.0 // Linux PSI some avg10 threshold.
-	DefaultEstDuration   = 120.0
-	AgingStep            = 10 * time.Minute
 )
 
 // Snapshot is the immutable state evaluated by the pure scheduler.
 type Snapshot struct {
-	Now         time.Time
-	Machines    []model.Machine
-	Running     []model.Job
-	Queued      []model.Job
-	History     map[string]model.HistoryStats
-	Nominations map[string]Nomination // machineName -> active nomination
-}
-
-// Nomination reserves a machine for a high-priority waiting job while victims clear or running work finishes.
-type Nomination struct {
-	JobID           string
-	Machine         string
-	ExpectedStartAt time.Time
+	Now      time.Time
+	Machines []model.Machine
+	Running  []model.Job
+	Queued   []model.Job
+	History  map[string]model.HistoryStats
+	// WakeGaveUp names asleep machines Takt has been waking for longer than
+	// the wake deadline: jobs stop waiting for them and overcommit instead.
+	WakeGaveUp map[string]bool
 }
 
 type ActionKind string
 
 const (
-	ActionStart    ActionKind = "start"
-	ActionNominate ActionKind = "nominate"
-	ActionCancel   ActionKind = "cancel"
+	ActionStart ActionKind = "start"
+	// ActionWait holds a job for a machine Takt wakes, because the only
+	// awake machine it fits on would have to overcommit its cores.
+	ActionWait   ActionKind = "wait"
+	ActionCancel ActionKind = "cancel"
 )
 
 type Action struct {
@@ -50,7 +45,6 @@ type Action struct {
 	ClampMemMB   int // Set when the job asked more memory than any eligible machine can give
 	ClampNote    string
 	Reason       string
-	ExpectedAt   time.Time
 }
 
 // InDockerVM reports a container job on a machine whose Docker runs in a VM (macOS, colima).
@@ -161,8 +155,8 @@ type MachineUsage struct {
 }
 
 // ExplainRefusal returns the exact admission check that prevented j from starting on m right now,
-// or "" if j fits on m. Mirrors MachineFitsStatic, MachineFitsNow, and nomination checks.
-func ExplainRefusal(m model.Machine, u MachineUsage, j model.Job, n model.Needs, nom *Nomination, now time.Time) string {
+// or "" if j fits on m. Mirrors MachineFitsStatic and MachineFitsNow.
+func ExplainRefusal(m model.Machine, u MachineUsage, j model.Job, n model.Needs, now time.Time) string {
 	if m.Asleep() {
 		return "asleep since " + m.AsleepSince.Local().Format("15:04") + "; Takt wakes it when work needs it"
 	}
@@ -274,13 +268,6 @@ func ExplainRefusal(m model.Machine, u MachineUsage, j model.Job, n model.Needs,
 	}
 	if n.GPUMemMB > 0 && m.TotalGPUMemMB()-u.GPUMemMB < n.GPUMemMB {
 		return "GPU VRAM full"
-	}
-	if nom != nil && nom.JobID != j.ID {
-		short := nom.JobID
-		if len(short) > 8 {
-			short = short[len(short)-8:]
-		}
-		return "held for waiting job " + short
 	}
 	return ""
 }
@@ -592,68 +579,53 @@ func MachineFitsNow(m model.Machine, u usage, j model.Job, n model.Needs, now ti
 	return true
 }
 
-// ScoreMachine returns a higher score for faster, warmer, healthier, less-loaded machines.
-func ScoreMachine(m model.Machine, u usage, j model.Job, history map[string]model.HistoryStats) float64 {
-	score := 100.0
-
-	// Primary: prefer the least-loaded machine that fits (reserved cores + real CPU + real free RAM).
-	if m.EffectiveCores() > 0 {
-		freeCoreRatio := float64(m.EffectiveCores()-u.cores) / float64(m.EffectiveCores())
-		if freeCoreRatio < 0 {
-			freeCoreRatio = 0
+// spreadScore is the share of m's cores and memory still free after placing
+// a job there. The fitting machine with the most left wins, so work spreads
+// across the fleet instead of piling onto the biggest machine.
+func spreadScore(m model.Machine, u usage, cores, memMB int) float64 {
+	score := 0.0
+	if c := m.EffectiveCores(); c > 0 {
+		busy := float64(u.cores)
+		// Real use counts when it's higher than the reservations, plus what
+		// this round placed after the last reading.
+		if real := m.CPUUsePct/100*float64(c) + float64(u.freshCores); real > busy {
+			busy = real
 		}
-		score += freeCoreRatio * 50.0
+		score += (float64(c) - busy - float64(cores)) / float64(c)
 	}
-	cpuIdle := 100.0 - m.CPUUsePct
-	if cpuIdle < 0 {
-		cpuIdle = 0
-	} else if cpuIdle > 100 {
-		cpuIdle = 100
-	}
-	score += (cpuIdle / 100.0) * 35.0
 	if m.MemTotalMB > 0 {
-		freeMem := m.MemAvailMB - u.memMB
-		if freeMem < 0 {
-			freeMem = 0
+		free := m.MemTotalMB - u.memMB
+		if m.MemAvailMB > 0 && m.MemAvailMB < free {
+			free = m.MemAvailMB
 		}
-		score += (float64(freeMem) / float64(m.MemTotalMB)) * 25.0
-	}
-
-	// Keep local (interactive workstation) slightly less preferred than equally-idle remote workers
-	// unless the job runs --here.
-	if m.SSHHost == "local" || m.Name == "local" {
-		score -= 8.0
-	}
-
-	// Secondary tie-breakers: speed history, warm env, and reliability.
-	if h, ok := history[store.HistoryKey(j.Kind, m.Name)]; ok && h.Samples > 0 {
-		if h.P50Sec > 0 {
-			score += 150.0 / (10.0 + h.P50Sec) // up to +15
-		}
-		score -= float64(h.InfraFails) * 15.0
-	}
-	if m.HasWarmEnv(j.EnvHash) {
-		score += 8.0
-	}
-	if !m.LastSuccessAt.IsZero() {
-		score += 2.0
+		score += float64(free-memMB) / float64(m.MemTotalMB)
 	}
 	return score
 }
 
-func expectedDuration(j model.Job, machine string, history map[string]model.HistoryStats, useP80 bool) float64 {
-	if h, ok := history[store.HistoryKey(j.Kind, machine)]; ok && h.Samples > 0 {
-		if useP80 && h.P80Sec > 0 {
-			return h.P80Sec
-		}
-		if h.P50Sec > 0 {
-			return h.P50Sec
-		}
-	}
-	if j.Needs.Cores <= 2 && j.Needs.MemMB <= 2048 {
-		return 30.0
-	}
-	return DefaultEstDuration
+// overcommits says whether placing cores on m reserves past its physical cores.
+func overcommits(m model.Machine, u usage, cores int) bool {
+	return m.EffectiveCores() > 0 && u.cores+cores > m.EffectiveCores()
+}
+
+// isLocal says whether m is the coordinator's own machine, where people work.
+func isLocal(m model.Machine) bool {
+	return m.SSHHost == "local" || m.Name == "local"
+}
+
+// WakeableForWork says whether m is asleep (or dozed off after a network
+// wake) and Takt may wake it for work by itself: auto-sleep is on and it can
+// be woken and put back to sleep.
+func WakeableForWork(m model.Machine) bool {
+	asleep := m.Asleep() || (!m.Online && !m.WaitingForLogin())
+	return asleep && m.AutoSleep && m.Power.Ready()
+}
+
+// awakeAs is m as it will be once woken: online, idle, with no stale live readings.
+func awakeAs(m model.Machine) model.Machine {
+	m.Online, m.AsleepSince = true, time.Time{}
+	m.CPUUsePct, m.MemAvailMB, m.MemPSI = 0, 0, 0
+	return m
 }
 
 // Plan computes the next batch of scheduling actions from an immutable snapshot.
@@ -666,40 +638,36 @@ func Plan(snap Snapshot) []Action {
 	// Build machine map and current usage.
 	machines := make(map[string]model.Machine, len(snap.Machines))
 	used := make(map[string]usage, len(snap.Machines))
-	runningByMachine := make(map[string][]model.Job)
 	for _, m := range snap.Machines {
 		machines[m.Name] = m
 	}
-	for _, r := range snap.Running {
-		if r.State != model.StateRunning {
-			continue
-		}
-		u := used[r.Machine]
-		n := EffectiveNeeds(r, snap.History)
-		u.cores += n.Cores
+	reserve := func(m model.Machine, u usage, j model.Job, n model.Needs, cores int) usage {
+		u.cores += cores
 		u.memMB += n.MemMB
-		if InDockerVM(machines[r.Machine], r) {
+		if InDockerVM(m, j) {
 			u.vmMemMB += n.MemMB
 		}
 		u.gpuMemMB += n.GPUMemMB
 		u.jobs++
-		if machines[r.Machine].OS == "darwin" && isMacVMJob(r) {
+		if m.OS == "darwin" && isMacVMJob(j) {
 			u.macJobs++
 		}
 		if n.Exclusive {
 			u.exclusive = true
 		}
-		used[r.Machine] = u
-		runningByMachine[r.Machine] = append(runningByMachine[r.Machine], r)
+		return u
 	}
-
-	// Copy active nominations.
-	nominations := make(map[string]Nomination, len(snap.Nominations))
-	for k, v := range snap.Nominations {
-		nominations[k] = v
+	for _, r := range snap.Running {
+		if r.State != model.StateRunning {
+			continue
+		}
+		n := EffectiveNeeds(r, snap.History)
+		used[r.Machine] = reserve(machines[r.Machine], used[r.Machine], r, n, n.Cores)
 	}
+	// What jobs held this round for a machine being woken will take on it.
+	waking := map[string]usage{}
 
-	// Sort queued jobs: priority desc, then aged FIFO (older jobs first).
+	// Queue order: priority, then age (older jobs first).
 	queued := append([]model.Job(nil), snap.Queued...)
 	sort.SliceStable(queued, func(i, j int) bool {
 		if queued[i].Priority != queued[j].Priority {
@@ -720,24 +688,17 @@ func Plan(snap Snapshot) []Action {
 		}
 		n, clampNote := ClampNeeds(snap.Machines, usageOf, j, n, now)
 
-		// 1. Find all feasible machines right now (full asked cores first, then elastic >= ceil(cores/2)).
+		// 1. Every machine that takes the job now: its asked cores first,
+		// then an elastic grant of at least half of them.
 		type cand struct {
 			m            model.Machine
 			grantedCores int
 		}
 		var candidates []cand
 		for _, m := range snap.Machines {
-			if !MachineFitsNow(m, used[m.Name], j, n, now) {
-				continue
+			if MachineFitsNow(m, used[m.Name], j, n, now) {
+				candidates = append(candidates, cand{m: m, grantedCores: n.Cores})
 			}
-			// Respect active nomination by a higher-priority job, unless this job fits in the backfill window (p80).
-			if nom, ok := nominations[m.Name]; ok && nom.JobID != j.ID {
-				p80 := time.Duration(expectedDuration(j, m.Name, snap.History, true) * float64(time.Second))
-				if now.Add(p80).After(nom.ExpectedStartAt) {
-					continue
-				}
-			}
-			candidates = append(candidates, cand{m: m, grantedCores: n.Cores})
 		}
 		if len(candidates) == 0 && n.Cores > 1 {
 			minCores := (n.Cores + 1) / 2
@@ -746,130 +707,104 @@ func Plan(snap Snapshot) []Action {
 				if freeCores < minCores {
 					continue
 				}
-				grant := freeCores
-				if grant > n.Cores {
-					grant = n.Cores
+				elastic := n
+				elastic.Cores = min(freeCores, n.Cores)
+				if MachineFitsNow(m, used[m.Name], j, elastic, now) {
+					candidates = append(candidates, cand{m: m, grantedCores: elastic.Cores})
 				}
-				elasticNeeds := n
-				elasticNeeds.Cores = grant
-				if !MachineFitsNow(m, used[m.Name], j, elasticNeeds, now) {
-					continue
-				}
-				if nom, ok := nominations[m.Name]; ok && nom.JobID != j.ID {
-					p80 := time.Duration(expectedDuration(j, m.Name, snap.History, true) * float64(time.Second))
-					if now.Add(p80).After(nom.ExpectedStartAt) {
-						continue
-					}
-				}
-				candidates = append(candidates, cand{m: m, grantedCores: grant})
 			}
 		}
-
-		if len(candidates) > 0 {
-			best := candidates[0]
-			bestScore := ScoreMachine(best.m, used[best.m.Name], j, snap.History)
-			for _, c := range candidates[1:] {
-				sc := ScoreMachine(c.m, used[c.m.Name], j, snap.History)
-				if sc > bestScore || (sc == bestScore && c.m.Name < best.m.Name) {
-					best = c
-					bestScore = sc
-				}
+		if len(candidates) == 0 {
+			// Waits. An asleep machine it fits on is woken by the coordinator.
+			if w := wakeFor(snap, j, n, waking, now); w != "" && !j.Here {
+				waking[w] = reserve(machines[w], waking[w], j, n, n.Cores)
+				actions = append(actions, Action{Kind: ActionWait, JobID: j.ID, Machine: w, Reason: "waking " + w + " (no awake machine has room)"})
 			}
-			start := Action{
-				Kind:         ActionStart,
-				JobID:        j.ID,
-				Machine:      best.m.Name,
-				GrantedCores: best.grantedCores,
-			}
-			if clampNote != "" {
-				start.ClampMemMB = n.MemMB
-				start.ClampNote = clampNote
-			}
-			actions = append(actions, start)
-			// Account for reservation immediately so subsequent placements in this tick see it.
-			u := used[best.m.Name]
-			u.cores += best.grantedCores
-			u.freshCores += best.grantedCores
-			u.memMB += n.MemMB
-			if InDockerVM(best.m, j) {
-				u.vmMemMB += n.MemMB
-			}
-			u.gpuMemMB += n.GPUMemMB
-			u.jobs++
-			if best.m.OS == "darwin" && isMacVMJob(j) {
-				u.macJobs++
-			}
-			if n.Exclusive {
-				u.exclusive = true
-			}
-			used[best.m.Name] = u
-			delete(nominations, best.m.Name)
 			continue
 		}
 
-		// 2. No machine fits now. Nothing running is ever frozen or evicted
-		// for it: frozen jobs were never thawed and hung until their timeout.
-		agedCheck := j.Priority == model.PriorityCheck && now.Sub(j.CreatedAt) >= AgingStep
-		// 3. Only nominate for ship priority or aged jobs so a newly queued big check job
-		// never causes head-of-line blocking for smaller jobs that fit right now.
-		if j.Priority == model.PriorityShip || agedCheck {
-			if bestM, expectedAt := estimateNextFree(snap.Machines, runningByMachine, j, n, snap.History, now); bestM != "" {
-				if _, exists := nominations[bestM]; !exists {
-					nominations[bestM] = Nomination{JobID: j.ID, Machine: bestM, ExpectedStartAt: expectedAt}
-					actions = append(actions, Action{
-						Kind:       ActionNominate,
-						JobID:      j.ID,
-						Machine:    bestM,
-						ExpectedAt: expectedAt,
-					})
-				}
+		// 2. Spread: a machine that needn't overcommit, then the most free
+		// capacity left after the job, then one with the job's image warm,
+		// then not the coordinator's own machine.
+		better := func(a, b cand) bool {
+			ao, bo := overcommits(a.m, used[a.m.Name], a.grantedCores), overcommits(b.m, used[b.m.Name], b.grantedCores)
+			if ao != bo {
+				return !ao
+			}
+			as := math.Round(100 * spreadScore(a.m, used[a.m.Name], a.grantedCores, n.MemMB))
+			bs := math.Round(100 * spreadScore(b.m, used[b.m.Name], b.grantedCores, n.MemMB))
+			if as != bs {
+				return as > bs
+			}
+			if aw, bw := a.m.HasWarmEnv(j.EnvHash), b.m.HasWarmEnv(j.EnvHash); aw != bw {
+				return aw
+			}
+			if al, bl := isLocal(a.m), isLocal(b.m); al != bl {
+				return !al
+			}
+			return a.m.Name < b.m.Name
+		}
+		best := candidates[0]
+		for _, c := range candidates[1:] {
+			if better(c, best) {
+				best = c
 			}
 		}
+
+		// 3. Overcommitting an awake machine while one that fits outright
+		// sleeps: wake that one and hold the job for it, until the wake
+		// deadline passes. A --here job runs here and never waits for it.
+		if !j.Here && overcommits(best.m, used[best.m.Name], best.grantedCores) {
+			if w := wakeFor(snap, j, n, waking, now); w != "" {
+				waking[w] = reserve(machines[w], waking[w], j, n, n.Cores)
+				actions = append(actions, Action{
+					Kind:    ActionWait,
+					JobID:   j.ID,
+					Machine: w,
+					Reason:  fmt.Sprintf("waking %s (fits without overcommitting %s)", w, best.m.Name),
+				})
+				continue
+			}
+		}
+
+		start := Action{
+			Kind:         ActionStart,
+			JobID:        j.ID,
+			Machine:      best.m.Name,
+			GrantedCores: best.grantedCores,
+		}
+		if clampNote != "" {
+			start.ClampMemMB = n.MemMB
+			start.ClampNote = clampNote
+		}
+		actions = append(actions, start)
+		// Account for the reservation now so later placements this round see it.
+		u := reserve(best.m, used[best.m.Name], j, n, best.grantedCores)
+		u.freshCores += best.grantedCores
+		used[best.m.Name] = u
 	}
 
 	return actions
 }
 
-func estimateNextFree(
-	machines []model.Machine,
-	runningByMachine map[string][]model.Job,
-	j model.Job,
-	n model.Needs,
-	history map[string]model.HistoryStats,
-	now time.Time,
-) (string, time.Time) {
-	bestM := ""
-	var earliest time.Time
-	for _, m := range machines {
-		if !MachineFitsStatic(m, j, n, now) {
+// wakeFor picks an asleep machine Takt may wake that takes j without
+// overcommitting, counting jobs already held for it this round, or "".
+// Ties go to the one with the most room left.
+func wakeFor(snap Snapshot, j model.Job, n model.Needs, waking map[string]usage, now time.Time) string {
+	pick, pickScore := "", 0.0
+	for _, m := range snap.Machines {
+		if !WakeableForWork(m) || snap.WakeGaveUp[m.Name] {
 			continue
 		}
-		var maxEnd time.Time
-		for _, r := range runningByMachine[m.Name] {
-			est := time.Duration(expectedDuration(r, m.Name, history, true) * float64(time.Second))
-			end := r.StartedAt.Add(est)
-			if end.Before(now.Add(30 * time.Second)) {
-				rem := 30 * time.Second
-				if !r.StartedAt.IsZero() && now.After(r.StartedAt) {
-					if quarter := now.Sub(r.StartedAt) / 4; quarter > rem {
-						rem = quarter
-					}
-				}
-				end = now.Add(rem)
-			}
-			if end.After(maxEnd) {
-				maxEnd = end
-			}
-		}
-		if maxEnd.IsZero() {
+		awake, u := awakeAs(m), waking[m.Name]
+		if overcommits(awake, u, n.Cores) || !MachineFitsNow(awake, u, j, n, now) {
 			continue
 		}
-		if bestM == "" || maxEnd.Before(earliest) {
-			bestM = m.Name
-			earliest = maxEnd
+		if sc := spreadScore(awake, u, n.Cores, n.MemMB); pick == "" || sc > pickScore {
+			pick, pickScore = m.Name, sc
 		}
 	}
-	return bestM, earliest
+	return pick
 }
 
 // GroupFailFast returns Cancel actions for active siblings when a fail-fast job fails.

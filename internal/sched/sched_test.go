@@ -1,6 +1,7 @@
 package sched
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -8,24 +9,48 @@ import (
 	"takt.now/takt/internal/store"
 )
 
-func TestPlacementPrefersFastestFittingMachine(t *testing.T) {
+func TestPlacementSpreadsToTheMachineWithTheMostLeft(t *testing.T) {
 	now := time.Now()
 	machines := []model.Machine{
-		{Name: "slow-laptop", OS: "darwin", Cores: 8, MemTotalMB: 16384, MemAvailMB: 10000, Online: true, Features: []string{"darwin", "ruby"}},
-		{Name: "chalk", OS: "linux", Cores: 24, MemTotalMB: 65536, MemAvailMB: 40000, Online: true, Features: []string{"linux", "ruby"}},
+		{Name: "chalk", OS: "linux", Cores: 24, MemTotalMB: 65536, MemAvailMB: 40000, Online: true},
+		{Name: "flow", OS: "linux", Cores: 12, MemTotalMB: 32768, MemAvailMB: 30000, Online: true},
 	}
-	history := map[string]model.HistoryStats{
-		store.HistoryKey("rails-system", "slow-laptop"): {Kind: "rails-system", Machine: "slow-laptop", Samples: 5, P50Sec: 600, P80Sec: 720},
-		store.HistoryKey("rails-system", "chalk"):       {Kind: "rails-system", Machine: "chalk", Samples: 5, P50Sec: 180, P80Sec: 210},
-	}
-	job := model.Job{
-		ID: "j1", Kind: "rails-system", Priority: model.PriorityCheck, State: model.StateQueued,
-		Needs: model.Needs{Cores: 4, MemMB: 4096, Features: []string{"ruby"}}, CreatedAt: now,
+	// chalk is busier: 16 of 24 cores reserved.
+	running := []model.Job{{ID: "r", Machine: "chalk", State: model.StateRunning, Needs: model.Needs{Cores: 16, MemMB: 8192}}}
+	job := model.Job{ID: "j1", Kind: "unit", Priority: model.PriorityCheck, State: model.StateQueued, Needs: model.Needs{Cores: 4, MemMB: 4096}, CreatedAt: now}
+	actions := Plan(Snapshot{Now: now, Machines: machines, Running: running, Queued: []model.Job{job}})
+	if len(actions) != 1 || actions[0].Kind != ActionStart || actions[0].Machine != "flow" {
+		t.Fatalf("expected start on flow, the machine with the most left, got %+v", actions)
 	}
 
-	actions := Plan(Snapshot{Now: now, Machines: machines, Queued: []model.Job{job}, History: history})
-	if len(actions) != 1 || actions[0].Kind != ActionStart || actions[0].Machine != "chalk" {
-		t.Fatalf("expected start on chalk, got %+v", actions)
+	// Four jobs on two idle machines of the same size land two and two.
+	idle := []model.Machine{
+		{Name: "a", OS: "linux", Cores: 12, MemTotalMB: 32768, MemAvailMB: 30000, Online: true},
+		{Name: "b", OS: "linux", Cores: 12, MemTotalMB: 32768, MemAvailMB: 30000, Online: true},
+	}
+	var queued []model.Job
+	for i := range 4 {
+		queued = append(queued, model.Job{ID: fmt.Sprintf("q%d", i), Kind: "unit", Priority: model.PriorityCheck, State: model.StateQueued, Needs: model.Needs{Cores: 2, MemMB: 2048}, CreatedAt: now.Add(time.Duration(i) * time.Second)})
+	}
+	per := map[string]int{}
+	for _, a := range Plan(Snapshot{Now: now, Machines: idle, Queued: queued}) {
+		per[a.Machine]++
+	}
+	if per["a"] != 2 || per["b"] != 2 {
+		t.Fatalf("expected two jobs on each machine, got %v", per)
+	}
+}
+
+func TestSpreadTiesGoToTheWarmImage(t *testing.T) {
+	now := time.Now()
+	machines := []model.Machine{
+		{Name: "a", OS: "linux", Cores: 12, MemTotalMB: 32768, MemAvailMB: 30000, Online: true},
+		{Name: "b", OS: "linux", Cores: 12, MemTotalMB: 32768, MemAvailMB: 30000, Online: true, WarmEnvs: []string{"env1"}},
+	}
+	job := model.Job{ID: "j", EnvHash: "env1", Priority: model.PriorityCheck, State: model.StateQueued, Needs: model.Needs{Cores: 2, MemMB: 2048}, CreatedAt: now}
+	actions := Plan(Snapshot{Now: now, Machines: machines, Queued: []model.Job{job}})
+	if len(actions) != 1 || actions[0].Machine != "b" {
+		t.Fatalf("expected the tie to go to b, where the image is warm, got %+v", actions)
 	}
 }
 
@@ -86,32 +111,8 @@ func TestShipWaitsForCapacityWithoutFreezingRunningJobs(t *testing.T) {
 	}
 	ship := model.Job{ID: "ship-1", Priority: model.PriorityShip, State: model.StateQueued, Needs: model.Needs{Cores: 6, MemMB: 30000}, CreatedAt: now}
 	actions := Plan(Snapshot{Now: now, Machines: machines, Running: running, Queued: []model.Job{ship}})
-	if len(actions) != 1 || actions[0].Kind != ActionNominate || actions[0].JobID != "ship-1" {
-		t.Fatalf("a P0 job that doesn't fit should only reserve the next free machine, got %+v", actions)
-	}
-}
-
-func TestBackfillUsesP80Window(t *testing.T) {
-	now := time.Now()
-	machines := []model.Machine{
-		{Name: "chalk", OS: "linux", Cores: 8, MemTotalMB: 32768, MemAvailMB: 20000, Online: true},
-	}
-	// chalk is nominated for big-ship starting in 90s.
-	noms := map[string]Nomination{
-		"chalk": {JobID: "big-ship", Machine: "chalk", ExpectedStartAt: now.Add(90 * time.Second)},
-	}
-	history := map[string]model.HistoryStats{
-		store.HistoryKey("fast-lint", "chalk"): {Kind: "fast-lint", Machine: "chalk", Samples: 5, P50Sec: 20, P80Sec: 30},
-		store.HistoryKey("slow-unit", "chalk"): {Kind: "slow-unit", Machine: "chalk", Samples: 5, P50Sec: 70, P80Sec: 120},
-	}
-	queued := []model.Job{
-		{ID: "q-slow", Kind: "slow-unit", Priority: model.PriorityCheck, State: model.StateQueued, Needs: model.Needs{Cores: 2, MemMB: 1024}, CreatedAt: now},
-		{ID: "q-fast", Kind: "fast-lint", Priority: model.PriorityCheck, State: model.StateQueued, Needs: model.Needs{Cores: 2, MemMB: 1024}, CreatedAt: now.Add(time.Second)},
-	}
-
-	actions := Plan(Snapshot{Now: now, Machines: machines, Queued: queued, History: history, Nominations: noms})
-	if len(actions) != 1 || actions[0].Kind != ActionStart || actions[0].JobID != "q-fast" {
-		t.Fatalf("expected only q-fast (p80=30s <= 90s) to backfill, got %+v", actions)
+	if len(actions) != 0 {
+		t.Fatalf("a P0 job that doesn't fit should wait without touching running jobs, got %+v", actions)
 	}
 }
 
@@ -202,18 +203,13 @@ func TestExplainRefusalNamesRealCheck(t *testing.T) {
 	now := time.Now()
 	m := model.Machine{Name: "local", Cores: 24, MemTotalMB: 61440, MemAvailMB: 30000, MemPSI: 18.0, Online: true, Features: []string{"local"}}
 	j := model.Job{ID: "j1", Priority: model.PriorityCheck, Needs: model.Needs{Cores: 2, MemMB: 4096, Features: []string{"local"}}}
-	if got := ExplainRefusal(m, MachineUsage{Cores: 8, MemMB: 14336}, j, j.Needs, nil, now); got != "memory pressure 18%" {
+	if got := ExplainRefusal(m, MachineUsage{Cores: 8, MemMB: 14336}, j, j.Needs, now); got != "memory pressure 18%" {
 		t.Fatalf("expected memory pressure reason, got %q", got)
 	}
 	m.MemPSI = 0.2
 	m.MemAvailMB = 3000
-	if got := ExplainRefusal(m, MachineUsage{Cores: 8, MemMB: 14336}, j, j.Needs, nil, now); got != "2.9 GB memory free right now, needs 4 GB plus 2 GB kept for the system" {
+	if got := ExplainRefusal(m, MachineUsage{Cores: 8, MemMB: 14336}, j, j.Needs, now); got != "2.9 GB memory free right now, needs 4 GB plus 2 GB kept for the system" {
 		t.Fatalf("expected low free RAM reason, got %q", got)
-	}
-	m.MemAvailMB = 30000
-	nom := &Nomination{JobID: "20261128-150000-abcdef12", Machine: "local", ExpectedStartAt: now.Add(5 * time.Second)}
-	if got := ExplainRefusal(m, MachineUsage{Cores: 8, MemMB: 14336}, j, j.Needs, nom, now); got != "held for waiting job abcdef12" {
-		t.Fatalf("expected nomination reason, got %q", got)
 	}
 }
 
@@ -230,10 +226,10 @@ func TestRequiresToolBlocksPlacementWithHint(t *testing.T) {
 	if !MachineFitsStatic(chalk, j, j.Needs, now) {
 		t.Fatalf("expected local with mutool+vips to fit")
 	}
-	if reason := ExplainRefusal(flow, MachineUsage{}, j, j.Needs, nil, now); reason != "lacks mutool (sudo pacman -S --needed mupdf-tools)" {
+	if reason := ExplainRefusal(flow, MachineUsage{}, j, j.Needs, now); reason != "lacks mutool (sudo pacman -S --needed mupdf-tools)" {
 		t.Fatalf("unexpected linux refusal reason: %q", reason)
 	}
-	if reason := ExplainRefusal(mini, MachineUsage{}, j, j.Needs, nil, now); reason != "lacks mutool (brew install mupdf)" {
+	if reason := ExplainRefusal(mini, MachineUsage{}, j, j.Needs, now); reason != "lacks mutool (brew install mupdf)" {
 		t.Fatalf("unexpected darwin refusal reason: %q", reason)
 	}
 }
@@ -350,7 +346,7 @@ func TestContainerJobsNeedFittingDocker(t *testing.T) {
 		t.Fatal("4G job refused by the VM")
 	}
 	mac.Docker.Compose = false
-	if MachineFitsStatic(mac, j, n, now) || ExplainRefusal(mac, MachineUsage{}, j, n, nil, now) != "no docker compose for sidecars" {
+	if MachineFitsStatic(mac, j, n, now) || ExplainRefusal(mac, MachineUsage{}, j, n, now) != "no docker compose for sidecars" {
 		t.Fatal("compose job placed without compose")
 	}
 	mac.Docker = nil
@@ -386,21 +382,21 @@ func TestDockerRefusalNamesTheVMOnlyWhenThereIsOne(t *testing.T) {
 	j := model.Job{Container: &model.Container{}}
 	flow := model.Machine{Name: "flow", OS: "linux", Online: true, Cores: 12, MemTotalMB: 32768, MemAvailMB: 30000,
 		Docker: &model.DockerEngine{CPUs: 12, MemMB: 31736}}
-	if got := ExplainRefusal(flow, MachineUsage{}, j, model.Needs{Cores: 2, MemMB: 40960}, nil, now); got != "Docker has 31 GB memory, needs 40 GB" {
+	if got := ExplainRefusal(flow, MachineUsage{}, j, model.Needs{Cores: 2, MemMB: 40960}, now); got != "Docker has 31 GB memory, needs 40 GB" {
 		t.Fatalf("linux docker memory reason = %q", got)
 	}
-	if got := ExplainRefusal(flow, MachineUsage{}, j, model.Needs{Cores: 32, MemMB: 4096}, nil, now); got != "Docker has 12 cores, needs 16" {
+	if got := ExplainRefusal(flow, MachineUsage{}, j, model.Needs{Cores: 32, MemMB: 4096}, now); got != "Docker has 12 cores, needs 16" {
 		t.Fatalf("linux docker cores reason = %q", got)
 	}
 	mac := model.Machine{Name: "mini", OS: "darwin", Online: true, Cores: 10, MemTotalMB: 16384, MemAvailMB: 14000,
 		Docker: &model.DockerEngine{CPUs: 6, MemMB: 7923}}
-	if got := ExplainRefusal(mac, MachineUsage{}, j, model.Needs{Cores: 2, MemMB: 12288}, nil, now); got != "Docker VM has 7.7 GB memory, needs 12 GB" {
+	if got := ExplainRefusal(mac, MachineUsage{}, j, model.Needs{Cores: 2, MemMB: 12288}, now); got != "Docker VM has 7.7 GB memory, needs 12 GB" {
 		t.Fatalf("mac docker VM reason = %q", got)
 	}
-	if got := ExplainRefusal(flow, MachineUsage{Cores: 10, Jobs: 2}, j, model.Needs{Cores: 8, MemMB: 4096}, nil, now); got != "2 of 12 cores free, needs 4" {
+	if got := ExplainRefusal(flow, MachineUsage{Cores: 10, Jobs: 2}, j, model.Needs{Cores: 8, MemMB: 4096}, now); got != "2 of 12 cores free, needs 4" {
 		t.Fatalf("cores reason = %q", got)
 	}
-	if got := ExplainRefusal(flow, MachineUsage{Cores: 2, MemMB: 28672, Jobs: 2}, j, model.Needs{Cores: 2, MemMB: 8192}, nil, now); got != "4 GB of 32 GB memory unreserved, needs 8 GB" {
+	if got := ExplainRefusal(flow, MachineUsage{Cores: 2, MemMB: 28672, Jobs: 2}, j, model.Needs{Cores: 2, MemMB: 8192}, now); got != "4 GB of 32 GB memory unreserved, needs 8 GB" {
 		t.Fatalf("memory reason = %q", got)
 	}
 }
