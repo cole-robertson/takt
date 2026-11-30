@@ -20,3 +20,6 @@ func runInContainer(_ context.Context, _ ExecRequest, _ string, _ io.Writer) Exe
 
 func StopContainers(string, int)         {}
 func ListJobContainers() map[string]bool { return nil }
+
+// runPushImage: Windows workers build no images yet.
+func runPushImage(string) int { return 2 }

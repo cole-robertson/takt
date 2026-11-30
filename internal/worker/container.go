@@ -259,19 +259,17 @@ func imageTag(repoRoot, repoID string, c *model.Container) string {
 // ensureImage returns an image for c on this machine, pulling it, or
 // building it once (or pulling that build from the coordinator's registry
 // when another machine pushed it); later jobs with the same inputs reuse it.
-// wait blocks until a push of a fresh build ends; call it when the job is done.
-func ensureImage(ctx context.Context, repoRoot, repoID string, c *model.Container, acc *registry.Access, out io.Writer) (image string, wait func(), err error) {
-	noop := func() {}
+func ensureImage(ctx context.Context, repoRoot, repoID string, c *model.Container, acc *registry.Access, out io.Writer) (string, error) {
 	if c.Dockerfile == "" {
 		if c.Image == "" {
-			return "", noop, fmt.Errorf("no image to run")
+			return "", fmt.Errorf("no image to run")
 		}
 		// A cached image of another architecture would run emulated: pull the native one.
 		daemon, _ := docker(ctx, "info", "--format", "{{.OSType}}/{{.Architecture}}")
 		platform := normalizePlatform(daemon)
 		if have, err := docker(ctx, "image", "inspect", "--format", "{{.Os}}/{{.Architecture}}", c.Image); err == nil {
 			if platform == "" || normalizePlatform(have) == platform {
-				return c.Image, noop, nil
+				return c.Image, nil
 			}
 		}
 		fmt.Fprintf(out, "takt: pulling %s\n", c.Image)
@@ -280,21 +278,21 @@ func ensureImage(ctx context.Context, repoRoot, repoID string, c *model.Containe
 			pull = append(pull, "--platform", platform)
 		}
 		if err := dockerStream(ctx, out, append(pull, c.Image)...); err != nil {
-			return "", noop, fmt.Errorf("pull %s: %w", c.Image, err)
+			return "", fmt.Errorf("pull %s: %w", c.Image, err)
 		}
-		return c.Image, noop, nil
+		return c.Image, nil
 	}
 	tag := imageTag(repoRoot, repoID, c)
 	unlock := lockFile(filepath.Join(gitship.WorkerCacheDir(), "locks", lowerName(tag)+".lock"))
 	defer unlock()
-	wait, err = builtImage(ctx, dockerImages{}, acc, tag, model.ImageRepo(repoID), func() error {
+	err := builtImage(ctx, dockerImages{}, acc, tag, model.ImageRepo(repoID), func() error {
 		return buildImage(ctx, repoRoot, repoID, c, tag, out)
 	}, out)
 	if err != nil {
-		return "", noop, err
+		return "", err
 	}
 	pruneImages(tag)
-	return tag, wait, nil
+	return tag, nil
 }
 
 // buildImage builds c's Dockerfile on this machine as tag.
@@ -596,8 +594,7 @@ func runInContainer(ctx context.Context, req ExecRequest, repoRoot string, out i
 		}
 	}
 
-	image, pushed, err := ensureImage(ctx, repoRoot, project, &c, registryFor(req), out)
-	defer pushed()
+	image, err := ensureImage(ctx, repoRoot, project, &c, registryFor(req), out)
 	if err != nil {
 		if ctx.Err() != nil {
 			return ExecResult{ExitCode: 124, InfraError: "timeout"}

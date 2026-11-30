@@ -145,3 +145,33 @@ func isDetachedRunnerAlive(dir, jobID string, attempt int) bool {
 func detachProcess(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 }
+
+// spawnPush starts `takt worker push-image <req>` outside the job's runner:
+// a systemd user unit in takt.slice where there is one (its output goes to
+// the journal), else a session of its own logging to dir/push.log.
+func spawnPush(exe, req, dir string) error {
+	if hasSystemdUser() {
+		unit := "takt-push-" + strings.TrimSuffix(strings.TrimPrefix(filepath.Base(req), "push-"), ".json")
+		out, err := exec.Command("systemd-run", "--user", "--quiet", "--collect",
+			"--unit="+unit, "--slice=takt.slice",
+			"--property=RuntimeMaxSec=1860",
+			"--description=Takt image push",
+			"--", exe, "worker", "push-image", req).CombinedOutput()
+		if err != nil {
+			return fmt.Errorf("systemd-run push: %w (%s)", err, strings.TrimSpace(string(out)))
+		}
+		return nil
+	}
+	logf, err := os.OpenFile(filepath.Join(dir, "push.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return err
+	}
+	defer logf.Close()
+	cmd := exec.Command(exe, "worker", "push-image", req)
+	cmd.Stdout, cmd.Stderr = logf, logf
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	return cmd.Process.Release()
+}

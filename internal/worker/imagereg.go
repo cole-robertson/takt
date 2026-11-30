@@ -3,15 +3,17 @@
 package worker
 
 import (
-	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
+	"takt.now/takt/internal/gitship"
 	"takt.now/takt/internal/registry"
 )
 
@@ -23,7 +25,8 @@ import (
 // When the registry can't be reached, or a pull fails, the worker builds
 // the image itself as before.
 
-// PushTimeout bounds a push of a freshly built image.
+// PushTimeout bounds a background push of a freshly built image; it goes on
+// when the job that built the image ends, is cancelled or times out.
 var PushTimeout = 30 * time.Minute
 
 // registryFor says how this job reaches the coordinator's registry: what
@@ -106,76 +109,50 @@ func registryArch(platform string) string {
 
 // builtImage makes sure the image tag (takt/<project>:<hash>) is on this
 // machine: it is here already, or it is pulled from the registry, or build
-// makes it here and it is pushed for the others. The returned wait blocks
-// until that push ends and logs how it went; call it once the job is done.
-func builtImage(ctx context.Context, d imageDocker, acc *registry.Access, tag, repo string, build func() error, out io.Writer) (wait func(), err error) {
-	noop := func() {}
+// makes it here and a push for the others starts in the background. The job
+// never waits for that push.
+func builtImage(ctx context.Context, d imageDocker, acc *registry.Access, tag, repo string, build func() error, out io.Writer) error {
 	if d.Has(ctx, tag) {
-		return noop, nil
+		return nil
 	}
 	platform := d.Platform(ctx)
 	arch := registryArch(platform)
 	_, hash, _ := strings.Cut(tag, ":")
-	addr, closeProxy := "", func() {}
+	remote := repo + ":" + hash + "-" + arch
+	reachable := false
 	if acc != nil && arch != "" && hash != "" {
-		var err error
-		var cl func()
-		if addr, cl, err = openRegistry(ctx, *acc); err != nil {
+		addr, closeProxy, err := openRegistry(ctx, *acc)
+		if err != nil {
 			fmt.Fprintf(out, "takt: the coordinator's registry isn't reachable (%v); building %s here\n", err, tag)
-			addr = ""
 		} else {
-			closeProxy = cl
-		}
-	}
-	remote := addr + "/" + repo + ":" + hash + "-" + arch
-	if addr != "" {
-		err := pullBuilt(ctx, d, remote, tag, platform)
-		if err == nil {
+			reachable = true
+			err := pullBuilt(ctx, d, addr+"/"+remote, tag, platform)
 			closeProxy()
-			fmt.Fprintf(out, "takt: pulled %s (%s) from the coordinator's registry\n", tag, arch)
-			return noop, nil
-		}
-		if ctx.Err() != nil {
-			closeProxy()
-			return noop, ctx.Err()
-		}
-		fmt.Fprintf(out, "takt: %s isn't in the coordinator's registry for %s yet; building it here\n", tag, arch)
-		if !strings.Contains(err.Error(), "manifest unknown") && !strings.Contains(err.Error(), "not found") {
-			fmt.Fprintf(out, "takt: (pull: %s)\n", lastLines(err.Error(), 2))
+			if err == nil {
+				fmt.Fprintf(out, "takt: pulled %s (%s) from the coordinator's registry\n", tag, arch)
+				return nil
+			}
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			fmt.Fprintf(out, "takt: %s isn't in the coordinator's registry for %s yet; building it here\n", tag, arch)
+			if !strings.Contains(err.Error(), "manifest unknown") && !strings.Contains(err.Error(), "not found") {
+				fmt.Fprintf(out, "takt: (pull: %s)\n", lastLines(err.Error(), 2))
+			}
 		}
 	}
 	if err := build(); err != nil {
-		closeProxy()
-		return noop, err
+		return err
 	}
-	if addr == "" {
-		return noop, nil
+	if !reachable {
+		return nil
 	}
-	// Push while the job runs; the job ends once the push does, and its log
-	// says how it went. Cancelling the job (or its timeout) stops the push.
-	var msg bytes.Buffer
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		defer closeProxy()
-		pctx, cancel := context.WithTimeout(ctx, PushTimeout)
-		defer cancel()
-		start := time.Now()
-		if err := d.Tag(pctx, tag, remote); err != nil {
-			fmt.Fprintf(&msg, "takt: couldn't push %s: %v\n", tag, err)
-			return
-		}
-		defer d.Untag(context.Background(), remote)
-		if err := d.Push(pctx, remote); err != nil {
-			fmt.Fprintf(&msg, "takt: couldn't push %s to the coordinator's registry (%s); other machines build it themselves\n", tag, lastLines(err.Error(), 2))
-			return
-		}
-		fmt.Fprintf(&msg, "takt: pushed %s (%s) to the coordinator's registry in %s; other machines pull it\n", tag, arch, time.Since(start).Round(time.Second))
-	}()
-	return func() {
-		<-done
-		_, _ = out.Write(msg.Bytes())
-	}, nil
+	if err := startPush(pushRequest{Tag: tag, Remote: remote, Access: *acc}); err != nil {
+		fmt.Fprintf(out, "takt: couldn't start pushing %s (%v); other machines build it themselves\n", tag, err)
+		return nil
+	}
+	fmt.Fprintf(out, "takt: pushing %s (%s) to the coordinator's registry in the background; the worker's log says how it went\n", tag, arch)
+	return nil
 }
 
 // pullBuilt pulls remote, checks it is for this daemon's platform, and names
@@ -189,4 +166,80 @@ func pullBuilt(ctx context.Context, d imageDocker, remote, tag, platform string)
 		return fmt.Errorf("the registry's image is for %s, this machine runs %s", got, platform)
 	}
 	return d.Tag(ctx, remote, tag)
+}
+
+// pushRequest is what `takt worker push-image` pushes: the local tag, its
+// name in the registry (repo:hash-arch, no host) and how to reach it.
+type pushRequest struct {
+	Tag    string          `json:"tag"`
+	Remote string          `json:"remote"`
+	Access registry.Access `json:"access"`
+}
+
+// startPush starts `takt worker push-image` in a unit (or session) of its
+// own, so it outlives the job's runner and a restart of the worker service;
+// tests replace it. If something kills it anyway, the next machine that
+// needs the image builds and pushes it.
+var startPush = func(p pushRequest) error {
+	dir := filepath.Join(gitship.WorkerCacheDir(), "pushes")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(dir, "push-*.json") // 0600: it holds the token
+	if err != nil {
+		return err
+	}
+	err = json.NewEncoder(f).Encode(p)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		_ = os.Remove(f.Name())
+		return err
+	}
+	exe, err := workerExecutable()
+	if err != nil {
+		return err
+	}
+	if err := spawnPush(exe, f.Name(), dir); err != nil {
+		_ = os.Remove(f.Name())
+		return err
+	}
+	return nil
+}
+
+// runPushImage is `takt worker push-image <request file>`: it pushes one
+// freshly built image and logs the outcome to stderr (the worker's log).
+func runPushImage(path string) int {
+	raw, err := os.ReadFile(path)
+	_ = os.Remove(path)
+	var p pushRequest
+	if err != nil || json.Unmarshal(raw, &p) != nil {
+		fmt.Fprintf(os.Stderr, "takt worker push-image: unreadable request %s\n", path)
+		return 2
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), PushTimeout)
+	defer cancel()
+	start := time.Now()
+	if err := pushBuilt(ctx, dockerImages{}, p); err != nil {
+		fmt.Fprintf(os.Stderr, "takt: couldn't push %s to the coordinator's registry (%s); other machines build it themselves\n", p.Tag, lastLines(err.Error(), 2))
+		return 1
+	}
+	fmt.Fprintf(os.Stderr, "takt: pushed %s as %s to the coordinator's registry in %s\n", p.Tag, p.Remote, time.Since(start).Round(time.Second))
+	return 0
+}
+
+// pushBuilt pushes p.Tag as p.Remote through a proxy of its own.
+func pushBuilt(ctx context.Context, d imageDocker, p pushRequest) error {
+	addr, closeProxy, err := openRegistry(ctx, p.Access)
+	if err != nil {
+		return err
+	}
+	defer closeProxy()
+	ref := addr + "/" + p.Remote
+	if err := d.Tag(ctx, p.Tag, ref); err != nil {
+		return err
+	}
+	defer d.Untag(context.Background(), ref)
+	return d.Push(ctx, ref)
 }

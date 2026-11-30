@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"takt.now/takt/internal/link"
 	"takt.now/takt/internal/registry"
@@ -54,28 +55,59 @@ func TestRealDockerPushesAndPullsThroughTheProxy(t *testing.T) {
 	build := func() error {
 		return dockerStream(ctx, os.Stderr, "build", "-q", "-t", tag, dir)
 	}
+	// With TAKT_WORKER_BIN set to a takt build, the push runs as the real
+	// detached `takt worker push-image`; else in this process.
+	real := os.Getenv("TAKT_WORKER_BIN") != ""
+	var pushes []pushRequest
+	if !real {
+		oldPush := startPush
+		startPush = func(p pushRequest) error { pushes = append(pushes, p); return nil }
+		defer func() { startPush = oldPush }()
+	}
 	var log bytes.Buffer
-	wait, err := builtImage(ctx, dockerImages{}, acc, tag, "takt/registry-e2e", build, &log)
+	if err := builtImage(ctx, dockerImages{}, acc, tag, "takt/registry-e2e", build, &log); err != nil {
+		t.Fatal(err)
+	}
+	t.Log(log.String())
+	if !strings.Contains(log.String(), "in the background") {
+		t.Fatalf("no push started:\n%s", log.String())
+	}
+	if !real {
+		if err := pushBuilt(ctx, dockerImages{}, pushes[0]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, hash, _ := strings.Cut(tag, ":")
+	p, err := registry.OpenProxy(ctx, *acc)
 	if err != nil {
 		t.Fatal(err)
 	}
-	wait()
-	t.Log(log.String())
-	if !strings.Contains(log.String(), "pushed "+tag) {
-		t.Fatalf("not pushed:\n%s", log.String())
+	defer p.Close()
+	pushed := false
+	for i := 0; i < 240 && !pushed; i++ {
+		resp, err := http.Head("http://" + p.Addr + "/v2/takt/registry-e2e/manifests/" + hash + "-amd64")
+		if err == nil {
+			resp.Body.Close()
+			pushed = resp.StatusCode == http.StatusOK
+		}
+		if !pushed {
+			time.Sleep(500 * time.Millisecond)
+		}
+	}
+	if !pushed {
+		t.Fatal("the background push never reached the registry")
 	}
 	if _, err := docker(ctx, "image", "rm", tag); err != nil {
 		t.Fatal(err)
 	}
 	log.Reset()
-	wait, err = builtImage(ctx, dockerImages{}, acc, tag, "takt/registry-e2e", func() error {
+	err = builtImage(ctx, dockerImages{}, acc, tag, "takt/registry-e2e", func() error {
 		t.Fatal("built again instead of pulling")
 		return nil
 	}, &log)
 	if err != nil {
 		t.Fatal(err)
 	}
-	wait()
 	t.Log(log.String())
 	if !(dockerImages{}).Has(ctx, tag) || !strings.Contains(log.String(), "pulled "+tag) {
 		t.Fatalf("not pulled:\n%s", log.String())

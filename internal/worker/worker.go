@@ -427,6 +427,12 @@ func RunCLI(args []string) int {
 		return 0
 	case "vm-container":
 		return runVMContainer()
+	case "push-image":
+		if len(args) != 2 {
+			fmt.Fprintln(os.Stderr, "usage: takt worker push-image <request file>")
+			return 2
+		}
+		return runPushImage(args[1])
 	case "serve":
 		return runServe()
 	case "receive-bundle":
