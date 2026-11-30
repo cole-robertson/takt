@@ -22,7 +22,7 @@ import (
 // WorkerConfig is what a worker needs to reach its coordinator; the join
 // line writes it once.
 type WorkerConfig struct {
-	URL string `json:"url"` // https://chalk.local:7743: the address that last worked
+	URL string `json:"url"` // https://workstation.local:7743: the address that last worked
 	// URLs are every address the coordinator can be reached at (its .local
 	// name, its Tailscale name and address): a worker off the LAN still
 	// finds it. Configs from before list only URL.

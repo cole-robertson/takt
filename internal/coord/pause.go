@@ -21,7 +21,7 @@ import (
 // is still "paused" (PausedSince), so a stop outlasts upgrades.
 
 // resolveMachine finds a machine by its name in Takt, or the coordinator's
-// own machine ("local") by its hostname, so takt stop-using chalk works there.
+// own machine ("local") by its hostname, so takt stop-using <its hostname> works there.
 func (c *Coordinator) resolveMachine(name string) (model.Machine, error) {
 	if m, ok, err := c.store.GetMachine(name); err != nil || ok {
 		return m, err

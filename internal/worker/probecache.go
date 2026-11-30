@@ -16,7 +16,7 @@ import (
 
 // Detecting features, tools, and the package manager runs dozens of
 // subprocesses (docker info, xcrun simctl, PATH lookups) and took most of a
-// heartbeat on the Mac mini (over two seconds). None of it changes from one
+// heartbeat on a Mac mini (over two seconds). None of it changes from one
 // heartbeat to the next, so the worker keeps it in a cache file and the
 // regular probe only measures live numbers.
 

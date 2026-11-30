@@ -27,7 +27,7 @@ const stub = `# Takt: https://takt.now/takt-yml/
 # image: .devcontainer          # or a Dockerfile path, or an image like ruby:3.4
 # secrets:
 #   RAILS_MASTER_KEY: { from_file: config/master.key }
-#   OPENAI_API_KEY: $(op-cache read "op://Vault/OpenAI/credential")
+#   OPENAI_API_KEY: $(pass show openai/api-key)  # any command that prints it
 
 jobs:
   # takt run test

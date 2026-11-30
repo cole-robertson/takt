@@ -46,8 +46,8 @@ var retiredKeys = map[string]bool{"requires": true, "prepare.inputs": true, "pre
 
 // SecretSource defines where a Takt env-var secret is read at submit time:
 // an env var, a file in the repository, or (takt.yml) a value expanded like
-// a double-quoted shell string, so `$(op-cache read "op://...")` and
-// `$TOKEN` work the way they do in a .env file.
+// a double-quoted shell string, so `$(pass show api/key)` (any command that
+// prints the secret) and `$TOKEN` work the way they do in a .env file.
 type SecretSource struct {
 	FromEnv  string `toml:"from_env"`
 	FromFile string `toml:"from_file"`

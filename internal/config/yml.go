@@ -203,7 +203,7 @@ func (p *ymlParser) secrets(n *yaml.Node, key string) (map[string]SecretSource, 
 			out[name] = SecretSource{FromEnv: name}
 		case v.Kind == yaml.ScalarNode:
 			if v.Value == "" {
-				return nil, p.errf(v, where, "is empty; give a value like $(op-cache read \"op://...\"), or leave it bare to read the env var %s", name)
+				return nil, p.errf(v, where, "is empty; give a value like $(pass show api/key), or leave it bare to read the env var %s", name)
 			}
 			out[name] = SecretSource{Value: v.Value}
 		case v.Kind == yaml.MappingNode:

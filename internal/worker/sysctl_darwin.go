@@ -11,7 +11,7 @@ import (
 )
 
 // Reading sysctls directly saves a fork and exec of sysctl(8) each, which
-// cost 20 to 60 ms apiece on the Mac mini under load.
+// cost 20 to 60 ms apiece on a Mac mini under load.
 
 func sysctlLoadAvg() (l1, l5, l15 float64, ok bool) {
 	raw, err := unix.SysctlRaw("vm.loadavg")
