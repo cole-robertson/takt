@@ -873,6 +873,8 @@ header {
 .jrow-meta .jrow-why, .jrow-meta .q-why { flex: 0 1 auto; max-width: 100%; min-width: 0; }
 /* A queue card is narrow: its reason ellipsizes inside the card, never past it. */
 .q-item .jrow-meta { min-width: 0; max-width: 100%; overflow: hidden; }
+.q-item { min-width: 0; overflow: hidden; }
+.q-item .q-why { display: block; max-width: 100%; }
 /* A job's details, under its row once clicked. */
 .jdetails {
   display: none;
@@ -1233,8 +1235,8 @@ document.addEventListener('click', async (e) => {
   powerUi.set(name, ui);
   if (lastStatus) render(lastStatus);
 }, true);
-// A machine's controls, small and always in one order: the Sleep and Auto
-// box (Wake in Sleep's place while it sleeps), Desktop, then Stop using. A
+// A machine's controls, small and always in one order: Auto-sleep (with
+// Wake before it while the machine sleeps), Desktop, then Stop using. A
 // machine Takt can't sleep shows a small Can't auto-sleep label instead of
 // the box, which opens the card with the fix. The coordinator's own machine
 // never sleeps, so it has neither.
@@ -1245,12 +1247,9 @@ function machineCtls(m) {
   if (!local) {
     const auto = !m.sleep_why_not ? autoBtn(m) : '';
     if (asleep) {
-      sleep = `<span class="sleep-box"><button class="wake-btn" type="button" data-wake="${esc(m.name)}" title="Wake it now with a magic packet">Wake</button>${auto}</span>`;
+      sleep = `<button class="wake-btn" type="button" data-wake="${esc(m.name)}" title="Wake it now with a magic packet">Wake</button>${auto}`;
     } else if (!m.sleep_why_not) {
-      const busy = (m.running_jobs || 0) > 0;
-      const tip = busy ? 'It runs jobs: it can sleep once they finish' : 'Put it to sleep now; Takt wakes it when work needs it';
-      const now = m.online ? `<button class="wake-btn" type="button" data-sleep="${esc(m.name)}"${busy ? ' disabled' : ''} title="${esc(tip)}">Sleep</button>` : '';
-      sleep = `<span class="sleep-box">${now}${auto}</span>`;
+      sleep = auto;
     } else if (m.online) {
       const open = powerOpen.has(m.name);
       sleep = `<button class="wake-btn cant-sleep" type="button" data-power="${esc(m.name)}" aria-expanded="${open}" title="Why, and how to fix it">Can't auto-sleep</button>`;
@@ -1260,11 +1259,11 @@ function machineCtls(m) {
   const desk = (m.online || asleep) ? desktopBtn(m) : '';
   return `<span class="ctls">${sleep}${desk}${stopCtl(m)}</span>`;
 }
-// Auto is the auto-sleep toggle: pressed and quietly filled when on.
+// Auto-sleep is a toggle: pressed and quietly filled when on.
 function autoBtn(m) {
   const on = !!m.auto_sleep;
   const tip = on ? 'Auto-sleep on: Takt sleeps it after 30 idle minutes and wakes it for work' : 'Auto-sleep off: Takt never puts it to sleep. Turn on to sleep it after 30 idle minutes and wake it for work';
-  return `<button class="wake-btn" type="button" data-autosleep="${esc(m.name)}" aria-pressed="${on}" title="${esc(tip)}">Auto</button>`;
+  return `<button class="wake-btn" type="button" data-autosleep="${esc(m.name)}" aria-pressed="${on}" title="${esc(tip)}">Auto-sleep</button>`;
 }
 // Desktop says someone uses the machine: Takt keeps cores and memory free
 // for them and runs jobs there at the lowest priority.

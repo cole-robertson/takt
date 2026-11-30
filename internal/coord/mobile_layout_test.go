@@ -307,7 +307,7 @@ document.getElementById('f').addEventListener('load', () => {
         studio: ctlOrder(head('mac-studio')), nuc: ctlOrder(head('nuc')), thinkpad: ctlOrder(head('thinkpad')),
         builder: ctlOrder(head('mac-builder')),
       },
-      togglesOK: toggle(head('gpu-box'), 'data-autosleep', 'gpu-box', 'Auto', true) && toggle(head('laptop'), 'data-autosleep', 'laptop', 'Auto', false)
+      togglesOK: toggle(head('gpu-box'), 'data-autosleep', 'gpu-box', 'Auto-sleep', true) && toggle(head('laptop'), 'data-autosleep', 'laptop', 'Auto-sleep', false)
         && toggle(head('laptop'), 'data-desktop', 'laptop', 'Desktop', true) && toggle(head('gpu-box'), 'data-desktop', 'gpu-box', 'Desktop', false),
       cantOK: (() => { const b = head('mac-studio') && head('mac-studio').querySelector('.cant-sleep'); return shown(b) && b.getAttribute('aria-expanded') === 'false' && !scope('mac-studio').querySelector('.power-card'); })(),
       pausedOK: (() => {
@@ -414,7 +414,7 @@ document.getElementById('f').addEventListener('load', () => {
       };
       card.querySelector('[data-check-again="mac-studio"]').dispatchEvent(new fw.MouseEvent('click', { bubbles: true }));
       await new Promise(r => setTimeout(r, 60));
-      const t = scope('mac-studio').querySelector('.sleep-box [data-autosleep="mac-studio"]');
+      const t = scope('mac-studio').querySelector('[data-autosleep="mac-studio"]');
       checkOK = said && asked === '/api/check-again 1 {"machine":"mac-studio"}' && !scope('mac-studio').querySelector('.power-card')
         && shown(t) && t.getAttribute('aria-pressed') === 'false';
     }
@@ -602,11 +602,11 @@ func measure(t *testing.T, chromeBin, base, view string, width int, theme string
 
 	// The controls, in order. Sleep is disabled while gpu-box runs jobs, but there.
 	c := m.Ctls
-	check(c.GPU == "box(Sleep|Auto),Desktop,Stop using", "gpu-box controls %q", c.GPU)
-	check(c.Laptop == "box(Sleep|Auto),Desktop,Stop using", "laptop controls %q", c.Laptop)
+	check(c.GPU == "Auto-sleep,Desktop,Stop using", "gpu-box controls %q", c.GPU)
+	check(c.Laptop == "Auto-sleep,Desktop,Stop using", "laptop controls %q", c.Laptop)
 	check(c.Local == "Desktop,Stop using", "the coordinator's controls %q", c.Local)
 	check(c.Studio == "Can't auto-sleep,Desktop,Stop using", "mac-studio controls %q", c.Studio)
-	check(c.Nuc == "box(Wake|Auto),Desktop", "asleep nuc controls %q", c.Nuc)
+	check(c.Nuc == "Wake,Auto-sleep,Desktop", "asleep nuc controls %q", c.Nuc)
 	check(c.Thinkpad == "Can't auto-sleep,Desktop,Use for jobs", "stopped thinkpad controls %q", c.Thinkpad)
 	check(c.Builder == "", "offline mac-builder has controls %q, want none", c.Builder)
 	if view == "compact" && width >= 1024 {
