@@ -27,7 +27,23 @@ const (
 	// packet that reaches a machine still going to sleep is lost, and a job
 	// then waited five minutes for the next one.
 	rewakeAfter = time.Minute
+	// wakeRetryAfter is how long a machine that missed its wake deadline
+	// stays given up on: jobs overcommit an awake machine instead of waiting
+	// for it, until a later wake gets its own deadline.
+	wakeRetryAfter = 30 * time.Minute
 )
+
+// wakeGaveUpLocked names the machines Takt has been waking for work longer
+// than WakeTimeout: jobs held for them stop waiting and overcommit instead.
+func (c *Coordinator) wakeGaveUpLocked(now time.Time) map[string]bool {
+	out := map[string]bool{}
+	for name, since := range c.wakeSince {
+		if now.Sub(since) >= WakeTimeout {
+			out[name] = true
+		}
+	}
+	return out
+}
 
 // Sleep puts a machine to sleep now.
 func (c *Coordinator) Sleep(name string) error {
@@ -208,9 +224,15 @@ func (c *Coordinator) powerTickLocked(machines []model.Machine, running, unplace
 		busy[j.Machine] = true
 		c.lastBusy[j.Machine] = now
 	}
+	if c.wakeSince == nil {
+		c.wakeSince = map[string]time.Time{}
+	}
 	for _, m := range machines {
 		if _, ok := c.lastBusy[m.Name]; !ok {
 			c.lastBusy[m.Name] = now // idle time counts from when the coordinator first saw it
+		}
+		if since, ok := c.wakeSince[m.Name]; ok && ((m.Online && !m.Asleep()) || now.Sub(since) >= wakeRetryAfter) {
+			delete(c.wakeSince, m.Name) // it came back, or a later wake gets a fresh deadline
 		}
 	}
 	// Wake: a queued job no awake machine took this tick, that an asleep one could run.
@@ -233,6 +255,9 @@ func (c *Coordinator) powerTickLocked(machines []model.Machine, running, unplace
 					c.wokeAt = map[string]time.Time{}
 				}
 				c.wokeAt[name] = now
+				if _, ok := c.wakeSince[name]; !ok {
+					c.wakeSince[name] = now
+				}
 				fmt.Fprintf(os.Stderr, "takt: waking %s for queued job %s\n", name, j.ID)
 				wake := c.Wake
 				if c.wakeFn != nil {
@@ -241,6 +266,11 @@ func (c *Coordinator) powerTickLocked(machines []model.Machine, running, unplace
 				go func() {
 					if _, err := wake(context.Background(), name); err != nil {
 						fmt.Fprintf(os.Stderr, "takt: %v\n", err)
+						// Jobs held for it stop waiting now, not at the deadline.
+						c.mu.Lock()
+						c.wakeSince[name] = time.Now().Add(-WakeTimeout)
+						c.mu.Unlock()
+						c.triggerTick()
 					}
 				}()
 				break

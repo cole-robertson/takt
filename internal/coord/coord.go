@@ -29,7 +29,6 @@ import (
 )
 
 const (
-	PassCacheTTL        = 15 * time.Minute
 	CooldownPeriod      = 2 * time.Minute
 	HeartbeatInterval   = 2 * time.Second
 	OfflineThreshold    = 12 * time.Second
@@ -96,7 +95,8 @@ type Coordinator struct {
 	sleepFn           func(name string) error // tests replace Sleep and Wake in the power tick
 	wakeFn            func(ctx context.Context, name string) (time.Duration, error)
 	mu                sync.Mutex
-	nominations       map[string]sched.Nomination
+	held              map[string]string    // job -> why it waits for a machine being woken, from the last tick
+	wakeSince         map[string]time.Time // when Takt began waking an asleep machine for work
 	cancels           map[string]context.CancelFunc
 	waiters           map[string][]chan model.Job
 	attached          map[string][]string // primaryJobID -> attachedJobIDs
@@ -149,7 +149,6 @@ func New(cfg Config) (*Coordinator, error) {
 		stateDir:          cfg.StateDir,
 		logsDir:           logsDir,
 		store:             st,
-		nominations:       map[string]sched.Nomination{},
 		cancels:           map[string]context.CancelFunc{},
 		waiters:           map[string][]chan model.Job{},
 		attached:          map[string][]string{},
@@ -709,23 +708,7 @@ func (c *Coordinator) Submit(j model.Job) (model.Job, error) {
 		c.cancelLocked(act.JobID, act.Reason, "superseded")
 	}
 
-	// 2. Check short-TTL pass cache (ONLY when an exact code snapshot GitCommit is present).
-	if !j.NoCache && j.DedupeKey != "" && j.GitCommit != "" {
-		if cachedID, machine, ok, _ := c.store.GetPassCache(j.DedupeKey, now); ok {
-			j.State = model.StateDone
-			j.Machine = machine
-			j.CachedFrom = cachedID
-			j.Reason = "cached pass from " + cachedID
-			j.StartedAt = now
-			j.EndedAt = now
-			_ = c.store.SaveJob(j)
-			c.mu.Unlock()
-			c.notifyWaiters(j)
-			return j, nil
-		}
-	}
-
-	// 3. Check in-flight deduplication.
+	// 2. Check in-flight deduplication.
 	if dup, ok := sched.FindInFlightDuplicate(j, active); ok {
 		j.AttachedTo = dup.ID
 		j.State = dup.State
@@ -939,24 +922,13 @@ func (c *Coordinator) scheduleTick() {
 	}
 
 	now := time.Now()
-	queuedIDs := make(map[string]bool, len(realQueued))
-	for _, j := range realQueued {
-		queuedIDs[j.ID] = true
-	}
-	// Drop expired or orphaned nominations (e.g. nominated job cancelled or already started).
-	for k, nom := range c.nominations {
-		if !queuedIDs[nom.JobID] || now.After(nom.ExpectedStartAt.Add(30*time.Second)) {
-			delete(c.nominations, k)
-		}
-	}
-
 	actions := sched.Plan(sched.Snapshot{
-		Now:         now,
-		Machines:    machines,
-		Running:     running,
-		Queued:      realQueued,
-		History:     history,
-		Nominations: c.nominations,
+		Now:        now,
+		Machines:   machines,
+		Running:    running,
+		Queued:     realQueued,
+		History:    history,
+		WakeGaveUp: c.wakeGaveUpLocked(now),
 	})
 
 	machineByName := map[string]model.Machine{}
@@ -968,14 +940,11 @@ func (c *Coordinator) scheduleTick() {
 		job model.Job
 		m   model.Machine
 	}
+	c.held = map[string]string{}
 	for _, act := range actions {
 		switch act.Kind {
-		case sched.ActionNominate:
-			c.nominations[act.Machine] = sched.Nomination{
-				JobID:           act.JobID,
-				Machine:         act.Machine,
-				ExpectedStartAt: act.ExpectedAt,
-			}
+		case sched.ActionWait:
+			c.held[act.JobID] = act.Reason
 		case sched.ActionStart:
 			j, ok, _ := c.store.GetJob(act.JobID)
 			if !ok || j.State != model.StateQueued {
@@ -993,7 +962,6 @@ func (c *Coordinator) scheduleTick() {
 			j.Machine = act.Machine
 			j.StartedAt = now
 			_ = c.store.SaveJob(j)
-			delete(c.nominations, act.Machine)
 			toLaunch = append(toLaunch, struct {
 				job model.Job
 				m   model.Machine
@@ -1484,9 +1452,6 @@ func (c *Coordinator) finishJob(jobID string, state model.JobState, exitCode, pe
 		if hist, err := c.store.LoadHistoryStats(); err == nil {
 			j.SizingHint = sched.OverAskHint(j, hist)
 		}
-		if !j.NoCache {
-			_ = c.store.PutPassCache(j.DedupeKey, j.ID, m.Name, dur, PassCacheTTL, now)
-		}
 		if fresh, ok, _ := c.store.GetMachine(m.Name); ok {
 			fresh.LastSuccessAt = now
 			fresh.ConsecInfra = 0
@@ -1687,13 +1652,13 @@ func (c *Coordinator) Status() (model.StatusSummary, error) {
 	queued, _ := c.store.ListJobsByStates(model.StateQueued)
 	recent, _ := c.store.ListRecentJobs(50)
 	history, _ := c.store.LoadHistoryStats()
-	p50, p90, waste, cacheHits, dedupeHits, _ := c.store.ComputeMetrics(time.Now().Add(-24 * time.Hour))
+	p50, p90, waste, dedupeHits, _ := c.store.ComputeMetrics(time.Now().Add(-24 * time.Hour))
 
 	c.mu.Lock()
 	draining := c.draining
-	noms := make(map[string]sched.Nomination, len(c.nominations))
-	for k, v := range c.nominations {
-		noms[k] = v
+	held := make(map[string]string, len(c.held))
+	for k, v := range c.held {
+		held[k] = v
 	}
 	telLatest := make(map[string]*model.MachineTelemetry, len(c.telemetryLatest))
 	for k, v := range c.telemetryLatest {
@@ -1755,7 +1720,7 @@ func (c *Coordinator) Status() (model.StatusSummary, error) {
 		return ms[i].Name < ms[j].Name
 	})
 	for i := range queued {
-		queued[i].WaitReason = explainWaitReason(queued[i], ms, usageByMachine, noms, history, draining, now)
+		queued[i].WaitReason = explainWaitReason(queued[i], ms, usageByMachine, held[queued[i].ID], history, draining, now)
 	}
 	return model.StatusSummary{
 		CoordinatorVersion: model.BuildVersion,
@@ -1766,7 +1731,6 @@ func (c *Coordinator) Status() (model.StatusSummary, error) {
 		MedianSubmitSec:    p50,
 		P90SubmitSec:       p90,
 		WasteHours:         waste,
-		CacheHits:          cacheHits,
 		DedupeHits:         dedupeHits,
 	}, nil
 }
@@ -1982,7 +1946,7 @@ func explainWaitReason(
 	j model.Job,
 	machines []model.MachineStatus,
 	usageByMachine map[string]sched.MachineUsage,
-	noms map[string]sched.Nomination,
+	waking string,
 	history map[string]model.HistoryStats,
 	draining bool,
 	now time.Time,
@@ -1997,20 +1961,23 @@ func explainWaitReason(
 	if draining {
 		return "coordinator draining for restart"
 	}
+	if waking != "" {
+		return waking
+	}
 	n := sched.EffectiveNeeds(j, history)
 	plain := make([]model.Machine, 0, len(machines))
 	for _, m := range machines {
 		plain = append(plain, m.Machine)
 	}
 	n, clampNote := sched.ClampNeeds(plain, func(name string) sched.MachineUsage { return usageByMachine[name] }, j, n, now)
-	why := explainRefusals(j, n, machines, usageByMachine, noms, now)
+	why := explainRefusals(j, n, machines, usageByMachine, now)
 	if clampNote != "" {
 		return clampNote + "; " + why
 	}
 	return why
 }
 
-func explainRefusals(j model.Job, n model.Needs, machines []model.MachineStatus, usageByMachine map[string]sched.MachineUsage, noms map[string]sched.Nomination, now time.Time) string {
+func explainRefusals(j model.Job, n model.Needs, machines []model.MachineStatus, usageByMachine map[string]sched.MachineUsage, now time.Time) string {
 	var featMatch []model.MachineStatus
 	for _, m := range machines {
 		if !m.Online {
@@ -2041,12 +2008,7 @@ func explainRefusals(j model.Job, n model.Needs, machines []model.MachineStatus,
 	}
 	reasons := make([]string, 0, len(featMatch))
 	for _, m := range featMatch {
-		var nomPtr *sched.Nomination
-		if nom, ok := noms[m.Name]; ok {
-			nomCopy := nom
-			nomPtr = &nomCopy
-		}
-		r := sched.ExplainRefusal(m.Machine, usageByMachine[m.Name], j, n, nomPtr, now)
+		r := sched.ExplainRefusal(m.Machine, usageByMachine[m.Name], j, n, now)
 		if r == "" {
 			r = "scheduling on next tick"
 		}

@@ -74,11 +74,11 @@ func TestExplainWaitReasonDrainingAndRealChecks(t *testing.T) {
 	}
 	usage := map[string]sched.MachineUsage{"local": {Cores: 8, MemMB: 14336}}
 
-	if got := explainWaitReason(j, ms, usage, nil, nil, true, now); got != "coordinator draining for restart" {
+	if got := explainWaitReason(j, ms, usage, "", nil, true, now); got != "coordinator draining for restart" {
 		t.Fatalf("expected draining reason, got %q", got)
 	}
 	ms[0].MemPSI = 14.0
-	if got := explainWaitReason(j, ms, usage, nil, nil, false, now); got != "runs here (local: memory pressure 14%)" {
+	if got := explainWaitReason(j, ms, usage, "", nil, false, now); got != "runs here (local: memory pressure 14%)" {
 		t.Fatalf("expected memory pressure reason, got %q", got)
 	}
 }

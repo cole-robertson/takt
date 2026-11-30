@@ -32,7 +32,7 @@ type SubmitInput struct {
 	GroupID      string   `json:"group_id,omitempty" jsonschema:"Shared group ID for related jobs"`
 	FailFast     bool     `json:"fail_fast,omitempty" jsonschema:"Cancel sibling jobs in group_id if this job fails"`
 	SupersedeKey string   `json:"supersede_key,omitempty" jsonschema:"Cancel older queued/running jobs with the same key"`
-	NoCache      bool     `json:"no_cache,omitempty" jsonschema:"Skip pass cache and in-flight deduplication"`
+	NoCache      bool     `json:"no_cache,omitempty" jsonschema:"Never attach to an identical job already running"`
 	TimeoutSec   int      `json:"timeout_sec,omitempty" jsonschema:"Hard timeout in seconds"`
 	Env          []string `json:"env,omitempty" jsonschema:"Plain environment variables (NAME or NAME=VALUE) to forward; secrets stay in [secrets]"`
 	Artifacts    []string `json:"artifacts,omitempty" jsonschema:"Output artifact paths or globs to copy back to work_dir after completion"`

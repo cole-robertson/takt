@@ -292,7 +292,7 @@ func runSubmit(stateDir string, args []string, block bool) {
 	groupID := fs.String("group", "", "Group ID")
 	failFast := fs.Bool("fail-fast", false, "Cancel group siblings on failure")
 	supersede := fs.String("supersede", "", "Supersede key")
-	noCache := fs.Bool("no-cache", false, "Bypass pass cache and dedupe")
+	noCache := fs.Bool("no-cache", false, "Never attach to an identical job already running")
 	canary := fs.String("canary", "", "Run with this staged takt build (deploy canary; implies --no-cache)")
 	timeoutSec := fs.Int("timeout", 3600, "Timeout in seconds")
 	forceLocal := fs.Bool("local", false, "Old spelling of --here")
@@ -625,8 +625,8 @@ func runStatus(stateDir string, args []string) {
 			fmt.Println(line)
 		}
 	}
-	fmt.Printf("\nRunning (%d), Queued (%d), Cache hits (24h): %d, Dedupe hits: %d\n",
-		len(st.Running), len(st.Queued), st.CacheHits, st.DedupeHits)
+	fmt.Printf("\nRunning (%d), Queued (%d), Dedupe hits (24h): %d\n",
+		len(st.Running), len(st.Queued), st.DedupeHits)
 	for _, q := range st.Queued {
 		reason := q.WaitReason
 		if reason == "" {

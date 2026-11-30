@@ -15,7 +15,7 @@ func TestWaitReasonSaysWhenARequestIsClamped(t *testing.T) {
 	// Busy with another Takt job, so it waits, but status says it will run clamped.
 	usage := map[string]sched.MachineUsage{"mac-mini": {Cores: 10, Jobs: 1}}
 	j := model.Job{ID: "j", Kind: "k", Needs: model.Needs{Cores: 8, MemMB: 10240, Features: []string{"darwin"}}, CreatedAt: now.Add(-time.Hour)}
-	got := explainWaitReason(j, []model.MachineStatus{mini}, usage, nil, nil, false, now)
+	got := explainWaitReason(j, []model.MachineStatus{mini}, usage, "", nil, false, now)
 	if !strings.Contains(got, "10240MB asked is more than any eligible machine can give") || !strings.Contains(got, "0 of 10 cores free") {
 		t.Fatalf("wait reason = %q", got)
 	}

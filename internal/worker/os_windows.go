@@ -160,9 +160,7 @@ func Exec(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 	return res
 }
 
-func Freeze(_ string) error { return fmt.Errorf("freeze not supported on windows") }
-func Thaw(_ string) error   { return nil }
-func Stop(_ string) error   { return nil }
+func Stop(_ string) error { return nil }
 
 // StopAttempt is a no-op on Windows (jobs run in the SSH session's job object).
 func StopAttempt(_ string, _ int) error { return nil }

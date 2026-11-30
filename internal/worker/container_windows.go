@@ -18,5 +18,4 @@ func runInContainer(_ context.Context, _ ExecRequest, _ string, _ io.Writer) Exe
 }
 
 func StopContainers(string, int)         {}
-func PauseContainers(string, bool)       {}
 func ListJobContainers() map[string]bool { return nil }
