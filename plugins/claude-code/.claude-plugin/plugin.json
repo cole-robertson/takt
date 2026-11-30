@@ -9,5 +9,5 @@
   "homepage": "https://takt.now",
   "repository": "https://github.com/crmne/takt",
   "license": "AGPL-3.0-only",
-  "keywords": ["scheduler", "ci", "mcp", "ssh", "agents"]
+  "keywords": ["scheduler", "ci", "mcp", "containers", "agents"]
 }
