@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Runs the jobs in script/canary.jobs with a staged takt build on every
 # machine type, before deploy-local switches that build live. Exits non-zero
-# naming each failed job; jobs on machines that are offline or not ready are skipped.
+# naming each failed job; it wakes machines that are asleep first, and skips jobs on
+# machines that are offline or not ready.
 #
 #   script/canary <version>        (the version deploy-local staged)
 set -euo pipefail
@@ -46,6 +47,15 @@ for fx in "$ROOT"/script/canary-fixtures/*/; do
   git -C "$dir" init -q && git -C "$dir" add -A
   git -C "$dir" -c user.name=takt -c user.email=takt@localhost -c commit.gpgsign=false commit -qm "canary fixture"
 done
+
+# Wake machines that are asleep and can be woken, so a deploy at night is
+# tested on them too, not skipped (they go back to sleep on their own).
+asleep=$("$TAKT" status --json | python3 -c 'import json,sys; print(" ".join(m["name"] for m in json.load(sys.stdin)["machines"] if m.get("state") == "asleep" and (m.get("power") or {}).get("wakeable")))')
+for m in $asleep; do
+  echo "canary: waking $m"
+  "$TAKT" wake "$m" >/dev/null 2>&1 &
+done
+wait
 
 online=$("$TAKT" status --json | python3 -c 'import json,sys; print(" ".join(m["name"] for m in json.load(sys.stdin)["machines"] if m["online"] and m.get("state", "ready") == "ready"))')
 
