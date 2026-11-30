@@ -17,7 +17,10 @@ type Result struct {
 	MemoryLow        string   `json:"memory_low,omitempty"`
 	MemoryMax        string   `json:"memory_max,omitempty"`
 	SlicesWritten    []string `json:"slices_written,omitempty"`
-	Message          string   `json:"message"`
+	// Notes say what of the protection this machine can't apply, and the
+	// command that fixes it.
+	Notes   []string `json:"notes,omitempty"`
+	Message string   `json:"message"`
 }
 
 // KnownAgentNames lists process basenames recognized as coding agent sessions
@@ -27,7 +30,6 @@ var KnownAgentNames = []string{
 	"codex",
 	"agy",
 	"antigravity",
-	"herdr",
 	"cursor-agent",
 	"gemini",
 	"copilot",

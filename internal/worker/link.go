@@ -24,6 +24,7 @@ import (
 	"takt.now/takt/internal/gitship"
 	"takt.now/takt/internal/link"
 	"takt.now/takt/internal/model"
+	"takt.now/takt/internal/protect"
 )
 
 // LinkCommands are the `takt worker` subcommands a joined worker runs for
@@ -85,7 +86,7 @@ func defaultMachineName() string {
 // runJoin writes the link config and installs and starts the worker service.
 func runJoin(args []string) int {
 	fs := flag.NewFlagSet("join", flag.ContinueOnError)
-	url := fs.String("url", "", "Coordinator URL, e.g. https://chalk.local:7743")
+	url := fs.String("url", "", "Coordinator URL, e.g. https://workstation.local:7743")
 	urls := fs.String("urls", "", "Every address the coordinator answers at, comma-separated, best first")
 	token := fs.String("token", "", "Join token from takt join-command")
 	pin := fs.String("pin", "", "Coordinator key pin, sha256//…")
@@ -124,15 +125,11 @@ func runJoin(args []string) int {
 	return 0
 }
 
-func installService() error {
-	exe, err := os.Executable()
-	if err != nil {
-		return err
-	}
-	home, _ := os.UserHomeDir()
-	switch runtime.GOOS {
-	case "linux":
-		unit := fmt.Sprintf(`[Unit]
+// workerUnit is the worker's systemd user service. Its PATH covers the
+// usual places a user's tools live (~/.local/bin, mise's shims), since a
+// user service doesn't read the login shell's.
+func workerUnit(exe, home string) string {
+	return fmt.Sprintf(`[Unit]
 Description=Takt worker: runs jobs the coordinator sends
 After=network-online.target
 Wants=network-online.target
@@ -146,7 +143,28 @@ Environment=PATH=%s/.local/bin:%s/.local/share/mise/shims:/usr/local/bin:/usr/bi
 [Install]
 WantedBy=default.target
 `, exe, home, home)
+}
+
+func installService() error {
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	home, _ := os.UserHomeDir()
+	switch runtime.GOOS {
+	case "linux":
+		// The slices jobs and agent sessions run in: Takt makes them itself,
+		// so a bare machine needs nothing set up by hand.
+		if res, err := protect.EnsureSlices(""); err != nil {
+			fmt.Fprintf(os.Stderr, "takt: couldn't set up the systemd slices (%v); jobs still run, without their protection\n", err)
+		} else if res.Message != "" {
+			fmt.Println("takt: " + res.Message)
+		}
+		unit := workerUnit(exe, home)
 		dir := filepath.Join(home, ".config", "systemd", "user")
+		if d := os.Getenv("XDG_CONFIG_HOME"); filepath.IsAbs(d) {
+			dir = filepath.Join(d, "systemd", "user")
+		}
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return err
 		}

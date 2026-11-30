@@ -13,7 +13,7 @@ import (
 func EnsureSlices(memoryLow string) (Result, error) {
 	msg := "macOS: Takt reserves active coding-agent RSS + 1.5 GB desktop headroom during admission, and jobs run in VMs with their own memory (macOS has no systemd cgroup slices)"
 	if runtime.GOOS == "windows" {
-		msg = "Windows: Takt reserves headroom during admission, and jobs run in containers with their own memory caps (Windows has no systemd cgroup slices)"
+		msg = "Windows: Takt reserves headroom during admission, and each job runs in a Job Object with its own memory cap (Windows has no systemd slices)"
 	}
 	return Result{
 		OS:        runtime.GOOS,

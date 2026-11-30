@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"syscall"
@@ -38,7 +39,10 @@ func readMemTotalMB() int {
 }
 
 // EnsureSlices creates takt.slice, takt-agents.slice, and takt-jobs.slice
-// idempotently under ~/.config/systemd/user and reloads systemd --user.
+// idempotently in the user's systemd unit directory and starts them, so a
+// bare machine needs nothing set up by hand. It says in Notes what the
+// machine can't apply (controllers not delegated, no systemd-oomd) and how
+// to fix it; jobs run either way.
 func EnsureSlices(memoryLow string) (Result, error) {
 	res := Result{OS: "linux", Slice: "takt-agents.slice"}
 	if !hasSystemdUser() {
@@ -46,12 +50,8 @@ func EnsureSlices(memoryLow string) (Result, error) {
 		return res, nil
 	}
 
-	home, err := os.UserHomeDir()
+	unitDir, err := userUnitDir()
 	if err != nil {
-		return res, err
-	}
-	unitDir := filepath.Join(home, ".config", "systemd", "user")
-	if err := os.MkdirAll(unitDir, 0o755); err != nil {
 		return res, err
 	}
 
@@ -63,7 +63,44 @@ func EnsureSlices(memoryLow string) (Result, error) {
 	res.MemoryLow = memoryLow
 	res.MemoryMax = memoryMax
 
-	files := map[string]string{
+	res.SlicesWritten, err = writeSlices(unitDir, memoryLow, memoryMax)
+	if err != nil {
+		return res, err
+	}
+	changed := len(res.SlicesWritten) > 0
+
+	if changed {
+		_ = exec.Command("systemctl", "--user", "daemon-reload").Run()
+	}
+	_ = exec.Command("systemctl", "--user", "start", "takt.slice", "takt-agents.slice", "takt-jobs.slice").Run()
+
+	res.Protected = true
+	res.Message = fmt.Sprintf("systemd user slices active: takt-agents.slice (MemoryLow=%s, oomd avoid) and takt-jobs.slice (oomd kill) under takt.slice (MemoryMax=%s)", memoryLow, memoryMax)
+	controllers, known := userControllers()
+	res.Notes = supportNotes(controllers, known, oomdActive(), osRelease())
+	for _, n := range res.Notes {
+		res.Message += "\nnote: " + n
+	}
+	return res, nil
+}
+
+// userUnitDir is where systemd looks for this user's own units.
+func userUnitDir() (string, error) {
+	base := os.Getenv("XDG_CONFIG_HOME")
+	if !filepath.IsAbs(base) {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", err
+		}
+		base = filepath.Join(home, ".config")
+	}
+	return filepath.Join(base, "systemd", "user"), nil
+}
+
+// sliceUnits are the three slices: takt.slice, and under it (by systemd's
+// dash naming) takt-agents.slice and takt-jobs.slice.
+func sliceUnits(memoryLow, memoryMax string) map[string]string {
+	return map[string]string{
 		"takt.slice": fmt.Sprintf(`[Unit]
 Description=Takt coding agent sessions and jobs
 
@@ -81,7 +118,7 @@ MemoryMax=%s
 MemorySwapMax=16G
 `, memoryLow, memoryMax),
 		"takt-agents.slice": fmt.Sprintf(`[Unit]
-Description=Takt coding agent sessions (Claude Code, Codex, Antigravity, herdr)
+Description=Takt coding agent sessions (Claude Code, Codex, Antigravity and others)
 
 # Protected first %s via MemoryLow and ManagedOOMPreference=avoid so the kernel
 # and systemd-oomd reclaim from or kill takt-jobs.slice before touching sessions.
@@ -110,28 +147,124 @@ ManagedOOMMemoryPressureLimit=60%
 ManagedOOMMemoryPressureDurationSec=20s
 `,
 	}
+}
 
-	changed := false
-	for name, content := range files {
-		p := filepath.Join(unitDir, name)
-		prev, err := os.ReadFile(p)
-		if err != nil || string(prev) != content {
-			if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
-				return res, err
+// writeSlices writes the slices into dir, creating it, and returns the ones
+// that changed; unchanged files are left alone.
+func writeSlices(dir, memoryLow, memoryMax string) ([]string, error) {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, err
+	}
+	var written []string
+	files := sliceUnits(memoryLow, memoryMax)
+	names := make([]string, 0, len(files))
+	for name := range files {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		p := filepath.Join(dir, name)
+		if prev, err := os.ReadFile(p); err == nil && string(prev) == files[name] {
+			continue
+		}
+		if err := os.WriteFile(p, []byte(files[name]), 0o644); err != nil {
+			return written, err
+		}
+		written = append(written, name)
+	}
+	return written, nil
+}
+
+// userControllers lists the cgroup controllers delegated to this user's
+// systemd manager; known is false when the machine doesn't say (cgroup v1,
+// or no user manager).
+func userControllers() (string, bool) {
+	uid := os.Getuid()
+	data, err := os.ReadFile(fmt.Sprintf("/sys/fs/cgroup/user.slice/user-%d.slice/user@%d.service/cgroup.controllers", uid, uid))
+	if err != nil {
+		return "", false
+	}
+	return string(data), true
+}
+
+func oomdActive() bool {
+	return exec.Command("systemctl", "is-active", "--quiet", "systemd-oomd.service").Run() == nil
+}
+
+func osRelease() string {
+	data, _ := os.ReadFile("/etc/os-release")
+	return string(data)
+}
+
+// supportNotes says which parts of the slices' protection this machine
+// doesn't apply, each with its fix. Distributions differ: Fedora and Ubuntu
+// run systemd-oomd out of the box, Arch ships it off, Debian packages it
+// separately; older systemd delegates only some controllers to users.
+func supportNotes(controllers string, known, oomd bool, release string) []string {
+	var notes []string
+	if known {
+		have := map[string]bool{}
+		for _, c := range strings.Fields(controllers) {
+			have[c] = true
+		}
+		var missing []string
+		for _, c := range []string{"memory", "cpu", "io"} {
+			if !have[c] {
+				missing = append(missing, c)
 			}
-			res.SlicesWritten = append(res.SlicesWritten, name)
-			changed = true
+		}
+		if len(missing) > 0 {
+			notes = append(notes, fmt.Sprintf("the %s cgroup controller(s) aren't delegated to your user, so the slices' %s settings do nothing; delegate them with: sudo mkdir -p /etc/systemd/system/user@.service.d && printf '[Service]\\nDelegate=cpu cpuset io memory pids\\n' | sudo tee /etc/systemd/system/user@.service.d/delegate.conf && sudo systemctl daemon-reload, then log in again",
+				strings.Join(missing, ", "), weightsFor(missing)))
+		}
+	} else {
+		notes = append(notes, "this machine doesn't use the unified cgroup hierarchy (cgroup v2) for your user, so the slices' memory guarantees may not apply")
+	}
+	if !oomd {
+		notes = append(notes, "systemd-oomd isn't running, so jobs under memory pressure aren't stopped before sessions (MemoryLow still shields sessions); start it with: "+oomdFix(release))
+	}
+	return notes
+}
+
+func weightsFor(missing []string) string {
+	var s []string
+	for _, c := range missing {
+		switch c {
+		case "memory":
+			s = append(s, "MemoryLow/MemoryMax")
+		case "cpu":
+			s = append(s, "CPUWeight")
+		case "io":
+			s = append(s, "IOWeight")
 		}
 	}
+	return strings.Join(s, ", ")
+}
 
-	if changed {
-		_ = exec.Command("systemctl", "--user", "daemon-reload").Run()
+// oomdFix is the command that starts systemd-oomd on this distribution, or
+// each family's when it can't tell.
+func oomdFix(release string) string {
+	const (
+		arch   = "sudo systemctl enable --now systemd-oomd"
+		fedora = "sudo dnf install systemd-oomd-defaults && sudo systemctl enable --now systemd-oomd"
+		debian = "sudo apt install systemd-oomd && sudo systemctl enable --now systemd-oomd"
+	)
+	id := ""
+	for _, line := range strings.Split(release, "\n") {
+		k, v, ok := strings.Cut(line, "=")
+		if ok && (k == "ID" || k == "ID_LIKE") {
+			id += " " + strings.Trim(v, `"'`)
+		}
 	}
-	_ = exec.Command("systemctl", "--user", "start", "takt.slice", "takt-agents.slice", "takt-jobs.slice").Run()
-
-	res.Protected = true
-	res.Message = fmt.Sprintf("systemd user slices active: takt-agents.slice (MemoryLow=%s, oomd avoid) and takt-jobs.slice (oomd kill) under takt.slice (MemoryMax=%s)", memoryLow, memoryMax)
-	return res, nil
+	switch {
+	case strings.Contains(id, "fedora") || strings.Contains(id, "rhel"):
+		return fedora
+	case strings.Contains(id, "debian") || strings.Contains(id, "ubuntu"):
+		return debian
+	case strings.Contains(id, "arch"):
+		return arch
+	}
+	return "Arch: " + arch + "; Fedora: " + fedora + "; Debian/Ubuntu: " + debian
 }
 
 // ProtectSelf attaches the calling agent's process tree to its own scope in takt-agents.slice.
@@ -296,24 +429,16 @@ func findAgentAncestor(startPID int) (int, string) {
 	if c, _, ok := readProcStat(startPID); ok && c != "" {
 		fallbackName = c
 	}
-	bestPID, bestName := 0, ""
 	for depth := 0; depth < 10 && cur > 1; depth++ {
 		comm, ppid, ok := readProcStat(cur)
 		if !ok {
 			break
 		}
+		// Stop at the agent itself rather than climbing into its terminal.
 		if isKnownAgent(comm) {
-			bestPID = cur
-			bestName = comm
-			// Stop at the agent itself rather than climbing into herdr/terminal.
-			if strings.ToLower(comm) != "herdr" {
-				return bestPID, bestName
-			}
+			return cur, comm
 		}
 		cur = ppid
-	}
-	if bestPID > 0 {
-		return bestPID, bestName
 	}
 	return fallbackPID, fallbackName
 }
