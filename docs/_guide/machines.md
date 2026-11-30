@@ -139,11 +139,12 @@ takt run --name "fastframe: windows tests" --feature windows --cores 4 --mem 8G 
 - **The checkout** is copied into the VM as `C:\w`, uncommitted changes included, with a shallow `.git` (the snapshot and `origin/main`, like a checkout with fetch depth 1). Symlinks arrive as files naming their target, as Git for Windows checks them out. `--artifact` files come back before the VM goes.
 - **Secrets and `--env`** are set in the job's environment in the VM only. A `PATH` or `HOME` from Linux is left out.
 - **The image** has Git for Windows and OpenSSH (Takt reaches the VM over SSH on a localhost port), and no sleep, Windows Update, search indexing or Defender scans of `C:`. A project's `[prepare]` step, a POSIX command, doesn't run there.
+- **Speed:** a job's VM answers 10 to 25 seconds after it starts, so a short command takes about 20 seconds in all.
 - **Sizes:** the VM gets the job's cores (at least 2) and memory (at least 4 GB, what Windows 11 needs); its memory is the job's cap.
 
 ### Where the image comes from
 
-No image is kept anywhere: each KVM host builds its own, the way [dockur/windows](https://github.com/dockur/windows) does. It downloads Windows 11 Enterprise Evaluation from Microsoft's own servers (about 8 GB), the virtio drivers from Fedora, Git for Windows and OpenSSH from GitHub, and installs Windows unattended. That takes about an hour; the machine shows a note with how far it is ("Windows image: downloading Windows 34% of 7.7 GB", then installing, setting up, and a test boot), and Windows jobs wait for it: "needs windows: chalk is building its Windows image (34%)". Other jobs run there meanwhile.
+No image is kept anywhere: each KVM host builds its own, the way [dockur/windows](https://github.com/dockur/windows) does. It downloads Windows 11 Enterprise Evaluation from Microsoft's own servers (about 8 GB), the virtio drivers from Fedora, Git for Windows and OpenSSH from GitHub, and installs Windows unattended. That takes about 20 minutes on chalk (12 to download, 8 to install and set up); the machine shows a note with how far it is ("Windows image: downloading Windows 34% of 7.7 GB", then installing, setting up, and a test boot), and Windows jobs wait for it: "needs windows: chalk is building its Windows image (34%)". Other jobs run there meanwhile.
 
 The evaluation runs 90 days, which suits throwaway test VMs. From day 85 the host builds a new image beside the old one, which serves jobs until the new one replaces it; at 90 days an image that couldn't be replaced stops taking jobs. A failed build is tried again after an hour, with the error in the note and the whole log in `build.log` next to the image.
 
