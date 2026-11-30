@@ -54,7 +54,13 @@ Put a machine to sleep, wake it with a Wake-on-LAN packet (waiting up to 3 minut
 takt machine set <machine> --desktop on|off
 ```
 
-Desktop mode, for a machine someone works at: Takt keeps 2 of its cores (1 on a machine with 4 or fewer) and 4 GB of memory unbooked for them, stops overcommitting its cores once measured CPU reaches the rest's share, and runs jobs there at the lowest CPU and IO priority (on Linux, a CPU and IO weight of 1 for `takt-jobs.slice` and each job's scope, nice 19 for jobs in place, and the lowest Docker weights for containers). It is on by default for laptops (a machine with a battery) and off for the rest, until someone sets it. Jobs already running keep their priority. A joined machine can set its own; the coordinator's machine can set any machine's. `takt machines` marks the machines in Desktop mode with `desktop`.
+Desktop mode, for a machine someone works at: Takt keeps 2 of its cores (1 on a machine with 4 or fewer) and 4 GB of memory unbooked for them, stops overcommitting its cores once measured CPU reaches the rest's share, and runs jobs there at the lowest CPU and IO priority (on Linux, a CPU and IO weight of 1 for `takt-jobs.slice` and, once `takt machine setup-desktop` ran, for `takt-containers.slice`, and nice 19 for jobs in place). It takes effect at once, for the jobs already running too: the machine's worker sets the slices' weights as soon as it is told. It is on by default for laptops (a machine with a battery) and off for the rest, until someone sets it. A joined machine can set its own; the coordinator's machine can set any machine's. `takt machines` marks the machines in Desktop mode with `desktop`.
+
+```sh
+sudo takt machine setup-desktop --user <user>
+```
+
+Once per Linux machine, as root: makes `takt-containers.slice`, the system slice Takt starts its job containers in, and a polkit rule that lets `<user>` (the user Takt's worker runs as) change that slice's weights without a password, so container jobs yield in Desktop mode too. Run as another user, it prints the command with the path of your `takt`. See [containers in Desktop mode](/machines/#containers-in-desktop-mode).
 
 ```sh
 takt machine check <machine>
