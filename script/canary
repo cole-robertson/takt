@@ -77,7 +77,11 @@ online=$("$TAKT" status --json | python3 -c 'import json,sys; print(" ".join(m["
 submit_job() {
   local dir=$1 name=$2 machine=$3 features=$4 mem=$5 cores=$6 env=$7 cmd=$8
   local pin=()
-  if TAKT_OPERATOR=1 "$TAKT" submit -h 2>&1 | grep -q -- '-machine'; then
+  # Read the help in full first: grep -q stops at the first match, the client
+  # then dies of SIGPIPE, and under pipefail the check fails at random.
+  local help
+  help=$(TAKT_OPERATOR=1 "$TAKT" submit -h 2>&1 || true)
+  if grep -q -- '-machine' <<<"$help"; then
     pin=(--machine "$machine")
     [ -n "$features" ] && pin+=(--feature "$features")
   else
