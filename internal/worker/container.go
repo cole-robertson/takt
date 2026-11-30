@@ -25,7 +25,6 @@ import (
 	"time"
 
 	"takt.now/takt/internal/container"
-	"takt.now/takt/internal/filelock"
 	"takt.now/takt/internal/model"
 	"takt.now/takt/internal/paths"
 	"takt.now/takt/internal/registry"
@@ -347,11 +346,6 @@ func pruneImages(tag string) {
 			_, _ = docker(ctx, "image", "rm", ref)
 		}
 	}
-}
-
-func lockFile(path string) func() {
-	unlock, _ := filelock.Lock(path)
-	return unlock
 }
 
 // cacheMounts gives every project warm package and build caches that live

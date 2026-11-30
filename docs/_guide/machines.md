@@ -207,19 +207,21 @@ Everything Takt keeps on a machine can be rebuilt, and Takt removes it again by 
 - **Images**: each project's image, built or pulled from the coordinator's registry, and the small image on top of it that gives the job's user your uid.
 - **Caches**: each project's package and build caches (npm, Cargo's registry and one `target` per project, Gradle, pip and the like) in Takt's cache directory, and the volumes a project's image declares.
 - **VM images**: a Mac's Tart images, and a KVM host's Windows image.
+- **Job checkouts**: each job's checkout of its snapshot, and its record (its log and result), which nothing reads once the job has ended.
 
 Every hour, and before a job when a disk is short of space, the worker removes what has gone unused:
 
 | What | Removed after |
 | --- | --- |
+| Job checkouts | a day after the job ended (its record a week after), never while it runs |
 | Takt images, except each project's newest | 7 days unused, or as soon as their base image is gone |
 | Stopped job containers, and volumes no job uses any more | at once |
 | Project caches | 14 days unused |
 | VM images the machine's settings no longer need | 30 days unused |
 
-Takt keeps at least 15% of each disk it writes to free (its cache directory's and Docker's), and what it could remove (project caches, its images and volumes, VM images no longer needed) to at most 25% of that disk. The image registry, git mirrors, job checkouts and the VM images a machine needs don't count toward the 25%, since removing caches wouldn't shrink them. When a disk is past either line, the worker removes more in the same order, least recently used first, and stops once the disk is back within them. It never touches what a running job uses, anything used in the last 3 hours, or Docker images, containers and volumes that aren't Takt's.
+Takt keeps at least 15% of each disk it writes to free (its cache directory's and Docker's), and what it could remove (job checkouts, project caches, its images and volumes, VM images no longer needed) to at most 25% of that disk. The image registry, git mirrors and the VM images a machine needs don't count toward the 25%, since removing caches wouldn't shrink them. When a disk is past either line, the worker removes more in the same order, least recently used first, and stops once the disk is back within them. It never touches what a running job uses, anything used in the last 3 hours, or Docker images, containers and volumes that aren't Takt's.
 
-Docker's build cache is shared by every build on the machine, Takt's and yours, so Takt leaves it alone. Only as a last resort, when a disk still has less than 5% free after all of the above, does it prune build cache unused for 7 days, and the event log says it did. A Mac does the same inside its Linux VM while that runs. A pass that frees more than 5 GB says so in the dashboard's event log. The coordinator's image registry keeps the newest three images of each project, and only the newest when its disk is short.
+Docker's build cache is shared by every build on the machine, Takt's and yours, so Takt leaves it alone. Only as a last resort, when a disk still has less than 5% free after all of the above, does it prune build cache unused for 7 days, and the event log says it did. A Mac does the same inside its Linux VM while that runs. A Windows machine has no Docker or VM images to tidy: it removes its job checkouts and project caches by the same rules, under `%LOCALAPPDATA%\takt\cache`. A pass that frees more than 5 GB says so in the dashboard's event log. The coordinator's image registry keeps the newest three images of each project, and only the newest when its disk is short.
 
 ## Macs
 

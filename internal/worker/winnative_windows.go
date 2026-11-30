@@ -28,6 +28,7 @@ import (
 
 func runNativeWindowsJob(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 	start := time.Now()
+	tidyBeforeJob(out) // a checkout needs room
 	repoRoot, _, err := gitship.WorkerClone("", req.RepoID, req.RemoteGitURL, req.SnapshotRef, req.JobID)
 	if err != nil {
 		return ExecResult{ExitCode: 1, InfraError: "git checkout: " + err.Error()}

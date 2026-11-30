@@ -14,15 +14,6 @@ import (
 	"time"
 )
 
-const gb = uint64(1 << 30)
-
-// fakeDisk is a disk whose free space grows by what each removal frees.
-func fakeDisk(free, size, takt uint64) *tidyDisk {
-	d := &tidyDisk{name: "the fake disk", free: free, size: size, takt: takt}
-	d.stat = func() (uint64, uint64, bool) { return d.free, d.size, true }
-	return d
-}
-
 // item frees n GB of d when removed and records it in removed.
 func fakeItem(name string, d *tidyDisk, n uint64, age time.Duration, expired bool, removed *[]string) tidyItem {
 	return tidyItem{what: name, kind: tidyCaches, disk: d, used: time.Now().Add(-age), expired: expired,
@@ -166,14 +157,6 @@ func (f *fakeDocker) RemoveVolume(_ context.Context, name string) error {
 	return nil
 }
 func (f *fakeDocker) TaktBytes(context.Context) uint64 { return 0 }
-
-func names(items []tidyItem) map[string]bool {
-	m := map[string]bool{}
-	for _, it := range items {
-		m[it.what] = it.expired
-	}
-	return m
-}
 
 func TestImagesTidyOnlyTaktsAndKeepEachProjectsNewest(t *testing.T) {
 	now := time.Now()
@@ -369,8 +352,8 @@ func TestSharedBuildCacheIsOnlyTheLastResort(t *testing.T) {
 	}
 }
 
-// The budget counts only what the policy may remove: not the registry,
-// mirrors or checkouts, nor a VM image the machine needs.
+// The budget counts only what the policy may remove (job checkouts too):
+// not the registry or mirrors, nor a VM image the machine needs.
 func TestTaktsShareCountsOnlyWhatThePolicyCanRemove(t *testing.T) {
 	root := t.TempDir()
 	write := func(rel string, n int) {
@@ -390,9 +373,9 @@ func TestTaktsShareCountsOnlyWhatThePolicyCanRemove(t *testing.T) {
 		return []tidyItem{{what: "old VM image", disk: d, bytes: 2 << 20}} // a needed one is never listed
 	}
 	e.measure(context.Background())
-	want := dirBytes(filepath.Join(root, "cache")) + 2<<20
-	if d.takt != want || want < 3<<20 || want > 4<<20 {
-		t.Fatalf("Takt's share %d, want %d: only the project caches and the VM image it may drop", d.takt, want)
+	want := dirBytes(filepath.Join(root, "cache")) + dirBytes(filepath.Join(root, "worktrees")) + 2<<20
+	if d.takt != want || want < 7<<20 || want > 8<<20 {
+		t.Fatalf("Takt's share %d, want %d: only the checkouts, project caches and the VM image it may drop", d.takt, want)
 	}
 }
 
