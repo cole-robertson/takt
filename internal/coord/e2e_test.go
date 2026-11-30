@@ -369,7 +369,11 @@ func TestOrphanQueuedJobDroppedAndWaitReasonShown(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 
 	client := coord.NewClient(stateDir)
-	// Submit a job requiring an unavailable feature so it stays queued.
+	// Submit a job requiring a feature only an offline machine has, so it
+	// stays queued (one no machine has is refused at submit).
+	if err := c.AddMachine(model.Machine{Name: "away", OS: "linux", Features: []string{"linux", "nonexistent-os"}}); err != nil {
+		t.Fatal(err)
+	}
 	j, err := client.Submit(ctx, model.Job{
 		Command:  "echo never-fits",
 		Kind:     "darwin-only",

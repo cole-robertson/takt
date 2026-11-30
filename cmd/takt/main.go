@@ -48,6 +48,8 @@ func main() {
 		fatal(fmt.Errorf("takt add is gone: run takt join-command and run the line it prints on the machine (ssh <host> '<line>' works)"))
 	case "machines":
 		runMachines(stateDir)
+	case "capabilities":
+		runCapabilities(stateDir, args)
 	case "join-command":
 		windowsOnly := len(args) == 1 && args[0] == "--windows"
 		if len(args) > 0 && !windowsOnly {
@@ -180,6 +182,8 @@ Run jobs:
 
 Machines:
   takt machines                 List machines, their state and what they still need
+  takt capabilities [--json]    What jobs can ask for: which machines run it now, which could after
+                                a change (and the command), and why none can
   takt remove <machine>         Remove a machine; its worker uninstalls itself
   takt sleep|wake <machine>     Put a machine to sleep, or wake it with a magic packet
   takt stop-using [machine]     Run nothing on a machine: its running jobs go back to the queue and run
@@ -866,6 +870,28 @@ func runSkill(args []string) {
 	default:
 		fatal(fmt.Errorf("unknown skill subcommand %q (use install or print)", args[0]))
 	}
+}
+
+// runCapabilities prints what the fleet can run, for people or (--json)
+// for scripts and agents.
+func runCapabilities(stateDir string, args []string) {
+	fs := flag.NewFlagSet("capabilities", flag.ExitOnError)
+	asJSON := fs.Bool("json", false, "Print JSON, as the MCP capabilities tool returns it")
+	_ = fs.Parse(args)
+	if fs.NArg() > 0 {
+		fatal(errors.New("usage: takt capabilities [--json]"))
+	}
+	caps, err := coord.NewClient(stateDir).Capabilities(context.Background())
+	if err != nil {
+		fatal(err)
+	}
+	if *asJSON {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		_ = enc.Encode(caps)
+		return
+	}
+	fmt.Print(coord.FormatCapabilities(caps))
 }
 
 func runMachineSet(stateDir string, args []string) {

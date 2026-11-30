@@ -349,6 +349,21 @@ func (c *Client) SetCapability(ctx context.Context, name, key string, on bool) e
 	return c.doJSON(ctx, "POST", "/machines/"+url.PathEscape(name)+"/settings", map[string]bool{key: on}, nil)
 }
 
+// SetCapabilityFromMCP is SetCapability for an agent's MCP session: the
+// coordinator logs the change as from MCP (session).
+func (c *Client) SetCapabilityFromMCP(ctx context.Context, name, key string, on bool, session string) error {
+	return c.doJSON(ctx, "POST", "/machines/"+url.PathEscape(name)+"/settings", map[string]any{key: on, "mcp": sessionLabel(session)}, nil)
+}
+
+// Capabilities says what the fleet can run: each capability a job can ask
+// for, the machines that run it now, those that could after a change, and
+// why none can.
+func (c *Client) Capabilities(ctx context.Context) (FleetCapabilities, error) {
+	var out FleetCapabilities
+	err := c.doJSON(ctx, "GET", "/capabilities", nil, &out)
+	return out, err
+}
+
 // SetAutoSleep turns a machine's auto-sleep on or off.
 func (c *Client) SetAutoSleep(ctx context.Context, name string, on bool) error {
 	return c.doJSON(ctx, "POST", "/machines/"+url.PathEscape(name)+"/settings", map[string]bool{"auto_sleep": on}, nil)

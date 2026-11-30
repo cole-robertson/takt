@@ -557,19 +557,7 @@ func MachineFitsStatic(m model.Machine, j model.Job, n model.Needs, now time.Tim
 	if !j.Here && j.SnapshotRef == "" && j.WorkDir != "" && m.SSHHost != "local" && m.Name != "local" {
 		return false
 	}
-	if WaitsForVMs(m) && !j.Here {
-		return false
-	}
-	if takesOnlyMacJobs(m) && !j.Here && j.Container == nil && (!asksForMac(n) || !m.HasFeature("macos-vm")) {
-		return false // host work stays off a Mac; macOS jobs need its macOS image
-	}
-	if !featuresFit(m, n) {
-		return false
-	}
-	if IsWindowsVMJob(j) && !m.HasFeature("windows-vm") && !NativeWindows(m) {
-		return false // a Windows job's own VM takes no other job
-	}
-	if nativeWindowsRefusal(m, j) != "" {
+	if !RunsKind(m, j, n) || nativeWindowsRefusal(m, j) != "" {
 		return false
 	}
 	if !fitsDocker(m, j, n) {
@@ -586,6 +574,36 @@ func MachineFitsStatic(m model.Machine, j model.Job, n model.Needs, now time.Tim
 		return false
 	}
 	if n.GPUMemMB > 0 && m.TotalGPUMemMB(n.Features...) < n.GPUMemMB {
+		return false
+	}
+	return true
+}
+
+// RunsKind says whether m runs the kind of work j is, with needs n,
+// whatever it is doing now and however busy it is: its features, OS and
+// VMs. Fleet capabilities ask it of each machine as it is and as it would
+// be after a setting change. A Windows machine without Git for Windows
+// runs Windows jobs once someone installs it (nativeWindowsRefusal).
+func RunsKind(m model.Machine, j model.Job, n model.Needs) bool {
+	if m.EphemeralJob != "" {
+		return false // a Windows job's VM runs its own job only
+	}
+	if WaitsForVMs(m) && !j.Here {
+		return false
+	}
+	if takesOnlyMacJobs(m) && !j.Here && j.Container == nil && (!asksForMac(n) || !m.HasFeature("macos-vm")) {
+		return false // host work stays off a Mac; macOS jobs need its macOS image
+	}
+	if !featuresFit(m, n) {
+		return false
+	}
+	if IsWindowsVMJob(j) && !m.HasFeature("windows-vm") && !NativeWindows(m) {
+		return false // a Windows job's own VM takes no other job
+	}
+	if NativeWindows(m) && !j.Here && !IsWindowsVMJob(j) {
+		return false // a Windows machine runs Windows jobs only
+	}
+	if j.Container != nil && (m.Docker == nil || (j.Container.GPU && !m.HasFeature("cuda"))) {
 		return false
 	}
 	return true

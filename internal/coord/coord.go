@@ -781,6 +781,10 @@ func (c *Coordinator) Submit(j model.Job) (model.Job, error) {
 		j.DedupeKey = hex.EncodeToString(sum[:8])
 	}
 	if machines, err := c.store.ListMachines(); err == nil {
+		// A job nothing can ever run is refused, not queued forever.
+		if why := RefuseImpossible(machines, j); why != "" {
+			return j, errors.New(why)
+		}
 		if why := sched.RefuseOversized(machines, j); why != "" {
 			return j, errors.New(why)
 		}
@@ -1762,6 +1766,10 @@ func (c *Coordinator) addRoutes(mux *http.ServeMux, remote bool) {
 		}
 		writeJSON(w, ms, err)
 	}))
+	mux.HandleFunc("GET /capabilities", withVersion(func(w http.ResponseWriter, r *http.Request) {
+		caps, err := c.Capabilities()
+		writeJSON(w, caps, err)
+	}))
 	// Stop using, use again, auto-sleep, what it runs and check again: from the
 	// coordinator's machine for any machine; from another joined machine
 	// only for itself (a person at a laptop stops using that laptop).
@@ -1845,6 +1853,8 @@ func (c *Coordinator) addRoutes(mux *http.ServeMux, remote bool) {
 			WindowsVMs  *bool `json:"windows_vms"`
 			MacOSVMs    *bool `json:"macos_vms"`
 			LinuxVM     *bool `json:"linux_vm"`
+			// MCP names the agent session that asks, for the log line.
+			MCP string `json:"mcp"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 			http.Error(w, err.Error(), 400)
@@ -1853,16 +1863,20 @@ func (c *Coordinator) addRoutes(mux *http.ServeMux, remote bool) {
 		if in.Interactive == nil {
 			in.Interactive = in.Desktop
 		}
+		from := "the CLI or MCP"
+		if in.MCP != "" {
+			from = "MCP (" + sessionLabel(in.MCP) + ")"
+		}
 		var err error
 		if in.AutoSleep != nil {
-			err = c.SetAutoSleepFrom(r.PathValue("name"), *in.AutoSleep, "the CLI or MCP")
+			err = c.SetAutoSleepFrom(r.PathValue("name"), *in.AutoSleep, from)
 		}
 		if in.Interactive != nil && err == nil {
-			err = c.SetInteractiveFrom(r.PathValue("name"), *in.Interactive, "the CLI or MCP")
+			err = c.SetInteractiveFrom(r.PathValue("name"), *in.Interactive, from)
 		}
 		for key, on := range map[string]*bool{"windows_vms": in.WindowsVMs, "macos_vms": in.MacOSVMs, "linux_vm": in.LinuxVM} {
 			if on != nil && err == nil {
-				err = c.SetCapabilityFrom(r.PathValue("name"), key, *on, "the CLI or MCP")
+				err = c.SetCapabilityFrom(r.PathValue("name"), key, *on, from)
 			}
 		}
 		writeJSON(w, map[string]string{"machine": r.PathValue("name")}, err)
@@ -2173,6 +2187,19 @@ func featuresMatch(m model.Machine, features []string) bool {
 }
 
 func explainRefusalsWhy(j model.Job, n model.Needs, machines []model.MachineStatus, usageByMachine map[string]sched.MachineUsage, now time.Time) (why, room string) {
+	// When no machine runs it now: a machine building its Windows image
+	// says so first, then a machine that runs it once one of its settings
+	// is on names the command.
+	plainAll := make([]model.Machine, len(machines))
+	for i, m := range machines {
+		plainAll[i] = m.Machine
+	}
+	if why, ok := sched.WindowsVMWait(plainAll, n.Features); ok && why != sched.WindowsVMsOff {
+		return why, ""
+	}
+	if why, ok := settingWait(plainAll, j, n); ok {
+		return why, ""
+	}
 	var featMatch, paused []model.MachineStatus
 	for _, m := range machines {
 		if !m.Online && !m.Paused() {

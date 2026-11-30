@@ -23,7 +23,11 @@ func TestQueuedJobsSealedSecretsSurviveARestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A darwin-only job never starts here, so it stays queued across the restart.
+	// A job only an offline machine runs never starts here, so it stays
+	// queued across the restart.
+	if err := c.store.UpsertMachine(model.Machine{Name: "away", OS: "linux", Features: []string{"linux", "no-such-feature"}}); err != nil {
+		t.Fatal(err)
+	}
 	j, err := c.Submit(model.Job{
 		Command: "true", Kind: "k", Detached: true, NoCache: true,
 		SecretNames:   []string{"API_KEY"},

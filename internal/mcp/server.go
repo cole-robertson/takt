@@ -60,9 +60,37 @@ type CancelInput struct {
 
 type EmptyInput struct{}
 
+type MachineSettingInput struct {
+	Machine string `json:"machine" jsonschema:"the machine's name, as the capabilities tool lists it"`
+	Setting string `json:"setting" jsonschema:"windows (Windows VMs), macos (macOS VMs) or linux_vm (a Mac's Linux VM for container jobs)"`
+	On      bool   `json:"on" jsonschema:"true turns it on, false turns it off"`
+}
+
 // ServeStdio runs the Takt MCP server over stdin/stdout.
 func ServeStdio(ctx context.Context, stateDir string) error {
-	client := coord.NewClient(stateDir)
+	return newServer(coord.NewClient(stateDir)).Run(ctx, &mcp.StdioTransport{})
+}
+
+// sessionLabel names the agent session calling, for the coordinator's log
+// of a setting it changed: its MCP client and TAKT_SESSION when set, else
+// the directory it works in.
+func sessionLabel(req *mcp.CallToolRequest) string {
+	label := "an agent"
+	if req != nil && req.Session != nil {
+		if params := req.Session.InitializeParams(); params != nil && params.ClientInfo != nil && params.ClientInfo.Name != "" {
+			label = params.ClientInfo.Name
+		}
+	}
+	if s := os.Getenv("TAKT_SESSION"); s != "" {
+		return label + ", " + s
+	}
+	if wd, err := os.Getwd(); err == nil {
+		label += " in " + filepath.Base(wd)
+	}
+	return label
+}
+
+func newServer(client *coord.Client) *mcp.Server {
 	srv := mcp.NewServer(&mcp.Implementation{
 		Name:    "takt",
 		Version: "0.1.0",
@@ -70,7 +98,7 @@ func ServeStdio(ctx context.Context, stateDir string) error {
 
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "submit",
-		Description: "Queue a command; Takt places it wherever there is room by what it needs, never on a named machine. Linux jobs run in the project's own container (its devcontainer or Dockerfile); darwin and xcode jobs run in a fresh macOS VM. Give job to run a job named in the project's takt.yml instead of a command. Leave features empty by default. Use here only for this machine's running services or attached devices. Returns immediately with the final result if it finishes within 10s, otherwise returns job_id and state. " + queueNeverVetoes,
+		Description: "Queue a command; Takt places it wherever there is room by what it needs, never on a named machine. Linux jobs run in the project's own container (its devcontainer or Dockerfile); darwin and xcode jobs run in a fresh macOS VM. Give job to run a job named in the project's takt.yml instead of a command. Leave features empty by default. Use here only for this machine's running services or attached devices. For special needs, check the capabilities tool first: a job no machine can ever run is refused with the reason. Returns immediately with the final result if it finishes within 10s, otherwise returns job_id and state. " + queueNeverVetoes,
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in SubmitInput) (*mcp.CallToolResult, any, error) {
 		named, err := resolveJob(&in)
 		if err != nil {
@@ -263,7 +291,45 @@ func ServeStdio(ctx context.Context, stateDir string) error {
 		return jsonResult(ms), nil, nil
 	})
 
-	return srv.Run(ctx, &mcp.StdioTransport{})
+	mcp.AddTool(srv, &mcp.Tool{
+		Name: "capabilities",
+		Description: "What the fleet can run. Check it before submitting a job with special needs (darwin, xcode, windows, a GPU capability such as cuda, more cores or memory than usual). For each capability: available (machines that run it now; asleep ones Takt wakes), possible (machines that could after a change, with the reason and the command), unavailable (why no machine ever can), and the most cores, memory and GPU memory one job gets. " +
+			"If a capability is unavailable, tell the user plainly that the fleet can't run that job and why; don't submit it. " +
+			"If it is possible through a setting (the route has setting), you may turn it on with machine_setting. " +
+			"If the route has ask_user (a machine not used for jobs, offline, waiting for login, or needing setup), only the person can change it: ask them, e.g. \"laptop could run this but isn't used for jobs; can you turn it on?\" (takt use-again laptop, or the dashboard's ⋯ menu → Run jobs here). Never use a machine again yourself.",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ EmptyInput) (*mcp.CallToolResult, any, error) {
+		caps, err := client.Capabilities(ctx)
+		if err != nil {
+			return nil, nil, err
+		}
+		return jsonResult(caps), nil, nil
+	})
+
+	mcp.AddTool(srv, &mcp.Tool{
+		Name: "machine_setting",
+		Description: "Turn one of a machine's capability settings on or off: windows (run Windows jobs in VMs: a Linux x86_64 machine with KVM; its first image takes about an hour and 25 GB), macos (run macOS jobs in VMs on a Mac) or linux_vm (run container jobs in a Mac's Linux VM). " +
+			"Turn one on when a job needs it and the capabilities tool lists it as possible through that setting. Turn one off only when the user asked you to: off stops that kind of job there, and Windows off deletes the machine's Windows image. " +
+			"Whether a machine runs jobs at all, Interactive and auto-sleep are the person's settings and aren't changed here. The coordinator logs the change as from MCP and this session.",
+	}, func(ctx context.Context, req *mcp.CallToolRequest, in MachineSettingInput) (*mcp.CallToolResult, any, error) {
+		key := coord.SettingKey(in.Setting)
+		if key == "" {
+			return nil, nil, fmt.Errorf("no setting %q: windows, macos or linux_vm (running jobs at all, Interactive and auto-sleep are the person's)", in.Setting)
+		}
+		if err := client.SetCapabilityFromMCP(ctx, in.Machine, key, in.On, sessionLabel(req)); err != nil {
+			return nil, nil, err
+		}
+		state := "off"
+		if in.On {
+			state = "on"
+		}
+		text := fmt.Sprintf("%s %s for %s", in.Setting, state, in.Machine)
+		if in.On {
+			text += "; the machine gets ready by itself (an image download or build), and jobs that need it wait for it"
+		}
+		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}}, nil, nil
+	})
+
+	return srv
 }
 
 // resolveJob finds the takt.yml job a submit names, from work_dir (else
