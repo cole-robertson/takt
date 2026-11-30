@@ -31,14 +31,13 @@ func TestNormalizeKindAvoidsShellFragments(t *testing.T) {
 			cmd:  `cd ~/.cache/cww-foo && script/takt-ci rest`,
 			want: "script/takt-ci rest",
 		},
-		{
-			cmd:  `mise x shellcheck@0.11.0 -- shellcheck script/takt-ci`,
-			want: "shellcheck",
-		},
-		{
-			cmd:  `bundle exec rspec spec/foo_spec.rb`,
-			want: "rspec",
-		},
+		{cmd: `bundle exec rspec spec/foo_spec.rb`, want: "bundle exec"},
+		{cmd: `go test ./...`, want: "go test"},
+		{cmd: `FOO=1 timeout 600 cargo test --all`, want: "cargo test"},
+		{cmd: `sh -c "nice make"`, want: "make"},
+		{cmd: `python3 tools/report.py --since 1d`, want: "python3"},
+		{cmd: `$(which pytest) -q`, want: "job"},
+		{cmd: ``, want: "job"},
 	}
 	for _, tc := range cases {
 		if got := normalizeKind(tc.cmd); got != tc.want {
