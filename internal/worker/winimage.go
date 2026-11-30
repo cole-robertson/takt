@@ -457,13 +457,7 @@ func (b *winBuilder) build(ctx context.Context) error {
 			b.say("%s didn't work (exit %d); going on without it", step.What, code)
 		}
 	}
-	ver, err := winRunOutput(ctx, cl, "ver", nil)
-	if err != nil {
-		return fmt.Errorf("ver: %w", err)
-	}
-	img.Windows = strings.TrimSpace(ver)
 	img.HostKey = strings.TrimSpace(string(ssh.MarshalAuthorizedKey(hostKey)))
-	b.say("installed %s", img.Windows)
 	_, _ = winRunOutput(ctx, cl, `rmdir /s /q C:\takt\setup`, nil)
 	_, _ = winRunOutput(ctx, cl, `shutdown /s /t 3`, nil)
 	cl.Close()
@@ -493,6 +487,7 @@ func (b *winBuilder) build(ctx context.Context) error {
 		return fmt.Errorf("the test VM: %w", err)
 	}
 	b.say("the test VM answered after %.0fs:\n%s", img.BootSec, strings.TrimSpace(out))
+	img.Windows = windowsVersion(out)
 	vm.stop()
 
 	// The image is ready: point current at it.
@@ -744,4 +739,15 @@ func runWindowsImageCLI(args []string) int {
 	}
 	fmt.Fprintln(os.Stderr, "usage: takt worker windows-image <build|status>")
 	return 2
+}
+
+// windowsVersion is the line ver prints ("Microsoft Windows [Version
+// 10.0.26300.9457]") from a command's output.
+func windowsVersion(out string) string {
+	for _, l := range strings.Split(out, "\n") {
+		if l = strings.TrimSpace(l); strings.HasPrefix(l, "Microsoft Windows") {
+			return l
+		}
+	}
+	return ""
 }
