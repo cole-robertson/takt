@@ -28,7 +28,7 @@ Yes, always: most projects already have a Dockerfile or a devcontainer, so Takt 
 
 ## What about Windows?
 
-Windows-native jobs (`--feature windows`) run in a fresh Windows 11 VM per job on Linux KVM hosts, the way macOS jobs run in Tart VMs. Each host builds its own image from Microsoft's Windows 11 Enterprise Evaluation, and builds a new one before the 90-day evaluation ends. Windows machines themselves join as Linux-container workers through Docker Desktop. Cross-compiling in a Linux image (for example with `cargo-xwin`) still works and needs no VM. See [Machines](/machines/#windows).
+Windows-native jobs (`--feature windows`) run in a fresh Windows 11 VM per job on Linux KVM hosts, the way macOS jobs run in Tart VMs. Each host builds its own image from Microsoft's Windows 11 Enterprise Evaluation, and builds a new one before the 90-day evaluation ends. Windows machines themselves can't join as workers yet. Cross-compiling in a Linux image (for example with `cargo-xwin`) still works and needs no VM. See [Machines](/machines/#windows).
 
 The coordinator and workers run on Linux and macOS.
 
@@ -37,7 +37,7 @@ The coordinator and workers run on Linux and macOS.
 - A machine joins with a one-time token from `takt join-command`. Its installer is downloaded from the coordinator over TLS pinned to the coordinator's key.
 - Workers dial out to the coordinator over that pinned TLS connection and open no ports. Takt uses no SSH and no SSH keys.
 - `takt remove` revokes a machine's token; the worker uninstalls itself when it next connects.
-- On the coordinator's machine the CLI and MCP reach it through a `0600` Unix socket (`~/.local/state/takt/coord.sock`). On other joined machines they use HTTPS on the workers' port, with the worker's token and the pinned key; an unknown or revoked token is refused.
+- On the coordinator's machine the CLI and MCP reach it through a `0600` Unix socket (`coord.sock` in Takt's state directory). On other joined machines they use HTTPS on the workers' port, with the worker's token and the pinned key; an unknown or revoked token is refused.
 - Secrets are sealed to the one worker that runs the job. See [Code shipping and secrets](/code-and-secrets/).
 
 ## Why Go and SQLite?

@@ -2,7 +2,7 @@
 
 Takt is GitHub CI for your own machines, built for coding agents. Agents hand it builds and tests; it runs each one in an isolated image on whichever machine fits, and tells the agent when it is done.
 
-Name and domain: Takt, takt.now (Carmine, 2026-11-27). A takt is the pace a production line runs at.
+Name and domain: Takt, takt.now (2026-11-27). A takt is the pace a production line runs at.
 
 This file is the short version. [`docs/v2.md`](docs/v2.md) is the full record: what v2 changed, what it removed, and why.
 

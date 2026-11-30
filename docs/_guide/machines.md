@@ -22,10 +22,10 @@ takt join-command
 It prints one line like this, with a fresh token:
 
 ```sh
-curl -fsSk --pinnedpubkey 'sha256//…' https://chalk.local:7743/install | sh -s -- --token tkj_…
+curl -fsSk --pinnedpubkey 'sha256//…' https://workstation.local:7743/install | sh -s -- --token tkj_…
 ```
 
-Run that line on the machine you want to add. You can paste it in a terminal there, or run it over plain ssh: `ssh flow.local '<line>'`. The installer:
+Run that line on the machine you want to add. You can paste it in a terminal there, or run it over plain ssh: `ssh gpubox.local '<line>'`. The installer:
 
 - downloads the matching `takt` binary from the coordinator into `~/.local/bin`,
 - installs Tart on a Mac,
@@ -33,12 +33,39 @@ Run that line on the machine you want to add. You can paste it in a terminal the
 
 The download is pinned to the coordinator's key, so the line only works against your coordinator. Running it twice changes nothing. A token that nobody uses expires after a day.
 
-Linux and macOS machines can join. A Linux worker needs Docker with Compose and buildx that its user can use (on Debian or Ubuntu, `sudo apt install docker.io docker-compose-v2 docker-buildx` and `sudo usermod -aG docker $USER`). Install it before joining: the worker runs as a service that keeps running after you log out, so a group added later only reaches it after a reboot. `takt machines` says what is missing and the command that fixes it.
+Linux and macOS machines can join. A Linux worker needs Docker with Compose and buildx that its user can use:
+
+```sh
+sudo pacman -S --needed docker docker-compose docker-buildx          # Arch
+sudo dnf install moby-engine docker-compose docker-buildx             # Fedora
+sudo apt install docker.io docker-compose-v2 docker-buildx            # Debian, Ubuntu
+sudo systemctl enable --now docker && sudo usermod -aG docker $USER
+```
+
+Install it before joining: the worker runs as a service that keeps running after you log out, so a group added later only reaches it after a reboot. `takt machines` says what is missing and the command that fixes it.
+
+Joining a Linux machine also writes the systemd user slices its jobs run in (`takt.slice`, `takt-agents.slice` and `takt-jobs.slice`, see [protecting agent sessions](#protecting-agent-sessions)); nothing needs setting up by hand. Windows machines can't join as workers yet: Windows jobs run in VMs on Linux machines with KVM (see below).
+
+## Protecting agent sessions
+
+On Linux, Takt keeps jobs from taking the memory your agent sessions need with three systemd user slices, which `takt setup`, joining, `takt protect` and `takt agent` write to `~/.config/systemd/user` (or `$XDG_CONFIG_HOME/systemd/user`) and start:
+
+- `takt.slice`, the parent, capped at about 90% of the machine's memory so the desktop stays usable;
+- `takt-agents.slice`, where `takt protect --self` and `takt agent` put agent sessions, with a `MemoryLow` guarantee (a quarter of the memory, at most 16 GB) the kernel reclaims around;
+- `takt-jobs.slice`, where every job runs, which systemd-oomd stops first under memory pressure.
+
+What each machine applies depends on its distribution, and Takt says what is missing with the command that fixes it:
+
+- `MemoryLow`, `CPUWeight` and `IOWeight` need the memory, cpu and io cgroup controllers delegated to your user. Current Arch, Fedora, Debian and Ubuntu do; on an older systemd, `takt setup` prints the drop-in that delegates them.
+- Stopping jobs under memory pressure needs systemd-oomd running. Fedora and Ubuntu run it out of the box; on Arch, `sudo systemctl enable --now systemd-oomd`; on Debian, `sudo apt install systemd-oomd` first. Without it the `MemoryLow` guarantee still shields sessions.
+- Without a systemd user manager at all (a container, or a distribution without systemd), jobs still run with their memory caps, and Takt reserves headroom for sessions when it places jobs.
+
+macOS and Windows have no slices: Takt reserves memory for running agent sessions when it places jobs, and jobs run in VMs (macOS) or Job Objects (Windows) with their own memory caps.
 
 ## Remove a machine
 
 ```sh
-takt remove flow
+takt remove gpubox
 ```
 
 This revokes the machine's token and cancels its running jobs. The worker uninstalls itself the next time it connects.
@@ -68,9 +95,9 @@ A machine that fails two jobs in a row for infrastructure reasons sits out a sho
 ## Sleep and wake
 
 ```sh
-takt sleep flow
-takt wake flow
-takt machine set flow --auto-sleep on
+takt sleep gpubox
+takt wake gpubox
+takt machine set gpubox --auto-sleep on
 ```
 
 `takt sleep` suspends a machine. `takt wake` sends it a Wake-on-LAN packet and waits up to 3 minutes for its worker to come back. Both are MCP tools too.
@@ -86,17 +113,17 @@ Wake-on-LAN packets don't cross routers or Tailscale. Another awake machine on t
 ## Stop using and use again
 
 ```sh
-takt stop-using zenbook
-takt use-again zenbook
+takt stop-using laptop
+takt use-again laptop
 ```
 
-Stop using a machine you want to yourself for a while: a laptop you take on the road, a Mac you need for a demo. It takes effect at once. Takt stops every job running there, for real (its container, VM or process), and puts each back in the queue as if just submitted: the same job id, priority and sizing, and it counts as neither a failure nor a retry. Its log says "takt: zenbook was stopped, so this job went back to the queue", then shows the new run. Another machine with room runs it.
+Stop using a machine you want to yourself for a while: a laptop you take on the road, a Mac you need for a demo. It takes effect at once. Takt stops every job running there, for real (its container, VM or process), and puts each back in the queue as if just submitted: the same job id, priority and sizing, and it counts as neither a failure nor a retry. Its log says "takt: laptop was stopped, so this job went back to the queue", then shows the new run. Another machine with room runs it.
 
-Takt runs nothing on a stopped machine, and doesn't put it to sleep or wake it, for queued work or anything else. It stays joined and its stats keep showing; `takt machines`, `takt status` and the dashboard say "stopped since 14:05". `takt pause` and `takt resume` still work as other names for the same commands, and `takt machine set zenbook --paused on|off` does the same.
+Takt runs nothing on a stopped machine, and doesn't put it to sleep or wake it, for queued work or anything else. It stays joined and its stats keep showing; `takt machines`, `takt status` and the dashboard say "stopped since 14:05". `takt pause` and `takt resume` still work as other names for the same commands, and `takt machine set laptop --paused on|off` does the same.
 
 On a joined machine, `takt stop-using` and `takt use-again` with no machine name act on that machine. A joined machine can stop only itself; the coordinator's machine can stop any machine, including itself by its hostname. The dashboard has a Stop using button on each online machine, right of Auto-sleep, and a Use for jobs button on a stopped one.
 
-A queued job that only stopped machines could run, such as a `--here` job or one needing a feature only that machine has, says so, for example "waits for mac-mini to be used again", and runs once someone uses it again. A stop lasts until someone uses the machine again, through restarts of the coordinator and the machine.
+A queued job that only stopped machines could run, such as a `--here` job or one needing a feature only that machine has, says so, for example "waits for build-mac to be used again", and runs once someone uses it again. A stop lasts until someone uses the machine again, through restarts of the coordinator and the machine.
 
 ## GPUs
 
@@ -117,7 +144,7 @@ A job gets a card only for the capabilities it asked for: `cuda` and `nvenc` thr
 
 `--gpu-mem` counts the memory of the cards with the capability the job asked for. An Intel iGPU shares system memory, so it has no GPU memory of its own to reserve.
 
-When no machine offers a capability, the job waits and says so: "needs vaapi: no machine has it". An NVIDIA card whose Docker has no NVIDIA runtime shows a note on its machine with the command that adds it, and a `cuda` job says "needs cuda: chalk's Docker can't use its GPU yet (see the note on chalk)".
+When no machine offers a capability, the job waits and says so: "needs vaapi: no machine has it". An NVIDIA card whose Docker has no NVIDIA runtime shows a note on its machine with the command that adds it, and a `cuda` job says "needs cuda: gpubox's Docker can't use its GPU yet (see the note on gpubox)".
 
 Metal in a macOS VM is Apple's paravirtualized GPU: Metal works, but it is slower than the Mac's own GPU and lacks some of its features, so check that a Metal-heavy job runs there before relying on it.
 
@@ -129,10 +156,10 @@ A Mac downloads its VM images by itself after joining. It shows as getting ready
 
 ## Windows
 
-Windows jobs (`--feature windows`, or `runs-on: windows` in `takt.yml`) run like GitHub's hosted Windows runners: each in a fresh Windows 11 VM that is thrown away afterwards. The VMs run on Linux x86_64 machines with KVM (chalk and flow), at most two at a time on each.
+Windows jobs (`--feature windows`, or `runs-on: windows` in `takt.yml`) run like GitHub's hosted Windows runners: each in a fresh Windows 11 VM that is thrown away afterwards. The VMs run on Linux x86_64 machines with KVM, at most two at a time on each.
 
 ```sh
-takt run --name "fastframe: windows tests" --feature windows --cores 4 --mem 8G -- cargo test --workspace
+takt run --name "myapp: windows tests" --feature windows --cores 4 --mem 8G -- cargo test --workspace
 ```
 
 - **The command** goes to `cmd.exe` as it is (`cmd /c` semantics): `takt run --feature windows -- cargo build` runs `cargo build`, and a command with `&&` or pipes can be one quoted string. PowerShell is there as `powershell`, and Git for Windows' `bash` as on GitHub's runners.
@@ -144,18 +171,20 @@ takt run --name "fastframe: windows tests" --feature windows --cores 4 --mem 8G 
 
 ### Where the image comes from
 
-No image is kept anywhere: each KVM host builds its own, the way [dockur/windows](https://github.com/dockur/windows) does. It downloads Windows 11 Enterprise Evaluation from Microsoft's own servers (about 8 GB), the virtio drivers from Fedora, Git for Windows and OpenSSH from GitHub, and installs Windows unattended. That takes about 20 minutes on chalk (12 to download, 8 to install and set up); the machine shows a note with how far it is ("Windows image: downloading Windows 34% of 7.7 GB", then installing, setting up, and a test boot), and Windows jobs wait for it: "needs windows: chalk is building its Windows image (34%)". Other jobs run there meanwhile.
+No image is kept anywhere: each KVM host builds its own, the way [dockur/windows](https://github.com/dockur/windows) does. It downloads Windows 11 Enterprise Evaluation from Microsoft's own servers (about 8 GB), the virtio drivers from Fedora, Git for Windows and OpenSSH from GitHub, and installs Windows unattended. That takes about 20 minutes on a fast connection (12 to download, 8 to install and set up); the machine shows a note with how far it is ("Windows image: downloading Windows 34% of 7.7 GB", then installing, setting up, and a test boot), and Windows jobs wait for it: "needs windows: gpubox is building its Windows image (34%)". Other jobs run there meanwhile.
 
 The evaluation runs 90 days, which suits throwaway test VMs. From day 85 the host builds a new image beside the old one, which serves jobs until the new one replaces it; at 90 days an image that couldn't be replaced stops taking jobs. A failed build is tried again after an hour, with the error in the note and the whole log in `build.log` next to the image.
 
-The image lives in `/mnt/scratch-disk/takt/images/windows` (or in the worker's cache when there is no scratch disk, which the note says), and needs 60 GB free to build. `TAKT_WINDOWS_IMAGE_DIR` moves it; `TAKT_WINDOWS_VMS=off` in the worker's environment keeps a machine out of Windows VMs.
+The image lives in `images/windows` in Takt's cache directory (see [where Takt keeps its files](/cli-and-mcp/#files)), so `TAKT_CACHE_DIR` moves it with the rest, and needs 60 GB free to build. `TAKT_WINDOWS_IMAGE_DIR` moves just the image; `TAKT_WINDOWS_VMS=off` in the worker's environment keeps a machine out of Windows VMs.
 
 ### Setting up a KVM host
 
-The worker needs libvirt, QEMU and the OVMF firmware, and the user in the `kvm` group (most distros open `/dev/kvm` to logged-in users already). Until they are in, the machine shows a note with the command, for example on Arch:
+The worker needs libvirt, QEMU and the OVMF firmware, and the user in the `kvm` group (most distros open `/dev/kvm` to logged-in users already). Until they are in, the machine shows a note with the command for its distribution:
 
 ```sh
-sudo pacman -S --needed libvirt qemu-system-x86 qemu-img edk2-ovmf
+sudo pacman -S --needed libvirt qemu-system-x86 qemu-img edk2-ovmf                                   # Arch
+sudo dnf install libvirt-client libvirt-daemon-driver-qemu qemu-kvm qemu-img edk2-ovmf               # Fedora
+sudo apt install libvirt-clients libvirt-daemon libvirt-daemon-driver-qemu qemu-system-x86 qemu-utils ovmf   # Debian, Ubuntu
 ```
 
 Takt uses libvirt's per-user session (`qemu:///session`): no system daemon to enable, no `libvirt` group, and no bridge or firewall changes, since jobs only need outbound network through QEMU. No TPM emulator or Secure Boot firmware is needed either: the answer file skips Windows 11's TPM and Secure Boot checks, as dockur's does. Each job's VM is named `takt-win-<job>-r<attempt>`; `virsh -c qemu:///session list` shows the running ones, and the worker destroys those of jobs that ended and deletes their disks. Each VM runs in a scope of its own in `takt-jobs.slice` (`takt-vm-<name>.scope`), capped at its memory plus 1 GB, so it never counts as your session even when your own `virsh` started libvirt's daemon.
