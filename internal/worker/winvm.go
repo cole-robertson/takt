@@ -710,6 +710,9 @@ func startWinVM(ctx context.Context, img winImage, name, dir string, cores, memM
 		}
 		if _, lastErr = virsh(ctx, "create", xmlPath); lastErr == nil {
 			vm.port = port
+			if err := adoptVMScope(name, memMB); err != nil {
+				fmt.Fprintf(os.Stderr, "takt: %s stays in libvirt's cgroup: %v\n", name, err)
+			}
 			return vm, nil
 		}
 	}

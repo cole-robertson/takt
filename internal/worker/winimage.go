@@ -541,6 +541,9 @@ func (b *winBuilder) install(ctx context.Context, img winImage, varsTemplate, na
 	if _, err := virsh(ctx, "create", xmlPath); err != nil {
 		return nil, nil, err
 	}
+	if err := adoptVMScope(name, d.MemMB); err != nil {
+		b.say("the VM stays in libvirt's cgroup: %v", err)
+	}
 	fail := func(err error) (*ssh.Client, ssh.PublicKey, error) {
 		dctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
