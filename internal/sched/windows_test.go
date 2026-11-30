@@ -74,6 +74,19 @@ func TestWindowsJobsGoWhereTheImageIsReady(t *testing.T) {
 	}
 }
 
+// A Windows job that asks for less than Windows 11 needs reserves what its
+// VM gets.
+func TestAWindowsVMReservesWhatWindowsNeeds(t *testing.T) {
+	j := model.Job{Needs: model.Needs{Features: []string{"windows"}}, SnapshotRef: "x", WorkDir: "/w"}
+	if n := EffectiveNeeds(j, nil); n.MemMB != 4096 || n.Cores != 2 {
+		t.Fatalf("%+v", n)
+	}
+	j.Needs.MemMB, j.Needs.Cores = 16384, 8
+	if n := EffectiveNeeds(j, nil); n.MemMB != 16384 || n.Cores != 8 {
+		t.Fatalf("%+v", n)
+	}
+}
+
 func TestWindowsWaitSaysWhatTheHostsAreDoing(t *testing.T) {
 	chalk := winHost("chalk")
 	chalk.Readiness = []model.ReadyItem{{What: "Windows image", Detail: "downloading Windows 34% of 7.7 GB", Percent: 34}}

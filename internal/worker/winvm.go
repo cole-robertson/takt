@@ -538,7 +538,8 @@ type winDomain struct {
 // XML is the domain's libvirt definition: q35 with UEFI, Hyper-V
 // enlightenments (Windows runs much faster with them), a virtio disk, the
 // install discs on SATA, and user-mode networking with the SSH port
-// forwarded to localhost only. The NIC is an e1000e, which Windows drives
+// forwarded to localhost only. The clock is UTC, as is Windows' time zone
+// in the image (the answer file sets it). The NIC is an e1000e, which Windows drives
 // without extra drivers: jobs only need outbound traffic, through QEMU.
 func (d winDomain) XML() string {
 	esc := xmlEscape
@@ -570,7 +571,7 @@ func (d winDomain) XML() string {
   <cpu mode='host-passthrough' check='none' migratable='off'>
     <topology sockets='1' dies='1' cores='%d' threads='1'/>
   </cpu>
-  <clock offset='localtime'>
+  <clock offset='utc'>
     <timer name='rtc' tickpolicy='catchup'/>
     <timer name='pit' tickpolicy='delay'/>
     <timer name='hpet' present='no'/>

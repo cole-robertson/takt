@@ -428,6 +428,12 @@ func EffectiveNeeds(j model.Job, history map[string]model.HistoryStats) model.Ne
 	} else if maxMem > n.MemMB {
 		n.MemMB = maxMem
 	}
+	// A Windows VM holds at least what Windows 11 needs, whatever the job
+	// asked: the worker starts it with no less.
+	if IsWindowsVMJob(j) {
+		n.MemMB = max(n.MemMB, MinWindowsVMMemMB)
+		n.Cores = max(n.Cores, MinWindowsVMCores)
+	}
 	// Sidecars run beside the job and count toward what it holds.
 	if side := SidecarMemMB(j, history); side > 0 {
 		n.SidecarMemMB = side
@@ -571,8 +577,13 @@ func featuresFit(m model.Machine, n model.Needs) bool {
 // MaxMacVMs is how many macOS VMs one Mac may run at once.
 const MaxMacVMs = 2
 
-// MaxWindowsVMs is how many Windows VMs one KVM host runs at once.
-const MaxWindowsVMs = 2
+// MaxWindowsVMs is how many Windows VMs one KVM host runs at once, and a
+// Windows VM's least memory and cores (Windows 11's minimum).
+const (
+	MaxWindowsVMs     = 2
+	MinWindowsVMMemMB = 4096
+	MinWindowsVMCores = 2
+)
 
 // IsWindowsVMJob says whether j runs in a fresh Windows VM: it asks for
 // windows and ships its checkout (a --here job runs on its machine).
