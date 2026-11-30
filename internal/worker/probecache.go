@@ -57,7 +57,7 @@ func staticProbeKey() string {
 func computeStaticProbe() staticProbe {
 	features := probeFeatures()
 	docker := ProbeDocker()
-	if docker == nil && linuxVMAvailable() {
+	if docker == nil && linuxVMOn() && linuxVMAvailable() {
 		docker = linuxVMDocker() // a Mac runs container jobs in its Linux VM, started on demand
 		features = append(features, "linux-vm")
 	}

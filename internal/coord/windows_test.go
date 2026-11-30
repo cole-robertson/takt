@@ -49,7 +49,8 @@ func leaseCoordinator(t *testing.T) *Coordinator {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { c.Close() })
-	for _, m := range []model.Machine{{Name: "workstation", SSHHost: "local", Online: true}, {Name: "gpubox", Link: true, Online: true}, {Name: "laptop", Link: true, Online: true, PausedSince: time.Now()}} {
+	on := true
+	for _, m := range []model.Machine{{Name: "workstation", SSHHost: "local", Online: true, WindowsVMs: &on}, {Name: "gpubox", Link: true, Online: true, WindowsVMs: &on}, {Name: "laptop", Link: true, Online: true, PausedSince: time.Now(), WindowsVMs: &on}, {Name: "desk", Link: true, Online: true}} {
 		if err := c.store.UpsertMachine(m); err != nil {
 			t.Fatal(err)
 		}

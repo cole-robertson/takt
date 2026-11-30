@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -414,6 +415,9 @@ func lockImageDir(dir string) (func(), error) {
 		lock.Close()
 		return nil, errWinBuildRunning
 	}
+	// Who holds it, so turning Windows VMs off stops this process by its own PID.
+	_ = lock.Truncate(0)
+	_, _ = lock.WriteAt([]byte(strconv.Itoa(os.Getpid())+"\n"), 0)
 	return func() { lock.Close() }, nil
 }
 

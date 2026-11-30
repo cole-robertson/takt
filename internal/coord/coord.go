@@ -63,6 +63,8 @@ type Config struct {
 	ReapFn func(ctx context.Context, m model.Machine, keep []string, grace time.Duration) ([]string, error)
 	// InteractiveFn replaces applying Interactive mode on a machine's worker (test hook).
 	InteractiveFn func(ctx context.Context, m model.Machine, on bool) error
+	// CapabilitiesFn replaces telling a machine's worker its settings (test hook).
+	CapabilitiesFn func(ctx context.Context, m model.Machine, caps worker.Capabilities) error
 }
 
 const (
@@ -113,6 +115,7 @@ type Coordinator struct {
 	attached          map[string][]string // primaryJobID -> attachedJobIDs
 	sealedSecrets     map[string]map[string]string
 	interactiveFn     func(ctx context.Context, m model.Machine, on bool) error // tests replace applying Interactive mode on a machine
+	capabilitiesFn    func(ctx context.Context, m model.Machine, caps worker.Capabilities) error
 	draining          bool
 	stopping          bool
 	startedAt         time.Time
@@ -174,6 +177,7 @@ func New(cfg Config) (*Coordinator, error) {
 		reapInterval:      reapInterval(cfg.ReapInterval),
 		reapFn:            cfg.ReapFn,
 		interactiveFn:     cfg.InteractiveFn,
+		capabilitiesFn:    cfg.CapabilitiesFn,
 		hbState:           map[string]*machineHeartbeat{},
 		telemetryLatest:   map[string]*model.MachineTelemetry{},
 		telemetryHist:     map[string][]model.TelemetryPoint{},
@@ -447,8 +451,10 @@ func (c *Coordinator) triggerTick() {
 
 // StartLoops runs the background scheduler, reattaches running jobs, and starts the machine prober.
 func (c *Coordinator) StartLoops() {
+	c.migrateCapabilities()
 	c.reattachRunningJobs()
 	go c.applyLocalInteractive()
+	go c.applyLocalCapabilities()
 	go func() {
 		t := time.NewTicker(2 * time.Second)
 		defer t.Stop()
@@ -596,6 +602,7 @@ func (c *Coordinator) probeRemote(m model.Machine, fresh bool) error {
 		if cur, ok, _ := c.store.GetMachine(m.Name); ok {
 			keepCoordinatorFields(&updated, cur)
 		}
+		settleCapabilities(&updated)
 		updated.Online = true
 		updated.OfflineSince = time.Time{}
 		updated.LastProbeAt = now
@@ -675,6 +682,7 @@ func (c *Coordinator) storeLocalProbe(m, updated model.Machine) {
 	if cur, ok, _ := c.store.GetMachine(m.Name); ok {
 		keepCoordinatorFields(&updated, cur)
 	}
+	settleCapabilities(&updated)
 	if updated.Version == "" {
 		updated.Version = m.Version
 	}
@@ -1617,6 +1625,7 @@ func (c *Coordinator) Status() (model.StatusSummary, error) {
 		}
 		item := model.MachineStatus{Machine: m}
 		item.State = m.MachineState()
+		item.Runs = m.Capabilities()
 		item.InteractiveOn, item.InteractiveCores, item.InteractiveMemMB = m.InteractiveMode(), sched.InteractiveCores(m), sched.InteractiveMem(m)
 		if m.Name != "local" && m.SSHHost != "local" {
 			item.SleepWhyNot = m.Power.WhyNot()
@@ -1745,7 +1754,7 @@ func (c *Coordinator) addRoutes(mux *http.ServeMux, remote bool) {
 		}
 		writeJSON(w, ms, err)
 	}))
-	// Stop using, use again, auto-sleep and check again: from the
+	// Stop using, use again, auto-sleep, what it runs and check again: from the
 	// coordinator's machine for any machine; from another joined machine
 	// only for itself (a person at a laptop stops using that laptop).
 	onlyItself := func(w http.ResponseWriter, r *http.Request, name string) bool {
@@ -1825,6 +1834,9 @@ func (c *Coordinator) addRoutes(mux *http.ServeMux, remote bool) {
 			AutoSleep   *bool `json:"auto_sleep"`
 			Interactive *bool `json:"interactive"`
 			Desktop     *bool `json:"desktop"` // its name before Interactive, from an older CLI
+			WindowsVMs  *bool `json:"windows_vms"`
+			MacOSVMs    *bool `json:"macos_vms"`
+			LinuxVM     *bool `json:"linux_vm"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 			http.Error(w, err.Error(), 400)
@@ -1839,6 +1851,11 @@ func (c *Coordinator) addRoutes(mux *http.ServeMux, remote bool) {
 		}
 		if in.Interactive != nil && err == nil {
 			err = c.SetInteractiveFrom(r.PathValue("name"), *in.Interactive, "the CLI or MCP")
+		}
+		for key, on := range map[string]*bool{"windows_vms": in.WindowsVMs, "macos_vms": in.MacOSVMs, "linux_vm": in.LinuxVM} {
+			if on != nil && err == nil {
+				err = c.SetCapabilityFrom(r.PathValue("name"), key, *on, "the CLI or MCP")
+			}
 		}
 		writeJSON(w, map[string]string{"machine": r.PathValue("name")}, err)
 	}))

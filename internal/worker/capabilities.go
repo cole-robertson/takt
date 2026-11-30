@@ -1,0 +1,151 @@
+package worker
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"takt.now/takt/internal/paths"
+)
+
+// Capabilities are what this machine runs besides containers, as the
+// coordinator set them (takt machine set, or the machine's menu on the
+// dashboard): Windows VMs, and on a Mac macOS VMs and the Linux VM its
+// container jobs run in. The coordinator sends them each time the worker
+// connects and when someone changes one; the worker keeps them in a file,
+// since the probe, the image keepers and the image build run in processes
+// of their own. nil is never set: Windows VMs off, a Mac's VMs on.
+type Capabilities struct {
+	WindowsVMs *bool `json:"windows_vms,omitempty"`
+	MacOSVMs   *bool `json:"macos_vms,omitempty"`
+	LinuxVM    *bool `json:"linux_vm,omitempty"`
+}
+
+// Args are caps as `takt worker capabilities` takes them.
+func (c Capabilities) Args() []string {
+	var out []string
+	for _, kv := range []struct {
+		key string
+		on  *bool
+	}{{"windows_vms", c.WindowsVMs}, {"macos_vms", c.MacOSVMs}, {"linux_vm", c.LinuxVM}} {
+		if kv.on != nil {
+			out = append(out, kv.key+"="+onOff(*kv.on))
+		}
+	}
+	return out
+}
+
+func onOff(on bool) string {
+	if on {
+		return "on"
+	}
+	return "off"
+}
+
+// capabilitiesPath is the file the settings live in. It is in the cache
+// directory, with the Windows image it governs: wiping the cache takes
+// both, and the coordinator sends the settings again when the worker
+// connects.
+func capabilitiesPath() string { return filepath.Join(paths.CacheDir(), "capabilities.json") }
+
+func readCapabilities() Capabilities {
+	var c Capabilities
+	if raw, err := os.ReadFile(capabilitiesPath()); err == nil {
+		_ = json.Unmarshal(raw, &c)
+	}
+	return c
+}
+
+func writeCapabilities(c Capabilities) error {
+	p := capabilitiesPath()
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		return err
+	}
+	raw, _ := json.MarshalIndent(c, "", "  ")
+	tmp := fmt.Sprintf("%s.%d.tmp", p, os.Getpid())
+	if err := os.WriteFile(tmp, raw, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, p)
+}
+
+// windowsVMsOn says whether this machine's Windows VMs are on. Off unless
+// the coordinator turned them on; TAKT_WINDOWS_VMS=off keeps them off
+// whatever it says (tests run on machines that may have them on).
+func windowsVMsOn() bool {
+	if os.Getenv("TAKT_WINDOWS_VMS") == "off" {
+		return false
+	}
+	c := readCapabilities()
+	return c.WindowsVMs != nil && *c.WindowsVMs
+}
+
+// macOSVMsOn says whether this Mac runs macOS jobs in VMs: on unless turned off.
+func macOSVMsOn() bool {
+	c := readCapabilities()
+	return c.MacOSVMs == nil || *c.MacOSVMs
+}
+
+// linuxVMOn says whether this Mac runs container jobs in its Linux VM: on
+// unless turned off.
+func linuxVMOn() bool {
+	c := readCapabilities()
+	return c.LinuxVM == nil || *c.LinuxVM
+}
+
+// ApplyCapabilities keeps caps and acts on them, saying what it did. With
+// Windows VMs off it stops an image build or download and deletes this
+// machine's Windows image; running jobs' VMs finish first. What a Mac
+// turned off it stops downloading. The probe is computed again, so the
+// coordinator sees what the machine now offers.
+func ApplyCapabilities(caps Capabilities) []string {
+	old := readCapabilities()
+	var lines []string
+	if err := writeCapabilities(caps); err != nil {
+		return []string{"couldn't keep the settings: " + err.Error()}
+	}
+	if strings.Join(old.Args(), " ") != strings.Join(caps.Args(), " ") {
+		_ = os.Remove(staticProbeCachePath())
+		lines = append(lines, "settings: "+strings.Join(caps.Args(), " "))
+	}
+	if caps.WindowsVMs != nil && !*caps.WindowsVMs {
+		lines = append(lines, removeWindowsImage()...)
+	}
+	return lines
+}
+
+// runCapabilitiesCLI is `takt worker capabilities key=on|off ...`.
+func runCapabilitiesCLI(args []string) int {
+	usage := func() int {
+		fmt.Fprintln(os.Stderr, "usage: takt worker capabilities [windows_vms=on|off] [macos_vms=on|off] [linux_vm=on|off]")
+		return 2
+	}
+	if len(args) == 0 {
+		fmt.Println(strings.Join(readCapabilities().Args(), " "))
+		return 0
+	}
+	caps := readCapabilities()
+	for _, a := range args {
+		key, val, ok := strings.Cut(a, "=")
+		if !ok || (val != "on" && val != "off") {
+			return usage()
+		}
+		on := val == "on"
+		switch key {
+		case "windows_vms":
+			caps.WindowsVMs = &on
+		case "macos_vms":
+			caps.MacOSVMs = &on
+		case "linux_vm":
+			caps.LinuxVM = &on
+		default:
+			return usage()
+		}
+	}
+	for _, l := range ApplyCapabilities(caps) {
+		fmt.Println(l)
+	}
+	return 0
+}

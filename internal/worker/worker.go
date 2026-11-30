@@ -298,6 +298,9 @@ func RunExec(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 
 // runMacJob checks the snapshot out and runs the job in a fresh macOS VM.
 func runMacJob(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
+	if !macOSVMsOn() {
+		return ExecResult{ExitCode: 1, InfraError: "macOS VMs are off on this Mac"}
+	}
 	if !macVMReady() {
 		return ExecResult{ExitCode: 1, InfraError: "macOS VMs aren't ready on this Mac yet"}
 	}
@@ -335,7 +338,9 @@ func runContainerJob(ctx context.Context, req ExecRequest, out io.Writer) ExecRe
 	}
 	req.objectsDir = objects
 	var res ExecResult
-	if runtime.GOOS == "darwin" {
+	if runtime.GOOS == "darwin" && !linuxVMOn() {
+		res = ExecResult{ExitCode: 1, InfraError: "the Linux VM for containers is off on this Mac"}
+	} else if runtime.GOOS == "darwin" {
 		res = runContainerInLinuxVM(ctx, req, repoRoot, out) // a Mac's Linux jobs run in its VM
 	} else {
 		res = runInContainer(ctx, req, repoRoot, out)
@@ -406,6 +411,8 @@ func RunCLI(args []string) int {
 		return 0
 	case "vm-container":
 		return runVMContainer()
+	case "capabilities":
+		return runCapabilitiesCLI(args[1:])
 	case "windows-image":
 		return runWindowsImageCLI(args[1:])
 	case "windows-run":
