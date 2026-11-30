@@ -185,43 +185,48 @@ A Mac downloads its VM images by itself after joining. It shows as getting ready
 
 ## Windows
 
-Windows jobs (`--feature windows`, or `runs-on: windows` in `takt.yml`) run like GitHub's hosted Windows runners: each in a fresh Windows 11 VM that is thrown away afterwards. The VMs run on Linux x86_64 machines with KVM, at most two at a time on each.
+Windows jobs (`--feature windows`, or `runs-on: windows` in `takt.yml`) run like GitHub's hosted Windows runners: each in a fresh Windows 11 VM that is thrown away afterwards, on a worker of its own. The VMs run on Linux x86_64 machines with KVM, at most two at a time on each.
 
 ```sh
 takt run --name "myapp: windows tests" --feature windows --cores 4 --mem 8G -- cargo test --workspace
 ```
 
 - **The command** goes to `cmd.exe` as it is (`cmd /c` semantics): `takt run --feature windows -- cargo build` runs `cargo build`, and a command with `&&` or pipes can be one quoted string. PowerShell is there as `powershell`, and Git for Windows' `bash` as on GitHub's runners.
-- **The checkout** is copied into the VM as `C:\w`, uncommitted changes included, with a shallow `.git` (the snapshot and `origin/main`, like a checkout with fetch depth 1). Symlinks arrive as files naming their target, as Git for Windows checks them out. `--artifact` files come back before the VM goes.
-- **Secrets and `--env`** are set in the job's environment in the VM only. A `PATH` or `HOME` from Linux is left out.
-- **The image** has Git for Windows and OpenSSH (Takt reaches the VM over SSH on a localhost port), and no sleep, Windows Update, search indexing or Defender scans of `C:`. A project's `[prepare]` step, a POSIX command, doesn't run there.
-- **Speed:** a job's VM answers 10 to 25 seconds after it starts, so a short command takes about 20 seconds in all.
-- **Sizes:** the VM gets the job's cores (at least 2) and memory (at least 4 GB, what Windows 11 needs); its memory is the job's cap.
+- **The checkout** is the job's snapshot, uncommitted changes included, checked out in the VM by Git for Windows. `--artifact` files come back before the VM goes.
+- **Secrets and `--env`** reach the job's environment in the VM only. A `PATH` or `HOME` from Linux is left out.
+- **Memory:** the VM gets the job's cores (at least 2) and memory (at least 4 GB, what Windows 11 needs). Inside, the job runs in a Windows Job Object capped at its memory; a job that hits the cap runs again once with more, as on Linux.
+- **Speed:** a job's VM boots and its worker dials in 14 to 17 seconds after it starts, so a short command takes 16 to 19 seconds in all.
+
+### How a Windows job runs
+
+Each job gets an ephemeral worker, like GitHub's ephemeral runners. The coordinator mints a token good for that one job and asks a KVM host to boot a fresh VM from its Windows image, with a small disc holding the coordinator's Windows build of `takt` and how to reach the coordinator. At boot, the image starts that worker; it dials in as a machine of its own (`win-<job>-r<attempt>`, never shown among the machines and never given other work), and the coordinator runs the job there the way it runs any job: it ships the checkout, starts the job, streams its log and collects its artifacts. Then the host destroys the VM and its disk, and the coordinator forgets the machine. So every Windows job runs Takt's own Windows code.
+
+A coordinator without a Windows build in its `bin` directory, or a host whose worker is older, runs the job the earlier way: the host's worker drives the VM over SSH.
 
 ### Where the image comes from
 
-No image is kept anywhere: each KVM host builds its own, the way [dockur/windows](https://github.com/dockur/windows) does. It downloads Windows 11 Enterprise Evaluation from Microsoft's own servers (about 8 GB), the virtio drivers from Fedora, Git for Windows and OpenSSH from GitHub, and installs Windows unattended. That takes about 20 minutes on a fast connection (12 to download, 8 to install and set up); the machine shows a note with how far it is ("Windows image: downloading Windows 34% of 7.7 GB", then installing, setting up, and a test boot), and Windows jobs wait for it: "needs windows: gpubox is building its Windows image (34%)". Other jobs run there meanwhile.
+The image is Windows 11 Pro, the same Windows Omarchy's Windows VM installs through [dockur/windows](https://github.com/dockur/windows): the ISO from Microsoft's own download servers, installed unattended, with the virtio drivers from Fedora and Git for Windows and OpenSSH from GitHub. It isn't activated, so it runs indefinitely, which suits VMs that live for one job.
 
-The evaluation runs 90 days, which suits throwaway test VMs. From day 85 the host builds a new image beside the old one, which serves jobs until the new one replaces it; at 90 days an image that couldn't be replaced stops taking jobs. A failed build is tried again after an hour, with the error in the note and the whole log in `build.log` next to the image.
+It is built once in the fleet. The first KVM host to ask the coordinator gets the build; the others show "waiting for gpubox to build the Windows image (34%)" and Windows jobs say "needs windows: gpubox is building its Windows image (34%)". The builder checks that a copy of the image boots and answers, then pushes it, compressed, to the coordinator's registry, and the other hosts pull it from there. If the registry can't hold it without going under its free-space reserve, each host builds its own. Building takes about 10 minutes once Windows is downloaded (Setup about 9, the rest under a minute; the 8.5 GB download takes 10 minutes to an hour depending on the line), sharing under 2 minutes, and a pull about a minute and a half, test boot included. Other jobs run on the machines meanwhile.
 
-The image lives in `images/windows` in Takt's cache directory (see [where Takt keeps its files](/cli-and-mcp/#files)), so `TAKT_CACHE_DIR` moves it with the rest, and needs 60 GB free to build. `TAKT_WINDOWS_IMAGE_DIR` moves just the image; `TAKT_WINDOWS_VMS=off` in the worker's environment keeps a machine out of Windows VMs.
+A machine someone stopped using, and a laptop running on its battery, neither builds nor downloads the image. A build or download that fails is tried again quietly, after 10 minutes, 30 minutes, 2 hours and then every 6 hours, and shows once in the dashboard's event log, where Retry now starts it again at once. The whole log is in `build.log` next to the image.
+
+The image lives in Takt's cache directory, under `images/windows` (`TAKT_CACHE_DIR` moves it, with the rest of the cache), and a build needs 60 GB free there. `TAKT_WINDOWS_VMS=off` in the worker's environment keeps a machine out of Windows VMs.
 
 ### Setting up a KVM host
 
-The worker needs libvirt, QEMU and the OVMF firmware, and the user in the `kvm` group (most distros open `/dev/kvm` to logged-in users already). Until they are in, the machine shows a note with the command for its distribution:
+The worker needs libvirt, QEMU and the OVMF firmware, and the user in the `kvm` group (most distros open `/dev/kvm` to logged-in users already). Until they are in, the machine shows a note with the command, for example on Arch:
 
 ```sh
-sudo pacman -S --needed libvirt qemu-system-x86 qemu-img edk2-ovmf                                   # Arch
-sudo dnf install libvirt-client libvirt-daemon-driver-qemu qemu-kvm qemu-img edk2-ovmf               # Fedora
-sudo apt install libvirt-clients libvirt-daemon libvirt-daemon-driver-qemu qemu-system-x86 qemu-utils ovmf   # Debian, Ubuntu
+sudo pacman -S --needed libvirt qemu-system-x86 qemu-img edk2-ovmf
 ```
 
-Takt uses libvirt's per-user session (`qemu:///session`): no system daemon to enable, no `libvirt` group, and no bridge or firewall changes, since jobs only need outbound network through QEMU. No TPM emulator or Secure Boot firmware is needed either: the answer file skips Windows 11's TPM and Secure Boot checks, as dockur's does. Each job's VM is named `takt-win-<job>-r<attempt>`; `virsh -c qemu:///session list` shows the running ones, and the worker destroys those of jobs that ended and deletes their disks. Each VM runs in a scope of its own in `takt-jobs.slice` (`takt-vm-<name>.scope`), capped at its memory plus 1 GB, so it never counts as your session even when your own `virsh` started libvirt's daemon.
+Takt uses libvirt's per-user session (`qemu:///session`): no system daemon to enable, no `libvirt` group, and no bridge or firewall changes, since jobs only need outbound network through QEMU. No TPM emulator or Secure Boot firmware is needed either: the answer file skips Windows 11's TPM and Secure Boot checks, as dockur's does. Each job's VM is named `takt-winvm-<job>-r<attempt>`; `virsh -c qemu:///session list` shows the running ones, and the worker destroys those of jobs that ended and deletes their disks. Each VM runs in a scope of its own in `takt-jobs.slice` (`takt-vm-<name>.scope`), capped at its memory plus 1 GB, so it never counts as your session even when your own `virsh` started libvirt's daemon.
 
 ```sh
 takt worker windows-image status       # where the image is and how far a build got
 takt worker windows-image build        # build one now, in the foreground
-takt worker windows-run -- cmd /c ver  # this checkout in a fresh VM, without a coordinator
+takt worker windows-run -- cmd /c ver  # this checkout in a fresh VM over SSH, without a coordinator
 ```
 
-Windows machines themselves join as Linux-container workers through Docker Desktop. Windows-only software that needs real hardware attached stays outside Takt.
+Windows machines themselves can't join as workers yet. Windows-only software that needs real hardware attached stays outside Takt.

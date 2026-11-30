@@ -28,7 +28,7 @@ Yes, always: most projects already have a Dockerfile or a devcontainer, so Takt 
 
 ## What about Windows?
 
-Windows-native jobs (`--feature windows`) run in a fresh Windows 11 VM per job on Linux KVM hosts, the way macOS jobs run in Tart VMs. Each host builds its own image from Microsoft's Windows 11 Enterprise Evaluation, and builds a new one before the 90-day evaluation ends. Windows machines themselves can't join as workers yet. Cross-compiling in a Linux image (for example with `cargo-xwin`) still works and needs no VM. See [Machines](/machines/#windows).
+Windows-native jobs (`--feature windows`) run in a fresh Windows 11 VM per job on Linux KVM hosts, the way macOS jobs run in Tart VMs, each on a Takt worker of its own inside the VM. One host builds the Windows 11 Pro image from Microsoft's download servers and the others pull it from the coordinator. Windows machines themselves can't join as workers yet. Cross-compiling in a Linux image (for example with `cargo-xwin`) still works and needs no VM. See [Machines](/machines/#windows).
 
 The coordinator and workers run on Linux and macOS.
 
