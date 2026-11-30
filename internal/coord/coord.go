@@ -32,19 +32,20 @@ import (
 )
 
 const (
-	HeartbeatInterval   = 2 * time.Second
-	OfflineThreshold    = 12 * time.Second
-	OfflineRetryBase    = 3 * time.Second
-	OfflineRetryMax     = 15 * time.Second
+	// ProbeInterval is how often each connected machine is probed for its
+	// live numbers.
+	ProbeInterval       = 2 * time.Second
 	DefaultTimeout      = 3600
 	TelemetryHistoryCap = 48
 )
 
+// ReconnectGrace is how long a joined machine may stay unconnected after
+// the coordinator starts before it shows as offline: its worker dials
+// again within seconds.
+var ReconnectGrace = 15 * time.Second
+
 type Config struct {
-	StateDir          string
-	HeartbeatInterval time.Duration                                                     // Optional override (default 5s)
-	OfflineThreshold  time.Duration                                                     // Optional override (default 12s)
-	ProbeFn           func(ctx context.Context, m model.Machine) (model.Machine, error) // Optional test hook
+	StateDir string
 	// ReapInterval is how often each worker is swept for job processes the
 	// coordinator no longer runs. Zero means ReapInterval outside tests and
 	// off inside them (so a test never stops this machine's real jobs);
@@ -78,56 +79,46 @@ func SocketPath(stateDir string) string {
 }
 
 type Coordinator struct {
-	win               *winLeases // the Windows image's build lease (windows.go)
-	winOnce           sync.Once
-	stateDir          string
-	id                string // CoordinatorID: names the jobs this coordinator starts, so its reaper stops only those
-	logsDir           string
-	store             *store.Store
-	hub               *link.Hub
-	tokens            *tokenStore
-	linkCert          tls.Certificate
-	linkPin           string
-	linkPort          string
-	registry          *registry.Server
-	registryToken     string                  // jobs on the coordinator's own machine use it
-	wokeAt            map[string]time.Time    // when Takt last sent a machine a wake packet
-	lastBusy          map[string]time.Time    // when a machine last ran a job, for auto-sleep
-	sleepFn           func(name string) error // tests replace Sleep and Wake in the power tick
-	wakeFn            func(ctx context.Context, name string) (time.Duration, error)
-	mu                sync.Mutex
-	held              map[string]string    // job -> why it waits for a machine being woken, from the last tick
-	wakeSince         map[string]time.Time // when Takt began waking an asleep machine for work
-	cancels           map[string]context.CancelFunc
-	runDone           map[string]chan struct{}            // job attempt -> closed when the goroutine running it returns
-	requeueing        map[string]string                   // job -> why it waits: its stopped machine is still ending its last run
-	stopFn            func(m model.Machine, jobID string) // tests replace stopping a job on a worker
-	waiters           map[string][]chan model.Job
-	attached          map[string][]string // primaryJobID -> attachedJobIDs
-	sealedSecrets     map[string]map[string]string
-	interactiveFn     func(ctx context.Context, m model.Machine, on bool) error // tests replace applying Interactive mode on a machine
-	capabilitiesFn    func(ctx context.Context, m model.Machine, caps worker.Capabilities) error
-	draining          bool
-	stopping          bool
-	startedAt         time.Time
-	heartbeatInterval time.Duration
-	offlineThreshold  time.Duration
-	probeFn           func(ctx context.Context, m model.Machine) (model.Machine, error)
-	reapInterval      time.Duration
-	reapFn            func(ctx context.Context, m model.Machine, keep []string, grace time.Duration) ([]string, error)
-	hbState           map[string]*machineHeartbeat
-	telemetryLatest   map[string]*model.MachineTelemetry
-	telemetryHist     map[string][]model.TelemetryPoint
-	tickCh            chan struct{}
-	stopCh            chan struct{}
-}
-
-type machineHeartbeat struct {
-	lastSeen     time.Time
-	missed       int
-	nextRetryAt  time.Time
-	retryBackoff time.Duration
-	probing      bool
+	win             *winLeases // the Windows image's build lease (windows.go)
+	winOnce         sync.Once
+	stateDir        string
+	id              string // CoordinatorID: names the jobs this coordinator starts, so its reaper stops only those
+	logsDir         string
+	store           *store.Store
+	hub             *link.Hub
+	tokens          *tokenStore
+	linkCert        tls.Certificate
+	linkPin         string
+	linkPort        string
+	registry        *registry.Server
+	registryToken   string                  // jobs on the coordinator's own machine use it
+	wokeAt          map[string]time.Time    // when Takt last sent a machine a wake packet
+	lastBusy        map[string]time.Time    // when a machine last ran a job, for auto-sleep
+	sleepFn         func(name string) error // tests replace Sleep and Wake in the power tick
+	wakeFn          func(ctx context.Context, name string) (time.Duration, error)
+	mu              sync.Mutex
+	held            map[string]string    // job -> why it waits for a machine being woken, from the last tick
+	wakeSince       map[string]time.Time // when Takt began waking an asleep machine for work
+	cancels         map[string]context.CancelFunc
+	runDone         map[string]chan struct{}            // job attempt -> closed when the goroutine running it returns
+	requeueing      map[string]string                   // job -> why it waits: its stopped machine is still ending its last run
+	stopFn          func(m model.Machine, jobID string) // tests replace stopping a job on a worker
+	waiters         map[string][]chan model.Job
+	attached        map[string][]string // primaryJobID -> attachedJobIDs
+	sealedSecrets   map[string]map[string]string
+	interactiveFn   func(ctx context.Context, m model.Machine, on bool) error // tests replace applying Interactive mode on a machine
+	capabilitiesFn  func(ctx context.Context, m model.Machine, caps worker.Capabilities) error
+	draining        bool
+	stopping        bool
+	startedAt       time.Time
+	reapInterval    time.Duration
+	reapFn          func(ctx context.Context, m model.Machine, keep []string, grace time.Duration) ([]string, error)
+	probing         map[string]bool                                                   // machines with a probe under way
+	probeFn         func(ctx context.Context, m model.Machine) (model.Machine, error) // tests replace probing a worker
+	telemetryLatest map[string]*model.MachineTelemetry
+	telemetryHist   map[string][]model.TelemetryPoint
+	tickCh          chan struct{}
+	stopCh          chan struct{}
 }
 
 func New(cfg Config) (*Coordinator, error) {
@@ -142,38 +133,27 @@ func New(cfg Config) (*Coordinator, error) {
 	if err != nil {
 		return nil, err
 	}
-	hbInterval := cfg.HeartbeatInterval
-	if hbInterval <= 0 {
-		hbInterval = HeartbeatInterval
-	}
-	offThresh := cfg.OfflineThreshold
-	if offThresh <= 0 {
-		offThresh = OfflineThreshold
-	}
 	c := &Coordinator{
-		stateDir:          cfg.StateDir,
-		id:                CoordinatorID(cfg.StateDir),
-		logsDir:           logsDir,
-		store:             st,
-		cancels:           map[string]context.CancelFunc{},
-		runDone:           map[string]chan struct{}{},
-		requeueing:        map[string]string{},
-		waiters:           map[string][]chan model.Job{},
-		attached:          map[string][]string{},
-		sealedSecrets:     map[string]map[string]string{},
-		startedAt:         time.Now(),
-		heartbeatInterval: hbInterval,
-		offlineThreshold:  offThresh,
-		probeFn:           cfg.ProbeFn,
-		reapInterval:      reapInterval(cfg.ReapInterval),
-		reapFn:            cfg.ReapFn,
-		interactiveFn:     cfg.InteractiveFn,
-		capabilitiesFn:    cfg.CapabilitiesFn,
-		hbState:           map[string]*machineHeartbeat{},
-		telemetryLatest:   map[string]*model.MachineTelemetry{},
-		telemetryHist:     map[string][]model.TelemetryPoint{},
-		tickCh:            make(chan struct{}, 1),
-		stopCh:            make(chan struct{}),
+		stateDir:        cfg.StateDir,
+		id:              CoordinatorID(cfg.StateDir),
+		logsDir:         logsDir,
+		store:           st,
+		cancels:         map[string]context.CancelFunc{},
+		runDone:         map[string]chan struct{}{},
+		requeueing:      map[string]string{},
+		waiters:         map[string][]chan model.Job{},
+		attached:        map[string][]string{},
+		sealedSecrets:   map[string]map[string]string{},
+		startedAt:       time.Now(),
+		reapInterval:    reapInterval(cfg.ReapInterval),
+		reapFn:          cfg.ReapFn,
+		interactiveFn:   cfg.InteractiveFn,
+		capabilitiesFn:  cfg.CapabilitiesFn,
+		probing:         map[string]bool{},
+		telemetryLatest: map[string]*model.MachineTelemetry{},
+		telemetryHist:   map[string][]model.TelemetryPoint{},
+		tickCh:          make(chan struct{}, 1),
+		stopCh:          make(chan struct{}),
 	}
 	// Ensure local machine exists on startup.
 	local := worker.Probe("local", "local")
@@ -476,7 +456,7 @@ func (c *Coordinator) StartLoops() {
 		}()
 	}
 	go func() {
-		t := time.NewTicker(c.heartbeatInterval)
+		t := time.NewTicker(ProbeInterval)
 		defer t.Stop()
 		c.probeAllMachines()
 		for {
@@ -497,86 +477,52 @@ func (c *Coordinator) probeAllMachines() {
 	}
 	var wg sync.WaitGroup
 	for _, m := range machines {
-		m := m
-		if m.SSHHost == "local" {
+		switch {
+		case m.SSHHost == "local":
 			c.storeLocalProbe(m, worker.Probe(m.Name, "local"))
-			continue
-		}
-
-		c.mu.Lock()
-		hb, ok := c.hbState[m.Name]
-		if !ok {
-			ls := m.LastProbeAt
-			if ls.IsZero() {
-				ls = time.Now()
+		case c.hub.Connected(m.Name):
+			c.mu.Lock()
+			busy := c.probing[m.Name]
+			c.probing[m.Name] = true
+			c.mu.Unlock()
+			if busy {
+				continue // a slow worker still answering the last one
 			}
-			hb = &machineHeartbeat{lastSeen: ls, retryBackoff: OfflineRetryBase}
-			c.hbState[m.Name] = hb
-		}
-		if hb.probing {
-			c.mu.Unlock()
-			continue
-		}
-		now := time.Now()
-		if !m.Online && !hb.nextRetryAt.IsZero() && now.Before(hb.nextRetryAt) {
-			c.mu.Unlock()
-			continue
-		}
-		hb.probing = true
-		c.mu.Unlock()
-
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			defer func() {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				_ = c.probeRemote(m, false)
 				c.mu.Lock()
-				if st, ok := c.hbState[m.Name]; ok {
-					st.probing = false
-				}
+				delete(c.probing, m.Name)
 				c.mu.Unlock()
 			}()
-			c.probeRemoteMachine(m)
-		}()
+		case m.Link && m.Online && time.Since(c.startedAt) > ReconnectGrace:
+			// Not back since the coordinator started.
+			c.markOffline(m.Name)
+		}
 	}
 	wg.Wait()
 	c.triggerTick()
 }
 
-// ProbeTimeout bounds one heartbeat probe. Reaching the host is bounded much
-// tighter by the SSH dial and keepalive timeouts (4 s); this only caps how
-// long a reachable but busy worker may take to print its numbers.
+// ProbeTimeout caps how long a connected but busy worker may take to
+// answer a probe.
 const ProbeTimeout = 15 * time.Second
 
-func (c *Coordinator) probeRemoteMachine(m model.Machine) { _ = c.probeRemote(m, false) }
-
-// probeRemote probes a joined machine and records what it found, or that
-// it didn't answer; fresh has it detect its power settings again.
+// probeRemote probes a joined machine and records what it found; fresh has
+// it detect its power settings again. A machine that doesn't answer keeps
+// its last numbers: while its link is up it is online, only busy.
 func (c *Coordinator) probeRemote(m model.Machine, fresh bool) error {
-	probeTimeout := ProbeTimeout
-	if c.heartbeatInterval < 2*time.Second && c.heartbeatInterval < probeTimeout {
-		probeTimeout = c.heartbeatInterval
+	ctx, cancel := context.WithTimeout(context.Background(), ProbeTimeout)
+	probe := func(ctx context.Context, m model.Machine) (model.Machine, error) {
+		return c.remoteFor(m).Probe(ctx, fresh)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), probeTimeout)
-	var updated model.Machine
-	var err error
 	if c.probeFn != nil {
-		updated, err = c.probeFn(ctx, m)
-	} else {
-		updated, err = c.remoteFor(m).Probe(ctx, fresh)
+		probe = c.probeFn
 	}
+	updated, err := probe(ctx, m)
 	cancel()
-
-	now := time.Now()
 	if err == nil {
-		c.mu.Lock()
-		if hb, ok := c.hbState[m.Name]; ok {
-			hb.lastSeen = now
-			hb.missed = 0
-			hb.nextRetryAt = time.Time{}
-			hb.retryBackoff = OfflineRetryBase
-		}
-		c.mu.Unlock()
-
 		c.recordTelemetry(updated)
 		updated.Telemetry = nil
 		updated.History = nil
@@ -592,66 +538,28 @@ func (c *Coordinator) probeRemote(m model.Machine, fresh bool) error {
 		decided := settleCapabilities(&updated)
 		updated.Online = true
 		updated.OfflineSince = time.Time{}
-		updated.LastProbeAt = now
+		updated.LastProbeAt = time.Now()
 		_ = c.store.UpsertMachine(updated)
 		if decided {
 			go c.applyCapabilities(m.Name, false) // decided by this probe: tell it now
 		}
-		return nil
-	}
-
-	if m.Link && c.hub.Connected(m.Name) {
-		// Its link is up, so it is reachable, only slow to answer (busy).
-		// Keep its last numbers and never call it offline.
-		return err
-	}
-
-	// Heartbeat failed: mark offline after 2 missed heartbeats or OfflineThreshold without answer.
-	c.mu.Lock()
-	hb := c.hbState[m.Name]
-	hb.missed++
-	goOffline := !m.Online || hb.missed >= 2 || now.Sub(hb.lastSeen) >= c.offlineThreshold
-	if !m.Online {
-		// Short capped backoff while offline (3s -> 6s -> 12s -> 15s max) so resume/reboot recovers fast.
-		backoff := hb.retryBackoff
-		if backoff <= 0 {
-			backoff = OfflineRetryBase
-		}
-		if c.heartbeatInterval < backoff {
-			backoff = c.heartbeatInterval
-		}
-		hb.nextRetryAt = now.Add(backoff)
-		if hb.retryBackoff < OfflineRetryMax {
-			hb.retryBackoff *= 2
-			if hb.retryBackoff > OfflineRetryMax {
-				hb.retryBackoff = OfflineRetryMax
-			}
-		}
-	}
-	c.mu.Unlock()
-
-	if !goOffline {
-		return err
-	}
-
-	wasOnline := m.Online
-	// This copy of m was read before the probe; keep what changed meanwhile
-	// (a machine marked asleep while the probe ran stays asleep).
-	if cur, ok, _ := c.store.GetMachine(m.Name); ok {
-		keepCoordinatorFields(&m, cur)
-		m.ShutDownAt = cur.ShutDownAt
-	}
-	m.Online = false
-	if m.OfflineSince.IsZero() {
-		m.OfflineSince = now
-	}
-	m.LastProbeAt = now
-	_ = c.store.UpsertMachine(m)
-
-	if wasOnline {
-		c.failRunningJobsOnOfflineMachine(m)
 	}
 	return err
+}
+
+// markOffline records that a machine's link is down. Its jobs keep running
+// on its worker, and their attach loops pick them up again when it
+// reconnects.
+func (c *Coordinator) markOffline(name string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	m, ok, _ := c.store.GetMachine(name)
+	if !ok || !m.Online {
+		return
+	}
+	m.Online = false
+	m.OfflineSince = time.Now()
+	_ = c.store.UpsertMachine(m)
 }
 
 // storeLocalProbe records a probe of the coordinator's own machine.
@@ -708,30 +616,6 @@ func (c *Coordinator) CheckAgain(name string) (model.MachineStatus, error) {
 		}
 	}
 	return model.MachineStatus{}, fmt.Errorf("no machine named %q", name)
-}
-
-func (c *Coordinator) failRunningJobsOnOfflineMachine(m model.Machine) {
-	if m.Link {
-		// Its jobs keep running on the worker; their attach loops reattach when
-		// it reconnects, or retry them after LinkReattachWait.
-		return
-	}
-	running, err := c.store.ListJobsByStates(model.StateRunning)
-	if err != nil {
-		return
-	}
-	for _, j := range running {
-		if j.Machine != m.Name {
-			continue
-		}
-		c.mu.Lock()
-		if cancel, ok := c.cancels[j.ID]; ok {
-			cancel()
-			delete(c.cancels, j.ID)
-		}
-		c.mu.Unlock()
-		c.handleInfraFailure(j, m, "worker "+m.Name+" went offline", 0)
-	}
 }
 
 // Submit registers a job, handling supersede and in-flight dedupe.

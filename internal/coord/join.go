@@ -588,16 +588,8 @@ func (c *Coordinator) linkConnected(name string, hello link.Hello) {
 	}
 	m.AsleepSince = time.Time{}
 	_ = c.store.UpsertMachine(m)
-	c.mu.Lock()
-	if _, ok := c.hbState[name]; !ok {
-		c.hbState[name] = &machineHeartbeat{lastSeen: time.Now(), retryBackoff: OfflineRetryBase}
-	}
-	if hb := c.hbState[name]; hb != nil {
-		hb.nextRetryAt = time.Time{}
-	}
-	c.mu.Unlock()
 	fmt.Fprintf(os.Stderr, "takt: %s connected (takt %s, %s/%s)\n", name, hello.Version, hello.OS, hello.Arch)
-	go c.probeRemoteMachine(m)
+	go c.probeRemote(m, false) // it is online once it answers
 	// Its worker may have restarted or rebooted: send its Interactive mode again.
 	go c.applyInteractive(name)
 	go c.applyCapabilities(name, false)
@@ -618,6 +610,7 @@ func (c *Coordinator) linkConnected(name string, hello link.Hello) {
 
 func (c *Coordinator) linkDisconnected(name string) {
 	fmt.Fprintf(os.Stderr, "takt: %s disconnected\n", name)
+	c.markOffline(name)
 	m, ok, _ := c.store.GetMachine(name)
 	if !ok {
 		return
@@ -640,7 +633,6 @@ func (c *Coordinator) linkDisconnected(name string) {
 			}
 		}()
 	}
-	go c.probeRemoteMachine(m)
 }
 
 // DozedAfter is how long an idle auto-sleep machine stays away before Takt

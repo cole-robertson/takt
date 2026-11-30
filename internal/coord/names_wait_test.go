@@ -2,10 +2,7 @@ package coord
 
 import (
 	"context"
-	"fmt"
 	"os"
-	"path/filepath"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -220,113 +217,5 @@ func TestWaitSurvivesCoordinatorRestart(t *testing.T) {
 		}
 	case <-waitCtx.Done():
 		t.Fatalf("timed out waiting for job across coordinator restart")
-	}
-}
-
-func TestHeartbeatOfflineRescheduleAndRecovery(t *testing.T) {
-	stateDir := t.TempDir()
-	var alive atomic.Bool
-	alive.Store(true)
-
-	c, err := New(Config{
-		StateDir:          stateDir,
-		HeartbeatInterval: 40 * time.Millisecond,
-		OfflineThreshold:  90 * time.Millisecond,
-		ProbeFn: func(ctx context.Context, m model.Machine) (model.Machine, error) {
-			if !alive.Load() {
-				return model.Machine{}, fmt.Errorf("fake worker %s suspended", m.Name)
-			}
-			m.Online = true
-			m.MemAvailMB = 16000
-			return m, nil
-		},
-	})
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	defer c.Close()
-
-	// Register a fake remote worker that is initially online.
-	remote := model.Machine{
-		Name:       "fake-laptop",
-		SSHHost:    "fake-laptop.local",
-		OS:         "linux",
-		Arch:       "amd64",
-		Cores:      8,
-		MemTotalMB: 16384,
-		MemAvailMB: 14000,
-		Online:     true,
-		Features:   []string{"linux", "amd64"},
-	}
-	if err := c.AddMachine(remote); err != nil {
-		t.Fatalf("AddMachine: %v", err)
-	}
-
-	// Seed a running job currently executing on fake-laptop (can also run on local).
-	now := time.Now()
-	if err := c.store.SaveJob(model.Job{
-		ID:        "job-on-laptop",
-		Command:   "echo rescheduled-ok",
-		WorkDir:   t.TempDir(),
-		Kind:      "hb-test",
-		Priority:  model.PriorityCheck,
-		State:     model.StateRunning,
-		Machine:   "fake-laptop",
-		Detached:  true,
-		Needs:     model.Needs{Cores: 1, MemMB: 128},
-		LogPath:   filepath.Join(stateDir, "logs", "job-on-laptop.log"),
-		CreatedAt: now,
-		StartedAt: now,
-	}); err != nil {
-		t.Fatal(err)
-	}
-
-	c.StartLoops()
-	time.Sleep(100 * time.Millisecond)
-
-	// Suspend the fake worker: stop answering heartbeats.
-	alive.Store(false)
-
-	// Wait for it to be marked offline with OfflineSince set and its running job rescheduled onto local.
-	deadline := time.Now().Add(3 * time.Second)
-	var wentOffline, rescheduledDone bool
-	for time.Now().Before(deadline) {
-		m, ok, _ := c.store.GetMachine("fake-laptop")
-		if ok && !m.Online && !m.OfflineSince.IsZero() {
-			wentOffline = true
-		}
-		j, ok, _ := c.store.GetJob("job-on-laptop")
-		if ok && j.State == model.StateDone && j.Machine == "local" && j.Retries == 1 {
-			rescheduledDone = true
-		}
-		if wentOffline && rescheduledDone {
-			break
-		}
-		time.Sleep(30 * time.Millisecond)
-	}
-	if !wentOffline {
-		m, _, _ := c.store.GetMachine("fake-laptop")
-		t.Fatalf("expected fake-laptop offline with OfflineSince, got online=%v offlineSince=%v", m.Online, m.OfflineSince)
-	}
-	if !rescheduledDone {
-		j, _, _ := c.store.GetJob("job-on-laptop")
-		t.Fatalf("expected job-on-laptop rescheduled as infra failure and done on local, got state=%s machine=%s retries=%d reason=%q", j.State, j.Machine, j.Retries, j.Reason)
-	}
-
-	// Resume the fake worker: must come back online within seconds and clear OfflineSince.
-	alive.Store(true)
-	recoverDeadline := time.Now().Add(2 * time.Second)
-	recovered := false
-	for time.Now().Before(recoverDeadline) {
-		m, ok, _ := c.store.GetMachine("fake-laptop")
-		if ok && m.Online && m.OfflineSince.IsZero() {
-			recovered = true
-			break
-		}
-		time.Sleep(30 * time.Millisecond)
-	}
-	if !recovered {
-		m, _, _ := c.store.GetMachine("fake-laptop")
-		t.Fatalf("expected fake-laptop to recover online, got online=%v offlineSince=%v", m.Online, m.OfflineSince)
 	}
 }

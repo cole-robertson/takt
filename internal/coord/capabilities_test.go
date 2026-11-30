@@ -203,14 +203,14 @@ func TestWindowsVMsMigration(t *testing.T) {
 			defer mu.Unlock()
 			sent = append(sent, m.Name+" "+strings.Join(caps.Args(), " "))
 			return nil
-		},
-		ProbeFn: func(_ context.Context, m model.Machine) (model.Machine, error) {
-			return model.Machine{Name: m.Name, OS: "linux", Arch: "amd64", Link: true, Features: probes[m.Name]}, nil
 		}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(c.Close)
+	c.probeFn = func(_ context.Context, m model.Machine) (model.Machine, error) {
+		return model.Machine{Name: m.Name, OS: "linux", Arch: "amd64", Link: true, Features: probes[m.Name]}, nil
+	}
 	off := false
 	for _, m := range []model.Machine{
 		// The stored probe says no image (another build's, or stale): it
