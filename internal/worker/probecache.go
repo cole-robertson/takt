@@ -29,13 +29,11 @@ var StaticProbeTTL = 5 * time.Minute
 const staticProbeMaxAge = 2 * time.Hour
 
 type staticProbe struct {
-	Key        string              `json:"key"`
-	At         time.Time           `json:"at"`
-	Features   []string            `json:"features"`
-	Tools      []string            `json:"tools"`
-	PkgManager string              `json:"pkg_manager"`
-	Docker     *model.DockerEngine `json:"docker,omitempty"`
-	Power      *power.Info         `json:"power,omitempty"`
+	Key      string              `json:"key"`
+	At       time.Time           `json:"at"`
+	Features []string            `json:"features"`
+	Docker   *model.DockerEngine `json:"docker,omitempty"`
+	Power    *power.Info         `json:"power,omitempty"`
 }
 
 func staticProbeCachePath() string {
@@ -72,13 +70,11 @@ func computeStaticProbe() staticProbe {
 	}
 	features = appendServiceFeatures(features)
 	return staticProbe{
-		Docker:     docker,
-		Key:        staticProbeKey(),
-		At:         time.Now(),
-		Features:   features,
-		Tools:      probeTools(features),
-		PkgManager: probePkgManager(),
-		Power:      power.Detect(),
+		Docker:   docker,
+		Key:      staticProbeKey(),
+		At:       time.Now(),
+		Features: features,
+		Power:    power.Detect(),
 	}
 }
 

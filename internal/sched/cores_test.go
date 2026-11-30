@@ -90,7 +90,7 @@ func TestStockMacTakesNoJobsUntilTartVMs(t *testing.T) {
 
 func TestAMacWithVMsTakesOnlyMacJobsTwoAtATime(t *testing.T) {
 	mac := model.Machine{Name: "mac-mini", OS: "darwin", Link: true, Online: true, Cores: 10, MemTotalMB: 16384, MemAvailMB: 12000, Features: []string{"darwin", "arm64", "macos-vm", "macos-vm-xcode"}}
-	ios := model.Job{Needs: model.Needs{Cores: 4, MemMB: 4096, Features: []string{"darwin", "xcode", "ios-simulator"}, RequiredTools: []string{"bundle"}}}
+	ios := model.Job{Needs: model.Needs{Cores: 4, MemMB: 4096, Features: []string{"darwin", "xcode", "ios-simulator"}}}
 	linux := model.Job{Needs: model.Needs{Cores: 1, MemMB: 512}}
 	if !MachineFitsNow(mac, usage{}, ios, ios.Needs, time.Now()) {
 		t.Fatalf("an Xcode job didn't fit a Mac with VMs: %s", ExplainRefusal(mac, MachineUsage{}, ios, ios.Needs, nil, time.Now()))

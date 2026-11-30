@@ -1,34 +1,37 @@
 package config
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"sort"
 	"strings"
 
 	"github.com/BurntSushi/toml"
 )
 
-// Config represents a repository's project-only takt.toml.
-// Takt is a pure job runner: takt.toml declares requires, [prepare], and [secrets].
+// Config represents a repository's project-only takt.toml: the image jobs
+// run in, a [prepare] command, and [secrets].
 type Config struct {
 	Image      string                  `toml:"image"`      // run jobs in this image instead of a detected one
 	Dockerfile string                  `toml:"dockerfile"` // build jobs' image from this Dockerfile
-	Requires   []string                `toml:"requires"`   // tools a host job needs; ignored in an image
-	Prepare    PrepareConfig           `toml:"prepare"`    // runs before each job: in its image, macOS VM, or on the host
+	Prepare    PrepareConfig           `toml:"prepare"`    // runs before each job, in its container or macOS VM
 	Secrets    map[string]SecretSource `toml:"secrets"`
+
+	// Unknown lists keys Takt doesn't read, so the submitter can say so.
+	// Keys that only ever described host jobs (requires, [prepare] inputs)
+	// are left out of it: they are ignored without a word.
+	Unknown []string `toml:"-"`
 }
 
-// PrepareConfig defines the one-time per-worker setup keyed by input file hashes.
+// PrepareConfig is a command that runs before each job, where the job runs.
 type PrepareConfig struct {
-	Command  string   `toml:"command"`
-	Inputs   []string `toml:"inputs"`
-	Requires []string `toml:"requires"` // Also accepted here and merged into top-level Requires.
+	Command string `toml:"command"`
 }
+
+// retiredKeys described host jobs, which Takt no longer runs; takt.toml
+// files that still set them keep working.
+var retiredKeys = map[string]bool{"requires": true, "prepare.inputs": true, "prepare.requires": true}
 
 // SecretSource defines where a Takt env-var secret is read at submit time.
 type SecretSource struct {
@@ -71,12 +74,10 @@ func Load(path string) (*Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("parse %s: %w", path, err)
 	}
-	if undec := md.Undecoded(); len(undec) > 0 {
-		keys := make([]string, len(undec))
-		for i, k := range undec {
-			keys[i] = k.String()
+	for _, k := range md.Undecoded() {
+		if key := k.String(); !retiredKeys[key] && !retiredKeys[strings.SplitN(key, ".", 2)[0]] {
+			cfg.Unknown = append(cfg.Unknown, key)
 		}
-		return nil, fmt.Errorf("%s: unknown keys: %s", path, strings.Join(keys, ", "))
 	}
 	if cfg.Image != "" && cfg.Dockerfile != "" {
 		return nil, fmt.Errorf("%s: set image or dockerfile, not both", path)
@@ -90,48 +91,7 @@ func Load(path string) (*Config, error) {
 			return nil, fmt.Errorf("%s: secret %q cannot set both from_env and from_file", path, name)
 		}
 	}
-	if len(cfg.Prepare.Requires) > 0 {
-		seen := map[string]bool{}
-		for _, r := range cfg.Requires {
-			seen[r] = true
-		}
-		for _, r := range cfg.Prepare.Requires {
-			if !seen[r] {
-				seen[r] = true
-				cfg.Requires = append(cfg.Requires, r)
-			}
-		}
-	}
 	return &cfg, nil
-}
-
-// PrepareInputsHash returns a deterministic SHA-256 hash of prepare.command + prepare.inputs contents.
-func (c *Config) PrepareInputsHash(repoRoot string) (string, error) {
-	h := sha256.New()
-	h.Write([]byte("prepare:\n"))
-	h.Write([]byte(c.Prepare.Command))
-	h.Write([]byte("\n"))
-
-	inputs := append([]string(nil), c.Prepare.Inputs...)
-	sort.Strings(inputs)
-	for _, rel := range inputs {
-		clean := filepath.Clean(rel)
-		if filepath.IsAbs(clean) || strings.HasPrefix(clean, "..") {
-			return "", fmt.Errorf("prepare.inputs path must be inside repo: %s", rel)
-		}
-		h.Write([]byte("file:" + clean + "\n"))
-		data, err := os.ReadFile(filepath.Join(repoRoot, clean))
-		if err != nil {
-			if os.IsNotExist(err) {
-				h.Write([]byte("<missing>\n"))
-				continue
-			}
-			return "", err
-		}
-		h.Write(data)
-		h.Write([]byte("\n"))
-	}
-	return hex.EncodeToString(h.Sum(nil))[:16], nil
 }
 
 // ResolveSecrets reads the declared env-var secrets on the submitter machine.

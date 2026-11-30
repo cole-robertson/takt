@@ -136,13 +136,3 @@ func mbxContainer(ctx context.Context, image string, env map[string]string, out 
 	fmt.Fprintf(out, "takt: Cargo runs through mbx (cache %s)\n", s.CacheDir)
 	return mounts
 }
-
-// mbxHostPath is PATH for a host job with the machine's mbx as its Cargo,
-// or "" when the machine has none.
-func mbxHostPath(ctx context.Context, path string) string {
-	s, ok := mbxOnWorker(ctx)
-	if !ok {
-		return ""
-	}
-	return s.Shim + ":" + path
-}

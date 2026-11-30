@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"takt.now/takt/internal/model"
-	"takt.now/takt/internal/pkgmap"
 	"takt.now/takt/internal/store"
 )
 
@@ -53,7 +52,7 @@ type Action struct {
 	ExpectedAt   time.Time
 }
 
-// InDockerVM reports a container job on a machine whose Docker runs in a VM (macOS, colima).
+// InDockerVM reports a container job on a machine whose Docker runs in a VM (a Mac's Linux VM).
 func InDockerVM(m model.Machine, j model.Job) bool {
 	return j.Container != nil && m.OS == "darwin" && m.Docker != nil
 }
@@ -224,14 +223,6 @@ func ExplainRefusal(m model.Machine, u MachineUsage, j model.Job, n model.Needs,
 	if takesOnlyMacJobs(m) && isMacVMJob(j) && u.MacJobs >= MaxMacVMs {
 		return "runs two macOS VMs already, the most Apple allows"
 	}
-	for _, tool := range n.RequiredTools {
-		if !m.HasTool(tool) && !takesOnlyMacJobs(m) {
-			if hint := pkgmap.Hint(tool, m.OS, m.PkgManager); hint != "" {
-				return fmt.Sprintf("lacks %s (%s)", tool, hint)
-			}
-			return "lacks " + tool
-		}
-	}
 	minElasticCores := (n.Cores + 1) / 2
 	if minElasticCores < 1 {
 		minElasticCores = 1
@@ -283,24 +274,6 @@ func ExplainRefusal(m model.Machine, u MachineUsage, j model.Job, n model.Needs,
 		return "held for waiting job " + short
 	}
 	return ""
-}
-
-// ToolInstallHint returns a short package install hint for common project CLI tools.
-func ToolInstallHint(tool string) string {
-	hints := map[string]string{
-		"mutool":     "install mupdf-tools / brew install mupdf",
-		"pdftoppm":   "install poppler / brew install poppler",
-		"vips":       "install libvips / brew install vips",
-		"ffmpeg":     "install ffmpeg / brew install ffmpeg",
-		"magick":     "install imagemagick / brew install imagemagick",
-		"soffice":    "install libreoffice / brew install --cask libreoffice",
-		"tesseract":  "install tesseract / brew install tesseract",
-		"gs":         "install ghostscript / brew install ghostscript",
-		"chrome":     "install chromium / chrome-headless-shell",
-		"gitleaks":   "install gitleaks / brew install gitleaks",
-		"shellcheck": "install shellcheck / brew install shellcheck",
-	}
-	return hints[tool]
 }
 
 // EffectiveNeeds combines declared needs with learned peak RAM from history.
@@ -453,11 +426,6 @@ func MachineFitsStatic(m model.Machine, j model.Job, n model.Needs, now time.Tim
 	}
 	if !fitsDocker(m, j, n) {
 		return false
-	}
-	for _, tool := range n.RequiredTools {
-		if !m.HasTool(tool) && !takesOnlyMacJobs(m) { // a VM brings its own tools
-			return false
-		}
 	}
 	minElasticCores := (n.Cores + 1) / 2
 	if minElasticCores < 1 {
@@ -625,15 +593,12 @@ func ScoreMachine(m model.Machine, u usage, j model.Job, history map[string]mode
 		score -= 8.0
 	}
 
-	// Secondary tie-breakers: speed history, warm env, and reliability.
+	// Secondary tie-breakers: speed history and reliability.
 	if h, ok := history[store.HistoryKey(j.Kind, m.Name)]; ok && h.Samples > 0 {
 		if h.P50Sec > 0 {
 			score += 150.0 / (10.0 + h.P50Sec) // up to +15
 		}
 		score -= float64(h.InfraFails) * 15.0
-	}
-	if m.HasWarmEnv(j.EnvHash) {
-		score += 8.0
 	}
 	if !m.LastSuccessAt.IsZero() {
 		score += 2.0

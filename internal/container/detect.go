@@ -14,7 +14,7 @@ import (
 )
 
 // Detect returns the container a job in repoRoot runs in, or nil when the
-// project has no image of its own (the job then runs on the host).
+// project has no image of its own (the job then runs --here).
 // image and dockerfile come from takt.toml and win over detection.
 func Detect(repoRoot, image, dockerfile string) (*model.Container, error) {
 	if image != "" {

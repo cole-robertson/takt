@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"math"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -62,32 +61,6 @@ func saveCounters(c probeCounters) {
 			_ = os.Rename(tmp, p)
 		}
 	}
-}
-
-func probePkgManager() string {
-	if runtime.GOOS == "darwin" {
-		if _, err := exec.LookPath("brew"); err == nil {
-			return "brew"
-		}
-		if _, err := os.Stat("/opt/homebrew/bin/brew"); err == nil {
-			return "brew"
-		}
-		return "brew"
-	}
-	for _, mgr := range []struct {
-		bin  string
-		name string
-	}{
-		{"pacman", "pacman"},
-		{"apt-get", "apt"},
-		{"dnf", "dnf"},
-		{"brew", "brew"},
-	} {
-		if _, err := exec.LookPath(mgr.bin); err == nil {
-			return mgr.name
-		}
-	}
-	return ""
 }
 
 // probeTelemetry collects OmaStats-grade machine telemetry (Linux & macOS).

@@ -267,44 +267,43 @@ func hasSystemdUser() bool {
 	return err == nil
 }
 
-// Exec runs a command under native OS resource limits and streams output to out.
+// Exec runs a command in place, in one systemd scope capped at req.MemMB:
+// a --here job, or `takt run` while the coordinator is down. Only Linux
+// with a systemd user session runs jobs this way; everywhere else jobs run
+// in containers or VMs.
 func Exec(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
+	if !hasSystemdUser() {
+		msg := "jobs run in place (--here) only on Linux with a systemd user session"
+		if out != nil {
+			fmt.Fprintln(out, "takt:", msg)
+		}
+		return ExecResult{ExitCode: 1, InfraError: msg}
+	}
 	if req.TimeoutSec > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, time.Duration(req.TimeoutSec)*time.Second)
 		defer cancel()
 	}
 
-	var cmd *exec.Cmd
 	unit := fmt.Sprintf("takt-%s-r%d", sanitizeUnit(req.JobID), req.Attempt)
-	usedSystemd := false
-
-	shellCmd := req.Command
-	if runtime.GOOS == "linux" && hasSystemdUser() {
-		usedSystemd = true
-		weight := req.Cores * 100
-		if weight < 50 {
-			weight = 100
-		}
-		if req.Priority <= model.PriorityExplore {
-			weight = 25
-		}
-		args := []string{
-			"--user", "--scope", "--quiet", "--collect",
-			"--slice=takt-jobs.slice",
-			"--unit=" + unit,
-			"-p", fmt.Sprintf("CPUWeight=%d", weight),
-		}
-		if req.MemMB > 0 {
-			args = append(args, "-p", fmt.Sprintf("MemoryMax=%dM", req.MemMB), "-p", fmt.Sprintf("MemorySwapMax=%dM", req.MemMB))
-		}
-		args = append(args, "--", "sh", "-c", shellCmd)
-		cmd = exec.CommandContext(ctx, "systemd-run", args...)
-	} else if runtime.GOOS == "darwin" && req.Priority <= model.PriorityExplore {
-		cmd = exec.CommandContext(ctx, "taskpolicy", "-b", "sh", "-c", shellCmd)
-	} else {
-		cmd = exec.CommandContext(ctx, "sh", "-c", shellCmd)
+	weight := req.Cores * 100
+	if weight < 50 {
+		weight = 100
 	}
+	if req.Priority <= model.PriorityExplore {
+		weight = 25
+	}
+	args := []string{
+		"--user", "--scope", "--quiet", "--collect",
+		"--slice=takt-jobs.slice",
+		"--unit=" + unit,
+		"-p", fmt.Sprintf("CPUWeight=%d", weight),
+	}
+	if req.MemMB > 0 {
+		args = append(args, "-p", fmt.Sprintf("MemoryMax=%dM", req.MemMB), "-p", fmt.Sprintf("MemorySwapMax=%dM", req.MemMB))
+	}
+	args = append(args, "--", "sh", "-c", req.Command)
+	cmd := exec.CommandContext(ctx, "systemd-run", args...)
 
 	if req.WorkDir != "" {
 		st, err := os.Stat(req.WorkDir)
@@ -318,18 +317,18 @@ func Exec(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 		cmd.Dir = req.WorkDir
 	}
 	env := os.Environ()
+	// The runner's environment is the service manager's, which may lack the
+	// user's own tool directories; a job here finds what the user's shell does.
 	if home, err := os.UserHomeDir(); err == nil {
-		extra := []string{
+		var present []string
+		for _, d := range []string{
 			filepath.Join(home, ".local", "bin"),
 			filepath.Join(home, ".local", "share", "mise", "shims"),
 			filepath.Join(home, ".cargo", "bin"),
 			filepath.Join(home, ".nix-profile", "bin"),
-			"/opt/homebrew/bin",
 			"/usr/local/bin",
 			"/nix/var/nix/profiles/default/bin",
-		}
-		var present []string
-		for _, d := range extra {
+		} {
 			if st, err := os.Stat(d); err == nil && st.IsDir() {
 				present = append(present, d)
 			}
@@ -350,17 +349,13 @@ func Exec(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 
 	startTime := time.Now()
-	var err error
-	var memKilled bool
 	var peakWatchMB int
 	var peakWatchCores float64
-	if err = cmd.Start(); err != nil {
+	if err := cmd.Start(); err != nil {
 		return ExecResult{ExitCode: 1, InfraError: err.Error()}
 	}
 	doneWatch := make(chan struct{})
 	var watchWG sync.WaitGroup
-	pgid := cmd.Process.Pid
-	tracker := newJobTreeTracker(req.trackDir, pgid)
 	watchWG.Add(1)
 	go func() {
 		defer watchWG.Done()
@@ -373,41 +368,24 @@ func Exec(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 			case <-doneWatch:
 				return
 			case now := <-t.C:
-				if usedSystemd {
-					if ws := cgroupWorkingSetMB(cgroupPath(unit)); ws > peakWatchMB {
-						peakWatchMB = ws
-					}
-					if usec := readCgroupCPUUsec(unit); usec > 0 {
-						if prevUsec > 0 && usec > prevUsec {
-							dt := now.Sub(prevAt).Seconds()
-							if dt > 0.1 {
-								cores := (float64(usec-prevUsec) / 1e6) / dt
-								if cores > peakWatchCores {
-									peakWatchCores = cores
-								}
+				if ws := cgroupWorkingSetMB(cgroupPath(unit)); ws > peakWatchMB {
+					peakWatchMB = ws
+				}
+				if usec := readCgroupCPUUsec(unit); usec > 0 {
+					if prevUsec > 0 && usec > prevUsec {
+						if dt := now.Sub(prevAt).Seconds(); dt > 0.1 {
+							if cores := (float64(usec-prevUsec) / 1e6) / dt; cores > peakWatchCores {
+								peakWatchCores = cores
 							}
 						}
-						prevUsec = usec
-						prevAt = now
 					}
-				} else {
-					rssMB, cpuCores := tracker.sample(listProcs())
-					if rssMB > peakWatchMB {
-						peakWatchMB = rssMB
-					}
-					if cpuCores > peakWatchCores {
-						peakWatchCores = cpuCores
-					}
-					if req.MemMB > 0 && rssMB > req.MemMB {
-						memKilled = true
-						_ = syscall.Kill(-pgid, syscall.SIGKILL)
-						return
-					}
+					prevUsec = usec
+					prevAt = now
 				}
 			}
 		}
 	}()
-	err = cmd.Wait()
+	err := cmd.Wait()
 	close(doneWatch)
 	watchWG.Wait()
 
@@ -415,46 +393,20 @@ func Exec(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 	if wallSec < 0.05 {
 		wallSec = 0.05
 	}
-	res := ExecResult{}
-	if cmd.ProcessState != nil {
-		if ru, ok := cmd.ProcessState.SysUsage().(*syscall.Rusage); ok {
-			if runtime.GOOS == "darwin" {
-				res.PeakMemMB = int(ru.Maxrss / (1024 * 1024))
-			} else {
-				res.PeakMemMB = int(ru.Maxrss / 1024)
-			}
-			cpuSec := float64(ru.Utime.Sec) + float64(ru.Utime.Usec)/1e6 + float64(ru.Stime.Sec) + float64(ru.Stime.Usec)/1e6
-			if cpuSec > 0 {
-				res.AvgCPUCores = float64(int((cpuSec/wallSec)*10+0.5)) / 10.0
-			}
-		}
+	res := ExecResult{PeakMemMB: peakWatchMB}
+	// memory.peak counts page cache a build fills its cap with; the sampled
+	// working set is what the job needs. Fall back to it for short jobs.
+	if peak := readCgroupPeakMB(unit); peakWatchMB == 0 && peak > res.PeakMemMB {
+		res.PeakMemMB = peak
 	}
-	if peakWatchMB > res.PeakMemMB {
-		res.PeakMemMB = peakWatchMB
-	}
-	if usedSystemd {
-		// memory.peak counts page cache a build fills its cap with; the sampled
-		// working set is what the job needs. Fall back to it for short jobs.
-		if peak := readCgroupPeakMB(unit); peakWatchMB == 0 && peak > res.PeakMemMB {
-			res.PeakMemMB = peak
-		}
-		if usec := readCgroupCPUUsec(unit); usec > 0 {
-			avg := (float64(usec) / 1e6) / wallSec
-			res.AvgCPUCores = float64(int(avg*10+0.5)) / 10.0
-		}
+	if usec := readCgroupCPUUsec(unit); usec > 0 {
+		avg := (float64(usec) / 1e6) / wallSec
+		res.AvgCPUCores = float64(int(avg*10+0.5)) / 10.0
 	}
 	if peakWatchCores > res.AvgCPUCores {
 		res.PeakCPUCores = float64(int(peakWatchCores*10+0.5)) / 10.0
 	} else {
 		res.PeakCPUCores = res.AvgCPUCores
-	}
-	if memKilled {
-		res.ExitCode = 137
-		res.FailReason = fmt.Sprintf("killed: memory cap %s reached", formatMemCap(req.MemMB))
-		if out != nil {
-			fmt.Fprintln(out, "takt:", res.FailReason)
-		}
-		return res
 	}
 	if err == nil {
 		return res
@@ -468,7 +420,7 @@ func Exec(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 		res.ExitCode = exitErr.ExitCode()
 		ws, hasWS := exitErr.Sys().(syscall.WaitStatus)
 		sigKill := (hasWS && ws.Signaled() && ws.Signal() == syscall.SIGKILL) || res.ExitCode == 137 || res.ExitCode == -1
-		if usedSystemd && req.MemMB > 0 && ctx.Err() == nil && (readCgroupOOMKills(unit) > 0 || (sigKill && (res.PeakMemMB == 0 || res.PeakMemMB >= req.MemMB*85/100))) {
+		if req.MemMB > 0 && ctx.Err() == nil && (readCgroupOOMKills(unit) > 0 || (sigKill && (res.PeakMemMB == 0 || res.PeakMemMB >= req.MemMB*85/100))) {
 			msg := fmt.Sprintf("killed: memory cap %s reached", formatMemCap(req.MemMB))
 			res.ExitCode = 137
 			res.FailReason = msg

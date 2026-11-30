@@ -217,27 +217,6 @@ func TestExplainRefusalNamesRealCheck(t *testing.T) {
 	}
 }
 
-func TestRequiresToolBlocksPlacementWithHint(t *testing.T) {
-	now := time.Now()
-	flow := model.Machine{Name: "flow", OS: "linux", PkgManager: "pacman", Cores: 12, MemTotalMB: 32000, MemAvailMB: 26000, Online: true, Features: []string{"linux"}, Tools: []string{"vips", "chrome"}}
-	mini := model.Machine{Name: "mac-mini", OS: "darwin", PkgManager: "brew", Cores: 10, MemTotalMB: 16000, MemAvailMB: 11000, Online: true, Features: []string{"darwin"}, Tools: []string{"vips", "chrome"}}
-	chalk := model.Machine{Name: "local", OS: "linux", PkgManager: "pacman", Cores: 24, MemTotalMB: 60000, MemAvailMB: 40000, Online: true, Features: []string{"linux", "local"}, Tools: []string{"mutool", "vips", "chrome"}}
-	j := model.Job{ID: "j-req", Priority: model.PriorityCheck, State: model.StateQueued, Needs: model.Needs{Cores: 4, MemMB: 4096, RequiredTools: []string{"mutool", "vips"}}}
-
-	if MachineFitsStatic(flow, j, j.Needs, now) {
-		t.Fatalf("expected flow without mutool to be rejected")
-	}
-	if !MachineFitsStatic(chalk, j, j.Needs, now) {
-		t.Fatalf("expected local with mutool+vips to fit")
-	}
-	if reason := ExplainRefusal(flow, MachineUsage{}, j, j.Needs, nil, now); reason != "lacks mutool (sudo pacman -S --needed mupdf-tools)" {
-		t.Fatalf("unexpected linux refusal reason: %q", reason)
-	}
-	if reason := ExplainRefusal(mini, MachineUsage{}, j, j.Needs, nil, now); reason != "lacks mutool (brew install mupdf)" {
-		t.Fatalf("unexpected darwin refusal reason: %q", reason)
-	}
-}
-
 func TestLearnedSizingAndOverAskHint(t *testing.T) {
 	hist := map[string]model.HistoryStats{
 		"unit\x00flow": {

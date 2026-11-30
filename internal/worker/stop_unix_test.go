@@ -59,57 +59,6 @@ func TestParseProcListAndDescendants(t *testing.T) {
 	}
 }
 
-// A job that daemonizes a child (pg_ctl start, setsid, nohup) must still lose
-// that child when it is stopped, after the child has left its process group
-// and its parent has exited.
-func TestStopKillsDaemonThatLeftTheJobTree(t *testing.T) {
-	setsid := "setsid"
-	if _, err := exec.LookPath("setsid"); err != nil {
-		if _, err := exec.LookPath("perl"); err != nil {
-			t.Skip("neither setsid nor perl installed")
-		}
-		setsid = `perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' --` // macOS has no setsid(1)
-	}
-	dir := t.TempDir()
-	pidFile := filepath.Join(dir, "daemon.pid")
-	leader := exec.Command("sh", "-c", setsid+" sh -c 'echo $$ > "+pidFile+"; exec sleep 300' & sleep 300")
-	leader.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	if err := leader.Start(); err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = syscall.Kill(-leader.Process.Pid, syscall.SIGKILL); _ = leader.Wait() }()
-	var daemon int
-	for i := 0; i < 50 && daemon == 0; i++ {
-		time.Sleep(50 * time.Millisecond)
-		if raw, err := os.ReadFile(pidFile); err == nil {
-			daemon, _ = strconv.Atoi(strings.TrimSpace(string(raw)))
-		}
-	}
-	if daemon <= 0 {
-		t.Fatalf("daemon did not start")
-	}
-	defer syscall.Kill(daemon, syscall.SIGKILL)
-
-	tracker := newJobTreeTracker(dir, leader.Process.Pid)
-	tracker.sample(listProcs())
-
-	// The job's own process group ends; the daemon is reparented and lives on.
-	_ = syscall.Kill(-leader.Process.Pid, syscall.SIGKILL)
-	_ = leader.Wait()
-	if syscall.Kill(daemon, 0) != nil {
-		t.Fatalf("daemon died with its job's group; test does not exercise the escape")
-	}
-
-	stopRuntimeDirProcesses(dir)
-	for i := 0; i < 40; i++ {
-		if !processRunning(daemon) {
-			return
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	t.Fatalf("daemon %d survived Stop", daemon)
-}
-
 func TestReapStopsOnlyForgottenAttempts(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -139,8 +88,7 @@ func TestReapStopsOnlyForgottenAttempts(t *testing.T) {
 		}
 		go func() { _ = cmd.Wait() }()
 		time.Sleep(100 * time.Millisecond)
-		p := listProcs()[cmd.Process.Pid]
-		_ = os.WriteFile(filepath.Join(dir, trackedPIDsFile), []byte(strconv.Itoa(p.pid)+" "+p.start+"\n"), 0o600)
+		_ = os.WriteFile(filepath.Join(dir, "pid"), []byte(strconv.Itoa(cmd.Process.Pid)), 0o600)
 		t.Cleanup(func() { _ = syscall.Kill(cmd.Process.Pid, syscall.SIGKILL) })
 		return dir, cmd.Process.Pid
 	}

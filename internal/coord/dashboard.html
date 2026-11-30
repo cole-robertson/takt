@@ -987,9 +987,10 @@ const cleanName = (j) => {
   return j.id.slice(-8);
 };
 const pinExplain = (j) => {
-  if (j.pin_source) return j.pin_source;
-  const feats = (j.needs && j.needs.features) || [];
-  if (feats.length) return `--feature ${feats.join(',')}, set by the submitter`;
+  if (j.here) return '--here, set by the submitter';
+  if (j.pin_machine) return `--machine ${j.pin_machine} (operator)`;
+  const feats = ((j.needs && j.needs.features) || []).filter(f => f !== 'local' && !f.startsWith('on:'));
+  if (feats.length) return `needs ${feats.join(',')}, set by the submitter`;
   return '';
 };
 const whoLine = (j) => {
@@ -1385,10 +1386,10 @@ function jobFacts(j, m, nowMs) {
 // Where a job runs, from what the job and machine say today.
 function whereItRuns(j, m) {
   if (j.container) {
-    return (m.os === 'darwin' && m.docker) ? 'container in Docker VM' : 'container';
+    return m.os === 'darwin' ? 'container in the Linux VM' : 'container';
   }
-  if (j.here) return 'here, in checkout';
-  if (!j.snapshot_ref && j.work_dir) return 'host, in checkout';
+  if (j.here || !j.snapshot_ref) return 'here, in checkout';
+  if (m.os === 'darwin') return 'macOS VM';
   return 'host';
 }
 

@@ -11,9 +11,9 @@ import (
 
 // EnsureSlices reports the native protection active on macOS or Windows.
 func EnsureSlices(memoryLow string) (Result, error) {
-	msg := "macOS: Takt reserves active coding-agent RSS + 1.5 GB desktop headroom during admission and enforces job --mem caps with a live RSS watchdog (macOS has no systemd cgroup slices)"
+	msg := "macOS: Takt reserves active coding-agent RSS + 1.5 GB desktop headroom during admission, and jobs run in VMs with their own memory (macOS has no systemd cgroup slices)"
 	if runtime.GOOS == "windows" {
-		msg = "Windows: Takt enforces job --mem caps via Windows Job Objects and reserves headroom during admission (Windows has no systemd cgroup slices)"
+		msg = "Windows: Takt reserves headroom during admission, and jobs run in containers with their own memory caps (Windows has no systemd cgroup slices)"
 	}
 	return Result{
 		OS:        runtime.GOOS,

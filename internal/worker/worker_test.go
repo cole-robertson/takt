@@ -3,17 +3,17 @@ package worker
 import (
 	"bytes"
 	"context"
-	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"takt.now/takt/internal/gitship"
 	"takt.now/takt/internal/model"
 )
 
 func TestExecRefusesMissingWorkDir(t *testing.T) {
+	if !hasSystemdUser() {
+		t.Skip("jobs run in place only under systemd")
+	}
 	missing := filepath.Join(t.TempDir(), "does-not-exist")
 	var out bytes.Buffer
 	res := Exec(context.Background(), ExecRequest{
@@ -36,6 +36,9 @@ func TestExecRefusesMissingWorkDir(t *testing.T) {
 }
 
 func TestRunExecExportsTaktCoresAndMemMB(t *testing.T) {
+	if !hasSystemdUser() {
+		t.Skip("jobs run in place only under systemd")
+	}
 	var out bytes.Buffer
 	res := RunExec(context.Background(), ExecRequest{
 		JobID:    "sizing-env-test",
@@ -59,62 +62,5 @@ func TestFormatMemCap(t *testing.T) {
 		if got := formatMemCap(mb); got != want {
 			t.Errorf("formatMemCap(%d) = %q, want %q", mb, got, want)
 		}
-	}
-}
-
-func TestWorkerTrustsMiseConfigAndWorkSubdir(t *testing.T) {
-	src := t.TempDir()
-	run := func(args ...string) {
-		t.Helper()
-		cmd := exec.Command("git", args...)
-		cmd.Dir = src
-		cmd.Env = append(os.Environ(),
-			"GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@example.com",
-			"GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=test@example.com",
-		)
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, string(out))
-		}
-	}
-	run("init", "-q")
-	_ = os.MkdirAll(filepath.Join(src, "crates", "sub"), 0o755)
-	_ = os.WriteFile(filepath.Join(src, "mise.toml"), []byte("[env]\nTAKT_MISE_TEST = \"ok\"\n"), 0o644)
-	_ = os.WriteFile(filepath.Join(src, "crates", "sub", "marker.txt"), []byte("here\n"), 0o644)
-	run("add", ".")
-	run("commit", "--no-gpg-sign", "-q", "-m", "init")
-
-	snapSHA, err := gitship.SnapshotCommit(src)
-	if err != nil {
-		t.Fatal(err)
-	}
-	bareRepo := filepath.Join(t.TempDir(), "repo.git")
-	snapRef := "refs/takt/snap-mise-test"
-	if err := gitship.PushSnapshot(src, bareRepo, snapRef, snapSHA); err != nil {
-		t.Fatal(err)
-	}
-
-	var out bytes.Buffer
-	res := RunExec(context.Background(), ExecRequest{
-		JobID:        "mise-subdir-test",
-		Command:      `printf "TRUST=%s PWD=%s MARKER=%s\n" "$MISE_TRUSTED_CONFIG_PATHS" "$(pwd)" "$(cat marker.txt)"`,
-		WorkDir:      "/nonexistent/submitter/path/crates/sub",
-		WorkSubdir:   "crates/sub",
-		RepoID:       "mise-test-repo",
-		RemoteGitURL: bareRepo,
-		SnapshotRef:  snapRef,
-		Cores:        1,
-		MemMB:        512,
-		Priority:     model.PriorityCheck,
-	}, &out)
-	if res.ExitCode != 0 {
-		t.Fatalf("RunExec failed: %+v out=%q", res, out.String())
-	}
-	got := out.String()
-	wantTrust := filepath.Join(gitship.WorkerCacheDir(), "worktrees")
-	if !strings.Contains(got, "TRUST="+wantTrust) {
-		t.Fatalf("expected MISE_TRUSTED_CONFIG_PATHS to start with %q, got %q", wantTrust, got)
-	}
-	if !strings.Contains(got, "crates/sub MARKER=here") {
-		t.Fatalf("expected WorkSubdir checkout with marker.txt, got %q", got)
 	}
 }

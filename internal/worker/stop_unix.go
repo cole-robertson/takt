@@ -3,7 +3,6 @@
 package worker
 
 import (
-	"bufio"
 	"fmt"
 	"os"
 	"os/exec"
@@ -23,13 +22,8 @@ import (
 //     whole list when one unit is not loaded, which left every cancelled job
 //     running), then any cgroup still holding processes is killed with
 //     cgroup.kill.
-//   - Elsewhere (macOS): the runner's process group, the job's process
-//     group, every process the runner's watcher saw descend from the job
-//     (tracked.pids, kept even after a daemon is reparented to launchd), and
-//     the current descendants of the runner.
-
-// trackedPIDsFile lists "pid start" lines of every process seen in a job's tree.
-const trackedPIDsFile = "tracked.pids"
+//   - Elsewhere (macOS, where jobs run in VMs): the runner's process group
+//     and the current descendants of the runner.
 
 // Stop terminates every attempt of a job and everything it started.
 func Stop(jobID string) error {
@@ -60,8 +54,9 @@ func stopJob(clean string, attempt int) error {
 	return nil
 }
 
-// jobUnits names every systemd unit an attempt can run in: the job scope, the
-// mise and prepare scopes, and the detached runner service. With attempt < 0
+// jobUnits names every systemd unit an attempt can run in: the job scope
+// (and the mise and prepare scopes older builds started), and the detached
+// runner service. With attempt < 0
 // it returns globs covering every attempt; systemctl accepts a glob that
 // matches nothing.
 func jobUnits(clean string, attempt int) []string {
@@ -195,16 +190,6 @@ func runtimeDirTargets(dir string) stopTargets {
 			}
 		}
 	}
-	for _, tp := range readTrackedPIDs(dir) {
-		p, ok := procs[tp.pid]
-		if !ok || (tp.start != "" && p.start != tp.start) {
-			continue // gone, or the pid now belongs to another process
-		}
-		addPID(p.pid)
-		for _, d := range descendants(procs, p.pid) {
-			addPID(d.pid)
-		}
-	}
 	return t
 }
 
@@ -265,87 +250,6 @@ func descendants(procs map[int]procInfo, root int) []procInfo {
 		}
 	}
 	return out
-}
-
-type trackedPID struct {
-	pid   int
-	start string
-}
-
-func readTrackedPIDs(dir string) []trackedPID {
-	f, err := os.Open(filepath.Join(dir, trackedPIDsFile))
-	if err != nil {
-		return nil
-	}
-	defer f.Close()
-	var out []trackedPID
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
-		pidStr, start, _ := strings.Cut(sc.Text(), " ")
-		if pid, err := strconv.Atoi(pidStr); err == nil && pid > 1 {
-			out = append(out, trackedPID{pid: pid, start: start})
-		}
-	}
-	return out
-}
-
-// jobTreeTracker remembers every process that was ever part of a job's tree
-// (its process group or below it), so daemons that reparent to init or
-// launchd are still found when the job is stopped. It appends new ones to
-// tracked.pids in the job's runtime directory.
-type jobTreeTracker struct {
-	dir  string
-	pgid int
-	seen map[int]string
-}
-
-func newJobTreeTracker(dir string, pgid int) *jobTreeTracker {
-	t := &jobTreeTracker{dir: dir, pgid: pgid, seen: map[int]string{}}
-	for _, tp := range readTrackedPIDs(dir) {
-		t.seen[tp.pid] = tp.start
-	}
-	return t
-}
-
-// sample updates the tracked set from procs and returns the tree's RSS and CPU cores.
-func (t *jobTreeTracker) sample(procs map[int]procInfo) (rssMB int, cpuCores float64) {
-	inTree := map[int]bool{}
-	for _, p := range procs {
-		if p.pgid == t.pgid {
-			inTree[p.pid] = true
-		}
-		if start, ok := t.seen[p.pid]; ok && start == p.start {
-			inTree[p.pid] = true
-		}
-	}
-	roots := make([]int, 0, len(inTree))
-	for pid := range inTree {
-		roots = append(roots, pid)
-	}
-	for _, r := range roots {
-		for _, d := range descendants(procs, r) {
-			inTree[d.pid] = true
-		}
-	}
-	var fresh []string
-	var kb int64
-	var pct float64
-	for pid := range inTree {
-		p := procs[pid]
-		kb += p.rssKB
-		pct += p.cpuPct
-		if _, ok := t.seen[pid]; !ok {
-			t.seen[pid] = p.start
-			fresh = append(fresh, fmt.Sprintf("%d %s", pid, p.start))
-		}
-	}
-	if len(fresh) > 0 && t.dir != "" {
-		if f, err := os.OpenFile(filepath.Join(t.dir, trackedPIDsFile), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600); err == nil {
-			_, _ = f.WriteString(strings.Join(fresh, "\n") + "\n")
-			_ = f.Close()
-		}
-	}
-	return int(kb / 1024), pct / 100.0
 }
 
 // coordinatorJobID matches the ids the coordinator gives jobs
@@ -526,13 +430,5 @@ func parsePSStart(s string) (time.Time, bool) {
 }
 
 func runtimeDirAlive(dir string, procs map[int]procInfo) bool {
-	if liveRunnerPID(dir, procs) > 0 {
-		return true
-	}
-	for _, tp := range readTrackedPIDs(dir) {
-		if p, ok := procs[tp.pid]; ok && (tp.start == "" || p.start == tp.start) {
-			return true
-		}
-	}
-	return false
+	return liveRunnerPID(dir, procs) > 0
 }
