@@ -73,6 +73,14 @@ CREATE TABLE IF NOT EXISTS job_history (
 );
 CREATE INDEX IF NOT EXISTS idx_history_kind_machine ON job_history(kind, machine);
 DROP TABLE IF EXISTS pass_cache;
+CREATE TABLE IF NOT EXISTS images (
+	repo TEXT NOT NULL,
+	tag TEXT NOT NULL,
+	machine TEXT NOT NULL,
+	pushed INTEGER NOT NULL DEFAULT 0,
+	used_at INTEGER NOT NULL,
+	PRIMARY KEY (repo, tag, machine)
+);
 `
 	if _, err := s.db.Exec(schema); err != nil {
 		return err

@@ -20,6 +20,7 @@ import (
 	"sync"
 	"takt.now/takt/internal/link"
 	"takt.now/takt/internal/power"
+	"takt.now/takt/internal/registry"
 	"time"
 
 	"takt.now/takt/internal/model"
@@ -90,6 +91,8 @@ type Coordinator struct {
 	linkCert          tls.Certificate
 	linkPin           string
 	linkPort          string
+	registry          *registry.Server
+	registryToken     string                  // jobs on the coordinator's own machine use it
 	wokeAt            map[string]time.Time    // when Takt last sent a machine a wake packet
 	lastBusy          map[string]time.Time    // when a machine last ran a job, for auto-sleep
 	sleepFn           func(name string) error // tests replace Sleep and Wake in the power tick
@@ -182,6 +185,7 @@ func New(cfg Config) (*Coordinator, error) {
 	} else {
 		fmt.Fprintf(os.Stderr, "takt: no certificate for worker links: %v\n", err)
 	}
+	c.setUpRegistry(cfg.StateDir)
 	return c, nil
 }
 
@@ -739,6 +743,7 @@ func (c *Coordinator) scheduleTick() {
 	running, _ := c.store.ListJobsByStates(model.StateRunning)
 	queued, _ := c.store.ListJobsByStates(model.StateQueued)
 	history, _ := c.store.LoadHistoryStats()
+	warm, _ := c.store.WarmImages()
 
 	// Enforce timeouts from original StartedAt and drop running non-detached orphans across restarts.
 	var activeRunning []model.Job
@@ -821,6 +826,7 @@ func (c *Coordinator) scheduleTick() {
 		Queued:     realQueued,
 		History:    history,
 		WakeGaveUp: c.wakeGaveUpLocked(now),
+		WarmImages: warm,
 	})
 
 	machineByName := map[string]model.Machine{}
@@ -979,6 +985,7 @@ func (c *Coordinator) runJob(j model.Job, m model.Machine) {
 	}
 
 	if m.SSHHost == "local" {
+		req = c.withRegistry(req)
 		if worker.IsJobScopeActive(j.ID, j.Retries) {
 			// Scope is already running (never start a second copy); adopt and attach.
 			offset := readAttachOffset(j.LogPath)

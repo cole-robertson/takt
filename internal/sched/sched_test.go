@@ -311,6 +311,41 @@ func TestJobWithoutSnapshotNeverPlacedOnRemoteMachine(t *testing.T) {
 	}
 }
 
+func TestSpreadTiesGoToAMachineHoldingTheProjectsImage(t *testing.T) {
+	now := time.Now()
+	docker := &model.DockerEngine{Platform: "linux/amd64", CPUs: 12, MemMB: 32768}
+	machines := []model.Machine{
+		{Name: "a", OS: "linux", Cores: 12, MemTotalMB: 32768, MemAvailMB: 30000, Online: true, Docker: docker},
+		{Name: "b", OS: "linux", Cores: 12, MemTotalMB: 32768, MemAvailMB: 30000, Online: true, Docker: docker},
+	}
+	job := model.Job{ID: "j", RepoID: "chatwithwork", SnapshotRef: "refs/takt/j", Priority: model.PriorityCheck, State: model.StateQueued,
+		Needs: model.Needs{Cores: 2, MemMB: 2048}, CreatedAt: now,
+		Container: &model.Container{Dockerfile: "Dockerfile", Project: "ChatWithWork"}}
+	plan := func(warm map[string]map[string]bool) string {
+		actions := Plan(Snapshot{Now: now, Machines: machines, Queued: []model.Job{job}, WarmImages: warm})
+		if len(actions) != 1 {
+			t.Fatalf("actions %+v", actions)
+		}
+		return actions[0].Machine
+	}
+	if got := plan(nil); got != "a" {
+		t.Fatalf("without warmth the tie goes by name, got %s", got)
+	}
+	if got := plan(map[string]map[string]bool{"takt/chatwithwork": {"b": true}}); got != "b" {
+		t.Fatalf("expected b, which holds the image, got %s", got)
+	}
+	if got := plan(map[string]map[string]bool{"takt/other": {"b": true}}); got != "a" {
+		t.Fatalf("another project's image counted, got %s", got)
+	}
+	// Warmth only breaks ties: a machine with more room still wins.
+	busy := []model.Job{{ID: "r", Machine: "b", State: model.StateRunning, Needs: model.Needs{Cores: 6, MemMB: 8192}}}
+	actions := Plan(Snapshot{Now: now, Machines: machines, Running: busy, Queued: []model.Job{job},
+		WarmImages: map[string]map[string]bool{"takt/chatwithwork": {"b": true}}})
+	if len(actions) != 1 || actions[0].Machine != "a" {
+		t.Fatalf("expected a, the machine with more room, got %+v", actions)
+	}
+}
+
 func TestContainerJobsNeedFittingDocker(t *testing.T) {
 	now := time.Now()
 	n := model.Needs{Cores: 8, MemMB: 12288}

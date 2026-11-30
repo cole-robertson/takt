@@ -24,6 +24,9 @@ type Snapshot struct {
 	// WakeGaveUp names asleep machines Takt has been waking for longer than
 	// the wake deadline: jobs stop waiting for them and overcommit instead.
 	WakeGaveUp map[string]bool
+	// WarmImages maps a registry repository to the machines that hold its
+	// newest build (model.Job.BuiltImageRepo), from the images table.
+	WarmImages map[string]map[string]bool
 }
 
 type ActionKind string
@@ -693,8 +696,9 @@ func Plan(snap Snapshot) []Action {
 
 		// 2. Spread: a machine that needn't overcommit, then the most free
 		// capacity left after the job, then not the coordinator's own
-		// machine. A warm-image tie-break waits for the registry's images
-		// table: workers no longer report warm environments.
+		// machine, then one that already holds the project's newest image
+		// (it neither pulls nor builds it).
+		warm := snap.WarmImages[j.BuiltImageRepo()]
 		better := func(a, b cand) bool {
 			ao, bo := overcommits(a.m, used[a.m.Name], a.grantedCores), overcommits(b.m, used[b.m.Name], b.grantedCores)
 			if ao != bo {
@@ -707,6 +711,9 @@ func Plan(snap Snapshot) []Action {
 			}
 			if al, bl := isLocal(a.m), isLocal(b.m); al != bl {
 				return !al
+			}
+			if aw, bw := warm[a.m.Name], warm[b.m.Name]; aw != bw {
+				return aw
 			}
 			return a.m.Name < b.m.Name
 		}

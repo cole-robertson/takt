@@ -313,7 +313,10 @@ func (c *Coordinator) ServeLink(ctx context.Context, addr string) error {
 	if err != nil {
 		return err
 	}
-	_, c.linkPort, _ = net.SplitHostPort(ln.Addr().String())
+	_, port, _ := net.SplitHostPort(ln.Addr().String())
+	c.mu.Lock()
+	c.linkPort = port
+	c.mu.Unlock()
 	tlsLn := tls.NewListener(ln, &tls.Config{Certificates: []tls.Certificate{c.linkCert}, MinVersion: tls.VersionTLS12})
 	mux := http.NewServeMux()
 	mux.Handle(link.ConnectPath, c.hub)
@@ -324,6 +327,9 @@ func (c *Coordinator) ServeLink(ctx context.Context, addr string) error {
 	mux.HandleFunc("GET /bin/{file}", c.serveBinary)
 	mux.HandleFunc("GET /bin/canary/{file}", c.serveCanaryBinary)
 	mux.HandleFunc("POST /worker/bye", c.workerBye)
+	if c.registry != nil {
+		mux.Handle("/v2/", c.registry)
+	}
 	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 15 * time.Second}
 	go func() {
 		<-ctx.Done()
