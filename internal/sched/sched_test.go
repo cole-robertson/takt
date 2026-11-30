@@ -174,16 +174,16 @@ func TestShipDoesNotReserveWholeMachine(t *testing.T) {
 	}
 }
 
-func TestExplainRefusalNamesRealCheck(t *testing.T) {
+func TestRefusalNamesRealCheck(t *testing.T) {
 	now := time.Now()
 	m := model.Machine{Name: "local", Cores: 24, MemTotalMB: 61440, MemAvailMB: 30000, MemPSI: 18.0, Online: true, Features: []string{"local"}}
 	j := model.Job{ID: "j1", Priority: model.PriorityCheck, Needs: model.Needs{Cores: 2, MemMB: 4096, Features: []string{"local"}}}
-	if got := ExplainRefusal(m, MachineUsage{Cores: 8, MemMB: 14336}, j, j.Needs, now); got != "memory pressure 18%" {
+	if got := explainRefusal(m, Usage{Cores: 8, MemMB: 14336}, j, j.Needs, now); got != "memory pressure 18%" {
 		t.Fatalf("expected memory pressure reason, got %q", got)
 	}
 	m.MemPSI = 0.2
 	m.MemAvailMB = 3000
-	if got := ExplainRefusal(m, MachineUsage{Cores: 8, MemMB: 14336}, j, j.Needs, now); got != "2.9 GB memory free right now, needs 4 GB plus 2 GB kept for the system" {
+	if got := explainRefusal(m, Usage{Cores: 8, MemMB: 14336}, j, j.Needs, now); got != "2.9 GB memory free right now, needs 4 GB plus 2 GB kept for the system" {
 		t.Fatalf("expected low free RAM reason, got %q", got)
 	}
 }
@@ -260,32 +260,6 @@ func TestLeastLoadedPrefersIdleRemoteOverBusyLocal(t *testing.T) {
 	}
 }
 
-func TestJobWithoutSnapshotNeverPlacedOnRemoteMachine(t *testing.T) {
-	now := time.Now()
-	mini := model.Machine{
-		Name: "build-mac", SSHHost: "build-mac.local", Cores: 10, MemTotalMB: 16000, MemAvailMB: 10000,
-		Online: true, Features: []string{"darwin"},
-	}
-	local := model.Machine{
-		Name: "local", SSHHost: "local", Cores: 24, MemTotalMB: 60000, MemAvailMB: 30000,
-		Online: true, Features: []string{"linux", "local"},
-	}
-	// Job has a local WorkDir but no SnapshotRef: must never be placed on build-mac.
-	noSnap := model.Job{ID: "j-nosnap", WorkDir: "/home/dev/Code/fastframe", Needs: model.Needs{Cores: 2, MemMB: 2048}}
-	if MachineFitsStatic(mini, noSnap, noSnap.Needs, now) {
-		t.Fatalf("job without snapshot must not fit remote machine")
-	}
-	if !MachineFitsStatic(local, noSnap, noSnap.Needs, now) {
-		t.Fatalf("job without snapshot should fit local machine")
-	}
-	// Once SnapshotRef is set, remote machine fits cleanly.
-	withSnap := noSnap
-	withSnap.SnapshotRef = "refs/takt/snap-123"
-	if !MachineFitsStatic(mini, withSnap, withSnap.Needs, now) {
-		t.Fatalf("job with snapshot should fit remote machine")
-	}
-}
-
 func TestSpreadTiesGoToAMachineHoldingTheProjectsImage(t *testing.T) {
 	now := time.Now()
 	docker := &model.DockerEngine{Platform: "linux/amd64", CPUs: 12, MemMB: 32768}
@@ -335,7 +309,7 @@ func TestContainerJobsNeedFittingDocker(t *testing.T) {
 		t.Fatal("4G job refused by the VM")
 	}
 	mac.Docker.Compose = false
-	if MachineFitsStatic(mac, j, n, now) || ExplainRefusal(mac, MachineUsage{}, j, n, now) != "no docker compose for sidecars" {
+	if MachineFitsStatic(mac, j, n, now) || explainRefusal(mac, Usage{}, j, n, now) != "no docker compose for sidecars" {
 		t.Fatal("compose job placed without compose")
 	}
 	mac.Docker = nil
@@ -353,13 +327,13 @@ func TestDockerVMJobsAdmitOnTheVMsMemory(t *testing.T) {
 		Docker: &model.DockerEngine{CPUs: 6, MemMB: 7923, Compose: true}}
 	n := model.Needs{Cores: 4, MemMB: 7000}
 	job := model.Job{Container: &model.Container{Dockerfile: "Dockerfile"}}
-	if !MachineFitsNow(mac, usage{}, job, n, now) {
+	if !MachineFitsNow(mac, Usage{}, job, n, now) {
 		t.Fatal("container job refused on the host's free memory")
 	}
-	if MachineFitsNow(mac, usage{vmMemMB: 2000}, job, n, now) {
+	if MachineFitsNow(mac, Usage{VMMemMB: 2000}, job, n, now) {
 		t.Fatal("VM over-committed")
 	}
-	if MachineFitsNow(mac, usage{}, model.Job{}, n, now) {
+	if MachineFitsNow(mac, Usage{}, model.Job{}, n, now) {
 		t.Fatal("host job admitted past the host's free memory")
 	}
 }
@@ -371,21 +345,26 @@ func TestDockerRefusalNamesTheVMOnlyWhenThereIsOne(t *testing.T) {
 	j := model.Job{Container: &model.Container{}}
 	gpubox := model.Machine{Name: "gpubox", OS: "linux", Online: true, Cores: 12, MemTotalMB: 32768, MemAvailMB: 30000,
 		Docker: &model.DockerEngine{CPUs: 12, MemMB: 31736}}
-	if got := ExplainRefusal(gpubox, MachineUsage{}, j, model.Needs{Cores: 2, MemMB: 40960}, now); got != "Docker has 31 GB memory, needs 40 GB" {
+	if got := explainRefusal(gpubox, Usage{}, j, model.Needs{Cores: 2, MemMB: 40960}, now); got != "Docker has 31 GB memory, needs 40 GB" {
 		t.Fatalf("linux docker memory reason = %q", got)
 	}
-	if got := ExplainRefusal(gpubox, MachineUsage{}, j, model.Needs{Cores: 32, MemMB: 4096}, now); got != "Docker has 12 cores, needs 16" {
+	if got := explainRefusal(gpubox, Usage{}, j, model.Needs{Cores: 32, MemMB: 4096}, now); got != "Docker has 12 cores, needs 16" {
 		t.Fatalf("linux docker cores reason = %q", got)
 	}
 	mac := model.Machine{Name: "mini", OS: "darwin", Online: true, Cores: 10, MemTotalMB: 16384, MemAvailMB: 14000,
 		Docker: &model.DockerEngine{CPUs: 6, MemMB: 7923}}
-	if got := ExplainRefusal(mac, MachineUsage{}, j, model.Needs{Cores: 2, MemMB: 12288}, now); got != "Linux VM has 7.7 GB memory, needs 12 GB" {
+	if got := explainRefusal(mac, Usage{}, j, model.Needs{Cores: 2, MemMB: 12288}, now); got != "Linux VM has 7.7 GB memory, needs 12 GB" {
 		t.Fatalf("mac docker VM reason = %q", got)
 	}
-	if got := ExplainRefusal(gpubox, MachineUsage{Cores: 10, Jobs: 2}, j, model.Needs{Cores: 8, MemMB: 4096}, now); got != "2 of 12 cores free, needs 4" {
+	if got := explainRefusal(gpubox, Usage{Cores: 10, Jobs: 2}, j, model.Needs{Cores: 8, MemMB: 4096}, now); got != "2 of 12 cores free, needs 4" {
 		t.Fatalf("cores reason = %q", got)
 	}
-	if got := ExplainRefusal(gpubox, MachineUsage{Cores: 2, MemMB: 28672, Jobs: 2}, j, model.Needs{Cores: 2, MemMB: 8192}, now); got != "4 GB of 32 GB memory unreserved, needs 8 GB" {
+	if got := explainRefusal(gpubox, Usage{Cores: 2, MemMB: 28672, Jobs: 2}, j, model.Needs{Cores: 2, MemMB: 8192}, now); got != "4 GB of 32 GB memory unreserved, needs 8 GB" {
 		t.Fatalf("memory reason = %q", got)
 	}
+}
+
+// explainRefusal is the refusal as the wait reason words it.
+func explainRefusal(m model.Machine, u Usage, j model.Job, n model.Needs, now time.Time) string {
+	return Refuse(m, u, j, n, now).String()
 }

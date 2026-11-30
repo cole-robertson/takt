@@ -20,7 +20,7 @@ func TestWaitReasonNamesTheGPUCapability(t *testing.T) {
 			Features: []string{"linux"}, Docker: &model.DockerEngine{GPU: true},
 			GPUs: []model.GPU{{Vendor: "amd", Driver: "amdgpu", Model: "AMD Radeon RX 570", Caps: []string{"vulkan", "opengl"}}}}},
 	}
-	usage := map[string]sched.MachineUsage{}
+	usage := map[string]sched.Usage{}
 	for feat, want := range map[string]string{
 		"cuda":  "needs cuda: workstation's Docker can't use its GPU yet (see the note on workstation)",
 		"vaapi": "needs vaapi: no machine has it",

@@ -28,8 +28,8 @@ func TestWindowsJobsGoWhereTheImageIsReady(t *testing.T) {
 	if !IsWindowsVMJob(job) {
 		t.Fatal("not a Windows VM job")
 	}
-	if !MachineFitsNow(ready, usage{}, job, job.Needs, now) {
-		t.Fatalf("didn't fit a host with its image: %s", ExplainRefusal(ready, MachineUsage{}, job, job.Needs, now))
+	if !MachineFitsNow(ready, Usage{}, job, job.Needs, now) {
+		t.Fatalf("didn't fit a host with its image: %s", explainRefusal(ready, Usage{}, job, job.Needs, now))
 	}
 	if MachineFitsStatic(building, job, job.Needs, now) {
 		t.Fatal("placed on a host still building its image")
@@ -37,13 +37,13 @@ func TestWindowsJobsGoWhereTheImageIsReady(t *testing.T) {
 	if MachineFitsStatic(laptop, job, job.Needs, now) {
 		t.Fatal("placed on a Windows machine without Git for Windows")
 	}
-	if why := ExplainRefusal(laptop, MachineUsage{}, job, job.Needs, now); why != "needs Git for Windows to check jobs out (see the note on laptop)" {
+	if why := explainRefusal(laptop, Usage{}, job, job.Needs, now); why != "needs Git for Windows to check jobs out (see the note on laptop)" {
 		t.Fatalf("laptop: %q", why)
 	}
-	if MachineFitsNow(ready, usage{jobs: 2, winJobs: 2, cores: 4, memMB: 8192}, job, job.Needs, now) {
+	if MachineFitsNow(ready, Usage{Jobs: 2, WinJobs: 2, Cores: 4, MemMB: 8192}, job, job.Needs, now) {
 		t.Fatal("a third Windows VM started")
 	}
-	r := Refuse(ready, MachineUsage{Jobs: 2, WinJobs: 2, Cores: 4, MemMB: 8192}, job, job.Needs, now)
+	r := Refuse(ready, Usage{Jobs: 2, WinJobs: 2, Cores: 4, MemMB: 8192}, job, job.Needs, now)
 	if !r.Busy || !strings.Contains(r.State, "runs 2 Windows VMs already") {
 		t.Fatalf("%+v", r)
 	}

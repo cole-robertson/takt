@@ -20,6 +20,7 @@ import (
 	"takt.now/takt/internal/install"
 	mcpserver "takt.now/takt/internal/mcp"
 	"takt.now/takt/internal/model"
+	"takt.now/takt/internal/sched"
 	"takt.now/takt/internal/worker"
 )
 
@@ -879,24 +880,7 @@ func runStopUsing(stateDir, name string, on bool) {
 		requeued = fmt.Sprintf("the %d jobs running there went back to the queue", res.Requeued)
 	}
 	fmt.Printf("takt: stopped using %s since %s: Takt runs nothing there and doesn't sleep or wake it; %s. takt use-again %s lets it run jobs again\n",
-		label, sinceClock(m.PausedSince), requeued, m.Name)
-}
-
-// sinceClock writes when something happened for "since ...": the time
-// today, and the day as well when it was earlier.
-func sinceClock(t time.Time) string {
-	t = t.Local()
-	now := time.Now()
-	y, mo, d := now.Date()
-	today := time.Date(y, mo, d, 0, 0, 0, 0, now.Location())
-	switch {
-	case !t.Before(today):
-		return t.Format("15:04")
-	case !t.Before(today.AddDate(0, 0, -1)):
-		return "yesterday " + t.Format("15:04")
-	default:
-		return t.Format("2 Jan 15:04")
-	}
+		label, sched.SinceClock(m.PausedSince, time.Now()), requeued, m.Name)
 }
 
 // machineStateLine is a machine's state for takt machines and takt status.
@@ -904,11 +888,11 @@ func machineStateLine(m model.Machine) string {
 	state := "online"
 	if !m.Online {
 		if m.Asleep() {
-			state = "asleep since " + sinceClock(m.AsleepSince)
+			state = "asleep since " + sched.SinceClock(m.AsleepSince, time.Now())
 		} else if m.WaitingForLogin() {
-			state = "waiting for login since " + sinceClock(m.ShutDownAt)
+			state = "waiting for login since " + sched.SinceClock(m.ShutDownAt, time.Now())
 		} else if !m.OfflineSince.IsZero() {
-			state = "offline since " + sinceClock(m.OfflineSince)
+			state = "offline since " + sched.SinceClock(m.OfflineSince, time.Now())
 		} else {
 			state = "offline"
 		}
@@ -916,7 +900,7 @@ func machineStateLine(m model.Machine) string {
 			state += ", stopped"
 		}
 	} else if m.Paused() {
-		state = "stopped since " + sinceClock(m.PausedSince)
+		state = "stopped since " + sched.SinceClock(m.PausedSince, time.Now())
 	} else if st := m.MachineState(); st != model.StateReady {
 		state = st
 	}

@@ -10,7 +10,7 @@ import (
 
 func TestBusyReservationsAdmitMoreWhileTheCPUIsIdle(t *testing.T) {
 	m := model.Machine{Name: "local", Cores: 24, MemTotalMB: 61440, MemAvailMB: 30000, Online: true}
-	reserved := usage{cores: 31, memMB: 32768, jobs: 4}
+	reserved := Usage{Cores: 31, MemMB: 32768, Jobs: 4}
 	job := model.Job{ID: "j", Kind: "dashboard test"}
 	n := model.Needs{Cores: 2, MemMB: 2048}
 
@@ -18,7 +18,7 @@ func TestBusyReservationsAdmitMoreWhileTheCPUIsIdle(t *testing.T) {
 	if !MachineFitsNow(m, reserved, job, n, time.Now()) {
 		t.Fatal("31 of 24 cores reserved at 16% CPU should still take a 2-core job")
 	}
-	if got := ExplainRefusal(m, MachineUsage{Cores: 31, MemMB: 32768, Jobs: 4}, job, n, time.Now()); got != "" {
+	if got := explainRefusal(m, Usage{Cores: 31, MemMB: 32768, Jobs: 4}, job, n, time.Now()); got != "" {
 		t.Fatalf("refusal %q for a job that fits", got)
 	}
 
@@ -26,17 +26,17 @@ func TestBusyReservationsAdmitMoreWhileTheCPUIsIdle(t *testing.T) {
 	if MachineFitsNow(m, reserved, job, n, time.Now()) {
 		t.Fatal("a machine 84% busy took a job that would push it past 85%")
 	}
-	if got := ExplainRefusal(m, MachineUsage{Cores: 31, MemMB: 32768, Jobs: 4}, job, model.Needs{Cores: 2, MemMB: 2048}, time.Now()); !strings.Contains(got, "0 of 24 cores free, needs 1") {
+	if got := explainRefusal(m, Usage{Cores: 31, MemMB: 32768, Jobs: 4}, job, model.Needs{Cores: 2, MemMB: 2048}, time.Now()); !strings.Contains(got, "0 of 24 cores free, needs 1") {
 		t.Fatalf("refusal %q", got)
 	}
 
 	m.CPUUsePct = 5
-	if MachineFitsNow(m, usage{cores: 47}, job, n, time.Now()) {
+	if MachineFitsNow(m, Usage{Cores: 47}, job, n, time.Now()) {
 		t.Fatal("reservations went past 2x the machine's cores")
 	}
 	// Jobs placed this round count before the CPU reading shows them.
 	m.CPUUsePct = 30
-	if MachineFitsNow(m, usage{cores: 40, freshCores: 12}, job, model.Needs{Cores: 2, MemMB: 2048}, time.Now()) {
+	if MachineFitsNow(m, Usage{Cores: 40, fresh: 12}, job, model.Needs{Cores: 2, MemMB: 2048}, time.Now()) {
 		t.Fatal("a round placed 14 cores on 24 at 30% CPU and kept going")
 	}
 }
@@ -83,7 +83,7 @@ func TestStockMacTakesNoJobsUntilTartVMs(t *testing.T) {
 	if MachineFitsStatic(mac, job, job.Needs, time.Now()) {
 		t.Fatal("a stock Mac took a host job")
 	}
-	if why := ExplainRefusal(mac, MachineUsage{}, job, job.Needs, time.Now()); !strings.Contains(why, "Tart") {
+	if why := explainRefusal(mac, Usage{}, job, job.Needs, time.Now()); !strings.Contains(why, "Tart") {
 		t.Fatalf("reason %q", why)
 	}
 }
@@ -92,13 +92,13 @@ func TestAMacWithVMsTakesOnlyMacJobsTwoAtATime(t *testing.T) {
 	mac := model.Machine{Name: "build-mac", OS: "darwin", Link: true, Online: true, Cores: 10, MemTotalMB: 16384, MemAvailMB: 12000, Features: []string{"darwin", "arm64", "macos-vm", "macos-vm-xcode"}}
 	ios := model.Job{Needs: model.Needs{Cores: 4, MemMB: 4096, Features: []string{"darwin", "xcode", "ios-simulator"}}}
 	linux := model.Job{Needs: model.Needs{Cores: 1, MemMB: 512}}
-	if !MachineFitsNow(mac, usage{}, ios, ios.Needs, time.Now()) {
-		t.Fatalf("an Xcode job didn't fit a Mac with VMs: %s", ExplainRefusal(mac, MachineUsage{}, ios, ios.Needs, time.Now()))
+	if !MachineFitsNow(mac, Usage{}, ios, ios.Needs, time.Now()) {
+		t.Fatalf("an Xcode job didn't fit a Mac with VMs: %s", explainRefusal(mac, Usage{}, ios, ios.Needs, time.Now()))
 	}
 	if MachineFitsStatic(mac, linux, linux.Needs, time.Now()) {
 		t.Fatal("a Linux host job landed on the Mac instead of its Linux VM")
 	}
-	if MachineFitsNow(mac, usage{jobs: 2, macJobs: 2, cores: 4, memMB: 8192}, ios, ios.Needs, time.Now()) {
+	if MachineFitsNow(mac, Usage{Jobs: 2, MacJobs: 2, Cores: 4, MemMB: 8192}, ios, ios.Needs, time.Now()) {
 		t.Fatal("a third macOS VM started")
 	}
 	base := mac
@@ -120,8 +120,8 @@ func TestAMacRunsContainerJobsInItsLinuxVM(t *testing.T) {
 	if WaitsForVMs(mac) {
 		t.Fatal("a Mac with its Linux VM still waits")
 	}
-	if !MachineFitsNow(mac, usage{jobs: 2, macJobs: 2}, box, box.Needs, time.Now()) {
-		t.Fatalf("a container job didn't fit the Linux VM: %s", ExplainRefusal(mac, MachineUsage{Jobs: 2, MacJobs: 2}, box, box.Needs, time.Now()))
+	if !MachineFitsNow(mac, Usage{Jobs: 2, MacJobs: 2}, box, box.Needs, time.Now()) {
+		t.Fatalf("a container job didn't fit the Linux VM: %s", explainRefusal(mac, Usage{Jobs: 2, MacJobs: 2}, box, box.Needs, time.Now()))
 	}
 	// Reserved against the VM's 8 GB, not the Mac's 16.
 	big := model.Job{Container: &model.Container{Image: "alpine:3.20"}, Needs: model.Needs{Cores: 2, MemMB: 12288}}

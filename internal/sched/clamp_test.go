@@ -75,7 +75,7 @@ func TestNoClampWithoutAnEligibleMachineOnline(t *testing.T) {
 	machines := miniAndFlow()
 	machines[0].Online = false
 	job := model.Job{ID: "j", Kind: "k", Needs: model.Needs{Cores: 8, MemMB: 10240, Features: []string{"darwin"}}, CreatedAt: now.Add(-time.Hour)}
-	n, note := ClampNeeds(machines, func(string) MachineUsage { return MachineUsage{} }, job, EffectiveNeeds(job, nil), now)
+	n, note := ClampNeeds(machines, nil, job, EffectiveNeeds(job, nil), now)
 	if note != "" || n.MemMB != 10240 {
 		t.Fatalf("got %d %q, want unchanged", n.MemMB, note)
 	}
@@ -84,7 +84,7 @@ func TestNoClampWithoutAnEligibleMachineOnline(t *testing.T) {
 func TestCoresBeyondTwiceTheBiggestMachineAreClamped(t *testing.T) {
 	now := time.Now()
 	job := model.Job{ID: "j", Kind: "k", Needs: model.Needs{Cores: 64, MemMB: 1024, Features: []string{"linux"}}, CreatedAt: now}
-	n, note := ClampNeeds(miniAndFlow(), func(string) MachineUsage { return MachineUsage{} }, job, EffectiveNeeds(job, nil), now)
+	n, note := ClampNeeds(miniAndFlow(), nil, job, EffectiveNeeds(job, nil), now)
 	if n.Cores != 12 || !strings.Contains(note, "64 cores asked") {
 		t.Fatalf("got %d cores, %q", n.Cores, note)
 	}

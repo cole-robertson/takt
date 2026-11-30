@@ -30,46 +30,46 @@ func TestInteractiveModeKeepsCoresAndMemoryForThePerson(t *testing.T) {
 
 	// 6 of 8 cores are bookable: 4 reserved leaves 2, so a 2-core job fits
 	// and a 4-core one only overcommits.
-	if !MachineFitsNow(m, usage{cores: 4}, job, model.Needs{Cores: 2, MemMB: 1024}, now) {
+	if !MachineFitsNow(m, Usage{Cores: 4}, job, model.Needs{Cores: 2, MemMB: 1024}, now) {
 		t.Fatal("2 of the 6 bookable cores free didn't take a 2-core job")
 	}
-	if !overcommits(m, usage{cores: 4}, 4) {
+	if !overcommits(m, Usage{Cores: 4}, 4) {
 		t.Fatal("4+4 cores on a Interactive machine that books 6 didn't count as overcommitting")
 	}
-	if overcommits(model.Machine{Cores: 8}, usage{cores: 4}, 4) {
+	if overcommits(model.Machine{Cores: 8}, Usage{Cores: 4}, 4) {
 		t.Fatal("4+4 of 8 cores overcommitted without Interactive mode")
 	}
 
 	// Overcommitting stops at the bookable share of measured CPU (75% of
 	// 8 cores), not at 85%.
 	m.CPUUsePct = 55
-	if MachineFitsNow(m, usage{cores: 6}, job, model.Needs{Cores: 2, MemMB: 1024}, now) {
+	if MachineFitsNow(m, Usage{Cores: 6}, job, model.Needs{Cores: 2, MemMB: 1024}, now) {
 		t.Fatal("a Interactive machine at 55% CPU took 2 more of 8 cores, past 75%")
 	}
 	plain := m
 	plain.Interactive = on(false)
-	if !MachineFitsNow(plain, usage{cores: 8}, job, model.Needs{Cores: 2, MemMB: 1024}, now) {
+	if !MachineFitsNow(plain, Usage{Cores: 8}, job, model.Needs{Cores: 2, MemMB: 1024}, now) {
 		t.Fatal("without Interactive mode 55% CPU plus 2 of 8 cores should still fit under 85%")
 	}
 	// Refusals check the elastic least, 1 core: 70% + 12% is past 75%.
 	m.CPUUsePct = 70
-	if got := ExplainRefusal(m, MachineUsage{Cores: 6}, job, model.Needs{Cores: 2, MemMB: 1024}, now); !strings.Contains(got, "0 of 8 cores free") || !strings.Contains(got, "2 more kept for interactive use") {
+	if got := explainRefusal(m, Usage{Cores: 6}, job, model.Needs{Cores: 2, MemMB: 1024}, now); !strings.Contains(got, "0 of 8 cores free") || !strings.Contains(got, "2 more kept for interactive use") {
 		t.Fatalf("refusal %q doesn't say Interactive keeps 2 cores", got)
 	}
 
 	// 4 GB stays unbooked, and free.
 	m.CPUUsePct = 10
-	if MachineFitsNow(m, usage{memMB: 26000}, job, model.Needs{Cores: 1, MemMB: 4096}, now) {
+	if MachineFitsNow(m, Usage{MemMB: 26000}, job, model.Needs{Cores: 1, MemMB: 4096}, now) {
 		t.Fatal("a Interactive machine booked into the 4 GB it keeps")
 	}
-	if !MachineFitsNow(plain, usage{memMB: 26000}, job, model.Needs{Cores: 1, MemMB: 4096}, now) {
+	if !MachineFitsNow(plain, Usage{MemMB: 26000}, job, model.Needs{Cores: 1, MemMB: 4096}, now) {
 		t.Fatal("without Interactive mode 6.7 GB unbooked should take a 4 GB job")
 	}
 	m.MemAvailMB = 7000
-	if MachineFitsNow(m, usage{}, job, model.Needs{Cores: 1, MemMB: 4096}, now) {
+	if MachineFitsNow(m, Usage{}, job, model.Needs{Cores: 1, MemMB: 4096}, now) {
 		t.Fatal("a Interactive machine with 7 GB free took a 4 GB job, leaving under 4 GB")
 	}
-	if got := ExplainRefusal(m, MachineUsage{}, job, model.Needs{Cores: 1, MemMB: 4096}, now); !strings.Contains(got, "plus 4 GB kept for interactive use") {
+	if got := explainRefusal(m, Usage{}, job, model.Needs{Cores: 1, MemMB: 4096}, now); !strings.Contains(got, "plus 4 GB kept for interactive use") {
 		t.Fatalf("refusal %q doesn't keep 4 GB free", got)
 	}
 
@@ -78,7 +78,7 @@ func TestInteractiveModeKeepsCoresAndMemoryForThePerson(t *testing.T) {
 	if MachineFitsStatic(small, job, model.Needs{Cores: 8, MemMB: 1024}, now) {
 		t.Fatal("a 4-core laptop keeping 1 took a job needing at least 4")
 	}
-	if got := ExplainRefusal(small, MachineUsage{}, job, model.Needs{Cores: 8, MemMB: 1024}, now); !strings.Contains(got, "keeps 1 for interactive use") {
+	if got := explainRefusal(small, Usage{}, job, model.Needs{Cores: 8, MemMB: 1024}, now); !strings.Contains(got, "keeps 1 for interactive use") {
 		t.Fatalf("refusal %q", got)
 	}
 }

@@ -45,8 +45,8 @@ func TestWindowsJobsPreferAWindowsMachine(t *testing.T) {
 	}
 
 	// The VM limit is a KVM host's: a Windows machine runs more.
-	if !MachineFitsNow(win, usage{jobs: 2, winJobs: 2, cores: 4, memMB: 8192}, job, job.Needs, now) {
-		t.Fatalf("held to the VM limit: %s", ExplainRefusal(win, MachineUsage{Jobs: 2, WinJobs: 2, Cores: 4, MemMB: 8192}, job, job.Needs, now))
+	if !MachineFitsNow(win, Usage{Jobs: 2, WinJobs: 2, Cores: 4, MemMB: 8192}, job, job.Needs, now) {
+		t.Fatalf("held to the VM limit: %s", explainRefusal(win, Usage{Jobs: 2, WinJobs: 2, Cores: 4, MemMB: 8192}, job, job.Needs, now))
 	}
 	running := []model.Job{
 		{ID: "r1", State: model.StateRunning, Machine: "laptop-windows", Needs: job.Needs, SnapshotRef: "x", WorkDir: "/w"},
@@ -62,7 +62,7 @@ func TestWindowsJobsPreferAWindowsMachine(t *testing.T) {
 	if MachineFitsStatic(win, linuxJob, linuxJob.Needs, now) {
 		t.Fatal("a Linux job placed on a Windows machine")
 	}
-	if why := ExplainRefusal(win, MachineUsage{}, linuxJob, linuxJob.Needs, now); !strings.Contains(why, "Windows jobs (--feature windows) only") {
+	if why := explainRefusal(win, Usage{}, linuxJob, linuxJob.Needs, now); !strings.Contains(why, "Windows jobs (--feature windows) only") {
 		t.Fatalf("%q", why)
 	}
 	// A Windows job's own VM isn't a Windows machine of the fleet.

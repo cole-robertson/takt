@@ -11,7 +11,7 @@ import (
 
 // A full fleet: workstation (the coordinator's machine), gpubox and a Mac whose
 // Linux VM is full.
-func fullFleet() ([]model.MachineStatus, map[string]sched.MachineUsage) {
+func fullFleet() ([]model.MachineStatus, map[string]sched.Usage) {
 	ms := []model.MachineStatus{
 		{Machine: model.Machine{Name: "local", Hostname: "workstation", SSHHost: "local", OS: "linux", Cores: 24, CPUUsePct: 90, MemTotalMB: 61440, MemAvailMB: 40000, Online: true,
 			Features: []string{"linux", "local"}, Docker: &model.DockerEngine{CPUs: 24, MemMB: 61440}}},
@@ -20,7 +20,7 @@ func fullFleet() ([]model.MachineStatus, map[string]sched.MachineUsage) {
 		{Machine: model.Machine{Name: "build-mac", OS: "darwin", Link: true, Cores: 10, MemTotalMB: 16384, MemAvailMB: 9000, Online: true,
 			Features: []string{"darwin", "macos-vm"}, Docker: &model.DockerEngine{CPUs: 8, MemMB: 8192}}},
 	}
-	usage := map[string]sched.MachineUsage{
+	usage := map[string]sched.Usage{
 		"local":     {Cores: 24, MemMB: 20480, Jobs: 3},
 		"gpubox":    {Cores: 12, MemMB: 8192, Jobs: 2},
 		"build-mac": {VMMemMB: 8192, Jobs: 2},

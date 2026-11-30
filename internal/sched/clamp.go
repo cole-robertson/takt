@@ -14,7 +14,7 @@ const ClampAfter = 2 * time.Minute
 // MemCeilingMB is the most memory m can realistically give j: what is free
 // now plus what Takt's own jobs there hold (they end), less the headroom
 // admission keeps. A container job in a Docker VM gets the VM's memory.
-func MemCeilingMB(m model.Machine, u MachineUsage, j model.Job) int {
+func MemCeilingMB(m model.Machine, u Usage, j model.Job) int {
 	if InDockerVM(m, j) {
 		return m.Docker.MemMB
 	}
@@ -37,7 +37,7 @@ func MemCeilingMB(m model.Machine, u MachineUsage, j model.Job) int {
 // returns the needs to admit with and a note saying what was clamped, or the
 // needs unchanged and "" when something can fit them (or nothing is online to
 // judge by, or the best ceiling is too small to be worth running in).
-func ClampNeeds(machines []model.Machine, usageOf func(string) MachineUsage, j model.Job, n model.Needs, now time.Time) (model.Needs, string) {
+func ClampNeeds(machines []model.Machine, used map[string]Usage, j model.Job, n model.Needs, now time.Time) (model.Needs, string) {
 	probe := n
 	probe.MemMB = 0
 	probe.Cores = 1
@@ -54,7 +54,7 @@ func ClampNeeds(machines []model.Machine, usageOf func(string) MachineUsage, j m
 		if hard > hardBest {
 			hardBest = hard
 		}
-		if c := MemCeilingMB(m, usageOf(m.Name), j); c > bestMem {
+		if c := MemCeilingMB(m, used[m.Name], j); c > bestMem {
 			bestMem, bestMemOn = c, m.Name
 		}
 		if c := bookableCores(m); c > bestCores {
@@ -108,7 +108,7 @@ func SystemReserveMB(m model.Machine) int {
 // ok is false when no known machine could run j at all.
 func MemLimit(machines []model.Machine, j model.Job) (limitMB int, on string, ok bool) {
 	for _, m := range machines {
-		if m.MemTotalMB <= 0 || !featuresFit(m, j.Needs) || !fitsDocker(m, j, model.Needs{}) {
+		if m.MemTotalMB <= 0 || !FeaturesFit(m, j.Needs) || !fitsDocker(m, j, model.Needs{}) {
 			continue
 		}
 		usable := m.MemTotalMB - SystemReserveMB(m)

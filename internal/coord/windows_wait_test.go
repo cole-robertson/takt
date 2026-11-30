@@ -19,12 +19,12 @@ func TestWaitReasonForAWindowsJobNamesTheImageBuild(t *testing.T) {
 	}
 	j := model.Job{ID: "j", Priority: model.PriorityCheck, SnapshotRef: "x", WorkDir: "/w", Needs: model.Needs{Cores: 2, MemMB: 4096, Features: []string{"windows"}}}
 	want := "needs windows: workstation is building its Windows image (34%)"
-	if got := explainWaitReason(j, ms, map[string]sched.MachineUsage{}, "", nil, false, time.Now()); got != want {
+	if got := explainWaitReason(j, ms, map[string]sched.Usage{}, "", nil, false, time.Now()); got != want {
 		t.Fatalf("%q, want %q", got, want)
 	}
 	// With Windows VMs off everywhere, it says how to turn them on.
 	ms[0].WindowsVMs = nil
-	if got := explainWaitReason(j, ms, map[string]sched.MachineUsage{}, "", nil, false, time.Now()); got != sched.WindowsVMsOff {
+	if got := explainWaitReason(j, ms, map[string]sched.Usage{}, "", nil, false, time.Now()); got != sched.WindowsVMsOff {
 		t.Fatalf("none on: %q", got)
 	}
 }

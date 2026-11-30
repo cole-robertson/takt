@@ -63,15 +63,27 @@ func TestHereJobsFromAnotherMachineRunOnItsWorker(t *testing.T) {
 			t.Fatal(err)
 		}
 		if !sched.MachineFitsStatic(m, j, j.Needs, now) {
-			t.Fatalf("a here-job from %s didn't fit it: %s", m.Name, sched.ExplainRefusal(m, sched.MachineUsage{}, j, j.Needs, now))
+			t.Fatalf("a here-job from %s didn't fit it: %s", m.Name, explainRefusal(m, sched.Usage{}, j, j.Needs, now))
 		}
 		if sched.MachineFitsStatic(local, j, j.Needs, now) {
 			t.Fatalf("a here-job from %s moved to the coordinator's machine", m.Name)
 		}
 	}
-	// Without --here, an unshipped checkout still never leaves the coordinator.
-	plain := model.Job{WorkDir: "/work/app", Needs: model.Needs{Cores: 1, MemMB: 512}}
-	if sched.MachineFitsStatic(gpubox, plain, plain.Needs, now) {
-		t.Fatal("a job with no snapshot went to another machine")
+}
+
+// A job with a directory but no snapshot has no checkout to ship: it runs
+// in place, as --here.
+func TestAnUnshippedCheckoutRunsHere(t *testing.T) {
+	c, err := New(Config{StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	j, err := c.Submit(model.Job{Command: "true", WorkDir: "/work/app", Detached: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !j.Here {
+		t.Fatalf("an unshipped checkout may leave its machine: %+v", j)
 	}
 }

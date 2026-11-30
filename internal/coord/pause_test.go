@@ -186,7 +186,7 @@ func TestAJobThatFitsOnlyStoppedMachinesSaysSo(t *testing.T) {
 		{Machine: model.Machine{Name: "build-mac", OS: "darwin", Cores: 10, MemTotalMB: 16384, MemAvailMB: 12000, Online: true,
 			Features: []string{"darwin", "macos-vm"}, PausedSince: now.Add(-time.Hour)}},
 	}
-	usage := map[string]sched.MachineUsage{}
+	usage := map[string]sched.Usage{}
 	mac := model.Job{ID: "ios", Needs: model.Needs{Cores: 2, MemMB: 4096, Features: []string{"darwin"}}}
 	if got := explainWaitReason(mac, ms, usage, "", nil, false, now); got != "waits for build-mac to be used again" {
 		t.Fatalf("wait reason %q", got)
@@ -204,7 +204,7 @@ func TestAJobThatFitsOnlyStoppedMachinesSaysSo(t *testing.T) {
 	}
 	// With one machine free, what holds it says more; the stopped one comes last.
 	ms[0].PausedSince = time.Time{}
-	usage["local"] = sched.MachineUsage{Cores: 48}
+	usage["local"] = sched.Usage{Cores: 48}
 	ms[0].CPUUsePct = 99
 	got := explainWaitReason(plain, ms, usage, "", nil, false, now)
 	if !strings.HasPrefix(got, "workstation: ") || !strings.Contains(got, "build-mac: stopped since") {

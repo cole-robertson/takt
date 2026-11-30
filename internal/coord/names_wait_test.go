@@ -72,7 +72,7 @@ func TestExplainWaitReasonDrainingAndRealChecks(t *testing.T) {
 		Priority: model.PriorityCheck,
 		Needs:    model.Needs{Cores: 2, MemMB: 4096, Features: []string{"local"}},
 	}
-	usage := map[string]sched.MachineUsage{"local": {Cores: 8, MemMB: 14336}}
+	usage := map[string]sched.Usage{"local": {Cores: 8, MemMB: 14336}}
 
 	if got := explainWaitReason(j, ms, usage, "", nil, true, now); got != "coordinator draining for restart" {
 		t.Fatalf("expected draining reason, got %q", got)
