@@ -57,7 +57,7 @@ func main() {
 		fmt.Println(line)
 		if len(hosts) > 1 {
 			fmt.Println()
-			fmt.Printf("Off this network, replace %s with %s. The worker tries every address.\n", hosts[0], strings.Join(hosts[1:], " or "))
+			fmt.Printf("If %s doesn't reach this machine from there, replace it with %s. The worker tries every address.\n", hosts[0], strings.Join(hosts[1:], " or "))
 		}
 	case "sleep":
 		if len(args) != 1 {
@@ -500,7 +500,7 @@ func runSubmit(stateDir string, args []string, block bool) {
 		fmt.Fprintf(os.Stderr, "takt: %s %s (%s; %s)\n", done.ID, done.State, detail, usage)
 	} else {
 		fmt.Fprintf(os.Stderr, "takt: %s %s on %s in %.1fs (%s)\n",
-			done.ID, done.State, done.Machine, done.EndedAt.Sub(done.StartedAt).Seconds(), detail)
+			done.ID, done.State, done.Machine, ranSeconds(done), detail)
 	}
 	if done.SizingHint != "" {
 		fmt.Fprintf(os.Stderr, "takt: hint: %s\n", done.SizingHint)
@@ -511,6 +511,15 @@ func runSubmit(stateDir string, args []string, block bool) {
 		}
 		os.Exit(1)
 	}
+}
+
+// ranSeconds is how long j ran, 0 when it never started (it failed before
+// it ran, or ended attached to a job that did).
+func ranSeconds(j model.Job) float64 {
+	if j.StartedAt.IsZero() || j.EndedAt.Before(j.StartedAt) {
+		return 0
+	}
+	return j.EndedAt.Sub(j.StartedAt).Seconds()
 }
 
 func runWait(stateDir string, args []string) {
@@ -525,7 +534,7 @@ func runWait(stateDir string, args []string) {
 		fmt.Printf("%s %s exit=%d (%s) %s\n", j.ID, j.State, j.ExitCode, usage, j.Reason)
 	} else {
 		fmt.Printf("%s %s on %s exit=%d duration=%.1fs peak_mem=%dMB %s\n",
-			j.ID, j.State, j.Machine, j.ExitCode, j.EndedAt.Sub(j.StartedAt).Seconds(), j.PeakMemMB, j.Reason)
+			j.ID, j.State, j.Machine, j.ExitCode, ranSeconds(j), j.PeakMemMB, j.Reason)
 	}
 	if j.SizingHint != "" {
 		fmt.Printf("takt: hint: %s\n", j.SizingHint)

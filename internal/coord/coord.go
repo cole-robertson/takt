@@ -1334,6 +1334,9 @@ func (c *Coordinator) finishJob(jobID string, state model.JobState, exitCode, pe
 			aj.ExitCode = exitCode
 			aj.PeakMemMB = peakMemMB
 			aj.Machine = j.Machine
+			// It ran as the job it attached to: without that job's start,
+			// its duration came out as the time since year 1.
+			aj.StartedAt = j.StartedAt
 			aj.EndedAt = now
 			_ = c.store.SaveJob(aj)
 			attachedFinished = append(attachedFinished, aj)

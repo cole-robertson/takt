@@ -78,6 +78,10 @@ func TestEndToEndTwoMachinesDedupeFailFastAndInfraRetry(t *testing.T) {
 	if err != nil || d2.State != model.StateDone {
 		t.Fatalf("j2 did not finish done: err=%v job=%+v", err, d2)
 	}
+	// It ran as j1 did, so it reports j1's run, not 292 years.
+	if !d2.StartedAt.Equal(d1.StartedAt) || d2.EndedAt.Sub(d2.StartedAt) > time.Minute {
+		t.Fatalf("attached job's run: started %v, ended %v (j1 started %v)", d2.StartedAt, d2.EndedAt, d1.StartedAt)
+	}
 
 	// 2. The same job after the first finished runs again: Takt keeps no cache of passes.
 	j3, err := client.Submit(ctx, model.Job{
