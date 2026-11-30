@@ -188,7 +188,8 @@ func TestReapWindowsVMs(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	reaped := reapWindowsVMs(map[string]bool{kept: true}, jobs)
+	reapable := func(job string) bool { return job != kept && coordinatorJobID.MatchString(job) }
+	reaped := reapWindowsVMs(reapable, jobs)
 	if want := []string{"takt-win-" + gone + "-r1"}; !reflect.DeepEqual(reaped, want) || !reflect.DeepEqual(destroyed, want) {
 		t.Fatalf("reaped %v, destroyed %v", reaped, destroyed)
 	}
@@ -211,7 +212,7 @@ func TestReapWindowsVMsWithoutLibvirtTouchesNothing(t *testing.T) {
 	jobs := t.TempDir()
 	dir := filepath.Join(jobs, "takt-win-20261130-120000-bbbbbbbb-r1")
 	_ = os.MkdirAll(dir, 0o755)
-	reapWindowsVMs(nil, jobs)
+	reapWindowsVMs(func(string) bool { return true }, jobs)
 	if _, err := os.Stat(dir); err != nil {
 		t.Fatal("deleted an overlay without knowing whether it runs")
 	}

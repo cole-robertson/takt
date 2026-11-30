@@ -84,6 +84,7 @@ func SocketPath(stateDir string) string {
 
 type Coordinator struct {
 	stateDir          string
+	id                string // CoordinatorID: names the jobs this coordinator starts, so its reaper stops only those
 	logsDir           string
 	store             *store.Store
 	hub               *link.Hub
@@ -152,6 +153,7 @@ func New(cfg Config) (*Coordinator, error) {
 	}
 	c := &Coordinator{
 		stateDir:          cfg.StateDir,
+		id:                CoordinatorID(cfg.StateDir),
 		logsDir:           logsDir,
 		store:             st,
 		cancels:           map[string]context.CancelFunc{},
@@ -330,6 +332,31 @@ func (c *Coordinator) reattachRunningJobs() {
 	}
 }
 
+// CoordinatorID names the coordinator whose state is stateDir. It is made
+// once and kept in the state directory, so it survives restarts and
+// deploys, and differs for every other coordinator on the machine (a test
+// or staged one with a state directory of its own). Jobs carry it to their
+// worker; the reaper stops only the jobs its own coordinator started. An
+// empty id (the state directory is unwritable) leaves that check to the
+// worker's runtime directories alone.
+func CoordinatorID(stateDir string) string {
+	path := filepath.Join(stateDir, "coordinator-id")
+	if raw, err := os.ReadFile(path); err == nil {
+		if id := strings.TrimSpace(string(raw)); id != "" {
+			return id
+		}
+	}
+	b := make([]byte, 8)
+	if _, err := rand.Read(b); err != nil {
+		return ""
+	}
+	id := hex.EncodeToString(b)
+	if err := os.WriteFile(path, []byte(id+"\n"), 0o600); err != nil {
+		return ""
+	}
+	return id
+}
+
 func reapInterval(configured time.Duration) time.Duration {
 	if configured != 0 {
 		return configured
@@ -391,10 +418,10 @@ func (c *Coordinator) reapAllMachines() {
 				for _, k := range keep[m.Name] {
 					set[k] = true
 				}
-				reaped = worker.Reap(set, ReapGrace).Reaped
+				reaped = worker.Reap(set, ReapGrace, c.id).Reaped
 			default:
 				var res worker.ReapResult
-				res, err = c.remoteFor(m).ReapJobs(ctx, keep[m.Name], ReapGrace)
+				res, err = c.remoteFor(m).ReapJobs(ctx, keep[m.Name], ReapGrace, c.id)
 				reaped = res.Reaped
 			}
 			if err == nil && len(reaped) > 0 {
@@ -1009,6 +1036,7 @@ func (c *Coordinator) runJob(j model.Job, m model.Machine) {
 		Artifacts:     j.Artifacts,
 		Container:     j.Container,
 		CanaryVersion: j.Canary,
+		Owner:         c.id,
 		Desktop:       m.DesktopMode(),
 	}
 	if j.RepoID != "" {

@@ -3,6 +3,7 @@
 package worker
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -12,6 +13,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"takt.now/takt/internal/paths"
 )
 
 // Stopping a job must take everything it started with it, including
@@ -262,16 +265,21 @@ type ReapResult struct {
 	Reaped []string `json:"reaped"`
 }
 
-// ReapContainers, when set, removes Takt job containers whose sanitized job id
-// is not in keep. The container runner sets it; Reap calls it on every pass.
-var ReapContainers func(keep map[string]bool)
+// ReapContainers, when set, removes the Takt job containers (and sidecar
+// projects) whose sanitized job id reapable accepts. The container runner
+// sets it; Reap calls it on every pass.
+var ReapContainers func(reapable func(job string) bool)
 
 // Reap stops every Takt job attempt on this machine whose "<job>-r<attempt>"
-// key (sanitized job id) is not in keep and that started more than grace ago.
-// The coordinator passes every attempt it still considers running here, so
-// only work it has forgotten (cancelled, failed over, finished with
-// daemons left behind) is stopped.
-func Reap(keep map[string]bool, grace time.Duration) ReapResult {
+// key (sanitized job id) is not in keep, that started more than grace ago,
+// and that this coordinator started (owner, see OwnsJob). The coordinator
+// passes every attempt it still considers running here, so only work it has
+// forgotten (cancelled, failed over, finished with daemons left behind) is
+// stopped. Work another coordinator on this machine started (a test or
+// staged coordinator next to the live one shares its systemd manager and
+// Docker daemon, but not its jobs) is never touched: an empty keep list
+// from such a coordinator once stopped every job on the machine.
+func Reap(keep map[string]bool, grace time.Duration, owner string) ReapResult {
 	var res ReapResult
 	keepJobs := map[string]bool{}
 	for k := range keep {
@@ -279,28 +287,86 @@ func Reap(keep map[string]bool, grace time.Duration) ReapResult {
 			keepJobs[job] = true
 		}
 	}
+	owned := map[string]bool{}
+	owns := func(job string) bool {
+		o, seen := owned[job]
+		if !seen {
+			o = OwnsJob(job, owner)
+			owned[job] = o
+		}
+		return o
+	}
+	// Only ever touch jobs the coordinator named (not `takt run` fallbacks)
+	// and this coordinator started.
+	reapable := func(job string) bool {
+		return !keepJobs[job] && coordinatorJobID.MatchString(job) && owns(job)
+	}
 	now := time.Now()
 	for key, started := range localJobAttempts() {
 		if keep[key] || now.Sub(started) < grace {
 			continue
 		}
 		job, attempt, ok := splitAttemptKey(key)
-		if !ok || !coordinatorJobID.MatchString(job) {
-			continue // only ever touch jobs the coordinator named (not `takt run` fallbacks)
+		if !ok || !coordinatorJobID.MatchString(job) || !owns(job) {
+			continue
 		}
 		_ = StopAttempt(job, attempt)
 		res.Reaped = append(res.Reaped, key)
 	}
 	if ReapContainers != nil {
-		ReapContainers(keepJobs)
+		ReapContainers(reapable)
 	}
 	if ReapMacVMs != nil {
-		ReapMacVMs(keepJobs)
+		ReapMacVMs(reapable)
 	}
 	if ReapWindowsVMs != nil {
-		ReapWindowsVMs(keepJobs)
+		ReapWindowsVMs(reapable)
 	}
 	return res
+}
+
+// OwnsJob reports whether the coordinator named owner started an attempt of
+// job on this machine: an attempt's runtime directory here holds its
+// req.json, naming owner, or naming no owner (started by a build from before
+// owners were recorded, or by a coordinator that names none). Units,
+// containers and VMs are seen by every Takt on the machine; the runtime
+// directory is the worker's own, under its HOME.
+func OwnsJob(job, owner string) bool {
+	for _, base := range runtimeBases() {
+		dirs, _ := filepath.Glob(filepath.Join(base, sanitizeUnit(job)+"-r*"))
+		for _, dir := range dirs {
+			if _, _, ok := splitAttemptKey(filepath.Base(dir)); !ok {
+				continue
+			}
+			raw, err := os.ReadFile(filepath.Join(dir, "req.json"))
+			if err != nil {
+				continue
+			}
+			var req struct {
+				Owner string `json:"owner"`
+			}
+			if json.Unmarshal(raw, &req) != nil {
+				continue
+			}
+			if req.Owner == "" || owner == "" || req.Owner == owner {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// runtimeBases are the directories holding attempts' runtime directories
+// (JobRuntimeDir), the current one first.
+func runtimeBases() []string {
+	cur := filepath.Join(paths.DefaultCacheDir(), "jobs")
+	bases := []string{cur}
+	if home, err := os.UserHomeDir(); err == nil {
+		if old := filepath.Join(home, ".cache", "takt", "jobs"); old != cur {
+			bases = append(bases, old)
+		}
+	}
+	return bases
 }
 
 // splitAttemptKey parses "<job>-r<attempt>", dropping the -prep and -mise

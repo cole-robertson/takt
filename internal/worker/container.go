@@ -1136,12 +1136,12 @@ func StopContainers(jobID string, attempt int) {
 }
 
 func init() {
-	ReapContainers = func(keep map[string]bool) {
+	ReapContainers = func(reapable func(job string) bool) {
 		if dockerBin() == "docker" { // no CLI on this machine
 			return
 		}
 		for id := range ListJobContainers() {
-			if !keep[id] && coordinatorJobID.MatchString(id) {
+			if reapable(id) {
 				StopContainers(id, -1)
 			}
 		}
@@ -1154,7 +1154,7 @@ func init() {
 		}
 		for _, p := range strings.Fields(out) {
 			id, ok := jobFromProject(p)
-			if ok && !keep[id] && coordinatorJobID.MatchString(id) {
+			if ok && reapable(id) {
 				StopContainers(id, -1)
 			}
 		}

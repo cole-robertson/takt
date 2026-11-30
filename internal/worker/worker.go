@@ -25,17 +25,21 @@ import (
 
 // ExecRequest is passed to `takt worker exec` as JSON on stdin or in-process.
 type ExecRequest struct {
-	JobID         string         `json:"job_id"`
-	Attempt       int            `json:"attempt,omitempty"`
-	Features      []string       `json:"features,omitempty"`       // what the job asked for (picks a macOS VM image)
-	CanaryVersion string         `json:"canary_version,omitempty"` // run with this staged build (deploy canary)
-	Command       string         `json:"command"`
-	WorkDir       string         `json:"work_dir,omitempty"`
-	WorkSubdir    string         `json:"work_subdir,omitempty"`
-	Cores         int            `json:"cores"`
-	MemMB         int            `json:"mem_mb"`
-	SidecarMemMB  int            `json:"sidecar_mem_mb,omitempty"` // cap for each compose sidecar that sets no limit
-	Priority      model.Priority `json:"priority"`
+	JobID         string   `json:"job_id"`
+	Attempt       int      `json:"attempt,omitempty"`
+	Features      []string `json:"features,omitempty"`       // what the job asked for (picks a macOS VM image)
+	CanaryVersion string   `json:"canary_version,omitempty"` // run with this staged build (deploy canary)
+	// Owner names the coordinator that started the attempt (its
+	// CoordinatorID). It is kept in req.json, so a coordinator's reaper
+	// leaves alone the jobs another coordinator on the machine started.
+	Owner        string         `json:"owner,omitempty"`
+	Command      string         `json:"command"`
+	WorkDir      string         `json:"work_dir,omitempty"`
+	WorkSubdir   string         `json:"work_subdir,omitempty"`
+	Cores        int            `json:"cores"`
+	MemMB        int            `json:"mem_mb"`
+	SidecarMemMB int            `json:"sidecar_mem_mb,omitempty"` // cap for each compose sidecar that sets no limit
+	Priority     model.Priority `json:"priority"`
 	// Desktop: someone uses this machine (its Desktop mode), so the job runs
 	// at the lowest CPU and IO priority and never slows them down.
 	Desktop       bool             `json:"desktop,omitempty"`
@@ -520,6 +524,7 @@ func RunCLI(args []string) int {
 		var in struct {
 			Keep     []string `json:"keep"`
 			GraceSec int      `json:"grace_sec"`
+			Owner    string   `json:"owner"`
 		}
 		raw, err := io.ReadAll(os.Stdin)
 		if err != nil || json.Unmarshal(bytes.TrimSpace(raw), &in) != nil {
@@ -530,7 +535,7 @@ func RunCLI(args []string) int {
 		for _, k := range in.Keep {
 			keep[k] = true
 		}
-		res := Reap(keep, time.Duration(in.GraceSec)*time.Second)
+		res := Reap(keep, time.Duration(in.GraceSec)*time.Second, in.Owner)
 		_ = json.NewEncoder(os.Stdout).Encode(res)
 		return 0
 	case "stop":

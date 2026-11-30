@@ -72,3 +72,17 @@ func TestReaperIsOffInTests(t *testing.T) {
 		t.Fatalf("the reaper must stay off in test binaries unless asked for")
 	}
 }
+
+// A coordinator keeps its id across restarts (its running jobs carry it),
+// and another coordinator on the machine, with a state directory of its
+// own, gets a different one, so neither reaps the other's jobs.
+func TestCoordinatorIDIsStablePerStateDir(t *testing.T) {
+	live, other := t.TempDir(), t.TempDir()
+	id := CoordinatorID(live)
+	if id == "" || CoordinatorID(live) != id {
+		t.Fatalf("id %q is not kept across restarts", id)
+	}
+	if o := CoordinatorID(other); o == "" || o == id {
+		t.Fatalf("a second coordinator got id %q, the live one %q", o, id)
+	}
+}

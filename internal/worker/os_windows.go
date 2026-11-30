@@ -97,10 +97,10 @@ type ReapResult struct {
 	Reaped []string `json:"reaped"`
 }
 
-// ReapContainers, when set, removes Takt job containers whose job is not in keep.
-var ReapContainers func(keep map[string]bool)
+// ReapContainers, when set, removes Takt job containers whose job reapable accepts.
+var ReapContainers func(reapable func(job string) bool)
 
 // Reap finds no detached job trees on Windows yet.
-func Reap(_ map[string]bool, _ time.Duration) ReapResult { return ReapResult{} }
+func Reap(_ map[string]bool, _ time.Duration, _ string) ReapResult { return ReapResult{} }
 
 func hasSystemdUser() bool { return false }

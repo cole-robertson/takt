@@ -25,7 +25,7 @@ type remote interface {
 	StartDetachedJob(ctx context.Context, req worker.ExecRequest) error
 	AttachJob(ctx context.Context, jobID string, attempt int, offset int64, out io.Writer) worker.ExecResult
 	StopJob(ctx context.Context, jobID string) error
-	ReapJobs(ctx context.Context, keep []string, grace time.Duration) (worker.ReapResult, error)
+	ReapJobs(ctx context.Context, keep []string, grace time.Duration, owner string) (worker.ReapResult, error)
 	// ReceiveBundle fetches a git bundle into the worker's mirror of repoID.
 	ReceiveBundle(ctx context.Context, repoID, ref string, bundle io.Reader) error
 	// CollectArtifacts returns a gzipped tar of the files matching patterns
@@ -104,8 +104,8 @@ func (r *linkRemote) StopJob(ctx context.Context, jobID string) error {
 	return err
 }
 
-func (r *linkRemote) ReapJobs(ctx context.Context, keep []string, grace time.Duration) (worker.ReapResult, error) {
-	body, _ := json.Marshal(map[string]any{"keep": keep, "grace_sec": int(grace.Seconds())})
+func (r *linkRemote) ReapJobs(ctx context.Context, keep []string, grace time.Duration, owner string) (worker.ReapResult, error) {
+	body, _ := json.Marshal(map[string]any{"keep": keep, "grace_sec": int(grace.Seconds()), "owner": owner})
 	var out bytes.Buffer
 	if _, err := r.run(ctx, []string{"reap"}, bytes.NewReader(body), &out); err != nil {
 		return worker.ReapResult{}, err

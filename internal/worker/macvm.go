@@ -183,9 +183,9 @@ func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
-// ReapMacVMs deletes macOS job VMs of jobs the coordinator no longer runs
-// (a cancelled job's VM). Tests set it to nil.
-var ReapMacVMs = func(keep map[string]bool) {
+// ReapMacVMs deletes macOS job VMs of jobs reapable accepts: ones the
+// coordinator no longer runs (a cancelled job's VM). Tests set it to nil.
+var ReapMacVMs = func(reapable func(job string) bool) {
 	if runtime.GOOS != "darwin" || tartBin() == "" {
 		return
 	}
@@ -201,7 +201,7 @@ var ReapMacVMs = func(keep map[string]bool) {
 			continue
 		}
 		i := strings.LastIndex(rest, "-r")
-		if i <= 0 || keep[rest[:i]] || !coordinatorJobID.MatchString(rest[:i]) {
+		if i <= 0 || !reapable(rest[:i]) {
 			continue
 		}
 		_, _ = tart(ctx, "stop", name)

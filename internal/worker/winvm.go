@@ -830,18 +830,18 @@ func runInWindowsVM(ctx context.Context, img winImage, jobsDir string, req ExecR
 	return res
 }
 
-// ReapWindowsVMs destroys the Windows VMs of jobs the coordinator no longer
-// runs and deletes their overlays, including those a worker restart or a
-// host reboot left behind. Tests set it to nil.
-var ReapWindowsVMs = func(keep map[string]bool) {
+// ReapWindowsVMs destroys the Windows VMs of jobs reapable accepts (ones the
+// coordinator no longer runs) and deletes their overlays, including those a
+// worker restart or a host reboot left behind. Tests set it to nil.
+var ReapWindowsVMs = func(reapable func(job string) bool) {
 	if !windowsVMsWanted() || !lookTool("virsh") {
 		return
 	}
 	dir, _ := windowsImageDir()
-	reapWindowsVMs(keep, filepath.Join(dir, "jobs"))
+	reapWindowsVMs(reapable, filepath.Join(dir, "jobs"))
 }
 
-func reapWindowsVMs(keep map[string]bool, jobsDir string) []string {
+func reapWindowsVMs(reapable func(job string) bool, jobsDir string) []string {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	var reaped []string
@@ -860,7 +860,7 @@ func reapWindowsVMs(keep map[string]bool, jobsDir string) []string {
 	sort.Strings(names)
 	for _, name := range names {
 		job := winJobOfDomain(name)
-		if job == "" || keep[job] || !coordinatorJobID.MatchString(job) {
+		if job == "" || !reapable(job) {
 			continue
 		}
 		if _, err := virsh(ctx, "destroy", name); err == nil {
@@ -871,10 +871,14 @@ func reapWindowsVMs(keep map[string]bool, jobsDir string) []string {
 	entries, _ := os.ReadDir(jobsDir)
 	for _, e := range entries {
 		job := winJobOfDomain(e.Name())
-		if job == "" || keep[job] {
+		if job == "" {
 			continue
 		}
-		if running[e.Name()] && !coordinatorJobID.MatchString(job) {
+		if coordinatorJobID.MatchString(job) {
+			if !reapable(job) {
+				continue
+			}
+		} else if running[e.Name()] {
 			continue // a `takt worker windows-run`, which cleans up after itself
 		}
 		_ = os.RemoveAll(filepath.Join(jobsDir, e.Name()))

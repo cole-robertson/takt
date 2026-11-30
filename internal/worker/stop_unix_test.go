@@ -3,9 +3,12 @@
 package worker
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
+	"sort"
 	"strconv"
 	"strings"
 	"syscall"
@@ -98,7 +101,7 @@ func TestReapStopsOnlyForgottenAttempts(t *testing.T) {
 	_, running := start("20991231-000000-0000beef")
 	_, fallback := start("local-1795914006")
 
-	res := Reap(map[string]bool{"20991231-000000-0000beef-r0": true}, 0)
+	res := Reap(map[string]bool{"20991231-000000-0000beef-r0": true}, 0, "")
 	if len(res.Reaped) != 1 || res.Reaped[0] != "20991231-000000-0000dead-r0" {
 		t.Fatalf("reaped %v", res.Reaped)
 	}
@@ -112,8 +115,101 @@ func TestReapStopsOnlyForgottenAttempts(t *testing.T) {
 
 	// A young attempt is left alone even when unknown (it may have just started).
 	_, young := start("20991231-000000-0000cafe")
-	if res := Reap(map[string]bool{}, time.Hour); len(res.Reaped) != 0 || !processRunning(young) {
+	if res := Reap(map[string]bool{}, time.Hour, ""); len(res.Reaped) != 0 || !processRunning(young) {
 		t.Fatalf("reaped an attempt inside the grace period: %v", res.Reaped)
+	}
+}
+
+// A coordinator reaps only the jobs it started. A test coordinator on the
+// coordinator's machine (its own HOME, state and ports, but the same systemd
+// manager and Docker daemon) once came up with no jobs, so its first reap
+// stopped every job on the machine and removed every job container: its
+// keep list was empty and it took every takt-runner unit and labelled
+// container for its own.
+func TestReapLeavesJobsAnotherCoordinatorStarted(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CACHE_HOME", "")
+	t.Setenv("TAKT_CACHE_DIR", "")
+	cgroups := t.TempDir()
+	oldBases := cgroupBases
+	cgroupBases = func() []string { return []string{cgroups} }
+	defer func() { cgroupBases = oldBases }()
+	var containers []string
+	oldContainers := ReapContainers
+	defer func() { ReapContainers = oldContainers }()
+	oldVMs := ReapMacVMs
+	ReapMacVMs = nil
+	defer func() { ReapMacVMs = oldVMs }()
+	oldWin := ReapWindowsVMs
+	ReapWindowsVMs = nil
+	defer func() { ReapWindowsVMs = oldWin }()
+
+	sleeper := func() int {
+		cmd := exec.Command("sleep", "300")
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		go func() { _ = cmd.Wait() }()
+		t.Cleanup(func() { _ = syscall.Kill(cmd.Process.Pid, syscall.SIGKILL) })
+		time.Sleep(100 * time.Millisecond)
+		return cmd.Process.Pid
+	}
+	// started runs an attempt this worker started, for the coordinator owner.
+	started := func(job, owner string) int {
+		dir := JobRuntimeDir(job, 0)
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		req, _ := json.Marshal(ExecRequest{JobID: job, Owner: owner})
+		_ = os.WriteFile(filepath.Join(dir, "req.json"), req, 0o600)
+		pid := sleeper()
+		_ = os.WriteFile(filepath.Join(dir, "pid"), []byte(strconv.Itoa(pid)), 0o600)
+		return pid
+	}
+	const (
+		mine      = "20991231-000000-0000a001"
+		legacy    = "20991231-000000-0000a002" // started before owners were recorded
+		theirs    = "20991231-000000-0000b001" // the other coordinator's, in this HOME
+		elsewhere = "20991231-000000-0000b002" // the other coordinator's, seen only as a unit
+	)
+	mineP := started(mine, "me")
+	legacyP := started(legacy, "")
+	theirsP := started(theirs, "them")
+	// A runner unit of a job whose runtime directory is under another HOME:
+	// only the shared systemd manager shows it.
+	unit := filepath.Join(cgroups, "takt-runner-"+elsewhere+"-r0.service")
+	if err := os.MkdirAll(unit, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(unit, "cgroup.procs"), []byte("1\n"), 0o644)
+
+	ReapContainers = func(reapable func(string) bool) {
+		for _, id := range []string{mine, legacy, theirs, elsewhere, "20991231-000000-0000c001"} {
+			if reapable(id) {
+				containers = append(containers, id)
+			}
+		}
+	}
+	res := Reap(map[string]bool{}, 0, "me")
+	sort.Strings(res.Reaped)
+	if want := []string{mine + "-r0", legacy + "-r0"}; !reflect.DeepEqual(res.Reaped, want) {
+		t.Fatalf("reaped %v, want %v", res.Reaped, want)
+	}
+	sort.Strings(containers)
+	if want := []string{mine, legacy}; !reflect.DeepEqual(containers, want) {
+		t.Fatalf("containers reaped for %v, want only %v", containers, want)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if processRunning(mineP) || processRunning(legacyP) {
+		t.Fatal("the coordinator's own forgotten jobs survived the reaper")
+	}
+	if !processRunning(theirsP) {
+		t.Fatal("reaped a job another coordinator started")
+	}
+	if _, err := os.Stat(filepath.Join(unit, "cgroup.kill")); err == nil {
+		t.Fatal("killed the cgroup of a job this worker never started")
 	}
 }
 
