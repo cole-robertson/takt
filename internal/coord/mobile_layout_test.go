@@ -24,12 +24,15 @@ import (
 // a segment highlights its row, and the offline machine's figures say how old
 // they are. It does the same for the compact view (?view=compact): one row per
 // online machine, the asleep, offline and waiting-for-login machines on one
-// line, and every running job in one list that expands on a click. A paused
-// machine still running a job shows its dot, "paused since" and a Resume
-// button, with its job, in both views; an online one shows Pause. Auto-sleep
-// shows as a toggle on machines Takt can sleep (on for flow, off for the
-// zenbook), "can't sleep" with the reason on the Mac that can't, and nothing
-// on the coordinator's machine. Set
+// line, and every running job in one list that expands on a click. A
+// stopped machine shows its dot, "stopped since", Use again and no jobs, in
+// both views; an online one shows Stop using, right of Auto-sleep.
+// Auto-sleep is a toggle on machines Takt can sleep: pressed and filled for
+// flow, an outline for the zenbook, labelled just "Auto-sleep". A machine
+// that can't shows "Can't auto-sleep", which opens a card under its header
+// with the reason, each fix with a Copy button (the thinkpad has both a wake
+// and a suspend problem) and Check again, which closes the card once the fix
+// took; the coordinator's machine shows none of it. Set
 // TAKT_DASHBOARD_SHOTS to a directory to also save screenshots of both views.
 func TestDashboardMobileNoHorizontalOverflow(t *testing.T) {
 	chromeBin := ""
@@ -109,19 +112,16 @@ func TestDashboardMobileNoHorizontalOverflow(t *testing.T) {
 		Online: false, FileVault: true, ShutDownAt: now.Add(-3 * time.Hour), OfflineSince: now.Add(-3 * time.Hour),
 	}
 	_ = c.store.UpsertMachine(air)
-	// A laptop someone paused while it still runs a job: no new jobs go
-	// there, and the one it runs stays in view until it ends.
+	// A laptop someone stopped using: it runs nothing. It can't auto-sleep
+	// for two reasons, each with its fix.
 	thinkpad := model.Machine{
 		Name: "thinkpad", OS: "linux", Arch: "amd64", Link: true, Cores: 16, MemTotalMB: 32768, MemAvailMB: 20000,
 		Online: true, LastProbeAt: now, LastSuccessAt: now, PausedSince: now.Add(-25 * time.Minute),
+		Power: &power.Info{Iface: "enp3s0", MAC: "8c:16:45:aa:bb:cc",
+			Reason: "Wake-on-LAN is off on enp3s0", Fix: `sudo nmcli connection modify "Wired connection 1" 802-3-ethernet.wake-on-lan magic && sudo nmcli connection up "Wired connection 1"`,
+			SuspendFix: power.PolkitSuspendRule("carmine")},
 	}
 	_ = c.store.UpsertMachine(thinkpad)
-	_ = c.store.SaveJob(model.Job{
-		ID: "20261129-033000-paused1", Project: "rubyllm", Kind: "RubyLLM: full test suite", Command: "bundle exec rspec",
-		RequestedBy: "Codex", WorkDir: "/home/carmine/Code/rubyllm", SnapshotRef: "refs/takt/snap-paused1",
-		Priority: model.PriorityCheck, State: model.StateRunning, Machine: "thinkpad",
-		Needs: model.Needs{Cores: 4, MemMB: 4096}, CreatedAt: now.Add(-6 * time.Minute), StartedAt: now.Add(-6 * time.Minute),
-	})
 
 	_ = c.store.SaveJob(model.Job{
 		ID: "20261129-033000-run1", Project: "chatwithwork", Kind: "Chat with Work: system tests, shard 1/2",
@@ -179,10 +179,10 @@ func TestDashboardMobileNoHorizontalOverflow(t *testing.T) {
 		}
 		theme := r.URL.Query().Get("theme")
 		view := r.URL.Query().Get("view")
-		src := fmt.Sprintf("/?theme=%s&view=%s&expand=local,flow&log=open&nosse=1", theme, view)
+		src := fmt.Sprintf("/?theme=%s&view=%s&expand=local,flow&log=open&nosse=1&power=thinkpad", theme, view)
 		html := fmt.Sprintf(`<!doctype html><html><body style="margin:0"><iframe id="f" src="%s" style="width:%spx;height:900px;border:0"></iframe><script>
 document.getElementById('f').addEventListener('load', () => {
-  setTimeout(() => {
+  setTimeout(async () => {
     const fw = document.getElementById('f').contentWindow;
     const fd = fw.document;
     const clipped = [];
@@ -212,6 +212,39 @@ document.getElementById('f').addEventListener('load', () => {
       if (r.width && r.right > fw.innerWidth + 1) outside.push(el.className + ': ' + el.textContent.trim().slice(0, 40));
     });
     const cJobs = [...compact.querySelectorAll('.c-jrow')];
+    // The Auto-sleep toggle: one label, pressed and filled when on, an
+    // outline when off.
+    const toggleOK = (root, name, on) => {
+      const t = root.querySelector('[data-autosleep="' + name + '"]');
+      if (!shown(t) || t.textContent !== 'Auto-sleep' || t.getAttribute('aria-pressed') !== String(on)) return false;
+      const bg = fw.getComputedStyle(t).backgroundColor;
+      const clear = bg === 'transparent' || bg === 'rgba(0, 0, 0, 0)';
+      return on ? !clear : clear;
+    };
+    // Stop using sits right of Auto-sleep, or after it on the next line
+    // where the buttons wrap.
+    const stopRightOfToggle = (root, name) => {
+      const t = root.querySelector('[data-autosleep="' + name + '"]');
+      const s = root.querySelector('.wake-btn[data-pause="' + name + '"]');
+      return shown(t) && shown(s) && s.textContent === 'Stop using' && !!(t.compareDocumentPosition(s) & fw.Node.DOCUMENT_POSITION_FOLLOWING)
+        && (s.getBoundingClientRect().left >= t.getBoundingClientRect().right - 1 || s.getBoundingClientRect().top >= t.getBoundingClientRect().bottom - 1);
+    };
+    // The open Can't auto-sleep card: under the header, both problems in
+    // plain words, each fix in a code block with Copy, and Check again.
+    const cardOK = (root, head) => {
+      const card = root && root.querySelector('.power-card');
+      if (!shown(card) || !(head.compareDocumentPosition(card) & fw.Node.DOCUMENT_POSITION_FOLLOWING)) return false;
+      const items = [...card.querySelectorAll('.pc-item')];
+      const pres = items.map(i => i.querySelector('pre'));
+      const btn = root.querySelector('.cant-sleep[data-power="thinkpad"]');
+      return items.length === 2 && /can't wake it/.test(items[0].textContent) && /Wake-on-LAN is off on enp3s0\./.test(items[0].textContent)
+        && /can't put it to sleep/.test(items[1].textContent) && /without a password/.test(items[1].textContent)
+        && pres.every(shown) && /nmcli connection modify/.test(pres[0].textContent) && /polkit\.addRule/.test(pres[1].textContent)
+        && /Run this on thinkpad:/.test(items[0].textContent)
+        && card.querySelectorAll('.pc-copy').length === 2 && [...card.querySelectorAll('.pc-copy')].every(b => shown(b) && b.textContent === 'Copy')
+        && shown(card.querySelector('[data-check-again="thinkpad"]')) && card.querySelector('[data-check-again="thinkpad"]').textContent === 'Check again'
+        && !!btn && btn.getAttribute('aria-expanded') === 'true';
+    };
     const tagsOf = (id) => {
       const row = compact.querySelector('.c-jrow[data-job-id="' + id + '"]');
       return row ? [...row.querySelectorAll('.c-tag')].map(t => t.textContent).join(',') : 'missing';
@@ -238,21 +271,23 @@ document.getElementById('f').addEventListener('load', () => {
       pausedOK: (() => {
         const lane = fd.querySelector('.lane[data-machine="thinkpad"]');
         const flow = fd.querySelector('.lane[data-machine="flow"]');
-        return !!lane && !!lane.querySelector('.dot.paused') && /paused since/.test(lane.querySelector('.lane-head').textContent)
-          && shown(lane.querySelector('.wake-btn[data-resume="thinkpad"]')) && !lane.querySelector('[data-pause]')
-          && lane.querySelectorAll('.jrow').length === 1
-          && !!flow && shown(flow.querySelector('.wake-btn[data-pause="flow"]'))
+        const use = lane && lane.querySelector('.wake-btn[data-resume="thinkpad"]');
+        return !!lane && !!lane.querySelector('.dot.paused') && /stopped since/.test(lane.querySelector('.lane-head').textContent)
+          && shown(use) && use.textContent === 'Use again' && !lane.querySelector('[data-pause]')
+          && lane.querySelectorAll('.jrow').length === 0 && /^Stopped/.test(lane.querySelector('.jobrows').textContent.trim())
+          && !!flow && stopRightOfToggle(flow.querySelector('.lane-head'), 'flow')
           && !fd.querySelector('.lane[data-machine="mac-mini"] [data-pause]');
       })(),
       sleepOK: (() => {
         const head = (n) => fd.querySelector('.lane[data-machine="' + n + '"] .lane-head');
-        const t = (n) => head(n) && head(n).querySelector('[data-autosleep]');
         const cant = head('mac-studio') && head('mac-studio').querySelector('.cant-sleep');
-        return shown(t('flow')) && t('flow').textContent === 'Auto-sleep on' && t('flow').getAttribute('aria-pressed') === 'true'
-          && shown(t('zenbook')) && t('zenbook').textContent === 'Auto-sleep off'
-          && shown(cant) && /USB adapter/.test(cant.title) && !t('mac-studio')
+        return toggleOK(head('flow'), 'flow', true) && toggleOK(head('zenbook'), 'zenbook', false)
+          && shown(cant) && cant.textContent === "Can't auto-sleep" && cant.getAttribute('aria-expanded') === 'false'
+          && !head('mac-studio').querySelector('[data-autosleep]')
+          && !fd.querySelector('.lane[data-machine="mac-studio"] .power-card')
           && !head('local').querySelector('[data-autosleep], .cant-sleep');
       })(),
+      powerOK: cardOK(fd.querySelector('.lane[data-machine="thinkpad"]'), fd.querySelector('.lane[data-machine="thinkpad"] .lane-head')),
       viewBtn: fd.getElementById('view-btn').textContent,
       compactShown: shown(compact), lanesShown: shown(fd.getElementById('lanes')),
       queueShown: shown(fd.querySelector('.queue-col')),
@@ -265,15 +300,47 @@ document.getElementById('f').addEventListener('load', () => {
         && !!cAway('nuc') && !!cAway('nuc').querySelector('.dot.asleep') && shown(cAway('nuc').querySelector('.wake-btn[data-wake="nuc"]'))
         && !!cAway('mac-mini') && !!cAway('mac-mini').querySelector('.dot.offline') && /offline since/.test(cAway('mac-mini').textContent)
         && !!cAway('macbook-air') && !!cAway('macbook-air').querySelector('.dot.warn') && /waiting for login since/.test(cAway('macbook-air').textContent),
-      cPausedOK: !!cRow('thinkpad') && !!cRow('thinkpad').querySelector('.dot.paused') && /paused since/.test(cRow('thinkpad').textContent)
-        && shown(cRow('thinkpad').querySelector('.wake-btn[data-resume="thinkpad"]')) && cRow('thinkpad').querySelector('.c-count').textContent.trim() === '1 job'
-        && !!cRow('flow') && shown(cRow('flow').querySelector('.wake-btn[data-pause="flow"]')),
-      cSleepOK: shown(cRow('flow') && cRow('flow').querySelector('[data-autosleep][aria-pressed="true"]'))
-        && shown(cRow('zenbook') && cRow('zenbook').querySelector('[data-autosleep][aria-pressed="false"]'))
+      cPausedOK: !!cRow('thinkpad') && !!cRow('thinkpad').querySelector('.dot.paused') && /stopped since/.test(cRow('thinkpad').textContent)
+        && shown(cRow('thinkpad').querySelector('.wake-btn[data-resume="thinkpad"]')) && cRow('thinkpad').querySelector('.c-count').textContent.trim() === 'Stopped'
+        && !!cRow('flow') && stopRightOfToggle(cRow('flow').querySelector('.c-id'), 'flow'),
+      cSleepOK: !!cRow('flow') && toggleOK(cRow('flow'), 'flow', true) && !!cRow('zenbook') && toggleOK(cRow('zenbook'), 'zenbook', false)
         && shown(cRow('mac-studio') && cRow('mac-studio').querySelector('.cant-sleep'))
         && !compact.querySelector('.c-mrow[data-machine="local"] [data-autosleep]'),
+      cPowerOK: !!cRow('thinkpad') && cardOK(cRow('thinkpad'), cRow('thinkpad').querySelector('.c-id')),
       cTags: tagsOf('20261129-033000-run1') + '|' + tagsOf('20261129-033000-flow-b'),
     };
+    // Clicks change what is shown, so they come after the checks above.
+    // Open mac-studio's card, then check again after its fix took: the
+    // card closes and the Auto-sleep toggle takes its place.
+    const scope = shown(compact) ? () => cRow('mac-studio') : () => fd.querySelector('.lane[data-machine="mac-studio"]');
+    let checkOK = false;
+    if (scope()) {
+      scope().querySelector('.cant-sleep').dispatchEvent(new fw.MouseEvent('click', { bubbles: true }));
+      const opened = scope().querySelector('.power-card');
+      const said = !!opened && /USB adapter/.test(opened.textContent) && scope().querySelector('.cant-sleep').getAttribute('aria-expanded') === 'true';
+      let asked = '';
+      fw.fetch = async (url, opts) => {
+        asked = url + ' ' + opts.headers['X-Takt'] + ' ' + opts.body;
+        return { ok: true, json: async () => ({ name: 'mac-studio', online: true, power: { wakeable: true, can_suspend: true }, sleep_why_not: '' }) };
+      };
+      opened.querySelector('[data-check-again="mac-studio"]').dispatchEvent(new fw.MouseEvent('click', { bubbles: true }));
+      await new Promise(r => setTimeout(r, 60));
+      const toggle = scope().querySelector('[data-autosleep="mac-studio"]');
+      checkOK = said && asked === '/api/check-again 1 {"machine":"mac-studio"}' && !scope().querySelector('.power-card')
+        && shown(toggle) && toggle.getAttribute('aria-pressed') === 'false';
+    }
+    // Copy puts the fix on the clipboard.
+    let copyOK = false;
+    const copyScope = shown(compact) ? cRow('thinkpad') : fd.querySelector('.lane[data-machine="thinkpad"]');
+    if (copyScope && copyScope.querySelector('.pc-copy')) {
+      let clip = '';
+      Object.defineProperty(fw.navigator, 'clipboard', { configurable: true, value: { writeText: async (t) => { clip = t; } } });
+      copyScope.querySelectorAll('.pc-copy')[1].dispatchEvent(new fw.MouseEvent('click', { bubbles: true }));
+      await new Promise(r => setTimeout(r, 30));
+      const again = (shown(compact) ? cRow('thinkpad') : fd.querySelector('.lane[data-machine="thinkpad"]')).querySelectorAll('.pc-copy')[1];
+      copyOK = /polkit\.addRule/.test(clip) && clip.startsWith('sudo tee') && again.textContent === 'Copied';
+    }
+    Object.assign(res, { checkOK, copyOK });
     const el = document.createElement('pre');
     el.id = 'overflow-result';
     el.textContent = JSON.stringify(res);
@@ -306,7 +373,7 @@ document.getElementById('f').addEventListener('load', () => {
 				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 				err := exec.CommandContext(ctx, chromeBin, "--headless=new", "--disable-gpu", "--hide-scrollbars",
 					fmt.Sprintf("--window-size=%d,%d", shot.w, shot.h), "--virtual-time-budget=1500",
-					"--screenshot="+path, fmt.Sprintf("%s/?theme=%s&view=%s&nosse=1", mts.URL, shot.theme, view)).Run()
+					"--screenshot="+path, fmt.Sprintf("%s/?theme=%s&view=%s&nosse=1&power=thinkpad", mts.URL, shot.theme, view)).Run()
 				cancel()
 				if err != nil {
 					t.Fatalf("screenshot %s %s: %v", view, shot.name, err)
@@ -353,6 +420,10 @@ func measure(t *testing.T, chromeBin, base, view string, width int, theme string
 		StaleOK      bool     `json:"staleOK"`
 		StatesOK     bool     `json:"statesOK"`
 		PausedOK     bool     `json:"pausedOK"`
+		PowerOK      bool     `json:"powerOK"`
+		CPowerOK     bool     `json:"cPowerOK"`
+		CheckOK      bool     `json:"checkOK"`
+		CopyOK       bool     `json:"copyOK"`
 		CPausedOK    bool     `json:"cPausedOK"`
 		SleepOK      bool     `json:"sleepOK"`
 		CSleepOK     bool     `json:"cSleepOK"`
@@ -407,7 +478,10 @@ func measure(t *testing.T, chromeBin, base, view string, width int, theme string
 			t.Errorf("auto-sleep isn't on for flow, off for the zenbook, \"can't sleep\" with its reason on mac-studio and absent on local, in %s", at)
 		}
 		if !m.PausedOK {
-			t.Errorf("paused thinkpad isn't shown with its dot, paused since, Resume and its running job, or flow has no Pause, in %s", at)
+			t.Errorf("stopped thinkpad isn't shown with its dot, stopped since, Use again and no jobs, or flow has no Stop using right of Auto-sleep, in %s", at)
+		}
+		if !m.PowerOK {
+			t.Errorf("thinkpad's Can't auto-sleep card isn't under its header with both problems, their fixes, Copy and Check again, in %s", at)
 		}
 	} else {
 		if m.ViewBtn != "Full" || m.LanesShown || !m.CompactShown {
@@ -427,8 +501,8 @@ func measure(t *testing.T, chromeBin, base, view string, width int, theme string
 		if m.CFlowSegs != 2*small || m.CFlowCount != fmt.Sprintf("%d jobs", small) {
 			t.Errorf("compact flow row in %s: %d segments and %q, want %d and \"%d jobs\"", at, m.CFlowSegs, m.CFlowCount, 2*small, small)
 		}
-		if m.CJobs != small+2 {
-			t.Errorf("compact job list in %s: %d jobs, want %d", at, m.CJobs, small+2)
+		if m.CJobs != small+1 {
+			t.Errorf("compact job list in %s: %d jobs, want %d", at, m.CJobs, small+1)
 		}
 		if len(m.Outside) > 0 {
 			t.Errorf("compact view reaches past the right edge in %s: %q", at, m.Outside)
@@ -443,11 +517,20 @@ func measure(t *testing.T, chromeBin, base, view string, width int, theme string
 			t.Errorf("compact view in %s doesn't show auto-sleep on for flow, off for the zenbook, can't sleep for mac-studio, and nothing for local", at)
 		}
 		if !m.CPausedOK {
-			t.Errorf("compact view in %s doesn't show paused thinkpad with its dot, paused since, Resume and 1 job, or Pause on flow", at)
+			t.Errorf("compact view in %s doesn't show stopped thinkpad with its dot, stopped since, Use again and Stopped, or Stop using right of Auto-sleep on flow", at)
+		}
+		if !m.CPowerOK {
+			t.Errorf("compact view in %s doesn't show thinkpad's Can't auto-sleep card with both problems, their fixes, Copy and Check again", at)
 		}
 		if m.CTags != "here,browser|" {
 			t.Errorf("compact job tags in %s: %q, want \"here,browser|\" (exceptions only)", at, m.CTags)
 		}
+	}
+	if !m.CheckOK {
+		t.Errorf("in %s, opening mac-studio's card and checking again after the fix didn't close it and show the Auto-sleep toggle", at)
+	}
+	if !m.CopyOK {
+		t.Errorf("in %s, Copy didn't put thinkpad's suspend fix on the clipboard and say Copied", at)
 	}
 	if !failed && !t.Failed() {
 		t.Logf("%s: OK (scrollWidth=%d <= innerWidth=%d)", at, m.ScrollWidth, m.InnerWidth)

@@ -249,8 +249,45 @@ header {
 }
 .wake-btn:hover { border-color: var(--muted); }
 .wake-btn:disabled { opacity: 0.6; cursor: default; }
-.wake-btn[aria-pressed="true"] { border-color: color-mix(in srgb, var(--green) 55%, var(--line)); }
-.cant-sleep { cursor: help; }
+/* Auto-sleep is a toggle: filled when on, an outline when off. */
+.wake-btn[aria-pressed="true"] { background: var(--green); border-color: var(--green); color: var(--surface); }
+.wake-btn[aria-pressed="true"]:hover { border-color: var(--green); filter: brightness(1.08); }
+.wake-btn.cant-sleep { color: var(--muted); border-style: dashed; }
+.wake-btn.cant-sleep[aria-expanded="true"] { color: var(--text); border-style: solid; border-color: var(--amber); }
+/* Why a machine can't auto-sleep, under its header: the reason in plain
+   words, the fix to copy, and Check again once it is in. */
+.power-slot:empty { display: none; }
+.power-card {
+  display: grid;
+  gap: 10px;
+  margin: 2px 0 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--amber);
+  border-radius: 6px;
+  font: 500 12px/1.45 "Inter", sans-serif;
+  min-width: 0;
+}
+.pc-item { display: grid; gap: 4px; min-width: 0; }
+.pc-what { font-weight: 600; }
+.pc-why { color: var(--muted); overflow-wrap: anywhere; }
+.pc-fixlbl { color: var(--muted); margin-top: 2px; }
+.pc-fix { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 8px; min-width: 0; }
+.pc-fix pre {
+  margin: 0;
+  padding: 7px 9px;
+  border-radius: 5px;
+  background: var(--amber-soft);
+  color: var(--text);
+  font: 500 11px/1.45 "JetBrains Mono", monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.pc-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.pc-status { color: var(--muted); font: 500 11px/1.3 "JetBrains Mono", monospace; overflow-wrap: anywhere; min-width: 0; }
+.c-power { grid-column: 1 / -1; min-width: 0; }
+.c-power .power-card { margin: 4px 0 0; }
 .ready-list { display: grid; gap: 6px; margin: 2px 0 8px; }
 .ready-list:empty { display: none; }
 .ready-item {
@@ -815,6 +852,8 @@ header {
   .c-bar { grid-column: 1 / -1; }
   .c-away { flex-direction: column; align-items: flex-start; }
   .c-away-item + .c-away-item::before { display: none; }
+  .pc-fix { grid-template-columns: minmax(0, 1fr); }
+  .pc-fix .pc-copy { justify-self: start; }
   .alloc { grid-template-columns: 28px minmax(0, 1fr) auto; gap: 4px 6px; }
   .jrow { gap: 3px 10px; padding: 7px 9px 7px 10px; }
   .jrow-main { flex-basis: 100%; }
@@ -1040,56 +1079,187 @@ document.addEventListener('click', async (e) => {
     btn.textContent = 'Wake failed';
   }
 }, true);
-// Pause or resume a machine from the dashboard: the next status redraws it.
+const postJSON = async (path, body) => {
+  const res = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Takt': '1' }, body: JSON.stringify(body) });
+  const out = await res.json().catch(() => ({}));
+  return { ok: res.ok, out };
+};
+// patchMachine changes a machine in the last status and redraws at once,
+// before the next status arrives.
+function patchMachine(name, fields) {
+  if (!lastStatus) return;
+  (lastStatus.machines || []).forEach((m, i, all) => { if (m.name === name) all[i] = Object.assign({}, m, fields); });
+  render(lastStatus);
+}
+// Stop using a machine, or use it again. Stopping sends the jobs running
+// there back to the queue, so another machine takes them.
 document.addEventListener('click', async (e) => {
   const btn = e.target.closest('.wake-btn[data-pause], .wake-btn[data-resume]');
   if (!btn) return;
   const on = btn.hasAttribute('data-pause');
+  const name = btn.dataset.pause || btn.dataset.resume;
   btn.disabled = true;
-  btn.textContent = on ? 'Pausing…' : 'Resuming…';
+  btn.textContent = on ? 'Stopping…' : 'Starting…';
   try {
-    const res = await fetch(on ? '/api/pause' : '/api/resume', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Takt': '1' }, body: JSON.stringify({ machine: btn.dataset.pause || btn.dataset.resume }) });
-    const out = await res.json().catch(() => ({}));
-    btn.textContent = res.ok ? (on ? 'Paused' : 'Resumed') : (out.error || (on ? 'Pause failed' : 'Resume failed'));
+    const { ok, out } = await postJSON(on ? '/api/pause' : '/api/resume', { machine: name });
+    if (ok) {
+      patchMachine(name, { paused_since: on ? out.paused_since : '0001-01-01T00:00:00Z', state: on ? 'stopped' : '' });
+    } else {
+      btn.textContent = out.error || (on ? 'Stop failed' : 'Use again failed');
+    }
   } catch (err) {
-    btn.textContent = on ? 'Pause failed' : 'Resume failed';
+    btn.textContent = on ? 'Stop failed' : 'Use again failed';
   }
 }, true);
-// Turn a machine's auto-sleep on or off, as takt machine set --auto-sleep does.
+// The Auto-sleep toggle, as takt machine set --auto-sleep on|off.
 document.addEventListener('click', async (e) => {
   const btn = e.target.closest('.wake-btn[data-autosleep]');
   if (!btn) return;
   const on = btn.getAttribute('aria-pressed') !== 'true';
+  const name = btn.dataset.autosleep;
   btn.disabled = true;
-  btn.textContent = on ? 'Turning on…' : 'Turning off…';
+  btn.setAttribute('aria-pressed', String(on));
   try {
-    const res = await fetch('/api/auto-sleep', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Takt': '1' }, body: JSON.stringify({ machine: btn.dataset.autosleep, on }) });
-    const out = await res.json().catch(() => ({}));
-    btn.textContent = res.ok ? `Auto-sleep ${on ? 'on' : 'off'}` : (out.error || 'Auto-sleep failed');
+    const { ok, out } = await postJSON('/api/auto-sleep', { machine: name, on });
+    if (ok) {
+      patchMachine(name, { auto_sleep: on });
+      return;
+    }
+    btn.title = out.error || 'Auto-sleep failed';
   } catch (err) {
-    btn.textContent = 'Auto-sleep failed';
+    btn.title = 'Auto-sleep failed';
   }
+  btn.setAttribute('aria-pressed', String(!on));
+  btn.disabled = false;
 }, true);
-// sleepCtl is a machine's auto-sleep toggle when Takt can sleep and wake
-// it, a muted "can't sleep" with the reason when it is online and can't,
-// and nothing on the coordinator's own machine, which never sleeps.
+// Open or close a machine's Can't auto-sleep card.
+const powerOpen = new Set((params.get('power') || '').split(',').filter(Boolean));
+const powerUi = new Map(); // machine -> { busy, msg, copied, copiedAt }: survives redraws
+document.addEventListener('click', (e) => {
+  const btn = e.target.closest('.wake-btn.cant-sleep[data-power]');
+  if (!btn) return;
+  const name = btn.dataset.power;
+  if (powerOpen.has(name)) powerOpen.delete(name);
+  else powerOpen.add(name);
+  if (lastStatus) render(lastStatus);
+}, true);
+// Copy a fix: the clipboard where the browser allows it, else select the
+// text so Ctrl+C copies it.
+document.addEventListener('click', async (e) => {
+  const btn = e.target.closest('.pc-copy');
+  if (!btn) return;
+  const code = btn.parentElement.querySelector('pre');
+  const name = btn.dataset.copy, idx = btn.dataset.idx;
+  const ui = powerUi.get(name) || {};
+  let copied = false;
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(code.textContent);
+      copied = true;
+    }
+  } catch (_) {}
+  if (!copied) {
+    const range = document.createRange();
+    range.selectNodeContents(code);
+    const sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+    try { copied = document.execCommand('copy'); } catch (_) {}
+  }
+  if (!copied) {
+    // Keep the card as it is, so the selection stays for Ctrl+C.
+    btn.textContent = 'Press Ctrl+C';
+    return;
+  }
+  window.getSelection().removeAllRanges();
+  Object.assign(ui, { copied: idx, copiedText: 'Copied', copiedAt: Date.now() });
+  powerUi.set(name, ui);
+  if (lastStatus) render(lastStatus);
+  setTimeout(() => { if (lastStatus) render(lastStatus); }, 2100);
+}, true);
+// Check again: the machine reads its power settings now. A fix that took
+// closes the card and shows the Auto-sleep toggle.
+document.addEventListener('click', async (e) => {
+  const btn = e.target.closest('.wake-btn[data-check-again]');
+  if (!btn) return;
+  const name = btn.dataset.checkAgain;
+  powerUi.set(name, { busy: true, msg: 'Checking…' });
+  if (lastStatus) render(lastStatus);
+  let ui;
+  try {
+    const { ok, out } = await postJSON('/api/check-again', { machine: name });
+    if (ok) {
+      const t = new Date();
+      const at = String(t.getHours()).padStart(2, '0') + ':' + String(t.getMinutes()).padStart(2, '0') + ':' + String(t.getSeconds()).padStart(2, '0');
+      ui = { msg: out.sleep_why_not ? `Checked at ${at}: still can't auto-sleep` : `Checked at ${at}: it can auto-sleep now` };
+      if (!out.sleep_why_not) powerOpen.delete(name);
+      powerUi.set(name, ui);
+      patchMachine(name, { power: out.power, sleep_why_not: out.sleep_why_not || '' });
+      return;
+    }
+    ui = { msg: out.error || 'Check failed' };
+  } catch (err) {
+    ui = { msg: 'Check failed' };
+  }
+  powerUi.set(name, ui);
+  if (lastStatus) render(lastStatus);
+}, true);
+// sleepCtl is a machine's Auto-sleep toggle when Takt can sleep and wake
+// it, a "Can't auto-sleep" button that opens the reason and the fix when it
+// is online and can't, and nothing on the coordinator's own machine, which
+// never sleeps.
 function sleepCtl(m) {
   if (m.ssh_host === 'local' || m.name === 'local') return '';
   if (!m.sleep_why_not) {
     const on = !!m.auto_sleep;
-    const tip = on ? 'Takt sleeps it after 30 idle minutes and wakes it for work. Click to turn it off' : 'Click to let Takt sleep it after 30 idle minutes and wake it for work';
-    return `<button class="wake-btn" type="button" data-autosleep="${esc(m.name)}" aria-pressed="${on}" title="${esc(tip)}">Auto-sleep ${on ? 'on' : 'off'}</button>`;
+    const tip = on ? 'On: Takt sleeps it after 30 idle minutes and wakes it for work' : 'Off: Takt never puts it to sleep. Turn on to sleep it after 30 idle minutes and wake it for work';
+    return `<button class="wake-btn" type="button" data-autosleep="${esc(m.name)}" aria-pressed="${on}" title="${esc(tip)}">Auto-sleep</button>`;
   }
-  return m.online ? `<span class="asleep-tag cant-sleep" title="${esc(m.sleep_why_not)}">can't sleep</span>` : '';
+  if (!m.online) return '';
+  const open = powerOpen.has(m.name);
+  return `<button class="wake-btn cant-sleep" type="button" data-power="${esc(m.name)}" aria-expanded="${open}" title="Why, and how to fix it">Can't auto-sleep</button>`;
 }
-// pauseCtl is a machine's pause control: "paused since" with Resume when
-// someone paused it, else Pause while it is online.
-function pauseCtl(m) {
+// sentence turns a probe's reason into a sentence: "a; b" reads "A, and b.".
+function sentence(s) {
+  s = String(s || '').trim().split('; ').join(', and ');
+  if (!s) return '';
+  return s[0].toUpperCase() + s.slice(1) + (/[.!?]$/.test(s) ? '' : '.');
+}
+// powerProblems lists what keeps Takt from sleeping a machine: a wake
+// problem, a suspend problem, or both, each with its fix.
+function powerProblems(m) {
+  const p = m.power;
+  if (!p) return [{ what: "Takt can't tell whether it can sleep", why: "Its worker doesn't say: it runs an older Takt. Update Takt on it, then check again." }];
+  const out = [];
+  if (!p.wakeable) out.push({ what: "Takt can't wake it over the network", why: sentence(p.reason), fix: p.fix });
+  if (!p.can_suspend) out.push({ what: "Takt can't put it to sleep", why: "Its worker isn't allowed to suspend it without a password.", fix: p.suspend_fix });
+  if (!out.length) out.push({ what: "Takt can't auto-sleep it", why: sentence(m.sleep_why_not) });
+  return out;
+}
+// powerCardHTML is the Can't auto-sleep card for a machine whose card is open.
+function powerCardHTML(m) {
+  if (!powerOpen.has(m.name) || !m.sleep_why_not || !m.online) return '';
+  const name = machineLabel(m);
+  const ui = powerUi.get(m.name) || {};
+  const items = powerProblems(m).map((pr, i) => {
+    const copied = ui.copied === String(i) && Date.now() - (ui.copiedAt || 0) < 2000;
+    const cmd = pr.fix && /^(sudo |echo |cat |systemctl )|\n/.test(pr.fix);
+    const fix = pr.fix ? `<div class="pc-fixlbl">${cmd ? `Run this on ${esc(name)}:` : 'To fix it:'}</div>
+      <div class="pc-fix"><pre><code>${esc(pr.fix)}</code></pre><button class="wake-btn pc-copy" type="button" data-copy="${esc(m.name)}" data-idx="${i}">${copied ? esc(ui.copiedText) : 'Copy'}</button></div>` : '';
+    return `<div class="pc-item"><div class="pc-what">${esc(pr.what)}</div><div class="pc-why">${esc(pr.why)}</div>${fix}</div>`;
+  }).join('');
+  return `<div class="power-card" role="region" aria-label="Why ${esc(name)} can't auto-sleep">${items}
+    <div class="pc-foot"><button class="wake-btn" type="button" data-check-again="${esc(m.name)}"${ui.busy ? ' disabled' : ''}>Check again</button><span class="pc-status" role="status">${esc(ui.msg || 'After the fix, check again.')}</span></div>
+  </div>`;
+}
+// stopCtl is a machine's Stop using button, or, once stopped, since when
+// and Use again.
+function stopCtl(m) {
   const { paused } = machineState(m);
   if (paused) {
-    return `<span class="paused-tag">paused since ${esc(fmtHHMM(m.paused_since))}</span><button class="wake-btn" type="button" data-resume="${esc(m.name)}" title="Take new jobs here again">Resume</button>`;
+    return `<span class="paused-tag">stopped since ${esc(fmtHHMM(m.paused_since))}</span><button class="wake-btn" type="button" data-resume="${esc(m.name)}" title="Run jobs here again">Use again</button>`;
   }
-  return m.online ? `<button class="wake-btn" type="button" data-pause="${esc(m.name)}" title="Start no new jobs here; running ones finish">Pause</button>` : '';
+  return m.online ? `<button class="wake-btn" type="button" data-pause="${esc(m.name)}" title="Run nothing here: the jobs running here go back to the queue and run elsewhere">Stop using</button>` : '';
 }
 const esc = (s) => String(s||'').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const dirBase = (p) => {
@@ -1647,8 +1817,8 @@ function machineState(m) {
   const asleep = m.asleep_since && !m.asleep_since.startsWith('0001');
   const offLabel = !m.online && !asleep ? (waitLogin ? `waiting for login since ${fmtHHMM(m.shut_down_at)}` : (offAt ? `offline since ${offAt}` : 'offline')) : '';
   const paused = !!(m.paused_since && !m.paused_since.startsWith('0001'));
-  const st = m.state || (m.online ? (paused ? 'paused' : 'ready') : 'offline');
-  const dotClass = st === 'ready' ? '' : (st === 'getting ready' || st === 'needs setup') ? 'warn' : st === 'asleep' ? 'asleep' : st === 'paused' ? 'paused' : 'offline';
+  const st = m.state || (m.online ? (paused ? 'stopped' : 'ready') : 'offline');
+  const dotClass = st === 'ready' ? '' : (st === 'getting ready' || st === 'needs setup') ? 'warn' : st === 'asleep' ? 'asleep' : st === 'stopped' ? 'paused' : 'offline';
   return { offLabel, st, dotClass, waitLogin, asleep, paused };
 }
 
@@ -1681,12 +1851,14 @@ function renderCompact(running, machines, nowMs) {
       const tip = ready.map(r => `${r.what}: ${r.detail}${r.fix ? ' (' + r.fix + ')' : ''}`).join('\n');
       stateTag = `<span class="warn-tag" title="${esc(tip)}">${esc(st)}${prog ? ' ' + Math.round(prog.percent) + '%' : ''}</span>`;
     }
-    const count = rows.length ? `<strong>${rows.length}</strong> ${rows.length === 1 ? 'job' : 'jobs'}` : (st === 'paused' ? 'Paused' : 'Idle');
+    const count = rows.length ? `<strong>${rows.length}</strong> ${rows.length === 1 ? 'job' : 'jobs'}` : (st === 'stopped' ? 'Stopped' : 'Idle');
+    const card = powerCardHTML(m);
     return `<div class="c-mrow" data-machine="${esc(m.name)}">
-      <div class="c-id"><span class="dot ${dotClass}"></span><span class="c-name">${esc(machineLabel(m))}</span>${stateTag}${pauseCtl(m)}${sleepCtl(m)}</div>
+      <div class="c-id"><span class="dot ${dotClass}"></span><span class="c-name">${esc(machineLabel(m))}</span>${stateTag}${sleepCtl(m)}${stopCtl(m)}</div>
       <div class="c-bar"><span class="alloc-lbl">CPU</span><div class="strip" aria-label="cores reserved by job">${coreSegs}</div><span class="alloc-cap" title="${resCores} of ${m.cores || 0} cores reserved"><strong>${resCores}</strong>/${m.cores || 0}c</span></div>
       <div class="c-bar"><span class="alloc-lbl">MEM</span><div class="strip" aria-label="memory reserved by job">${memSegs}</div><span class="alloc-cap" title="${fmtMem(resMem)} of ${fmtMem(m.mem_total_mb)} reserved"><strong>${fmtMem(resMem)}</strong>/${fmtMem(m.mem_total_mb)}</span></div>
       <div class="c-count">${count}</div>
+      ${card ? `<div class="c-power">${card}</div>` : ''}
     </div>`;
   }).join('');
 
@@ -1694,9 +1866,9 @@ function renderCompact(running, machines, nowMs) {
     const { offLabel, asleep, waitLogin, dotClass } = machineState(m);
     const name = `<strong>${esc(machineLabel(m))}</strong>`;
     if (asleep) {
-      return `<span class="c-away-item" data-machine="${esc(m.name)}"><span class="dot asleep"></span>${name} asleep <button class="wake-btn" type="button" data-wake="${esc(m.name)}">Wake</button>${pauseCtl(m)}${sleepCtl(m)}</span>`;
+      return `<span class="c-away-item" data-machine="${esc(m.name)}"><span class="dot asleep"></span>${name} asleep <button class="wake-btn" type="button" data-wake="${esc(m.name)}">Wake</button>${sleepCtl(m)}${stopCtl(m)}</span>`;
     }
-    return `<span class="c-away-item" data-machine="${esc(m.name)}"><span class="dot ${waitLogin ? 'warn' : dotClass}"></span>${name} ${esc(offLabel)}${pauseCtl(m)}${sleepCtl(m)}</span>`;
+    return `<span class="c-away-item" data-machine="${esc(m.name)}"><span class="dot ${waitLogin ? 'warn' : dotClass}"></span>${name} ${esc(offLabel)}${sleepCtl(m)}${stopCtl(m)}</span>`;
   }).join('');
 
   all.sort((a, b) => (b.j.priority || 0) - (a.j.priority || 0) || b.elapsed - a.elapsed);
@@ -1726,7 +1898,12 @@ function renderCompact(running, machines, nowMs) {
     </div>`;
   }).join('') : `<div class="tl-empty">No jobs running</div>`;
 
-  document.getElementById('compact').innerHTML = `
+  // Leave the compact view alone while someone selects text in it (a fix
+  // to copy by hand): redrawing would drop the selection.
+  const compactEl = document.getElementById('compact');
+  const sel = window.getSelection();
+  if (sel && !sel.isCollapsed && sel.rangeCount && compactEl.contains(sel.getRangeAt(0).commonAncestorContainer)) return;
+  compactEl.innerHTML = `
     <div class="c-machines">${rowsHTML}</div>
     <div class="c-away">${awayHTML}</div>
     <section>
@@ -1778,7 +1955,7 @@ function render(st) {
       laneEl = document.createElement('section');
       laneEl.className = 'lane';
       laneEl.setAttribute('data-machine', m.name);
-      laneEl.innerHTML = `<div class="lane-head"></div><div class="ready-list"></div><div class="lane-stats"></div><div class="oma-drawer"></div><div class="alloc"></div><div class="jobrows"></div><div class="exit-row"></div>`;
+      laneEl.innerHTML = `<div class="lane-head"></div><div class="ready-list"></div><div class="power-slot"></div><div class="lane-stats"></div><div class="oma-drawer"></div><div class="alloc"></div><div class="jobrows"></div><div class="exit-row"></div>`;
       laneEl.querySelector('.lane-stats').addEventListener('click', () => {
         if (expandedStats.has(m.name)) expandedStats.delete(m.name);
         else expandedStats.add(m.name);
@@ -1802,7 +1979,7 @@ function render(st) {
         <span class="dot ${dotClass}"></span>
         <span class="lane-titles">
           <span class="lane-name">${esc(machineLabel(m))}</span>
-          ${offLabel ? `<span class="offline-tag">${esc(offLabel)}</span>` : ''}${stateTag}${pauseCtl(m)}${sleepCtl(m)}
+          ${offLabel ? `<span class="offline-tag">${esc(offLabel)}</span>` : ''}${stateTag}${sleepCtl(m)}${stopCtl(m)}
         </span>
       </div>`;
 
@@ -1813,6 +1990,14 @@ function render(st) {
       laneEl.querySelector('.lane-head').after(readyEl);
     }
     readyEl.innerHTML = m.online ? (m.readiness || []).map(renderReadyItem).join('') : '';
+    // Rewritten only when it changes, so a selection in it (a fix being
+    // copied by hand) survives the redraws.
+    const powerEl = laneEl.querySelector('.power-slot');
+    const powerHTML = powerCardHTML(m);
+    if (powerEl && powerEl.dataset.html !== powerHTML) {
+      powerEl.innerHTML = powerHTML;
+      powerEl.dataset.html = powerHTML;
+    }
 
     const statsEl = laneEl.querySelector('.lane-stats');
     statsEl.style.display = m.online ? '' : 'none';
@@ -1828,7 +2013,7 @@ function render(st) {
     allocEl.innerHTML = (m.online || rows.length) ? renderAlloc(m, rows) : '';
     laneEl.querySelector('.jobrows').innerHTML = rows.length
       ? rows.map(renderJobRow).join('')
-      : (m.online ? `<div class="tl-empty">${st === 'ready' ? 'Idle' : st === 'paused' ? 'Paused: takes no new jobs until someone resumes it' : 'Takes no jobs until it is ready'}</div>` : ''); // the head already says since when it is offline
+      : (m.online ? `<div class="tl-empty">${st === 'ready' ? 'Idle' : st === 'stopped' ? 'Stopped: runs nothing until someone uses it again' : 'Takes no jobs until it is ready'}</div>` : ''); // the head already says since when it is offline
   });
 
   existingLanes.forEach((el, name) => { if (!seenMachines.has(name)) el.remove(); });
