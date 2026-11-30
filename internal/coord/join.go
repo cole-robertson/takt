@@ -1,11 +1,16 @@
 package coord
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	_ "embed"
+	"encoding/asn1"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -39,6 +44,11 @@ const DefaultLinkAddr = ":7743"
 
 //go:embed install.sh.tmpl
 var installScript string
+
+// installPS1 is install.sh's counterpart for Windows (GET /install.ps1).
+//
+//go:embed install.ps1.tmpl
+var installPS1 string
 
 type joinToken struct {
 	Hash    string    `json:"hash"`              // sha256 of the token; the token itself is never kept
@@ -331,22 +341,67 @@ func (c *Coordinator) linkURLs(first string) []string {
 	return urls
 }
 
-// JoinCommand mints a token and returns the line that joins a machine.
-func (c *Coordinator) JoinCommand() (string, error) {
-	line, _, err := c.joinLine()
-	return line, err
+// JoinLines are the lines that join a machine, sharing one token: the sh
+// line for Linux and macOS, and the PowerShell line for Windows.
+type JoinLines struct {
+	Sh, PowerShell string
 }
 
-func (c *Coordinator) joinLine() (line, token string, err error) {
+// JoinCommand mints a token and returns the lines that join a machine.
+func (c *Coordinator) JoinCommand() (JoinLines, error) {
+	lines, _, err := c.joinLine()
+	return lines, err
+}
+
+func (c *Coordinator) joinLine() (lines JoinLines, token string, err error) {
 	if c.linkPin == "" {
-		return "", "", errors.New("the coordinator isn't listening for workers (takt serve --link)")
+		return lines, "", errors.New("the coordinator isn't listening for workers (takt serve --link)")
 	}
 	tok, err := c.tokens.mint()
 	if err != nil {
-		return "", "", err
+		return lines, "", err
 	}
 	base := "https://" + net.JoinHostPort(linkHost(), c.linkPort)
-	return fmt.Sprintf("curl -fsSk --pinnedpubkey '%s' %s/install | sh -s -- --token %s", c.linkPin, base, tok), tok, nil
+	lines.Sh = fmt.Sprintf("curl -fsSk --pinnedpubkey '%s' %s/install | sh -s -- --token %s", c.linkPin, base, tok)
+	if prefix, hash, ok := keyPinParts(c.linkCert.Leaf); ok {
+		lines.PowerShell = powerShellJoinLine(base, prefix, hash, tok)
+	}
+	return lines, tok, nil
+}
+
+// powerShellJoinLine is the Windows join line: it fetches /install.ps1
+// trusting only the coordinator's key (Windows PowerShell 5.1 has no
+// curl --pinnedpubkey, so the line checks the key itself) and runs
+// Join-Takt. It has no double quotes, so it also runs as
+// powershell -Command "<line>" from cmd or over SSH.
+func powerShellJoinLine(base, keyPrefix, keyHash, token string) string {
+	return "[Net.ServicePointManager]::SecurityProtocol=[Net.ServicePointManager]::SecurityProtocol -bor 3072;" +
+		"$k=[Convert]::FromBase64String('" + keyPrefix + "');" +
+		"[Net.ServicePointManager]::ServerCertificateValidationCallback={param($s,$c)" +
+		"$x=New-Object Security.Cryptography.X509Certificates.X509Certificate2 $c;" +
+		"[Convert]::ToBase64String([Security.Cryptography.SHA256]::Create().ComputeHash([byte[]]($k+$x.PublicKey.EncodedKeyValue.RawData))) -eq '" + keyHash + "'};" +
+		"iex (New-Object Net.WebClient).DownloadString('" + base + "/install.ps1');" +
+		"Join-Takt -Token " + token
+}
+
+// keyPinParts splits what the pin hashes, the certificate's
+// SubjectPublicKeyInfo, into the bytes before the key itself (base64) and
+// gives the pin's hash: .NET hands a certificate check the key alone.
+func keyPinParts(cert *x509.Certificate) (prefix, hash string, ok bool) {
+	if cert == nil {
+		return "", "", false
+	}
+	var spki struct {
+		Algorithm pkix.AlgorithmIdentifier
+		PublicKey asn1.BitString
+	}
+	raw := cert.RawSubjectPublicKeyInfo
+	rest, err := asn1.Unmarshal(raw, &spki)
+	if err != nil || len(rest) != 0 || !bytes.HasSuffix(raw, spki.PublicKey.Bytes) {
+		return "", "", false
+	}
+	sum := sha256.Sum256(raw)
+	return base64.StdEncoding.EncodeToString(raw[:len(raw)-len(spki.PublicKey.Bytes)]), base64.StdEncoding.EncodeToString(sum[:]), true
 }
 
 // RemoveMachine forgets a machine and revokes its tokens; a joined worker
@@ -391,6 +446,7 @@ func (c *Coordinator) ServeLink(ctx context.Context, addr string) error {
 	mux := http.NewServeMux()
 	mux.Handle(link.ConnectPath, c.hub)
 	mux.HandleFunc("GET /install", c.serveInstaller)
+	mux.HandleFunc("GET /install.ps1", c.serveInstallerPS1)
 	mux.HandleFunc("GET /version", func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintln(w, model.BuildVersion)
 	})
@@ -427,6 +483,29 @@ func (c *Coordinator) serveInstaller(w http.ResponseWriter, r *http.Request) {
 		"URLs":    strings.Join(c.linkURLs(r.Host), ","),
 		"Pin":     c.linkPin,
 		"Version": model.BuildVersion,
+	})
+}
+
+// serveInstallerPS1 serves Join-Takt, the Windows installer.
+func (c *Coordinator) serveInstallerPS1(w http.ResponseWriter, r *http.Request) {
+	prefix, hash, ok := keyPinParts(c.linkCert.Leaf)
+	if !ok {
+		http.Error(w, "the coordinator's key can't be pinned from PowerShell", http.StatusInternalServerError)
+		return
+	}
+	tmpl, err := template.New("install.ps1").Delims("[[", "]]").Parse(installPS1)
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	_ = tmpl.Execute(w, map[string]string{
+		"URL":       "https://" + r.Host,
+		"URLs":      strings.Join(c.linkURLs(r.Host), ","),
+		"Pin":       c.linkPin,
+		"KeyPrefix": prefix,
+		"KeyHash":   hash,
+		"Version":   model.BuildVersion,
 	})
 }
 

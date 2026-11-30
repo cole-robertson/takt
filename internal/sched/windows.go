@@ -15,7 +15,7 @@ const WindowsVMsOff = "needs windows: no machine has Windows VMs on (turn them o
 // VMs yet: what each KVM host is doing about it ("needs windows: workstation is
 // building its Windows image (34%)"), from the notes its worker reports.
 // ok is false when the job doesn't ask for Windows or a machine runs
-// Windows VMs, so the reason lies elsewhere.
+// Windows VMs or a Windows machine joined, so the reason lies elsewhere.
 //
 // Windows VMs are a setting of each machine, off unless someone turns them
 // on, so a job that asks for Windows when no machine has them on says how.
@@ -28,8 +28,8 @@ func WindowsVMWait(machines []model.Machine, features []string) (string, bool) {
 		return "", false
 	}
 	for _, m := range machines {
-		if m.HasFeature("windows-vm") {
-			return "", false
+		if m.HasFeature("windows-vm") || (NativeWindows(m) && m.Link) {
+			return "", false // the usual reasons say why it waits for them
 		}
 	}
 	if !slices.ContainsFunc(machines, model.Machine.WindowsVMsOn) {
@@ -62,4 +62,32 @@ func WindowsVMWait(machines []model.Machine, features []string) (string, bool) {
 		return "needs windows: " + strings.Join(all, " · "), true
 	}
 	return "needs windows: no machine runs Windows VMs (a Linux machine with KVM does once libvirt is installed)", true
+}
+
+// NativeWindows says whether m is a Windows machine that joined the fleet
+// itself (not a Windows job's own VM): it runs Windows jobs natively.
+func NativeWindows(m model.Machine) bool {
+	return m.OS == "windows" && m.EphemeralJob == ""
+}
+
+// InWindowsVM says whether j runs in a fresh Windows VM on m: a Windows
+// job on a KVM host, rather than natively on a Windows machine.
+func InWindowsVM(m model.Machine, j model.Job) bool {
+	return IsWindowsVMJob(j) && !NativeWindows(m)
+}
+
+// nativeWindowsRefusal is why a Windows machine can't take j, or "". It
+// runs Windows jobs only (a job without --feature windows expects a Unix
+// shell and tools), and checks them out with Git for Windows.
+func nativeWindowsRefusal(m model.Machine, j model.Job) string {
+	if !NativeWindows(m) || j.Here {
+		return ""
+	}
+	if !IsWindowsVMJob(j) {
+		return "a Windows machine; it runs Windows jobs (--feature windows) only"
+	}
+	if !m.HasFeature("git") {
+		return "needs Git for Windows to check jobs out (see the note on " + m.Name + ")"
+	}
+	return ""
 }

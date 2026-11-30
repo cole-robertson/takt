@@ -409,7 +409,9 @@ func (c *Coordinator) reapAllMachines() {
 	}
 	var wg sync.WaitGroup
 	for _, m := range machines {
-		if !m.Online || m.OS == "windows" {
+		// A Windows job's VM runs only its job, kept under its host's name,
+		// and goes with it: never reap there.
+		if !m.Online || m.EphemeralJob != "" {
 			continue
 		}
 		m := m
@@ -1069,7 +1071,7 @@ func (c *Coordinator) runJob(j model.Job, m model.Machine) {
 		_, _ = fmt.Fprintf(logFile, "takt: canary: this job runs with takt %s\n", j.Canary)
 	}
 
-	if sched.IsWindowsVMJob(j) && c.runWindowsVMJob(ctx, j, m, req, capMem, logFile) {
+	if sched.InWindowsVM(m, j) && c.runWindowsVMJob(ctx, j, m, req, capMem, logFile) {
 		return // ran on a worker of its own in its VM; else the host's SSH runner takes it
 	}
 
@@ -1646,7 +1648,7 @@ func (c *Coordinator) Status() (model.StatusSummary, error) {
 				if m.OS == "darwin" && r.Container == nil {
 					u.MacJobs++
 				}
-				if sched.IsWindowsVMJob(r) {
+				if sched.InWindowsVM(m, r) {
 					u.WinJobs++
 				}
 				u.GPUMemMB += n.GPUMemMB
@@ -1815,8 +1817,8 @@ func (c *Coordinator) addRoutes(mux *http.ServeMux, remote bool) {
 		writeJSON(w, m, c.AddMachine(m))
 	})))
 	mux.HandleFunc("POST /join-command", withVersion(admin(func(w http.ResponseWriter, r *http.Request) {
-		line, err := c.JoinCommand()
-		writeJSON(w, map[string]any{"line": line, "hosts": linkHosts()}, err)
+		lines, err := c.JoinCommand()
+		writeJSON(w, map[string]any{"line": lines.Sh, "windows_line": lines.PowerShell, "hosts": linkHosts()}, err)
 	})))
 	mux.HandleFunc("POST /machines/{name}/sleep", withVersion(func(w http.ResponseWriter, r *http.Request) {
 		err := c.Sleep(r.PathValue("name"))

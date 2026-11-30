@@ -432,6 +432,8 @@ func RunCLI(args []string) int {
 		return runPushImage(args[1])
 	case "serve":
 		return runServe()
+	case "supervise":
+		return runSupervise()
 	case "receive-bundle":
 		if len(args) != 3 {
 			fmt.Fprintln(os.Stderr, "usage: takt worker receive-bundle <repo-id> <ref> < bundle")

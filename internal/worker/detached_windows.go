@@ -10,9 +10,14 @@ import (
 	"syscall"
 )
 
+// A detached runner has a console of its own with no window (never
+// DETACHED_PROCESS: the cmd.exe it starts would open a console window on
+// the desktop of whoever uses the machine), and leaves the worker's Job
+// Object when it may, so it outlives a worker restart.
 const (
-	createNewProcessGroup = 0x00000200
-	detachedProcess       = 0x00000008
+	createNewProcessGroup  = 0x00000200
+	createNoWindow         = 0x08000000
+	createBreakawayFromJob = 0x01000000
 )
 
 func workerExecutable() (string, error) {
@@ -23,14 +28,20 @@ func workerExecutable() (string, error) {
 }
 
 func spawnDetachedRunner(exe, dir, jobID string, attempt int, sealedSecrets string) error {
-	cmd := exec.Command(exe, "worker", "run-detached", dir)
-	cmd.SysProcAttr = &syscall.SysProcAttr{
-		CreationFlags: createNewProcessGroup | detachedProcess,
+	start := func(flags uint32) (*exec.Cmd, error) {
+		cmd := exec.Command(exe, "worker", "run-detached", dir)
+		cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: flags}
+		if sealedSecrets != "" {
+			cmd.Env = append(os.Environ(), "TAKT_SEALED_SECRETS="+sealedSecrets)
+		}
+		return cmd, cmd.Start()
 	}
-	if sealedSecrets != "" {
-		cmd.Env = append(os.Environ(), "TAKT_SEALED_SECRETS="+sealedSecrets)
+	cmd, err := start(createNewProcessGroup | createNoWindow | createBreakawayFromJob)
+	if err != nil {
+		// The worker's Job Object doesn't allow leaving it.
+		cmd, err = start(createNewProcessGroup | createNoWindow)
 	}
-	if err := cmd.Start(); err != nil {
+	if err != nil {
 		return fmt.Errorf("start detached runner: %w", err)
 	}
 	_ = os.WriteFile(dir+"\\pid", []byte(strconv.Itoa(cmd.Process.Pid)), 0o600)
@@ -48,15 +59,10 @@ func ActiveLocalJobScopes() []struct {
 }
 
 func isDetachedRunnerAlive(dir, _ string, _ int) bool {
-	pid := readPIDFile(dir)
-	if pid <= 0 {
-		return false
-	}
-	p, err := os.FindProcess(pid)
-	return err == nil && p != nil
+	return takt(readPIDFile(dir))
 }
 
-// detachProcess starts cmd detached from the SSH session's console.
+// detachProcess starts cmd in a process group of its own, with no window.
 func detachProcess(cmd *exec.Cmd) {
-	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: createNewProcessGroup | detachedProcess}
+	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: createNewProcessGroup | createNoWindow}
 }

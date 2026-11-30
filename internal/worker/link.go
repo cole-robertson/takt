@@ -214,6 +214,8 @@ func installService() error {
 			fmt.Fprintf(os.Stderr, "takt: the worker starts at the next login on this Mac (%s)\n", strings.TrimSpace(string(out)))
 		}
 		return nil
+	case "windows":
+		return installWindowsService(exe)
 	}
 	return fmt.Errorf("installing a worker service on %s isn't supported yet", runtime.GOOS)
 }
@@ -232,6 +234,7 @@ func runServe() int {
 	if selfUpdate(ctx, cfg, exe) {
 		return 0 // the service starts the new build
 	}
+	serveOS(exe, ctx.Done())
 	if runtime.GOOS == "linux" {
 		// A machine that joined before joining wrote the slices, or whose
 		// slices changed in this build, gets them now.
@@ -365,7 +368,7 @@ func selfUpdate(ctx context.Context, cfg link.WorkerConfig, exe string) bool {
 	if want == "" || want == model.BuildVersion || strings.HasPrefix(model.BuildVersion, "dev") {
 		return false
 	}
-	resp, err = get("/bin/takt-" + runtime.GOOS + "-" + runtime.GOARCH)
+	resp, err = get("/bin/" + ownBuild())
 	if err != nil {
 		return false
 	}
@@ -383,9 +386,10 @@ func selfUpdate(ctx context.Context, cfg link.WorkerConfig, exe string) bool {
 		_ = os.Remove(tmp)
 		return false
 	}
-	if err := os.Rename(tmp, exe); err != nil {
+	if err := replaceExe(tmp, exe); err != nil {
 		return false
 	}
+	afterSelfUpdate(exe)
 	fmt.Fprintf(os.Stderr, "takt worker: updated %s -> %s\n", model.BuildVersion, want)
 	return true
 }
@@ -406,6 +410,8 @@ func uninstall(exe string) {
 		path := filepath.Join(home, "Library", "LaunchAgents", launchdLabel+".plist")
 		_ = os.Remove(path)
 		_ = exec.Command("launchctl", "bootout", fmt.Sprintf("gui/%d/%s", os.Getuid(), launchdLabel)).Run()
+	case "windows":
+		uninstallWindowsService(exe)
 	}
 }
 

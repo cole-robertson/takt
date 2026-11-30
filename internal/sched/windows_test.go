@@ -15,8 +15,8 @@ func winHost(name string, features ...string) model.Machine {
 }
 
 // A Windows job goes to a KVM host whose image is ready, never to one
-// still building it, nor to a Windows machine whose "windows" is its own OS
-// (it runs Linux containers), and at most two run on one host.
+// still building it, nor to a Windows machine that can't check it out (no
+// Git for Windows), and at most two run on one host.
 func TestWindowsJobsGoWhereTheImageIsReady(t *testing.T) {
 	now := time.Now()
 	job := model.Job{Needs: model.Needs{Cores: 2, MemMB: 4096, Features: []string{"windows"}}, SnapshotRef: "refs/takt/snap-1", WorkDir: "/w"}
@@ -35,9 +35,9 @@ func TestWindowsJobsGoWhereTheImageIsReady(t *testing.T) {
 		t.Fatal("placed on a host still building its image")
 	}
 	if MachineFitsStatic(laptop, job, job.Needs, now) {
-		t.Fatal("placed on a Windows machine that runs Linux containers")
+		t.Fatal("placed on a Windows machine without Git for Windows")
 	}
-	if why := ExplainRefusal(laptop, MachineUsage{}, job, job.Needs, now); why != "runs no Windows VMs" {
+	if why := ExplainRefusal(laptop, MachineUsage{}, job, job.Needs, now); why != "needs Git for Windows to check jobs out (see the note on laptop)" {
 		t.Fatalf("laptop: %q", why)
 	}
 	if MachineFitsNow(ready, usage{jobs: 2, winJobs: 2, cores: 4, memMB: 8192}, job, job.Needs, now) {

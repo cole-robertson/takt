@@ -27,6 +27,8 @@ func isLaptop() bool {
 		case "darwin":
 			out, err := exec.Command("pmset", "-g", "batt").Output()
 			laptopIs = err == nil && pmsetHasBattery(string(out))
+		case "windows":
+			laptopIs = windowsHasBattery()
 		}
 	})
 	return laptopIs

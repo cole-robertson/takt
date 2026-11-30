@@ -229,7 +229,7 @@ func probeHostGPUs() []hostGPU {
 	case "linux":
 		return mergeNVIDIASMI(realGPUHost().detect(), nvidiaSMI())
 	default:
-		return mergeNVIDIASMI(nil, nvidiaSMI())
+		return mergeNVIDIASMI(wmiGPUs(), nvidiaSMI()) // Windows: its own list, and nvidia-smi's
 	}
 }
 

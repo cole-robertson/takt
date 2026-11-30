@@ -1,0 +1,71 @@
+package coord
+
+import (
+	"crypto/ecdsa"
+	"crypto/sha256"
+	"encoding/base64"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"takt.now/takt/internal/link"
+)
+
+// The Windows join line checks the coordinator's key itself (PowerShell
+// 5.1 has no --pinnedpubkey): the key prefix it gets plus the key .NET
+// hands it must hash to the same pin curl checks.
+func TestWindowsJoinLinePinsTheCoordinatorsKey(t *testing.T) {
+	t.Setenv("TAKT_LINK_HOST", "coord.example")
+	cert, pin, err := link.LoadOrCreateCert(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &Coordinator{linkCert: cert, linkPin: pin, linkPort: "7743", tokens: &tokenStore{path: filepath.Join(t.TempDir(), "tokens.json")}}
+
+	prefix, hash, ok := keyPinParts(cert.Leaf)
+	if !ok {
+		t.Fatal("no pin parts")
+	}
+	raw, _ := base64.StdEncoding.DecodeString(prefix)
+	pub, err := cert.Leaf.PublicKey.(*ecdsa.PublicKey).Bytes() // what .NET's EncodedKeyValue holds
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(append(raw, pub...))
+	if got := "sha256//" + base64.StdEncoding.EncodeToString(sum[:]); got != pin || "sha256//"+hash != pin {
+		t.Fatalf("pin %s, from parts %s (hash %s)", pin, got, hash)
+	}
+
+	lines, tok, err := c.joinLine()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(lines.Sh, tok) || !strings.HasSuffix(lines.PowerShell, "Join-Takt -Token "+tok) {
+		t.Fatalf("the lines don't share the token:\n%s\n%s", lines.Sh, lines.PowerShell)
+	}
+	// It runs as powershell -Command "<line>" from cmd too.
+	if strings.ContainsAny(lines.PowerShell, "\"\n") {
+		t.Fatalf("the line has a double quote or a newline: %s", lines.PowerShell)
+	}
+	for _, want := range []string{"'" + prefix + "'", "-eq '" + hash + "'", "https://coord.example:7743/install.ps1"} {
+		if !strings.Contains(lines.PowerShell, want) {
+			t.Fatalf("no %s in %s", want, lines.PowerShell)
+		}
+	}
+
+	rec := httptest.NewRecorder()
+	c.serveInstallerPS1(rec, httptest.NewRequest("GET", "https://coord.example:7743/install.ps1", nil))
+	body := rec.Body.String()
+	if rec.Code != 200 || strings.Contains(body, "[[") || !strings.Contains(body, "function Join-Takt") {
+		t.Fatalf("%d\n%s", rec.Code, body)
+	}
+	for _, want := range []string{"$url = 'https://coord.example:7743'", "$pin = '" + pin + "'", "FromBase64String('" + prefix + "')", "$keyHash = '" + hash + "'", "'--token', $Token"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("no %s in the installer", want)
+		}
+	}
+	if strings.Contains(body, "—") {
+		t.Fatal("an em dash in the installer")
+	}
+}

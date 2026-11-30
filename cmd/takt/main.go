@@ -49,13 +49,32 @@ func main() {
 	case "machines":
 		runMachines(stateDir)
 	case "join-command":
-		line, hosts, err := coord.NewClient(stateDir).JoinCommand(context.Background())
+		windowsOnly := len(args) == 1 && args[0] == "--windows"
+		if len(args) > 0 && !windowsOnly {
+			fatal(fmt.Errorf("usage: takt join-command [--windows]"))
+		}
+		lines, hosts, err := coord.NewClient(stateDir).JoinCommand(context.Background())
 		if err != nil {
 			fatal(err)
 		}
-		fmt.Println("Run this on the machine to join it (or: ssh <host> '<line>'). The token works once.")
+		if windowsOnly {
+			// Only the line on stdout, so it can be passed on as it is.
+			if lines.PowerShell == "" {
+				fatal(fmt.Errorf("this coordinator has no Windows join line yet (update it)"))
+			}
+			fmt.Fprintln(os.Stderr, "Run this in PowerShell on the Windows machine (from cmd or over SSH: powershell -NoProfile -Command \"<line>\"); add -Name <name> at its end to choose its name. The token works once.")
+			fmt.Println(lines.PowerShell)
+			return
+		}
+		fmt.Println("Run this on a Linux or macOS machine to join it (or: ssh <host> '<line>'). The token works once.")
 		fmt.Println()
-		fmt.Println(line)
+		fmt.Println(lines.Sh)
+		if lines.PowerShell != "" {
+			fmt.Println()
+			fmt.Println("Or on a Windows machine, in PowerShell (from cmd or over SSH: powershell -NoProfile -Command \"<line>\"), with the same token. Add -Name <name> at its end to choose the machine's name:")
+			fmt.Println()
+			fmt.Println(lines.PowerShell)
+		}
 		if len(hosts) > 1 {
 			fmt.Println()
 			fmt.Printf("If %s doesn't reach this machine from there, replace it with %s. The worker tries every address.\n", hosts[0], strings.Join(hosts[1:], " or "))
@@ -147,7 +166,7 @@ func usage() {
 
 Set up:
   takt setup                    Run the coordinator on this machine and install the agent skill
-  takt join-command             Print the one line that joins another machine as a worker
+  takt join-command [--windows] Print the line that joins another machine as a worker (Linux, macOS, Windows)
   takt init                     Say how Takt runs this repository; write a takt.yml stub
 
 Run jobs:
@@ -321,7 +340,7 @@ func runSubmit(stateDir string, args []string, block bool) {
 	cores := fs.Int("cores", 0, "CPU cores needed; omit to auto-size from history, 1 for a new kind")
 	mem := fs.String("mem", "", "RAM needed (e.g. 512M, 4G); omit to auto-size from history, 2G for a new kind")
 	gpuMem := fs.Int("gpu-mem", 0, "GPU VRAM needed in MB")
-	features := fs.String("feature", "", "What the job needs, comma-separated, never a machine: darwin (macOS VM), xcode, ios-simulator, arm64, amd64, or a GPU capability: cuda, nvenc, vaapi, vulkan, opengl, rocm, metal. Leave it out by default")
+	features := fs.String("feature", "", "What the job needs, comma-separated, never a machine: darwin (macOS VM), windows (a Windows machine or VM), xcode, ios-simulator, arm64, amd64, or a GPU capability: cuda, nvenc, vaapi, vulkan, opengl, rocm, metal. Leave it out by default")
 	here := fs.Bool("here", false, "Run on this machine, in the working directory as it is: only for this machine's running services (a dev server you look at, the local database, a browser against the local app) or attached devices")
 	exclusive := fs.Bool("exclusive", false, "Require machine to be idle")
 	kind := fs.String("kind", "", "Job kind/name for history and dashboard")

@@ -306,14 +306,17 @@ func (c *Client) CancelGroup(ctx context.Context, groupID string) error {
 	return c.doJSON(ctx, "POST", "/groups/"+groupID+"/cancel", nil, nil)
 }
 
-// JoinCommand asks the coordinator for a line that joins a machine.
-func (c *Client) JoinCommand(ctx context.Context) (string, []string, error) {
+// JoinCommand asks the coordinator for the lines that join a machine (one
+// token for both), and the addresses it answers at. PowerShell is empty
+// from a coordinator older than Windows workers.
+func (c *Client) JoinCommand(ctx context.Context) (JoinLines, []string, error) {
 	var out struct {
-		Line  string   `json:"line"`
-		Hosts []string `json:"hosts"`
+		Line        string   `json:"line"`
+		WindowsLine string   `json:"windows_line"`
+		Hosts       []string `json:"hosts"`
 	}
 	err := c.doJSON(ctx, "POST", "/join-command", nil, &out)
-	return out.Line, out.Hosts, err
+	return JoinLines{Sh: out.Line, PowerShell: out.WindowsLine}, out.Hosts, err
 }
 
 // RemoveMachine forgets a machine and revokes its tokens.

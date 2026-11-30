@@ -1465,6 +1465,8 @@ const dirBase = (p) => {
   const parts = String(p).replace(/\/+$/, '').split('/');
   return parts[parts.length - 1] || '';
 };
+// The OS a machine runs, as people call it.
+const osLabel = (m) => ({ linux: 'Linux', darwin: 'macOS', windows: 'Windows' })[m.os] || m.os;
 const machineLabel = (m) => {
   if (m.ssh_host === 'local' || m.name === 'local') {
     return (m.hostname ? m.hostname : 'local') + ' (local)';
@@ -2400,7 +2402,7 @@ function render(st) {
       <div class="lane-id">
         <span class="dot ${dotClass}"></span>
         <span class="lane-titles">
-          <span class="lane-name">${esc(machineLabel(m))}</span>
+          <span class="lane-name">${esc(machineLabel(m))}</span>${m.os ? `<span class="os-tag">${esc(osLabel(m))}</span>` : ''}
           ${offLabel ? `<span class="offline-tag">${esc(offLabel)}</span>` : ''}${stateTag}${usedTag}${machineCtls(m)}
         </span>
       </div>`);

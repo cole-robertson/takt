@@ -328,10 +328,13 @@ func Refuse(m model.Machine, u MachineUsage, j model.Job, n model.Needs, now tim
 	if takesOnlyMacJobs(m) && isMacVMJob(j) && u.MacJobs >= MaxMacVMs {
 		return Refusal{State: "runs two macOS VMs already, the most Apple allows", Busy: true}
 	}
-	if IsWindowsVMJob(j) && !m.HasFeature("windows-vm") {
+	if IsWindowsVMJob(j) && !m.HasFeature("windows-vm") && !NativeWindows(m) {
 		return Refusal{State: "runs no Windows VMs"}
 	}
-	if IsWindowsVMJob(j) && u.WinJobs >= MaxWindowsVMs {
+	if why := nativeWindowsRefusal(m, j); why != "" {
+		return Refusal{State: why}
+	}
+	if InWindowsVM(m, j) && u.WinJobs >= MaxWindowsVMs {
 		return Refusal{State: fmt.Sprintf("runs %d Windows VMs already, the most Takt runs on one machine", MaxWindowsVMs), Busy: true}
 	}
 	minElasticCores := (n.Cores + 1) / 2
@@ -563,8 +566,11 @@ func MachineFitsStatic(m model.Machine, j model.Job, n model.Needs, now time.Tim
 	if !featuresFit(m, n) {
 		return false
 	}
-	if IsWindowsVMJob(j) && !m.HasFeature("windows-vm") {
-		return false // a Windows machine's own "windows" is its host, not a VM
+	if IsWindowsVMJob(j) && !m.HasFeature("windows-vm") && !NativeWindows(m) {
+		return false // a Windows job's own VM takes no other job
+	}
+	if nativeWindowsRefusal(m, j) != "" {
+		return false
 	}
 	if !fitsDocker(m, j, n) {
 		return false
@@ -651,8 +657,10 @@ const (
 	MinWindowsVMCores = 2
 )
 
-// IsWindowsVMJob says whether j runs in a fresh Windows VM: it asks for
-// windows and ships its checkout (a --here job runs on its machine).
+// IsWindowsVMJob says whether j is a Windows job: it asks for windows and
+// ships its checkout (a --here job runs on its machine). It runs natively
+// on a Windows machine that joined the fleet, else in a fresh VM on a KVM
+// host (InWindowsVM).
 func IsWindowsVMJob(j model.Job) bool {
 	if j.Here || j.Container != nil {
 		return false
@@ -716,7 +724,7 @@ func MachineFitsNow(m model.Machine, u usage, j model.Job, n model.Needs, now ti
 	if takesOnlyMacJobs(m) && isMacVMJob(j) && u.macJobs >= MaxMacVMs {
 		return false // Apple's licence allows two macOS VMs per Mac
 	}
-	if IsWindowsVMJob(j) && u.winJobs >= MaxWindowsVMs {
+	if InWindowsVM(m, j) && u.winJobs >= MaxWindowsVMs {
 		return false
 	}
 	if m.MemTotalMB > 0 && bookableMemMB(m)-u.memMB < n.MemMB {
@@ -814,7 +822,7 @@ func Plan(snap Snapshot) []Action {
 		if m.OS == "darwin" && isMacVMJob(j) {
 			u.macJobs++
 		}
-		if IsWindowsVMJob(j) {
+		if InWindowsVM(m, j) {
 			u.winJobs++
 		}
 		if n.Exclusive {
@@ -910,6 +918,19 @@ func Plan(snap Snapshot) []Action {
 				return aw
 			}
 			return a.m.Name < b.m.Name
+		}
+		// A Windows job goes to a Windows machine when one has room: it
+		// starts at once there, where a VM takes minutes to boot.
+		if IsWindowsVMJob(j) {
+			var native []cand
+			for _, c := range candidates {
+				if NativeWindows(c.m) {
+					native = append(native, c)
+				}
+			}
+			if len(native) > 0 {
+				candidates = native
+			}
 		}
 		best := candidates[0]
 		for _, c := range candidates[1:] {

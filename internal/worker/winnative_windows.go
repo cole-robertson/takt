@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -17,11 +18,13 @@ import (
 	"takt.now/takt/internal/gitship"
 )
 
-// A Windows job's own worker (ephemeral.go) runs the job natively: its
-// checkout of the snapshot, the command run by cmd.exe exactly as given
-// (`cmd /c` semantics), its output streamed, and its memory capped by a
-// Job Object, which also holds every process the command starts, so a
-// timeout or a cancel ends them all.
+// A Windows worker runs a job natively, whether it is a Windows machine
+// that joined the fleet or a Windows job's own worker in its VM
+// (ephemeral.go): its checkout of the snapshot, the command run by cmd.exe
+// exactly as given (`cmd /c` semantics), its output streamed, and its
+// memory capped by a Job Object named after the attempt, which also holds
+// every process the command starts, so a timeout or a cancel (Stop) ends
+// them all. The machine stays awake while it runs.
 
 func runNativeWindowsJob(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 	start := time.Now()
@@ -38,16 +41,21 @@ func runNativeWindowsJob(ctx context.Context, req ExecRequest, out io.Writer) Ex
 	}
 	prepSec := time.Since(start).Seconds()
 	fmt.Fprintf(out, "takt: running on Windows (%s)\n", formatMemCap(req.MemMB))
+	defer keepSystemAwake()()
 	runStart := time.Now()
-	res := runCapped(ctx, winCommandLine(req.Command), dir, req.Env, req.MemMB, out)
+	res := runCapped(ctx, jobObjectName(req.JobID, req.Attempt), winCommandLine(req.Command), dir, req.Env, req.MemMB, out)
 	res.PrepareSec, res.RunSec = prepSec, time.Since(runStart).Seconds()
 	return res
 }
 
-// runCapped runs cmdline under cmd.exe in dir, in a Job Object capped at
-// memMB.
-func runCapped(ctx context.Context, cmdline, dir string, env []string, memMB int, out io.Writer) ExecResult {
-	job, err := windows.CreateJobObject(nil, nil)
+// runCapped runs cmdline under cmd.exe in dir, in a Job Object called name
+// and capped at memMB.
+func runCapped(ctx context.Context, name, cmdline, dir string, env []string, memMB int, out io.Writer) ExecResult {
+	jobName, err := windows.UTF16PtrFromString(name)
+	if err != nil {
+		return ExecResult{ExitCode: 1, InfraError: "job object: " + err.Error()}
+	}
+	job, err := windows.CreateJobObject(nil, jobName)
 	if err != nil {
 		return ExecResult{ExitCode: 1, InfraError: "job object: " + err.Error()}
 	}
@@ -63,7 +71,10 @@ func runCapped(ctx context.Context, cmdline, dir string, env []string, memMB int
 	}
 
 	cmd := exec.Command("cmd.exe")
-	cmd.SysProcAttr = &syscall.SysProcAttr{CmdLine: `cmd.exe /d /s /c "` + cmdline + `"`}
+	// Started suspended, so nothing it starts runs before it is in the Job
+	// Object, and with no console window: the worker runs hidden.
+	cmd.SysProcAttr = &syscall.SysProcAttr{CmdLine: `cmd.exe /d /s /c "` + cmdline + `"`,
+		CreationFlags: windows.CREATE_SUSPENDED | windows.CREATE_NO_WINDOW}
 	cmd.Dir = dir
 	cmd.Env = os.Environ()
 	for _, kv := range env {
@@ -78,9 +89,18 @@ func runCapped(ctx context.Context, cmdline, dir string, env []string, memMB int
 	if err := cmd.Start(); err != nil {
 		return ExecResult{ExitCode: 1, InfraError: "start: " + err.Error()}
 	}
-	if h, err := windows.OpenProcess(windows.PROCESS_SET_QUOTA|windows.PROCESS_TERMINATE, false, uint32(cmd.Process.Pid)); err == nil {
-		_ = windows.AssignProcessToJobObject(job, h)
+	h, err := windows.OpenProcess(windows.PROCESS_SET_QUOTA|windows.PROCESS_TERMINATE, false, uint32(cmd.Process.Pid))
+	if err == nil {
+		err = windows.AssignProcessToJobObject(job, h)
 		windows.CloseHandle(h)
+	}
+	if err == nil {
+		err = resumeProcess(cmd.Process.Pid)
+	}
+	if err != nil {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		return ExecResult{ExitCode: 1, InfraError: "job object: " + err.Error()}
 	}
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
@@ -106,4 +126,23 @@ func runCapped(ctx context.Context, cmdline, dir string, env []string, memMB int
 		res.FailReason = fmt.Sprintf("killed: memory cap %s reached", formatMemCap(memMB))
 	}
 	return res
+}
+
+var procSetThreadExecutionState = windows.NewLazySystemDLL("kernel32.dll").NewProc("SetThreadExecutionState")
+
+// keepSystemAwake keeps Windows from sleeping while a job runs, as a
+// power request on a thread of its own (ES_SYSTEM_REQUIRED; never the
+// display), and returns the func that lets it sleep again. It changes no
+// power setting.
+func keepSystemAwake() func() {
+	const esContinuous, esSystemRequired = 0x80000000, 0x00000001
+	done := make(chan struct{})
+	go func() {
+		runtime.LockOSThread() // the request belongs to the thread that made it
+		defer runtime.UnlockOSThread()
+		procSetThreadExecutionState.Call(esContinuous | esSystemRequired)
+		<-done
+		procSetThreadExecutionState.Call(esContinuous)
+	}()
+	return func() { close(done) }
 }

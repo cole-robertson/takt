@@ -39,6 +39,12 @@ func CanaryBinary(version string) string {
 	return filepath.Join(gitship.WorkerCacheDir(), "canary", "takt-"+version+exeSuffix())
 }
 
+// ownBuild is the name the coordinator serves this OS and architecture's
+// build under (GET /bin/<name>).
+func ownBuild() string {
+	return "takt-" + runtime.GOOS + "-" + runtime.GOARCH + exeSuffix()
+}
+
 // canaryExecutable is the binary a canary job's runner uses, or an error
 // when the staged build isn't here (a canary must never fall back to live).
 func canaryExecutable(version string) (string, error) {
@@ -77,7 +83,7 @@ func FetchCanary(version string) error {
 	tmp := f.Name()
 	f.Close()
 	defer os.Remove(tmp)
-	name := "takt-" + runtime.GOOS + "-" + runtime.GOARCH + exeSuffix()
+	name := ownBuild()
 	if src, err := os.Open(filepath.Join(CanaryStagingDir(), name)); err == nil {
 		err = writeExecutable(tmp, src)
 		src.Close()
