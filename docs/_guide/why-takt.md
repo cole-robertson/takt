@@ -1,11 +1,13 @@
 ---
 layout: default
-title: Why Takt Exists
+title: Why Takt exists
 nav_order: 1
+redirect_from:
+  - /why-not-ssh/
 description: The three stages of running coding agents (no queue, a local queue, and Takt) and the scheduling failure modes at each step.
 ---
 
-# Why Takt Exists
+# Why Takt exists
 
 Most engineers running coding agents across more than one session walk through the same three stages.
 
@@ -22,7 +24,7 @@ Claude Code, Codex, and similar agents run builds and tests directly where they 
 Careful engineers build a per-machine semaphore, a load-average check, or a memory-admission wrapper. That stops OOM kills, and immediately exposes the next set of failure modes.
 
 - **Admission races.** A 1-minute load average is a trailing snapshot, not a reservation. Two jobs check an idle host and both start at once.
-- **Head-of-line blocking.** A large or stalled job holds the queue while short, fast checks sit behind it with no backfill window.
+- **Head-of-line blocking.** A large or stalled job holds the queue while short, fast checks sit behind it.
 - **Priority inversion.** An agent's exploratory check or benchmark starves a release or landing-queue build waiting for the fastest host.
 - **Poor placement.** Sending timing-sensitive work (headless browser suites, integration tests) to a slow host causes assertion timeouts on clean commits.
 - **Wasted work.** Superseded runs from an older commit, duplicate runs of the exact same check, and sibling halves still burning cores on another machine after the first half already failed.
@@ -35,14 +37,19 @@ Even with a queue in place, these failures dominate. On one five-machine fleet r
 
 Takt is one scheduler across all your machines that fixes Stage 1 and Stage 2 together:
 
-- **Admission by reservation, plus a real memory floor.** Accounts for reserved cores, RAM, and GPU memory before launch, checks live `MemAvailable` and Linux PSI (`memory.pressure`), enforces native OS limits (`systemd-run --user --scope` on Linux, `taskpolicy` on macOS), and overrides bad agent RAM guesses with learned `memory.peak` history.
-- **Priority classes with nomination and cheap preemption.** Four strict classes (`ship` > `check` > `explore` > `idle`). High-priority work nominates a host atomically so nothing steals the slot, selects the victim with the least elapsed work invested, and on Linux freezes it with `cgroup.freeze` plus `memory.reclaim` instead of killing progress.
-- **Per-kind placement by learned durations.** Records wall time per `(job_kind, machine)`, picks the fastest healthy host for that kind, and respects machine-side constraints (such as `deny_features: [browser]` on slow laptops).
-- **Backfill with p80 windows.** Smaller checks fill gaps ahead of a reserved head-of-line job only when their measured p80 duration finishes before the reservation starts.
-- **Fail-fast groups and supersede keys.** Shared `group_id` with `fail_fast` cancels doomed siblings across every machine immediately; `supersede_key` cancels stale runs the moment a newer commit arrives.
-- **In-flight deduplication and short-TTL pass caching.** Identical queued or running jobs merge into one run; recent clean passes return immediately unless `--no-cache` is set.
-- **Infrastructure retries and cooldown.** Signal exits, SSH drops, and crash patterns retry once on a different host; two consecutive infrastructure failures put a host into cooldown.
-- **Push, not poll.** Commands finishing under 10 seconds return inline from MCP `submit`; longer runs push completion or unblock `takt wait`.
+- **Admission by reservation, plus a real memory floor.** Takt reserves cores, RAM and GPU memory before a job starts, checks each machine's live `MemAvailable` and Linux PSI (`memory.pressure`), and caps every job at its memory. Agents can leave the size out: Takt learns each job's peak memory and cores from its past runs.
+- **Placement by needs.** A job says what it needs (`darwin`, `gpu`, `arm64`, memory, cores), never which machine. Takt puts it on the fitting machine with the most room left, so work spreads across the fleet. When the only awake machine would have to overcommit its cores, Takt wakes a sleeping one instead.
+- **Priorities.** Four classes, `P0` (landing) to `P3` (idle). The queue runs by priority, then age. A big job that has to wait doesn't hold up smaller ones that fit somewhere.
+- **Isolation.** Every job runs in the project's own container image, or in a fresh macOS VM, with your uncommitted changes. Nothing is installed on the machines' hosts.
+- **Fail-fast groups and supersede keys.** A shared `group_id` with `fail_fast` cancels doomed siblings across every machine; `supersede_key` cancels stale runs the moment a newer one arrives. Identical jobs already in flight are joined, not run twice.
+- **Infrastructure retries.** A lost machine, a signal exit or a known crash pattern retries once on another machine, and is never blamed on the commit.
+- **Push, not poll.** Commands finishing under 10 seconds return inline from MCP `submit`; longer runs unblock `takt run` or `takt wait` when they end.
+
+## Why not just SSH?
+
+An agent with SSH can run a command on another machine. Ten agents with SSH can't share one: two of them check `uptime`, both see an idle box, and both start a 14 GB test suite on it. Nobody knows what the other machines are doing, which run is stale, or that the other half of a split suite already failed.
+
+Takt doesn't use SSH at all. Each machine runs a worker that dials out to the coordinator and keeps one connection open. See [Machines](/machines/) for how a machine joins.
 
 ## Why it is called Takt
 
