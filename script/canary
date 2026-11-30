@@ -139,12 +139,16 @@ while IFS=$'\t' read -r name machine id state; do
 done < "$RUN/jobs"
 
 failed=0
+ran=0
+skipped=""
 printf '\n%-24s %-10s %-26s %s\n' JOB MACHINE ID RESULT
 while IFS=$'\t' read -r name machine id state; do
   if [ "$id" = "-" ]; then
     printf '%-24s %-10s %-26s %s\n' "$name" "$machine" "-" "$state"
+    case " $skipped " in *" $machine "*) ;; *) skipped="${skipped:+$skipped }$machine" ;; esac
     continue
   fi
+  ran=$((ran+1))
   res=$(tail -1 "$RUN/$id.wait" | sed -E "s/^$id //")
   if grep -q ' done exit=0' "$RUN/$id.wait"; then
     printf '%-24s %-10s %-26s %s\n' "$name" "$machine" "$id" "ok  ${res#done exit=0 }"
@@ -153,7 +157,11 @@ while IFS=$'\t' read -r name machine id state; do
     printf '%-24s %-10s %-26s %s\n' "$name" "$machine" "$id" "FAILED  $res"
   fi
 done < "$RUN/jobs"
-printf '\ncanary %s: %d jobs, %d failed, %ds\n' "$VER" "$n" "$failed" "$(( $(date +%s) - start ))"
+# Say plainly which machines weren't tested: a skipped machine must never
+# read as a tested one.
+summary=$(printf '%d ran, %d failed' "$ran" "$failed")
+[ -n "$skipped" ] && summary="$summary, $((n - ran)) skipped (not tested on: $skipped)"
+printf '\ncanary %s: %s, %ds\n' "$VER" "$summary" "$(( $(date +%s) - start ))"
 if [ "$failed" -gt 0 ]; then
   echo "canary: see each failed job with: takt logs <id>" >&2
   exit 1
