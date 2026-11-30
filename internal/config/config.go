@@ -74,8 +74,20 @@ func Load(path string) (*Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("parse %s: %w", path, err)
 	}
-	for _, k := range md.Undecoded() {
-		if key := k.String(); !retiredKeys[key] && !retiredKeys[strings.SplitN(key, ".", 2)[0]] {
+	undecoded := md.Undecoded()
+	for _, k := range undecoded {
+		key := k.String()
+		if retiredKeys[key] {
+			continue
+		}
+		table := false // [services] is named by its keys (services.postgres)
+		for _, other := range undecoded {
+			if strings.HasPrefix(other.String(), key+".") {
+				table = true
+				break
+			}
+		}
+		if !table {
 			cfg.Unknown = append(cfg.Unknown, key)
 		}
 	}
