@@ -1,6 +1,7 @@
 package coord
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -53,7 +54,7 @@ func TestShipProjectPicksContainerMacVMOrHere(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := gitRepo(t, tc.files)
 			j := model.Job{Command: "cargo test", WorkDir: dir, Needs: model.Needs{Features: tc.features}}
-			if _, err := ShipProject(state, nil, &j); err != nil {
+			if _, err := ShipProject(context.Background(), NewClient(state), nil, &j); err != nil {
 				t.Fatal(err)
 			}
 			if j.Here != tc.here {
@@ -71,7 +72,7 @@ func TestShipProjectPicksContainerMacVMOrHere(t *testing.T) {
 
 func TestShipProjectOutsideGitRunsHere(t *testing.T) {
 	j := model.Job{Command: "true", WorkDir: t.TempDir()}
-	if _, err := ShipProject(t.TempDir(), nil, &j); err != nil {
+	if _, err := ShipProject(context.Background(), NewClient(t.TempDir()), nil, &j); err != nil {
 		t.Fatal(err)
 	}
 	if !j.Here || j.SnapshotRef != "" {
@@ -82,7 +83,7 @@ func TestShipProjectOutsideGitRunsHere(t *testing.T) {
 func TestShipProjectRefusesWindowsJobs(t *testing.T) {
 	dir := gitRepo(t, map[string]string{"Dockerfile": "FROM alpine\n"})
 	j := model.Job{Command: "true", WorkDir: dir, Needs: model.Needs{Features: []string{"windows"}}}
-	if _, err := ShipProject(t.TempDir(), nil, &j); err != ErrNoWindowsJobs {
+	if _, err := ShipProject(context.Background(), NewClient(t.TempDir()), nil, &j); err != ErrNoWindowsJobs {
 		t.Fatalf("err = %v", err)
 	}
 }
@@ -90,7 +91,7 @@ func TestShipProjectRefusesWindowsJobs(t *testing.T) {
 func TestPrepareGoesIntoTheImageJob(t *testing.T) {
 	dir := gitRepo(t, map[string]string{"Dockerfile": "FROM alpine\n", "takt.toml": "[prepare]\ncommand = \"bundle install\"\n"})
 	j := model.Job{Command: "bundle exec rspec", WorkDir: dir}
-	if _, err := ShipProject(t.TempDir(), nil, &j); err != nil {
+	if _, err := ShipProject(context.Background(), NewClient(t.TempDir()), nil, &j); err != nil {
 		t.Fatal(err)
 	}
 	if j.Container == nil || j.PrepareCmd != "bundle install" {
@@ -107,7 +108,7 @@ func TestShipProjectReadsTaktYML(t *testing.T) {
 	dir := gitRepo(t, map[string]string{"ci.Dockerfile": "FROM alpine\n", "takt.yml": yml})
 	for named, want := range map[string]string{"test": "OWN,TAKT_TEST_SHARED", "": "TAKT_TEST_SHARED"} {
 		j := model.Job{Command: "go test ./...", WorkDir: dir, NamedJob: named}
-		if _, err := ShipProject(t.TempDir(), nil, &j); err != nil {
+		if _, err := ShipProject(context.Background(), NewClient(t.TempDir()), nil, &j); err != nil {
 			t.Fatal(err)
 		}
 		if j.Container == nil || j.Container.Dockerfile != "ci.Dockerfile" || j.PrepareCmd != "bin/setup" {
@@ -143,7 +144,7 @@ func TestTheDefaultBranchShipsWithTheSnapshot(t *testing.T) {
 
 	state := t.TempDir()
 	j := model.Job{ID: "j1", Command: "true", WorkDir: dir}
-	if _, err := ShipProject(state, nil, &j); err != nil {
+	if _, err := ShipProject(context.Background(), NewClient(state), nil, &j); err != nil {
 		t.Fatal(err)
 	}
 	if j.BaseBranch != "main" || j.BaseRef == "" {

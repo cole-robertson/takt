@@ -56,6 +56,23 @@ func loadLinkConfig() (link.WorkerConfig, error) {
 	return cfg, err
 }
 
+// JoinedConfig returns this machine's worker config when it has joined a
+// fleet: the CLI and MCP on a machine that isn't the coordinator reach the
+// coordinator with it. ok is false when the machine never joined.
+func JoinedConfig() (cfg link.WorkerConfig, ok bool, err error) {
+	data, err := os.ReadFile(linkConfigPath())
+	if errors.Is(err, os.ErrNotExist) {
+		return cfg, false, nil
+	}
+	if err != nil {
+		return cfg, false, err
+	}
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		return cfg, false, fmt.Errorf("%s: %w", linkConfigPath(), err)
+	}
+	return cfg, cfg.Token != "" && cfg.Pin != "" && len(cfg.Addresses()) > 0 && cfg.Addresses()[0] != "", nil
+}
+
 func defaultMachineName() string {
 	h, _ := os.Hostname()
 	h = strings.ToLower(strings.TrimSuffix(h, ".local"))

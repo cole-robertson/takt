@@ -327,6 +327,8 @@ func (c *Coordinator) ServeLink(ctx context.Context, addr string) error {
 	mux.HandleFunc("GET /bin/{file}", c.serveBinary)
 	mux.HandleFunc("GET /bin/canary/{file}", c.serveCanaryBinary)
 	mux.HandleFunc("POST /worker/bye", c.workerBye)
+	// The CLI and MCP on other joined machines, with their worker's token.
+	mux.Handle(ClientPath+"/", http.StripPrefix(ClientPath, c.remoteClientAPI()))
 	if c.registry != nil {
 		mux.Handle("/v2/", c.registry)
 	}

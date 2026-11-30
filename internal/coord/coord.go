@@ -1402,6 +1402,20 @@ func (c *Coordinator) Wait(ctx context.Context, jobID string) (model.Job, error)
 	case done := <-ch:
 		return done, nil
 	case <-ctx.Done():
+		c.mu.Lock()
+		ws := c.waiters[jobID]
+		for i, w := range ws {
+			if w == ch {
+				ws = append(ws[:i:i], ws[i+1:]...)
+				break
+			}
+		}
+		if len(ws) == 0 {
+			delete(c.waiters, jobID)
+		} else {
+			c.waiters[jobID] = ws
+		}
+		c.mu.Unlock()
 		return model.Job{}, ctx.Err()
 	}
 }
@@ -1555,12 +1569,29 @@ func (c *Coordinator) ServeUnix(ctx context.Context) error {
 	return err
 }
 
+// routes is the client API on the coordinator's own Unix socket: all of it.
 func (c *Coordinator) routes() http.Handler {
 	mux := http.NewServeMux()
+	c.addRoutes(mux, false)
+	return mux
+}
+
+// addRoutes registers the client API. Over the network (remote) the
+// fleet-administration routes (join-command, remove, add, settings, drain)
+// refuse: they stay with whoever sits at the coordinator.
+func (c *Coordinator) addRoutes(mux *http.ServeMux, remote bool) {
 	withVersion := func(h http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("X-Takt-Version", model.BuildVersion)
 			h(w, r)
+		}
+	}
+	admin := func(h http.HandlerFunc) http.HandlerFunc {
+		if !remote {
+			return h
+		}
+		return func(w http.ResponseWriter, r *http.Request) {
+			http.Error(w, "this runs on the coordinator's machine only", http.StatusForbidden)
 		}
 	}
 	mux.HandleFunc("GET /status", withVersion(func(w http.ResponseWriter, r *http.Request) {
@@ -1571,7 +1602,7 @@ func (c *Coordinator) routes() http.Handler {
 		ms, err := c.store.ListMachines()
 		writeJSON(w, ms, err)
 	}))
-	mux.HandleFunc("POST /machines", withVersion(func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /machines", withVersion(admin(func(w http.ResponseWriter, r *http.Request) {
 		var m model.Machine
 		dec := json.NewDecoder(r.Body)
 		dec.DisallowUnknownFields()
@@ -1580,11 +1611,11 @@ func (c *Coordinator) routes() http.Handler {
 			return
 		}
 		writeJSON(w, m, c.AddMachine(m))
-	}))
-	mux.HandleFunc("POST /join-command", withVersion(func(w http.ResponseWriter, r *http.Request) {
+	})))
+	mux.HandleFunc("POST /join-command", withVersion(admin(func(w http.ResponseWriter, r *http.Request) {
 		line, err := c.JoinCommand()
 		writeJSON(w, map[string]any{"line": line, "hosts": linkHosts()}, err)
-	}))
+	})))
 	mux.HandleFunc("POST /machines/{name}/sleep", withVersion(func(w http.ResponseWriter, r *http.Request) {
 		err := c.Sleep(r.PathValue("name"))
 		writeJSON(w, map[string]string{"asleep": r.PathValue("name")}, err)
@@ -1593,7 +1624,7 @@ func (c *Coordinator) routes() http.Handler {
 		took, err := c.Wake(r.Context(), r.PathValue("name"))
 		writeJSON(w, map[string]any{"awake": r.PathValue("name"), "took_sec": took.Seconds()}, err)
 	}))
-	mux.HandleFunc("POST /machines/{name}/settings", withVersion(func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /machines/{name}/settings", withVersion(admin(func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
 			AutoSleep *bool `json:"auto_sleep"`
 		}
@@ -1606,11 +1637,11 @@ func (c *Coordinator) routes() http.Handler {
 			err = c.SetAutoSleep(r.PathValue("name"), *in.AutoSleep)
 		}
 		writeJSON(w, map[string]string{"machine": r.PathValue("name")}, err)
-	}))
-	mux.HandleFunc("DELETE /machines/{name}", withVersion(func(w http.ResponseWriter, r *http.Request) {
+	})))
+	mux.HandleFunc("DELETE /machines/{name}", withVersion(admin(func(w http.ResponseWriter, r *http.Request) {
 		err := c.RemoveMachine(r.PathValue("name"))
 		writeJSON(w, map[string]string{"removed": r.PathValue("name")}, err)
-	}))
+	})))
 	mux.HandleFunc("POST /submit", withVersion(func(w http.ResponseWriter, r *http.Request) {
 		var req SubmitRequest
 		dec := json.NewDecoder(r.Body)
@@ -1621,10 +1652,16 @@ func (c *Coordinator) routes() http.Handler {
 		}
 		j := req.Job
 		j.SealedSecrets = req.SealedSecrets
+		// Who submitted is the token's machine, never what the request says;
+		// its process id means nothing on this machine.
+		j.Submitter = clientMachine(r)
+		if j.Submitter != "" {
+			j.SubmitterPID = 0
+		}
 		out, err := c.Submit(j)
 		writeJSON(w, out, err)
 	}))
-	mux.HandleFunc("POST /drain", withVersion(func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /drain", withVersion(admin(func(w http.ResponseWriter, r *http.Request) {
 		c.mu.Lock()
 		c.draining = true
 		c.mu.Unlock()
@@ -1641,7 +1678,7 @@ func (c *Coordinator) routes() http.Handler {
 			case <-time.After(1 * time.Second):
 			}
 		}
-	}))
+	})))
 	mux.HandleFunc("GET /jobs/{id}", withVersion(func(w http.ResponseWriter, r *http.Request) {
 		j, ok, err := c.store.GetJob(r.PathValue("id"))
 		if !ok && err == nil {
@@ -1664,6 +1701,12 @@ func (c *Coordinator) routes() http.Handler {
 			}
 			if cur, ok, _ := c.store.GetJob(id); ok && cur.State == model.StateQueued && !cur.Detached {
 				if cur.SubmitterPID > 0 && processAlive(cur.SubmitterPID) {
+					return
+				}
+				if cur.Submitter != "" {
+					// Another machine's wait crosses the network and may
+					// drop and come back; the tick cancels the job once no
+					// one has waited on it for a while.
 					return
 				}
 				_ = c.Cancel(id, "submitter disconnected while queued")
@@ -1695,7 +1738,9 @@ func (c *Coordinator) routes() http.Handler {
 		}
 		writeJSON(w, map[string]int{"cancelled": len(jobs)}, nil)
 	}))
-	return mux
+	mux.HandleFunc("GET /repos/{id}/haves", withVersion(c.repoHaves))
+	mux.HandleFunc("POST /repos/{id}/bundle", withVersion(c.repoBundle))
+	mux.HandleFunc("POST /repos/{id}/refs", withVersion(c.repoSetRef))
 }
 
 func writeJSON(w http.ResponseWriter, v any, err error) {
@@ -1766,7 +1811,7 @@ func explainRefusals(j model.Job, n model.Needs, machines []model.MachineStatus,
 	}
 	if len(featMatch) == 0 {
 		if len(n.Features) > 0 {
-			return describeNeeds(n.Features) + " (no online machine)"
+			return describeNeeds(n.Features, j.Here) + " (no online machine)"
 		}
 		return "no online machine"
 	}
@@ -1779,7 +1824,7 @@ func explainRefusals(j model.Job, n model.Needs, machines []model.MachineStatus,
 		reasons = append(reasons, m.Name+": "+r)
 	}
 	if len(featMatch) == 1 && len(n.Features) > 0 {
-		return describeNeeds(n.Features) + " (" + reasons[0] + ")"
+		return describeNeeds(n.Features, j.Here) + " (" + reasons[0] + ")"
 	}
 	if len(reasons) <= 2 {
 		return strings.Join(reasons, "; ")

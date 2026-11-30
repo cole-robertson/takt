@@ -3,29 +3,72 @@ package coord
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
+	"takt.now/takt/internal/gitship"
+	"takt.now/takt/internal/link"
 	"takt.now/takt/internal/model"
+	"takt.now/takt/internal/worker"
 )
 
-// Client talks to the local coordinator over its Unix socket.
+// ErrNotJoined is what every call says on a machine that is neither the
+// coordinator nor joined to one.
+var ErrNotJoined = errors.New("this machine isn't part of a Takt fleet; run the join command from the coordinator (takt join-command)")
+
+// ClientPath is where the coordinator serves its client API on the port
+// workers dial in on, behind a joined machine's token.
+const ClientPath = "/client"
+
+// Client talks to the coordinator: over its Unix socket on the coordinator's
+// own machine, and over HTTPS with the machine's worker token (pinned to the
+// coordinator's key, like the worker's link) on any other joined machine.
 type Client struct {
-	sock string
-	http *http.Client
+	sock     string // the socket, on the coordinator's machine
+	stateDir string
+	base     string // http://takt over the socket, https://takt/client over the network
+	token    string // the worker's token, over the network
+	where    string // what to name in a connection error
+	err      error  // set when there is no coordinator to reach at all
+	http     *http.Client
 }
 
+// NewClient picks how to reach the coordinator. An explicit stateDir
+// (TAKT_STATE_DIR) or a coordinator's state on this machine means the Unix
+// socket. Otherwise the worker config the join line wrote (URL, pinned key,
+// token) reaches the coordinator over HTTPS; without one, every call says
+// the machine isn't joined.
 func NewClient(stateDir string) *Client {
+	if stateDir == "" && !IsCoordinatorMachine(DefaultStateDir()) {
+		cfg, ok, err := worker.JoinedConfig()
+		if err != nil {
+			return &Client{err: fmt.Errorf("%w (%v)", ErrNotJoined, err)}
+		}
+		if !ok {
+			return &Client{err: ErrNotJoined}
+		}
+		return NewRemoteClient(cfg)
+	}
+	if stateDir == "" {
+		stateDir = DefaultStateDir()
+	}
 	sock := SocketPath(stateDir)
 	return &Client{
-		sock: sock,
+		sock:     sock,
+		stateDir: stateDir,
+		base:     "http://takt",
+		where:    sock,
 		http: &http.Client{
 			Transport: &http.Transport{
 				DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
@@ -34,6 +77,105 @@ func NewClient(stateDir string) *Client {
 			},
 		},
 	}
+}
+
+// IsCoordinatorMachine says whether stateDir holds a coordinator's state:
+// its database, or its socket while it runs.
+func IsCoordinatorMachine(stateDir string) bool {
+	for _, f := range []string{"takt.db", "coord.sock"} {
+		if _, err := os.Stat(filepath.Join(stateDir, f)); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// NewRemoteClient reaches the coordinator over HTTPS with a joined
+// machine's worker identity: its token, and the coordinator's key pinned
+// at join. It tries each of the coordinator's addresses, starting with the
+// one that last worked.
+func NewRemoteClient(cfg link.WorkerConfig) *Client {
+	addrs := cfg.Addresses()
+	cur := new(atomic.Int32)
+	for i, a := range addrs {
+		if a == cfg.URL {
+			cur.Store(int32(i))
+		}
+	}
+	tlsCfg := link.TLSConfigPinned(cfg.Pin)
+	dial := func(ctx context.Context, _, _ string) (net.Conn, error) {
+		start := int(cur.Load())
+		var errs []string
+		for k := range addrs {
+			i := (start + k) % len(addrs)
+			u, err := url.Parse(addrs[i])
+			if err != nil {
+				errs = append(errs, err.Error())
+				continue
+			}
+			host := u.Host
+			if u.Port() == "" {
+				host = net.JoinHostPort(u.Hostname(), "443")
+			}
+			d := &tls.Dialer{NetDialer: &net.Dialer{Timeout: 5 * time.Second, KeepAlive: 15 * time.Second}, Config: tlsCfg}
+			conn, err := d.DialContext(ctx, link.Network(host), link.ResolveLocal(ctx, host))
+			if err == nil {
+				cur.Store(int32(i))
+				return conn, nil
+			}
+			errs = append(errs, addrs[i]+": "+err.Error())
+			if ctx.Err() != nil {
+				break
+			}
+		}
+		return nil, errors.New(strings.Join(errs, "; "))
+	}
+	return &Client{
+		base:  "https://takt" + ClientPath,
+		token: cfg.Token,
+		where: strings.Join(addrs, ", "),
+		http: &http.Client{
+			Transport: &http.Transport{
+				DialTLSContext:      dial,
+				MaxIdleConnsPerHost: 4,
+				IdleConnTimeout:     90 * time.Second,
+			},
+		},
+	}
+}
+
+// Remote says whether this client reaches the coordinator over the network.
+func (c *Client) Remote() bool { return c.token != "" }
+
+func (c *Client) newRequest(ctx context.Context, method, path string, body io.Reader) (*http.Request, error) {
+	if c.err != nil {
+		return nil, c.err
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.base+path, body)
+	if err != nil {
+		return nil, err
+	}
+	if c.token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.token)
+	}
+	return req, nil
+}
+
+func (c *Client) do(req *http.Request) (*http.Response, error) {
+	resp, err := c.http.Do(req)
+	if err != nil {
+		hint := " (is `takt serve` running?)"
+		if c.Remote() {
+			hint = " (is the coordinator up and reachable from here?)"
+		}
+		return nil, fmt.Errorf("connect to takt coordinator (%s): %w%s", c.where, err, hint)
+	}
+	if resp.StatusCode == http.StatusUnauthorized && c.Remote() {
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		resp.Body.Close()
+		return nil, fmt.Errorf("the coordinator refused this machine's token: %s", strings.TrimSpace(string(msg)))
+	}
+	return resp, nil
 }
 
 func (c *Client) doJSON(ctx context.Context, method, path string, in, out any) error {
@@ -45,16 +187,16 @@ func (c *Client) doJSON(ctx context.Context, method, path string, in, out any) e
 		}
 		body = bytes.NewReader(b)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, "http://takt"+path, body)
+	req, err := c.newRequest(ctx, method, path, body)
 	if err != nil {
 		return err
 	}
 	if in != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	resp, err := c.http.Do(req)
+	resp, err := c.do(req)
 	if err != nil {
-		return fmt.Errorf("connect to takt coordinator (%s): %w (is `takt serve` running?)", c.sock, err)
+		return err
 	}
 	defer resp.Body.Close()
 	if coordVer := resp.Header.Get("X-Takt-Version"); coordVer != model.BuildVersion {
@@ -113,6 +255,12 @@ func (c *Client) Wait(ctx context.Context, jobID string) (model.Job, error) {
 			}
 		}
 	}
+}
+
+// Unreachable says whether err means the coordinator couldn't be reached
+// at all, as opposed to refusing the request.
+func Unreachable(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "connect to takt coordinator")
 }
 
 func isTransientCoordError(err error) bool {
@@ -197,19 +345,66 @@ func (c *Client) Drain(ctx context.Context) error {
 }
 
 func (c *Client) Logs(ctx context.Context, jobID string) (string, error) {
-	req, err := http.NewRequestWithContext(ctx, "GET", "http://takt/jobs/"+jobID+"/logs", nil)
+	var b strings.Builder
+	err := c.StreamLogs(ctx, jobID, &b)
+	return b.String(), err
+}
+
+// StreamLogs copies a job's log to w as the coordinator sends it.
+func (c *Client) StreamLogs(ctx context.Context, jobID string, w io.Writer) error {
+	req, err := c.newRequest(ctx, "GET", "/jobs/"+url.PathEscape(jobID)+"/logs", nil)
 	if err != nil {
-		return "", err
+		return err
 	}
-	resp, err := c.http.Do(req)
+	resp, err := c.do(req)
 	if err != nil {
-		return "", err
+		return err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 400 {
 		msg, _ := io.ReadAll(resp.Body)
-		return "", fmt.Errorf("%s", strings.TrimSpace(string(msg)))
+		return fmt.Errorf("%s", strings.TrimSpace(string(msg)))
 	}
-	b, err := io.ReadAll(resp.Body)
-	return string(b), err
+	_, err = io.Copy(w, resp.Body)
+	return err
+}
+
+// PushSnapshot puts commit sha of the repository at repoRoot into the
+// coordinator's copy of repoID at ref, for workers to fetch. On the
+// coordinator's machine that is a git push into its bare repository; from
+// any other machine it is a bundle over HTTPS of what the coordinator lacks.
+func (c *Client) PushSnapshot(ctx context.Context, repoRoot, repoID, ref, sha string) error {
+	if c.err != nil {
+		return c.err
+	}
+	if !c.Remote() {
+		return gitship.PushSnapshot(repoRoot, filepath.Join(c.stateDir, "repos", repoID+".git"), ref, sha)
+	}
+	var haves []string
+	if err := c.doJSON(ctx, "GET", "/repos/"+url.PathEscape(repoID)+"/haves", nil, &haves); err != nil {
+		return err
+	}
+	var bundle bytes.Buffer
+	empty, err := gitship.BundleSnapshot(repoRoot, ref, sha, haves, &bundle)
+	if err != nil {
+		return err
+	}
+	if empty {
+		return c.doJSON(ctx, "POST", "/repos/"+url.PathEscape(repoID)+"/refs", map[string]string{"ref": ref, "sha": sha}, nil)
+	}
+	req, err := c.newRequest(ctx, "POST", "/repos/"+url.PathEscape(repoID)+"/bundle", &bundle)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/x-git-bundle")
+	resp, err := c.do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 400 {
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return fmt.Errorf("the coordinator took no snapshot: %s", strings.TrimSpace(string(msg)))
+	}
+	return nil
 }

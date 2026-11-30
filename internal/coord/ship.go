@@ -58,6 +58,13 @@ func (c *Coordinator) collectArtifacts(ctx context.Context, m model.Machine, j m
 	if len(j.Artifacts) == 0 || j.WorkDir == "" {
 		return nil, nil
 	}
+	if j.Submitter != "" {
+		// WorkDir is a path on the submitting machine, not on this one.
+		if j.Here {
+			return nil, nil // it ran there, so its files are already in place
+		}
+		return nil, fmt.Errorf("artifacts aren't copied back to %s yet: it submitted over the network", j.Submitter)
+	}
 	blobDir := filepath.Join(c.stateDir, "blobs")
 	if err := os.MkdirAll(blobDir, 0o755); err != nil {
 		return nil, err

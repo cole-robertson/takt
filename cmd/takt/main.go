@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -449,16 +450,16 @@ func runSubmit(stateDir string, args []string, block bool) {
 	client := coord.NewClient(stateDir)
 	if !jobReq.Here {
 		machines, _ := client.Machines(context.Background())
-		sealed, shipErr := coord.ShipProject(stateDir, machines, &jobReq)
-		if shipErr != nil {
-			fatal(shipErr)
+		sealed, shipErr := coord.ShipProject(context.Background(), client, machines, &jobReq)
+		if shipErr != nil && !(block && coord.Unreachable(shipErr)) {
+			fatal(shipErr) // an unreachable coordinator falls back below
 		}
 		jobReq.SealedSecrets = sealed
 	}
 
 	j, err := client.Submit(context.Background(), jobReq)
 	if err != nil {
-		if block {
+		if block && !errors.Is(err, coord.ErrNotJoined) {
 			// Instant fallback: if the coordinator is unreachable, run locally under a
 			// native systemd scope with the same memory cap and say so.
 			memMB := jobReq.Needs.MemMB

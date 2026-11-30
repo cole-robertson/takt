@@ -110,6 +110,9 @@ func ServeStdio(ctx context.Context, stateDir string) error {
 			NoCache:      in.NoCache,
 			TimeoutSec:   in.TimeoutSec,
 			Here:         here,
+			// It returns while the job may still be queued, and the agent
+			// waits later: a job without a waiter mustn't count as abandoned.
+			Detached: true,
 			Needs: model.Needs{
 				Cores:     in.Cores,
 				MemMB:     in.MemMB,
@@ -123,7 +126,7 @@ func ServeStdio(ctx context.Context, stateDir string) error {
 		}
 		if !job.Here {
 			machines, _ := client.Machines(ctx)
-			sealed, err := coord.ShipProject(stateDir, machines, &job)
+			sealed, err := coord.ShipProject(ctx, client, machines, &job)
 			if err != nil {
 				return nil, nil, err
 			}

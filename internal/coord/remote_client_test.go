@@ -1,0 +1,305 @@
+package coord
+
+import (
+	"context"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"takt.now/takt/internal/gitship"
+	"takt.now/takt/internal/link"
+	"takt.now/takt/internal/model"
+)
+
+// remoteFleet starts a coordinator with its link port on a real TLS
+// listener and returns a client that reaches it the way the CLI on flow
+// does: over HTTPS, pinned to the coordinator's key, with flow's token.
+func remoteFleet(t *testing.T) (*Coordinator, link.WorkerConfig) {
+	t.Helper()
+	c, err := New(Config{StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(c.Close)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	go func() { _ = c.ServeLink(ctx, "127.0.0.1:0") }()
+	port := ""
+	for i := 0; port == "" && i < 400; i++ {
+		time.Sleep(5 * time.Millisecond)
+		c.mu.Lock()
+		port = c.linkPort
+		c.mu.Unlock()
+	}
+	if port == "" {
+		t.Fatal("the link port never came up")
+	}
+	c.StartLoops()
+	tok, _ := c.tokens.mint()
+	if _, err := c.tokens.auth(tok, link.Hello{Machine: "flow"}); err != nil {
+		t.Fatal(err)
+	}
+	// The first address is dead: the client goes on to the next, as a
+	// worker off the LAN does.
+	cfg := link.WorkerConfig{
+		URL:   "https://127.0.0.1:1",
+		URLs:  []string{"https://127.0.0.1:1", "https://127.0.0.1:" + port},
+		Token: tok, Pin: c.linkPin, Name: "flow",
+	}
+	return c, cfg
+}
+
+func TestAnotherMachineSubmitsWaitsReadsLogsAndCancelsOverHTTPS(t *testing.T) {
+	_, cfg := remoteFleet(t)
+	cl := NewRemoteClient(cfg)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	st, err := cl.Status(ctx)
+	if err != nil {
+		t.Fatalf("status: %v", err)
+	}
+	if len(st.Machines) == 0 {
+		t.Fatal("status listed no machines")
+	}
+	ms, err := cl.Machines(ctx)
+	if err != nil || len(ms) == 0 {
+		t.Fatalf("machines: %v %v", ms, err)
+	}
+
+	j, err := cl.Submit(ctx, model.Job{Command: "echo from-flow; echo line-two", Kind: "remote-echo", Needs: model.Needs{Cores: 1, MemMB: 128}, SubmitterPID: os.Getpid()})
+	if err != nil {
+		t.Fatalf("submit: %v", err)
+	}
+	if j.Submitter != "flow" || j.SubmitterPID != 0 {
+		t.Fatalf("submitter %q pid %d: the coordinator must name the token's machine and drop the pid", j.Submitter, j.SubmitterPID)
+	}
+	done, err := cl.Wait(ctx, j.ID)
+	if err != nil || done.State != model.StateDone {
+		t.Fatalf("wait: %v %+v", err, done)
+	}
+	if got, _ := cl.GetJob(ctx, j.ID); got.ID != j.ID {
+		t.Fatalf("get job: %+v", got)
+	}
+	var logs strings.Builder
+	if err := cl.StreamLogs(ctx, j.ID, &logs); err != nil {
+		t.Fatalf("logs: %v", err)
+	}
+	if !strings.Contains(logs.String(), "from-flow") || !strings.Contains(logs.String(), "line-two") {
+		t.Fatalf("logs: %q", logs.String())
+	}
+
+	long, err := cl.Submit(ctx, model.Job{Command: "echo started; sleep 30", Kind: "remote-sleep", Detached: true, Needs: model.Needs{Cores: 1, MemMB: 128}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 200; i++ {
+		if cur, _ := cl.GetJob(ctx, long.ID); cur.State == model.StateRunning {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if err := cl.Cancel(ctx, long.ID); err != nil {
+		t.Fatalf("cancel: %v", err)
+	}
+	end, err := cl.Wait(ctx, long.ID)
+	if err != nil || end.State != model.StateCancelled {
+		t.Fatalf("after cancel: %v %+v", err, end)
+	}
+
+	// Fleet administration stays at the coordinator.
+	if _, _, err := cl.JoinCommand(ctx); err == nil || !strings.Contains(err.Error(), "coordinator's machine only") {
+		t.Fatalf("join-command from another machine: %v", err)
+	}
+	if err := cl.RemoveMachine(ctx, "flow"); err == nil {
+		t.Fatal("another machine removed one")
+	}
+}
+
+func TestTheClientAPIRefusesUnknownAndRevokedTokens(t *testing.T) {
+	c, cfg := remoteFleet(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	bad := cfg
+	bad.Token = "tkj_unknown"
+	if _, err := NewRemoteClient(bad).Status(ctx); err == nil || !strings.Contains(err.Error(), "refused this machine's token") {
+		t.Fatalf("unknown token: %v", err)
+	}
+	// A join token nobody used yet isn't a machine.
+	unused, _ := c.tokens.mint()
+	bad.Token = unused
+	if _, err := NewRemoteClient(bad).Submit(ctx, model.Job{Command: "true"}); err == nil {
+		t.Fatal("an unused join token submitted a job")
+	}
+	// A wrong pin never sends the token.
+	bad = cfg
+	bad.Pin = "sha256//AAAA"
+	if _, err := NewRemoteClient(bad).Status(ctx); err == nil || !Unreachable(err) {
+		t.Fatalf("wrong pin: %v", err)
+	}
+	c.tokens.revoke("flow")
+	if _, err := NewRemoteClient(cfg).Status(ctx); err == nil || !strings.Contains(err.Error(), "refused") {
+		t.Fatalf("revoked token: %v", err)
+	}
+}
+
+func TestHereFromAnotherMachineIsPinnedToIt(t *testing.T) {
+	c, cfg := remoteFleet(t)
+	cl := NewRemoteClient(cfg)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	// The request can't say who it is: the token does.
+	j, err := cl.Submit(ctx, model.Job{Command: "true", Here: true, Submitter: "mac-mini", WorkDir: "/home/carmine/Code/app", Detached: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if j.Submitter != "flow" || !slices.Contains(j.Needs.Features, "on:flow") || slices.Contains(j.Needs.Features, "local") {
+		t.Fatalf("a --here job from flow: submitter %q features %v", j.Submitter, j.Needs.Features)
+	}
+	// flow has no live worker here, so the job waits for it, never moving
+	// to the coordinator's machine.
+	time.Sleep(300 * time.Millisecond)
+	st, err := cl.Status(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, q := range st.Queued {
+		if q.ID == j.ID {
+			found = true
+			if !strings.Contains(q.WaitReason, "runs here on flow") {
+				t.Fatalf("wait reason %q", q.WaitReason)
+			}
+		}
+	}
+	if !found {
+		got, _ := cl.GetJob(ctx, j.ID)
+		t.Fatalf("the --here job left the queue: %+v", got)
+	}
+
+	// Over the coordinator's own socket, --here is the coordinator's machine.
+	local := model.Job{Here: true}
+	if err := placeByNeeds(&local); err != nil || !slices.Equal(local.Needs.Features, []string{"local"}) {
+		t.Fatalf("socket --here: %v %v", err, local.Needs.Features)
+	}
+	_ = c
+}
+
+func TestSnapshotsShipFromAnotherMachineAsBundles(t *testing.T) {
+	c, cfg := remoteFleet(t)
+	cl := NewRemoteClient(cfg)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	repo := t.TempDir()
+	git := func(args ...string) string {
+		cmd := exec.Command("git", append([]string{"-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"}, args...)...)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	git("init", "-q")
+	_ = os.WriteFile(filepath.Join(repo, "a.txt"), []byte("one"), 0o644)
+	git("add", "-A")
+	git("commit", "-qm", "one")
+	first := git("rev-parse", "HEAD")
+	id := gitship.RepoID(repo)
+	bare := filepath.Join(c.stateDir, "repos", id+".git")
+	has := func(ref, sha string) {
+		t.Helper()
+		out, err := exec.Command("git", "-C", bare, "rev-parse", ref).Output()
+		if err != nil || strings.TrimSpace(string(out)) != sha {
+			t.Fatalf("the coordinator's %s is %q (%v), want %s", ref, out, err, sha)
+		}
+	}
+
+	if err := cl.PushSnapshot(ctx, repo, id, "refs/takt/snap-1", first); err != nil {
+		t.Fatalf("first snapshot: %v", err)
+	}
+	has("refs/takt/snap-1", first)
+	// The base branch at a commit the coordinator has: only a ref is set.
+	if err := cl.PushSnapshot(ctx, repo, id, "refs/takt/snap-1-base", first); err != nil {
+		t.Fatalf("base: %v", err)
+	}
+	has("refs/takt/snap-1-base", first)
+	// A new commit goes as a bundle of what's new on top of what's there.
+	_ = os.WriteFile(filepath.Join(repo, "b.txt"), []byte("two"), 0o644)
+	snap, err := gitship.SnapshotCommit(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cl.PushSnapshot(ctx, repo, id, "refs/takt/snap-2", snap); err != nil {
+		t.Fatalf("second snapshot: %v", err)
+	}
+	has("refs/takt/snap-2", snap)
+	// Nothing is left behind in the submitter's repository.
+	if out := git("for-each-ref", "refs/takt/"); out != "" {
+		t.Fatalf("left refs in the checkout: %s", out)
+	}
+	// Names from the network stay inside the repos directory and refs/takt.
+	if err := cl.PushSnapshot(ctx, repo, "../evil", "refs/takt/x", first); err == nil {
+		t.Fatal("a repository id escaped the repos directory")
+	}
+	if err := cl.PushSnapshot(ctx, repo, id, "refs/heads/main", first); err == nil {
+		t.Fatal("a snapshot ref left refs/takt")
+	}
+}
+
+func TestADroppedWaitFromAnotherMachineDoesntCancelItsQueuedJob(t *testing.T) {
+	c, cfg := remoteFleet(t)
+	cl := NewRemoteClient(cfg)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	// A --here job for flow, whose worker isn't connected: it stays queued.
+	j, err := cl.Submit(ctx, model.Job{Command: "true", Here: true, WorkDir: "/srv/app"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wctx, wcancel := context.WithTimeout(ctx, 200*time.Millisecond)
+	_, _ = cl.Wait(wctx, j.ID)
+	wcancel()
+	time.Sleep(300 * time.Millisecond)
+	if got, _ := cl.GetJob(ctx, j.ID); got.State != model.StateQueued {
+		t.Fatalf("a network blip cancelled the job: %+v", got)
+	}
+	c.mu.Lock()
+	n := len(c.waiters[j.ID])
+	c.mu.Unlock()
+	if n != 0 {
+		t.Fatalf("%d waiters left behind by a wait that ended", n)
+	}
+}
+
+func TestAMachineThatNeverJoinedSaysSo(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	cl := NewClient("")
+	if _, err := cl.Status(context.Background()); !errors.Is(err, ErrNotJoined) {
+		t.Fatalf("got %v", err)
+	}
+	if err := cl.PushSnapshot(context.Background(), home, "x", "refs/takt/x", "0"); !errors.Is(err, ErrNotJoined) {
+		t.Fatalf("got %v", err)
+	}
+	// Joined: the worker's config makes it a remote client.
+	_ = os.MkdirAll(filepath.Join(home, ".config", "takt"), 0o700)
+	_ = os.WriteFile(filepath.Join(home, ".config", "takt", "worker.json"), []byte(`{"url":"https://chalk.local:7743","token":"tkj_x","pin":"sha256//x","name":"flow"}`), 0o600)
+	if !NewClient("").Remote() {
+		t.Fatal("a joined machine didn't use HTTPS")
+	}
+	// The coordinator's own machine keeps its socket.
+	_ = os.MkdirAll(DefaultStateDir(), 0o700)
+	_ = os.WriteFile(filepath.Join(DefaultStateDir(), "takt.db"), nil, 0o600)
+	if NewClient("").Remote() {
+		t.Fatal("the coordinator's machine went over HTTPS")
+	}
+}

@@ -1,6 +1,7 @@
 package coord
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -39,7 +40,9 @@ var ErrNoWindowsJobs = errors.New("Takt doesn't run Windows-native jobs yet; cro
 // job with nothing to run in (no git repository, or a project with no
 // image) runs --here instead, and Takt says so on stderr.
 // Secrets are sealed to each machine's key; sealed is nil when there are none.
-func ShipProject(stateDir string, machines []model.Machine, j *model.Job) (sealed map[string]string, err error) {
+// The snapshot goes to the coordinator through cl: a push on its own
+// machine, a bundle over HTTPS from any other.
+func ShipProject(ctx context.Context, cl *Client, machines []model.Machine, j *model.Job) (sealed map[string]string, err error) {
 	if j.WorkDir == "" {
 		return nil, nil
 	}
@@ -85,13 +88,9 @@ func ShipProject(stateDir string, machines []model.Machine, j *model.Job) (seale
 		runHere(j, "Takt couldn't snapshot "+filepath.Base(repoRoot)+" ("+err.Error()+")")
 		return sealSecrets(cfg, repoRoot, machines, j), nil
 	}
-	if stateDir == "" {
-		stateDir = DefaultStateDir()
-	}
 	repoID := gitship.RepoID(repoRoot)
-	bareRepo := filepath.Join(stateDir, "repos", repoID+".git")
 	snapRef := fmt.Sprintf("refs/takt/snap-%d", time.Now().UnixNano())
-	if err := gitship.PushSnapshot(repoRoot, bareRepo, snapRef, snapSHA); err != nil {
+	if err := cl.PushSnapshot(ctx, repoRoot, repoID, snapRef, snapSHA); err != nil {
 		return nil, fmt.Errorf("ship git snapshot: %w", err)
 	}
 	j.GitRepo = repoRoot
@@ -101,7 +100,7 @@ func ShipProject(stateDir string, machines []model.Machine, j *model.Job) (seale
 	// The default branch goes along, so checkouts have origin/main for tools
 	// that compare against it (undercover, changed-files lint).
 	if branch, baseSHA := gitship.DefaultBranch(repoRoot); branch != "" {
-		if err := gitship.PushSnapshot(repoRoot, bareRepo, snapRef+"-base", baseSHA); err == nil {
+		if err := cl.PushSnapshot(ctx, repoRoot, repoID, snapRef+"-base", baseSHA); err == nil {
 			j.BaseRef, j.BaseBranch = snapRef+"-base", branch
 		}
 	}
