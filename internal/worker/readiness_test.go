@@ -3,9 +3,43 @@
 package worker
 
 import (
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
+
+	"takt.now/takt/internal/model"
 )
+
+// Ubuntu's docker.io has no buildx: the machine showed as online and every
+// image build failed with "BuildKit is enabled but the buildx component is
+// missing". It needs setup instead, with the package that fixes it.
+func TestDockerWithoutBuildxNeedsSetup(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux workers run Docker themselves")
+	}
+	dir := t.TempDir()
+	fake := "#!/bin/sh\n[ \"$1\" = buildx ] && [ -f " + filepath.Join(dir, "buildx") + " ] && exit 0\n[ \"$1\" = buildx ] && exit 1\nexit 0\n"
+	if err := os.WriteFile(filepath.Join(dir, "docker"), []byte(fake), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	reset := func() { buildxMu.Lock(); buildxAt = time.Time{}; buildxMu.Unlock() }
+	m := model.Machine{Docker: &model.DockerEngine{}}
+
+	reset()
+	items := readiness(m)
+	if len(items) != 1 || !items[0].Blocking || !strings.Contains(items[0].Fix, "docker-buildx") {
+		t.Fatalf("without buildx: %+v", items)
+	}
+	_ = os.WriteFile(filepath.Join(dir, "buildx"), nil, 0o644)
+	reset()
+	if items := readiness(m); len(items) != 0 {
+		t.Fatalf("with buildx: %+v", items)
+	}
+}
 
 func TestTartPullProgressIsReadFromItsOutput(t *testing.T) {
 	out := "pulling ghcr.io/cirruslabs/macos-tahoe-base:latest...\npulling manifest...\npulling disk (27.1 GB compressed)...\n0%\r1%\r2%\r45%"
@@ -39,7 +73,8 @@ func TestDockerProblemsComeWithTheirFix(t *testing.T) {
 		fix     string
 	}{
 		{"permission denied while trying to connect to the docker API at unix:///var/run/docker.sock", false, "can't use Docker", "usermod -aG docker carmine"},
-		{"permission denied while trying to connect to the docker API", true, "session started before", "log out and back in"},
+		// Takt's service lingers: logging out never restarts it, so the fix restarts it.
+		{"permission denied while trying to connect to the docker API", true, "service started before", "systemctl restart user@$(id -u)"},
 		{"Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?", false, "not running", "systemctl enable --now docker"},
 	}
 	for _, c := range cases {

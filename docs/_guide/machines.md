@@ -33,7 +33,7 @@ Run that line on the machine you want to add. You can paste it in a terminal the
 
 The download is pinned to the coordinator's key, so the line only works against your coordinator. Running it twice changes nothing. A token that nobody uses expires after a day.
 
-Linux and macOS machines can join. A Linux worker needs Docker that its user can use; `takt machines` says what is missing and the command that fixes it.
+Linux and macOS machines can join. A Linux worker needs Docker with Compose and buildx that its user can use (on Debian or Ubuntu, `sudo apt install docker.io docker-compose-v2 docker-buildx` and `sudo usermod -aG docker $USER`). Install it before joining: the worker runs as a service that keeps running after you log out, so a group added later only reaches it after a reboot. `takt machines` says what is missing and the command that fixes it.
 
 ## Remove a machine
 
@@ -45,7 +45,7 @@ This revokes the machine's token and cancels its running jobs. The worker uninst
 
 ## Networks
 
-The worker's connection is TLS, trusted by the coordinator's pinned key rather than its name or address. Any route works: the LAN, Tailscale, or both. The join line carries every address the coordinator answers at (its `.local` name, and its Tailscale name and address when Tailscale is up), and the worker tries them in order. `TAKT_LINK_HOSTS` on the coordinator overrides that list.
+The worker's connection is TLS, trusted by the coordinator's pinned key rather than its name or address. Any route works: the LAN, Tailscale, or both. The join line carries every address the coordinator answers at (its `.local` name when it announces one over mDNS, its LAN addresses, and its Tailscale name and address when Tailscale is up), and the worker tries them in order. A Linux server without mDNS (Ubuntu Server has no avahi) can't be reached by its `.local` name, so its join line names its LAN address instead. `TAKT_LINK_HOSTS` on the coordinator overrides that list.
 
 The coordinator listens for workers on port 7743. Open it in the coordinator's firewall for every network its workers use.
 

@@ -53,6 +53,8 @@ func readiness(m model.Machine) []model.ReadyItem {
 			if item, ok := dockerReadiness(); ok {
 				return []model.ReadyItem{item}
 			}
+		} else if !buildxPresent() {
+			return []model.ReadyItem{BuildxMissing()}
 		}
 	}
 	return nil
@@ -290,15 +292,48 @@ func dockerReadiness() (model.ReadyItem, bool) {
 func classifyDocker() (model.ReadyItem, bool) {
 	if _, err := exec.LookPath("docker"); err != nil {
 		return model.ReadyItem{What: "Docker", Detail: "not installed", Blocking: true,
-			Fix: "install Docker with Compose (Arch: sudo pacman -S docker docker-compose docker-buildx; Debian/Ubuntu: sudo apt install docker.io docker-compose-v2), then sudo systemctl enable --now docker && sudo usermod -aG docker $USER, and log out and back in"}, true
+			Fix: "install Docker with Compose and buildx (Arch: sudo pacman -S docker docker-compose docker-buildx; Debian/Ubuntu: sudo apt install docker.io docker-compose-v2 docker-buildx), then sudo systemctl enable --now docker && sudo usermod -aG docker $USER, then " + restartUserServices}, true
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "docker", "info", "--format", "{{.ServerVersion}}").CombinedOutput()
-	if err == nil {
-		return model.ReadyItem{}, false
+	if err != nil {
+		return DockerProblem(string(out), inDockerGroup(), os.Getenv("USER"))
 	}
-	return DockerProblem(string(out), inDockerGroup(), os.Getenv("USER"))
+	return model.ReadyItem{}, false
+}
+
+var (
+	buildxMu sync.Mutex
+	buildxAt time.Time
+	buildxOK bool
+)
+
+// buildxPresent says whether docker buildx works, checked at most every
+// half minute. Takt builds every image with BuildKit (DOCKER_BUILDKIT=1),
+// which needs buildx: Debian and Ubuntu's docker.io doesn't bring it, and
+// without it every image build fails.
+func buildxPresent() bool {
+	buildxMu.Lock()
+	defer buildxMu.Unlock()
+	if time.Since(buildxAt) < 30*time.Second {
+		return buildxOK
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	buildxAt = time.Now()
+	buildxOK = exec.CommandContext(ctx, "docker", "buildx", "version").Run() == nil
+	return buildxOK
+}
+
+// restartUserServices is how the worker or coordinator picks up a group:
+// they run as this user's systemd services, which outlive a logout.
+const restartUserServices = "reboot, or run sudo systemctl restart user@$(id -u) (restarts this user's services); logging out isn't enough, Takt's service keeps running"
+
+// BuildxMissing is the readiness item for Docker without buildx.
+func BuildxMissing() model.ReadyItem {
+	return model.ReadyItem{What: "Docker buildx", Detail: "missing; Takt builds images with BuildKit", Blocking: true,
+		Fix: "Debian/Ubuntu: sudo apt install docker-buildx; Arch: sudo pacman -S docker-buildx; Fedora: sudo dnf install docker-buildx-plugin"}
 }
 
 // DockerProblem turns docker info's error into what's wrong and its fix.
@@ -309,9 +344,9 @@ func DockerProblem(out string, inGroup bool, user string) (model.ReadyItem, bool
 	low := strings.ToLower(out)
 	switch {
 	case strings.Contains(low, "permission denied") && inGroup:
-		return model.ReadyItem{What: "Docker", Detail: user + " is in the docker group, but this session started before that", Fix: "log out and back in, or reboot", Blocking: true}, true
+		return model.ReadyItem{What: "Docker", Detail: user + " is in the docker group, but Takt's service started before that", Fix: restartUserServices, Blocking: true}, true
 	case strings.Contains(low, "permission denied"):
-		return model.ReadyItem{What: "Docker", Detail: user + " can't use Docker", Fix: "sudo usermod -aG docker " + user + ", then log out and back in", Blocking: true}, true
+		return model.ReadyItem{What: "Docker", Detail: user + " can't use Docker", Fix: "sudo usermod -aG docker " + user + ", then " + restartUserServices, Blocking: true}, true
 	case strings.Contains(low, "cannot connect"), strings.Contains(low, "is the docker daemon running"), strings.Contains(low, "no such file"):
 		return model.ReadyItem{What: "Docker", Detail: "not running", Fix: "sudo systemctl enable --now docker", Blocking: true}, true
 	}
