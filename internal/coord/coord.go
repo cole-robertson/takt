@@ -2011,7 +2011,7 @@ func explainRefusals(j model.Job, n model.Needs, machines []model.MachineStatus,
 	for i, m := range featMatch {
 		refusals[i] = sched.Refuse(m.Machine, usageByMachine[m.Name], j, n, now)
 		if refusals[i].State == "" {
-			refusals[i] = sched.Refusal{State: "scheduling on next tick", Busy: true}
+			refusals[i] = sched.Refusal{State: "has room; starts in a moment", Busy: true}
 		}
 	}
 	// One machine can run it (--here, the operator's pin, or the only one

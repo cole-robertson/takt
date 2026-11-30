@@ -308,7 +308,13 @@ func Refuse(m model.Machine, u MachineUsage, j model.Job, n model.Needs, now tim
 		return Refusal{State: fmt.Sprintf("%d of %d cores free%s", free, m.EffectiveCores(), busy), Need: fmt.Sprintf("%d", minElasticCores), Busy: true}
 	}
 	if free := m.MemTotalMB - u.MemMB; m.MemTotalMB > 0 && free < n.MemMB {
-		return Refusal{State: fmtOf(free, m.MemTotalMB) + " memory unreserved", Need: fmtGB(n.MemMB), Busy: true}
+		have := fmtOf(free, m.MemTotalMB)
+		if free > 0 && fmtGB(free) == fmtGB(n.MemMB) {
+			// "16 GB free, needs 16 GB" reads as if it fits: show the
+			// fraction that's missing.
+			have = fmt.Sprintf("%.1f GB of %s", float64(free)/1024, fmtGB(m.MemTotalMB))
+		}
+		return Refusal{State: have + " memory unreserved", Need: fmtGB(n.MemMB), Busy: true}
 	}
 	headroom := memHeadroomMB(m)
 	if InDockerVM(m, j) {
