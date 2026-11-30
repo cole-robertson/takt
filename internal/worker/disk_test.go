@@ -117,7 +117,15 @@ func TestTidyReportsLargePassesToTheCoordinator(t *testing.T) {
 	small := tidyReport{}
 	small.add(tidyCaches, 4*gb)
 	reportTidy(context.Background(), "flow", small)
-	if !slices.Equal(events, []string{"disk: freed 38 GB on flow: old build cache and images"}) {
+	// Pruning the shared build cache is always reported, however little it freed.
+	shared := tidyReport{}
+	shared.add(tidyBuildCache, gb)
+	reportTidy(context.Background(), "flow", shared)
+	want := []string{
+		"disk: freed 38 GB on flow: old images; pruned Docker's shared build cache older than 7 days",
+		"disk: freed 1 GB on flow: pruned Docker's shared build cache older than 7 days",
+	}
+	if !slices.Equal(events, want) {
 		t.Fatalf("events %q", events)
 	}
 	three := tidyReport{}
@@ -332,17 +340,59 @@ func TestProjectCachesGoByAgeOrUnderPressure(t *testing.T) {
 	}
 }
 
-// The whole pass with fake Docker: build cache first, and under pressure
-// nothing past what brings the disk back within budget.
-func TestTidyPassOrderWithFakeDocker(t *testing.T) {
-	d := fakeDisk(10*gb, 100*gb, 0)
-	f := &fakeDocker{}
-	// Each prune frees 3 GB: 10 -> 13 (still short) -> 16: within budget.
-	e := &tidyEnv{now: time.Now(), root: t.TempDir(), docker: &pruneFreer{fakeDocker: f, d: d}, cacheDisk: d, dockerDisk: d}
-	runTidy(context.Background(), e.steps(), &bytes.Buffer{})
-	want := []string{"build cache 168h0m0s", "build cache 24h0m0s"}
-	if !slices.Equal(f.removed, want) {
-		t.Fatalf("removed %v, want %v", f.removed, want)
+// Docker's build cache is shared, so a pass prunes it only as a last
+// resort: after all of Takt's own steps, with less than 5% of the disk free.
+func TestSharedBuildCacheIsOnlyTheLastResort(t *testing.T) {
+	for _, c := range []struct {
+		free uint64
+		want []string
+	}{
+		{10, []string{"VM image"}},                        // short, but not nearly full
+		{2, []string{"VM image", "build cache 168h0m0s"}}, // 2 + 1: still under 5%
+		{4, []string{"VM image"}},                         // 4 + 1: back at 5%
+		{50, nil},                                         // room: nothing within its age goes
+	} {
+		d := fakeDisk(c.free*gb, 100*gb, 0)
+		f := &fakeDocker{}
+		e := &tidyEnv{now: time.Now(), root: t.TempDir(), docker: &pruneFreer{fakeDocker: f, d: d}, cacheDisk: d, dockerDisk: d}
+		e.vmImages = func(e *tidyEnv, _ context.Context) []tidyItem {
+			return []tidyItem{{what: "VM image", disk: d, used: time.Now().Add(-48 * time.Hour), remove: func(context.Context) error {
+				f.removed = append(f.removed, "VM image")
+				d.free += gb
+				return nil
+			}}}
+		}
+		runTidy(context.Background(), e.steps(), &bytes.Buffer{})
+		if !slices.Equal(f.removed, c.want) {
+			t.Errorf("%d GB free: removed %v, want %v", c.free, f.removed, c.want)
+		}
+	}
+}
+
+// The budget counts only what the policy may remove: not the registry,
+// mirrors or checkouts, nor a VM image the machine needs.
+func TestTaktsShareCountsOnlyWhatThePolicyCanRemove(t *testing.T) {
+	root := t.TempDir()
+	write := func(rel string, n int) {
+		p := filepath.Join(root, rel)
+		_ = os.MkdirAll(filepath.Dir(p), 0o755)
+		if err := os.WriteFile(p, bytes.Repeat([]byte{1}, n), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("registry/blobs/sha256/x", 4<<20)
+	write("mirrors/app.git/objects/pack/p", 4<<20)
+	write("worktrees/app/job/file", 4<<20)
+	write("cache/app/cache/npm/blob", 1<<20)
+	d := fakeDisk(50*gb, 100*gb, 0)
+	e := &tidyEnv{now: time.Now(), root: root, cacheDisk: d}
+	e.vmImages = func(e *tidyEnv, _ context.Context) []tidyItem {
+		return []tidyItem{{what: "old VM image", disk: d, bytes: 2 << 20}} // a needed one is never listed
+	}
+	e.measure(context.Background())
+	want := dirBytes(filepath.Join(root, "cache")) + 2<<20
+	if d.takt != want || want < 3<<20 || want > 4<<20 {
+		t.Fatalf("Takt's share %d, want %d: only the project caches and the VM image it may drop", d.takt, want)
 	}
 }
 
@@ -538,15 +588,18 @@ func TestTidyInLinuxVMReadsWhatTheVMFreed(t *testing.T) {
 	}
 }
 
-func TestTaktDockerBytesCountsOnlyTakts(t *testing.T) {
+func TestTaktDockerBytesCountsOnlyWhatThePolicyCanFree(t *testing.T) {
 	df := `{"Images":[
-	  {"Repository":"takt/app","Tag":"a","SharedSize":"2GB","UniqueSize":"1GB"},
-	  {"Repository":"takt-user","Tag":"b","SharedSize":"2GB","UniqueSize":"0B"},
-	  {"Repository":"postgres","Tag":"16","SharedSize":"0B","UniqueSize":"5GB"}],
+	  {"Repository":"takt/app","Tag":"new","UniqueSize":"8GB","CreatedAt":"2026-11-30 22:00:00 +0100 CET"},
+	  {"Repository":"takt/app","Tag":"old","UniqueSize":"1GB","CreatedAt":"2026-11-20 22:00:00 +0100 CET"},
+	  {"Repository":"takt-user","Tag":"b","UniqueSize":"2GB","CreatedAt":"2026-11-30 22:00:00 +0100 CET"},
+	  {"Repository":"postgres","Tag":"16","UniqueSize":"5GB","CreatedAt":"2026-11-30 22:00:00 +0100 CET"}],
 	 "Volumes":[{"Name":"takt-app-cache","Labels":"","Size":"3GB"},{"Name":"mydata","Labels":"","Size":"9GB"}],
-	 "BuildCache":[{"Size":"1GB"}]}`
+	 "BuildCache":[{"Size":"7GB"}]}`
 	got := taktDockerBytes(df)
-	want := uint64(parseDockerSize("1GB")+parseDockerSize("2GB")+parseDockerSize("3GB")+parseDockerSize("1GB")) << 20
+	// The old app image, the job user's image and the old cache volume:
+	// not the project's newest, not postgres, not the shared build cache.
+	want := uint64(parseDockerSize("1GB")+parseDockerSize("2GB")+parseDockerSize("3GB")) << 20
 	if got != want {
 		t.Fatalf("got %d want %d", got, want)
 	}

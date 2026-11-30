@@ -13,9 +13,8 @@ import (
 	"takt.now/takt/internal/paths"
 )
 
-// Takt's disk policy. Everything Takt keeps on a worker (Docker build
-// cache, project images, containers and volumes, per-project caches, VM
-// images) can be rebuilt, and nothing else would ever remove it, so the
+// Takt's disk policy. Everything Takt keeps on a worker (project images,
+// containers and volumes, per-project caches, VM images) can be rebuilt, and nothing else would ever remove it, so the
 // worker tidies it itself: every hour, and before a job when its disks are
 // short of space.
 //
@@ -26,17 +25,28 @@ import (
 // evicts what is still within its age, least recently used first, and
 // stops as soon as the disk is back within budget. Nothing a running job
 // uses, nothing used in the last recentlyUsed, and nothing that isn't
-// Takt's is ever touched.
+// Takt's is ever touched, with one exception: Docker's build cache, which
+// Takt's builds share with everyone else's on the machine. Only when a disk
+// is nearly full (lastResortFreePercent) after all of Takt's own steps does
+// the pass prune build cache unused for buildCacheMaxAge, and the event
+// says so.
 
 // The rules, in one place.
 const (
-	// maxTaktPercent: Takt's own files (its cache directory and its Docker
-	// objects) may take at most this much of a disk before older ones go.
+	// maxTaktPercent: what the policy may remove (project caches, Takt's
+	// images and volumes, VM images no longer needed) may take at most this
+	// much of a disk before older ones go. What it can't remove (the
+	// registry, mirrors, checkouts, a needed VM image) doesn't count, so a
+	// small disk never loses every cache trying to get under it.
 	maxTaktPercent = 25
+	// lastResortFreePercent: with less than this free after Takt's own
+	// steps, the pass prunes Docker's shared build cache too.
+	lastResortFreePercent = 5
 	// DiskTidyEvery is how often the worker tidies on its own (and the
 	// coordinator collects its registry's garbage).
 	DiskTidyEvery = time.Hour
-	// buildCacheMaxAge: Docker build cache unused this long goes.
+	// buildCacheMaxAge: the last resort prunes Docker build cache unused
+	// this long, never newer.
 	buildCacheMaxAge = 7 * 24 * time.Hour
 	// imageMaxAge: a Takt image unused this long goes, except each
 	// project's newest, which stays until a newer one replaces it.
@@ -92,8 +102,11 @@ func (d *tidyDisk) refresh() {
 }
 
 // short says whether the disk has less than keepFreePercent free.
-func (d *tidyDisk) short() bool {
-	return d != nil && d.size > 0 && d.free*100 < d.size*keepFreePercent
+func (d *tidyDisk) short() bool { return d.below(keepFreePercent) }
+
+// below says whether the disk has less than pct percent free.
+func (d *tidyDisk) below(pct uint64) bool {
+	return d != nil && d.size > 0 && d.free*100 < d.size*pct
 }
 
 // over says whether the disk is under pressure: short of free space, or
@@ -109,8 +122,11 @@ type tidyItem struct {
 	disk    *tidyDisk // the disk removing it frees
 	used    time.Time // its last use: under pressure the oldest go first
 	expired bool      // past its age rule, or orphaned: it goes on every pass
-	bytes   uint64    // its size when known, else 0
-	remove  func(context.Context) error
+	// lastResort: it goes only when its disk has less than
+	// lastResortFreePercent free (it isn't only Takt's).
+	lastResort bool
+	bytes      uint64 // its size when known, else 0
+	remove     func(context.Context) error
 }
 
 // tidyStep lists a step's items when the pass reaches it, so it sees what
@@ -146,11 +162,12 @@ func (r *tidyReport) merge(o tidyReport) {
 	}
 }
 
-// message is the event's text: "freed 38 GB on flow: old build cache and images".
+// message is the event's text: "freed 38 GB on flow: old images and
+// project caches", and the last resort when it ran.
 func (r tidyReport) message(machine string) string {
 	var kinds []string
 	for _, k := range tidyKinds {
-		if r.Freed[k] > 0 {
+		if r.Freed[k] > 0 && k != tidyBuildCache {
 			kinds = append(kinds, k)
 		}
 	}
@@ -163,7 +180,23 @@ func (r tidyReport) message(machine string) string {
 		what = strings.Join(kinds[:len(kinds)-1], ", ") + " and " + kinds[len(kinds)-1]
 	}
 	gb := (r.total() + 1<<29) >> 30
-	return fmt.Sprintf("freed %d GB on %s: old %s", gb, machine, what)
+	msg := fmt.Sprintf("freed %d GB on %s: ", gb, machine)
+	if what != "" {
+		msg += "old " + what
+	}
+	if r.prunedShared() {
+		if what != "" {
+			msg += "; "
+		}
+		msg += "pruned Docker's shared build cache older than 7 days"
+	}
+	return msg
+}
+
+// prunedShared says whether the last resort pruned Docker's build cache.
+func (r tidyReport) prunedShared() bool {
+	_, ran := r.Freed[tidyBuildCache]
+	return ran
 }
 
 // runTidy runs the steps in order. Expired items always go; the others go
@@ -178,7 +211,11 @@ func runTidy(ctx context.Context, steps []tidyStep, log io.Writer) tidyReport {
 			if ctx.Err() != nil {
 				return rep
 			}
-			if !it.expired && !it.disk.over() {
+			if it.lastResort {
+				if it.disk.refresh(); !it.disk.below(lastResortFreePercent) {
+					continue
+				}
+			} else if !it.expired && !it.disk.over() {
 				continue
 			}
 			it.disk.refresh()
@@ -200,7 +237,9 @@ func runTidy(ctx context.Context, steps []tidyStep, log io.Writer) tidyReport {
 			}
 			rep.add(it.kind, freed)
 			why := "unused for long"
-			if !it.expired {
+			if it.lastResort {
+				why = fmt.Sprintf("less than %d%% of %s free", lastResortFreePercent, it.disk.name)
+			} else if !it.expired {
 				why = "to free space on " + it.disk.name
 			}
 			if it.used.IsZero() {
@@ -215,7 +254,8 @@ func runTidy(ctx context.Context, steps []tidyStep, log io.Writer) tidyReport {
 
 // reportTidy tells the coordinator when a pass freed a lot.
 func reportTidy(ctx context.Context, machine string, rep tidyReport) {
-	if rep.total() <= reportFreedOver || ReportEvent == nil {
+	// Pruning the build cache everyone shares is always worth a line.
+	if (rep.total() <= reportFreedOver && !rep.prunedShared()) || ReportEvent == nil {
 		return
 	}
 	_ = ReportEvent(ctx, "disk", rep.message(machine))
