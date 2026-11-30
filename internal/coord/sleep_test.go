@@ -134,6 +134,26 @@ func TestTailscaleNamesComeFromItsStatus(t *testing.T) {
 	}
 }
 
+// Ubuntu Server has no mDNS: a join line naming vma.local failed on every
+// other machine with "Could not resolve host", so the LAN address leads.
+func TestJoinHostsLeaveOutALocalNameThatDoesNotResolve(t *testing.T) {
+	lan, ts := []string{"10.10.0.1"}, []string{"vma.tail1234.ts.net", "100.101.102.103"}
+	if got := strings.Join(defaultLinkHosts("vma.local", true, lan, ts), ","); got != "vma.local,10.10.0.1,vma.tail1234.ts.net,100.101.102.103" {
+		t.Fatalf("resolving name: %s", got)
+	}
+	if got := strings.Join(defaultLinkHosts("vma.local", false, lan, nil), ","); got != "10.10.0.1" {
+		t.Fatalf("name without mDNS: %s", got)
+	}
+	if got := strings.Join(defaultLinkHosts("vma.local", false, nil, nil), ","); got != "vma.local" {
+		t.Fatalf("nothing else to offer: %s", got)
+	}
+	for name, virtual := range map[string]bool{"docker0": true, "br-3f2a": true, "veth12": true, "virbr0": true, "tailscale0": true, "eth0": false, "enp5s0": false, "wlan0": false, "wg0": false} {
+		if virtualInterface(name) != virtual {
+			t.Fatalf("%s virtual=%v", name, !virtual)
+		}
+	}
+}
+
 func TestReattachStartsFromTheJobsOwnOutputNotTheLogSize(t *testing.T) {
 	log := filepath.Join(t.TempDir(), "job.log")
 	f, _ := os.Create(log)

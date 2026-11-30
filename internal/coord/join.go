@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -184,9 +185,9 @@ func linkHost() string {
 
 // linkHosts are every name and address workers can reach the coordinator
 // at, best first: TAKT_LINK_HOSTS (or TAKT_LINK_HOST) when set, else its
-// .local name and, when Tailscale is up, its Tailscale name and address, so
-// a machine off the LAN still finds it. The pinned key makes any of them
-// safe to use.
+// .local name, its LAN addresses and, when Tailscale is up, its Tailscale
+// name and address, so a machine off the LAN still finds it. The pinned key
+// makes any of them safe to use.
 func linkHosts() []string {
 	if v := os.Getenv("TAKT_LINK_HOSTS"); v != "" {
 		return splitHosts(v)
@@ -195,8 +196,67 @@ func linkHosts() []string {
 		return []string{h}
 	}
 	h, _ := os.Hostname()
-	hosts := []string{strings.TrimSuffix(h, ".local") + ".local"}
-	return append(hosts, tailscaleHosts()...)
+	name := strings.TrimSuffix(h, ".local") + ".local"
+	return defaultLinkHosts(name, nameResolves(name), lanIPv4s(), tailscaleHosts())
+}
+
+// defaultLinkHosts puts the .local name first only when it resolves here:
+// a machine that can't resolve its own .local name isn't announcing it
+// over mDNS either (Ubuntu Server without avahi), so a join line naming it
+// would fail on every other machine. Its LAN addresses work either way.
+func defaultLinkHosts(name string, resolves bool, lan, tailscale []string) []string {
+	var hosts []string
+	if resolves {
+		hosts = append(hosts, name)
+	}
+	hosts = append(hosts, lan...)
+	hosts = append(hosts, tailscale...)
+	if len(hosts) == 0 {
+		hosts = []string{name}
+	}
+	return splitHosts(strings.Join(hosts, ","))
+}
+
+// nameResolves reports whether this machine resolves name. A Mac always
+// announces its .local name over Bonjour.
+func nameResolves(name string) bool {
+	if runtime.GOOS == "darwin" {
+		return true
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	return exec.CommandContext(ctx, "getent", "ahostsv4", name).Run() == nil
+}
+
+// lanIPv4s are this machine's private IPv4 addresses on interfaces that are
+// up, leaving out container and VM bridges and Tailscale (named separately).
+func lanIPv4s() []string {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, ifc := range ifaces {
+		if ifc.Flags&net.FlagUp == 0 || ifc.Flags&net.FlagLoopback != 0 || virtualInterface(ifc.Name) {
+			continue
+		}
+		addrs, _ := ifc.Addrs()
+		for _, a := range addrs {
+			if ipn, ok := a.(*net.IPNet); ok && ipn.IP.To4() != nil && ipn.IP.IsPrivate() {
+				out = append(out, ipn.IP.String())
+			}
+		}
+	}
+	return out
+}
+
+func virtualInterface(name string) bool {
+	for _, p := range []string{"docker", "br-", "veth", "virbr", "vnet", "tailscale", "bridge", "lxc", "cni", "flannel", "podman"} {
+		if strings.HasPrefix(name, p) {
+			return true
+		}
+	}
+	return false
 }
 
 func splitHosts(v string) []string {
@@ -368,14 +428,40 @@ func BinDir() string {
 
 var binaryName = regexp.MustCompile(`^takt-(linux|darwin)-(amd64|arm64)$`)
 
+// binaryPath is the file served as takt-<os>-<arch>: the build in BinDir
+// when there is one, else the coordinator's own binary for its own OS and
+// architecture. A coordinator installed from a release has nothing in
+// BinDir, and its join line must still install takt on machines like it.
+func binaryPath(file string) (string, bool) {
+	p := filepath.Join(BinDir(), file)
+	if _, err := os.Stat(p); err == nil {
+		return p, true
+	}
+	if file != "takt-"+runtime.GOOS+"-"+runtime.GOARCH {
+		return p, false
+	}
+	// /proc/self/exe is the running build even after a package upgrade
+	// replaced the file, so a worker gets the version X-Takt-Version names.
+	if runtime.GOOS == "linux" {
+		return "/proc/self/exe", true
+	}
+	exe, err := os.Executable()
+	return exe, err == nil
+}
+
 func (c *Coordinator) serveBinary(w http.ResponseWriter, r *http.Request) {
 	file := r.PathValue("file")
 	if !binaryName.MatchString(file) {
 		http.NotFound(w, r)
 		return
 	}
+	p, ok := binaryPath(file)
+	if !ok {
+		http.Error(w, fmt.Sprintf("this coordinator (%s/%s) has no %s: put that build in %s", runtime.GOOS, runtime.GOARCH, file, BinDir()), http.StatusNotFound)
+		return
+	}
 	w.Header().Set("X-Takt-Version", model.BuildVersion)
-	http.ServeFile(w, r, filepath.Join(BinDir(), file))
+	http.ServeFile(w, r, p)
 }
 
 // workerBye records that a worker's system is shutting down.

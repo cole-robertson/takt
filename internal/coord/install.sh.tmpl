@@ -36,7 +36,12 @@ esac
 bin="$HOME/.local/bin"
 mkdir -p "$bin"
 echo "takt: installing takt [[.Version]] for $os/$arch into $bin"
-curl -fsSk --pinnedpubkey "$PIN" -o "$bin/takt.new" "$URL/bin/takt-$os-$arch"
+if ! curl -fsSk --pinnedpubkey "$PIN" -o "$bin/takt.new" "$URL/bin/takt-$os-$arch"; then
+  rm -f "$bin/takt.new"
+  echo "takt install: couldn't download takt for $os/$arch from $URL" >&2
+  echo "  $(curl -sSk --pinnedpubkey "$PIN" "$URL/bin/takt-$os-$arch" 2>&1 | head -c 300)" >&2
+  exit 1
+fi
 chmod 755 "$bin/takt.new"
 mv -f "$bin/takt.new" "$bin/takt"
 
