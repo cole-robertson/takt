@@ -3,6 +3,7 @@
 package worker
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -109,13 +110,16 @@ func runContainerInLinuxVM(ctx context.Context, req ExecRequest, repoRoot string
 	// Mac's, which travels on stdin only like the secrets.
 	req.Registry = registryFor(req)
 	payload, _ := json.Marshal(vmJobRequest{Request: req, RepoRoot: repoRoot, ObjectsDir: req.objectsDir})
+	// The job's log comes back on stderr, its result alone on stdout.
 	cmd := exec.CommandContext(ctx, tartBin(), "exec", "-i", LinuxVMName, vmBin, "worker", "vm-container")
 	cmd.Stdin = strings.NewReader(string(payload))
-	cmd.Stdout = out
-	var stderr strings.Builder
-	cmd.Stderr = io.MultiWriter(&stderr, &markerFilter{w: out})
+	var result bytes.Buffer
+	tail := &tailBuffer{max: 4096}
+	cmd.Stdout = &result
+	cmd.Stderr = io.MultiWriter(out, tail)
 	err := cmd.Run()
-	if res, ok := ParseResultMarker(stderr.String()); ok {
+	var res ExecResult
+	if json.Unmarshal(result.Bytes(), &res) == nil {
 		return res
 	}
 	if ctx.Err() != nil {
@@ -125,21 +129,24 @@ func runContainerInLinuxVM(ctx context.Context, req ExecRequest, repoRoot string
 	if err != nil {
 		msg = err.Error()
 	}
-	return ExecResult{ExitCode: 1, InfraError: "Linux VM: " + msg + ": " + strings.TrimSpace(lastLines(stderr.String(), 3))}
+	return ExecResult{ExitCode: 1, InfraError: "Linux VM: " + msg + ": " + strings.TrimSpace(lastLines(tail.String(), 3))}
 }
 
-// markerFilter passes stderr through to the job log, except the result line.
-type markerFilter struct{ w io.Writer }
+// tailBuffer keeps the last max bytes written to it.
+type tailBuffer struct {
+	buf []byte
+	max int
+}
 
-func (f *markerFilter) Write(p []byte) (int, error) {
-	s := string(p)
-	if i := strings.Index(s, "__TAKT_RESULT__"); i >= 0 {
-		_, _ = io.WriteString(f.w, s[:i])
-		return len(p), nil
+func (t *tailBuffer) Write(p []byte) (int, error) {
+	t.buf = append(t.buf, p...)
+	if over := len(t.buf) - t.max; over > 0 {
+		t.buf = t.buf[over:]
 	}
-	_, err := f.w.Write(p)
-	return len(p), err
+	return len(p), nil
 }
+
+func (t *tailBuffer) String() string { return string(t.buf) }
 
 func touchLinuxVMActive() {
 	p := filepath.Join(linuxVMStateDir(), "last-active")
@@ -343,7 +350,8 @@ func stopIdleLinuxVM() {
 }
 
 // runVMContainer is `takt worker vm-container` inside the VM: it runs one
-// container job the Mac handed over on stdin.
+// container job the Mac handed over on stdin, writing the job's log to
+// stderr and its result to stdout.
 func runVMContainer() int {
 	var vr vmJobRequest
 	raw, err := io.ReadAll(os.Stdin)
@@ -359,8 +367,7 @@ func runVMContainer() int {
 		ctx, cancel = context.WithTimeout(ctx, time.Duration(req.TimeoutSec)*time.Second)
 		defer cancel()
 	}
-	res := runInContainer(ctx, req, vr.RepoRoot, os.Stdout)
-	b, _ := json.Marshal(res)
-	fmt.Fprintf(os.Stderr, "\n__TAKT_RESULT__%s\n", string(b))
-	return res.ExitCode
+	res := runInContainer(ctx, req, vr.RepoRoot, os.Stderr)
+	_ = json.NewEncoder(os.Stdout).Encode(res)
+	return 0
 }

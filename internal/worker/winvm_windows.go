@@ -31,7 +31,6 @@ func runWindowsImageCLI([]string) int {
 }
 
 func runWindowsRunCLI([]string) int { return runWindowsImageCLI(nil) }
-func runWindowsVMCLI([]string) int  { return runWindowsImageCLI(nil) }
 
 // KeepWindowsImage gets a KVM host its Windows image (Linux only).
 func KeepWindowsImage(context.Context) {}

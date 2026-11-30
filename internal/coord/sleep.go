@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"strings"
 	"time"
 
 	"takt.now/takt/internal/model"
@@ -75,14 +74,9 @@ func (c *Coordinator) Sleep(name string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	var stderr strings.Builder
-	code, err := c.hub.Exec(ctx, name, []string{"sleep"}, nil, nil, &stderr)
-	if err != nil || code != 0 {
+	if err := c.hub.Call(ctx, name, []string{"sleep"}, nil, nil, nil); err != nil {
 		m.AsleepSince = time.Time{}
 		_ = c.store.UpsertMachine(m)
-		if err == nil {
-			err = errors.New(strings.TrimSpace(stderr.String()))
-		}
 		return fmt.Errorf("%s didn't go to sleep: %v", name, err)
 	}
 	fmt.Fprintf(os.Stderr, "takt: put %s to sleep\n", name)
@@ -150,12 +144,7 @@ func (c *Coordinator) Wake(ctx context.Context, name string) (time.Duration, err
 		// A magic packet doesn't cross routers or Tailscale: a machine on
 		// the sleeper's own network sends it.
 		send = func() error {
-			var stderr strings.Builder
-			code, err := c.hub.Exec(ctx, relay, []string{"send-wake", m.Power.MAC, m.Power.Broadcast}, nil, nil, &stderr)
-			if err == nil && code != 0 {
-				err = fmt.Errorf("%s couldn't send it: %s", relay, strings.TrimSpace(stderr.String()))
-			}
-			return err
+			return c.hub.Call(ctx, relay, []string{"send-wake", m.Power.MAC, m.Power.Broadcast}, nil, nil, nil)
 		}
 		fmt.Fprintf(os.Stderr, "takt: %s sends the wake packet for %s from its network\n", relay, name)
 	}

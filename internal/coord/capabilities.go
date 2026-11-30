@@ -240,18 +240,12 @@ func (c *Coordinator) applyCapabilitiesOn(ctx context.Context, m model.Machine, 
 	if c.hub == nil || !c.hub.Connected(m.Name) {
 		return errNotConnected
 	}
-	var stdout, stderr strings.Builder
-	code, err := c.hub.Exec(ctx, m.Name, append([]string{"capabilities"}, caps.Args()...), nil, &stdout, &stderr)
-	if err != nil {
+	var applied []string
+	if err := c.hub.Call(ctx, m.Name, append([]string{"capabilities"}, caps.Args()...), nil, nil, &applied); err != nil {
 		return err
 	}
-	if code != 0 {
-		return fmt.Errorf("takt worker capabilities exited %d: %s", code, strings.TrimSpace(stderr.String()))
-	}
-	for _, l := range strings.Split(strings.TrimSpace(stdout.String()), "\n") {
-		if l != "" {
-			fmt.Fprintf(os.Stderr, "takt: %s: %s\n", m.Name, l)
-		}
+	for _, l := range applied {
+		fmt.Fprintf(os.Stderr, "takt: %s: %s\n", m.Name, l)
 	}
 	return nil
 }

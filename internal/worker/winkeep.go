@@ -272,7 +272,7 @@ func spawnWindowsImageJob(dir string, args ...string) error {
 		for _, kv := range paths.Overrides() {
 			sr = append(sr, "--setenv="+kv)
 		}
-		for _, k := range []string{"HOME", "TAKT_PROBE_NO_CACHE", "XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_CONFIG_HOME"} {
+		for _, k := range []string{"HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_CONFIG_HOME"} {
 			if v, ok := os.LookupEnv(k); ok {
 				sr = append(sr, "--setenv="+k+"="+v)
 			}

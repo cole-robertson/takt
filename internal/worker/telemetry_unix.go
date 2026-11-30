@@ -3,7 +3,6 @@
 package worker
 
 import (
-	"encoding/json"
 	"math"
 	"os"
 	"path/filepath"
@@ -16,49 +15,28 @@ import (
 	"time"
 
 	"takt.now/takt/internal/model"
-	"takt.now/takt/internal/paths"
 )
 
 type probeCounters struct {
-	Timestamp  int64    `json:"ts"`
-	CPUUser    uint64   `json:"cpu_user"`
-	CPUSys     uint64   `json:"cpu_sys"`
-	CPUIdle    uint64   `json:"cpu_idle"`
-	CPUTotal   uint64   `json:"cpu_total"`
-	CoreTotal  []uint64 `json:"core_total,omitempty"`
-	CoreIdle   []uint64 `json:"core_idle,omitempty"`
-	DiskReadB  uint64   `json:"disk_read_b"`
-	DiskWriteB uint64   `json:"disk_write_b"`
-	NetRxB     uint64   `json:"net_rx_b"`
-	NetTxB     uint64   `json:"net_tx_b"`
+	Timestamp  int64
+	CPUUser    uint64
+	CPUSys     uint64
+	CPUIdle    uint64
+	CPUTotal   uint64
+	CoreTotal  []uint64
+	CoreIdle   []uint64
+	DiskReadB  uint64
+	DiskWriteB uint64
+	NetRxB     uint64
+	NetTxB     uint64
 }
 
-var counterMu sync.Mutex
-
-func countersPath() string {
-	return filepath.Join(paths.DefaultCacheDir(), "probe-counters.json")
-}
-
-func loadCounters() probeCounters {
-	var c probeCounters
-	data, err := os.ReadFile(countersPath())
-	if err != nil {
-		return c
-	}
-	_ = json.Unmarshal(data, &c)
-	return c
-}
-
-func saveCounters(c probeCounters) {
-	p := countersPath()
-	_ = os.MkdirAll(filepath.Dir(p), 0o755)
-	if data, err := json.Marshal(c); err == nil {
-		tmp := p + ".tmp"
-		if os.WriteFile(tmp, data, 0o600) == nil {
-			_ = os.Rename(tmp, p)
-		}
-	}
-}
+// lastCounters are the previous probe's cumulative counters: rates are the
+// difference over the time between the two.
+var (
+	counterMu    sync.Mutex
+	lastCounters probeCounters
+)
 
 // probeTelemetry collects OmaStats-grade machine telemetry (Linux & macOS).
 func probeTelemetry(memTotalMB, memAvailMB int, gpus []model.GPU) *model.MachineTelemetry {
@@ -66,7 +44,7 @@ func probeTelemetry(memTotalMB, memAvailMB int, gpus []model.GPU) *model.Machine
 	now := time.Now().UnixMilli()
 
 	counterMu.Lock()
-	prev := loadCounters()
+	prev := lastCounters
 	cur := probeCounters{Timestamp: now}
 	dtSec := float64(now-prev.Timestamp) / 1000.0
 	validDelta := prev.Timestamp > 0 && dtSec >= 0.2 && dtSec <= 60.0
@@ -83,7 +61,7 @@ func probeTelemetry(memTotalMB, memAvailMB int, gpus []model.GPU) *model.Machine
 		probeDarwinDiskNet(t, &cur, prev, validDelta, dtSec)
 	}
 
-	saveCounters(cur)
+	lastCounters = cur
 	counterMu.Unlock()
 
 	t.DiskTotalGB = probeTotalDiskGB()

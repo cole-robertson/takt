@@ -157,30 +157,3 @@ func fetchWindowsBinary(ctx context.Context, dst string) error {
 	}
 	return lastErr
 }
-
-// runWindowsVMCLI is `takt worker windows-vm start` (the spec on stdin) and
-// `takt worker windows-vm stop <job> <attempt>`, which the coordinator runs.
-func runWindowsVMCLI(args []string) int {
-	switch {
-	case len(args) == 1 && args[0] == "start":
-		var spec WinVMStart
-		if err := json.NewDecoder(os.Stdin).Decode(&spec); err != nil {
-			fmt.Fprintln(os.Stderr, "takt worker windows-vm start: the spec on stdin:", err)
-			return 2
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-		defer cancel()
-		if err := StartWindowsVM(ctx, spec, os.Stdout); err != nil {
-			fmt.Fprintln(os.Stderr, "takt worker windows-vm start:", err)
-			return 1
-		}
-		return 0
-	case len(args) == 3 && args[0] == "stop":
-		var attempt int
-		fmt.Sscan(args[2], &attempt)
-		StopWindowsVM(args[1], attempt)
-		return 0
-	}
-	fmt.Fprintln(os.Stderr, "usage: takt worker windows-vm <start|stop JOB ATTEMPT>")
-	return 2
-}

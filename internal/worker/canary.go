@@ -120,7 +120,7 @@ func FetchCanary(version string) error {
 	// a process forked at that moment may still hold it open for writing.
 	var out []byte
 	for try := 0; ; try++ {
-		out, err = exec.Command(tmp, "worker", "version").Output()
+		out, err = exec.Command(tmp, "version").Output()
 		if err == nil || !errors.Is(err, syscall.ETXTBSY) || try == 20 {
 			break
 		}

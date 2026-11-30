@@ -27,16 +27,6 @@ import (
 	"takt.now/takt/internal/protect"
 )
 
-// LinkCommands are the `takt worker` subcommands a joined worker runs for
-// the coordinator, and nothing else.
-var LinkCommands = map[string]bool{
-	"probe": true, "start": true, "attach": true, "stop": true,
-	"reap": true, "receive-bundle": true, "collect-artifacts": true,
-	"fetch-canary": true, "sleep": true, "send-wake": true, "stay-awake": true,
-	"interactive": true,
-	"windows-vm":  true, "windows-image": true, "capabilities": true,
-}
-
 const serviceName = "takt-worker"
 const launchdLabel = "now.takt.worker"
 
@@ -300,7 +290,7 @@ func runServe() int {
 		}
 	}
 	logf("takt worker: %s connecting to %s", cfg.Name, strings.Join(cfg.Addresses(), ", "))
-	err = link.Serve(ctx, cfg, hello, link.ExecHandler(exe, LinkCommands), logf)
+	err = link.Serve(ctx, cfg, hello, link.Handler(workerCalls(cfg.Name)), logf)
 	if ctx.Err() != nil && systemShuttingDown() {
 		sayGoodbye(cfg)
 	}

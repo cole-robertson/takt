@@ -65,15 +65,10 @@ func linuxReadiness(m model.Machine) []model.ReadyItem {
 		if item, ok := dockerReadiness(); ok {
 			return []model.ReadyItem{item}
 		}
-		// Docker works now, but the cached probe that offers this
-		// machine for container jobs is from before it did (Docker was
-		// just installed): it showed as online while every container
-		// job went elsewhere. Refresh the cache now.
-		// At most once a minute, by the cache's age: the probe may run
-		// in a short-lived process.
-		if st, err := os.Stat(staticProbeCachePath()); err != nil || time.Since(st.ModTime()) > time.Minute {
-			startStaticProbeRefresh()
-		}
+		// Docker works now, but the static probe that offers this machine
+		// for container jobs is from before it did (Docker was just
+		// installed): read it again now.
+		expireStaticProbe()
 		return []model.ReadyItem{{What: "Docker", Detail: "found since the last check; picking it up", Blocking: true}}
 	} else if !buildxPresent() {
 		return []model.ReadyItem{BuildxMissing()}

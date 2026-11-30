@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"takt.now/takt/internal/model"
@@ -107,18 +106,12 @@ func (c *Coordinator) applyInteractiveOn(ctx context.Context, m model.Machine, o
 	if on {
 		state = "on"
 	}
-	var stdout, stderr strings.Builder
-	code, err := c.hub.Exec(ctx, m.Name, []string{"interactive", state}, nil, &stdout, &stderr)
-	if err != nil {
-		return err // a worker older than live Interactive mode refuses the command
+	var applied []string
+	if err := c.hub.Call(ctx, m.Name, []string{"interactive", state}, nil, nil, &applied); err != nil {
+		return err
 	}
-	if code != 0 {
-		return fmt.Errorf("takt worker interactive %s exited %d: %s", state, code, strings.TrimSpace(stderr.String()))
-	}
-	for _, l := range strings.Split(strings.TrimSpace(stdout.String()), "\n") {
-		if l != "" {
-			fmt.Fprintf(os.Stderr, "takt: %s Interactive mode: %s\n", m.Name, l)
-		}
+	for _, l := range applied {
+		fmt.Fprintf(os.Stderr, "takt: %s Interactive mode: %s\n", m.Name, l)
 	}
 	return nil
 }

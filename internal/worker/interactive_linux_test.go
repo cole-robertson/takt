@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -204,19 +205,20 @@ func TestInteractiveModeWithoutTheContainerSetup(t *testing.T) {
 	}
 }
 
-// `takt worker interactive on|off` applies Interactive mode and remembers it; the
-// worker applies the remembered mode again when it starts.
-func TestWorkerInteractiveCommandAndReapplyOnStart(t *testing.T) {
+// The coordinator's interactive call applies Interactive mode and remembers
+// it; the worker applies the remembered mode again when it starts.
+func TestWorkerInteractiveCallAndReapplyOnStart(t *testing.T) {
 	calls, _, _ := fakeInteractive(t, true)
-	if code := runInteractiveCLI([]string{"maybe"}); code != 2 {
-		t.Fatalf("bad argument: %d", code)
+	interactive := workerCalls("gpubox")["interactive"]
+	if _, err := interactive(context.Background(), []string{"maybe"}, nil, nil); err == nil {
+		t.Fatal("took a bad argument")
 	}
 	reapplyStoredInteractive()
 	if len(*calls) != 0 {
 		t.Fatalf("a worker that never applied one applied %q", *calls)
 	}
-	if code := runInteractiveCLI([]string{"on"}); code != 0 {
-		t.Fatalf("interactive on: %d", code)
+	if _, err := interactive(context.Background(), []string{"on"}, nil, nil); err != nil {
+		t.Fatalf("interactive on: %v", err)
 	}
 	if on, ok := storedInteractive(); !on || !ok {
 		t.Fatal("interactive on wasn't remembered")
@@ -226,9 +228,6 @@ func TestWorkerInteractiveCommandAndReapplyOnStart(t *testing.T) {
 	reapplyStoredInteractive()
 	if got := strings.Join(*calls, "\n"); !strings.Contains(got, "takt-jobs.slice CPUWeight=1") || !strings.Contains(got, "takt-containers.slice CPUWeight=1") {
 		t.Fatalf("reapplied %q", got)
-	}
-	if !LinkCommands["interactive"] {
-		t.Fatal("the coordinator can't send interactive over the link")
 	}
 }
 

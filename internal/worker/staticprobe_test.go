@@ -1,59 +1,33 @@
 package worker
 
 import (
-	"reflect"
 	"testing"
 	"time"
 
 	"takt.now/takt/internal/power"
 )
 
-func TestLoadStaticProbeServesFreshCache(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-	t.Setenv("XDG_CACHE_HOME", "")
-	t.Setenv("TAKT_CACHE_DIR", "")
-	t.Setenv("TAKT_PROBE_NO_CACHE", "")
-	cached := staticProbe{Key: staticProbeKey(), At: time.Now(), Features: []string{"cached-feature"}}
-	writeStaticProbe(staticProbeCachePath(), cached)
-	got := loadStaticProbe()
-	if !reflect.DeepEqual(got.Features, cached.Features) {
-		t.Fatalf("expected cached static probe, got %+v", got)
-	}
-}
-
-func TestLoadStaticProbeRecomputesForOtherBinary(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-	t.Setenv("XDG_CACHE_HOME", "")
-	t.Setenv("TAKT_CACHE_DIR", "")
-	t.Setenv("TAKT_PROBE_NO_CACHE", "")
-	writeStaticProbe(staticProbeCachePath(), staticProbe{Key: "some-older-binary", At: time.Now(), Features: []string{"cached-feature"}})
-	got := loadStaticProbe()
-	for _, f := range got.Features {
-		if f == "cached-feature" {
-			t.Fatalf("served a cache written by another binary: %+v", got)
-		}
-	}
-	again, ok := readStaticProbe(staticProbeCachePath())
-	if !ok || again.Key != staticProbeKey() {
-		t.Fatalf("recomputed probe was not cached: %+v", again)
-	}
-}
-
-func TestLoadStaticProbeRefreshesStaleCache(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-	t.Setenv("XDG_CACHE_HOME", "")
-	t.Setenv("TAKT_CACHE_DIR", "")
-	t.Setenv("TAKT_PROBE_NO_CACHE", "")
+func TestAStaleStaticProbeIsServedWhileANewOneIsTaken(t *testing.T) {
+	static.Lock()
 	old := time.Now().Add(-StaticProbeTTL - time.Minute)
-	writeStaticProbe(staticProbeCachePath(), staticProbe{Key: staticProbeKey(), At: old, Features: []string{"cached-feature"}})
-	got := loadStaticProbe()
-	if len(got.Features) != 1 || got.Features[0] != "cached-feature" {
-		t.Fatalf("stale cache should still be served while refreshing, got %+v", got)
+	static.probe, static.at, static.refreshing = staticProbe{Features: []string{"remembered"}}, old, false
+	static.Unlock()
+
+	if got := loadStaticProbe(); len(got.Features) != 1 || got.Features[0] != "remembered" {
+		t.Fatalf("a stale reading should be served while refreshing, got %+v", got)
 	}
-	// Under `go test` the refresh runs inline, so the file is fresh now.
-	again, _ := readStaticProbe(staticProbeCachePath())
-	if !again.At.After(old) {
-		t.Fatalf("stale cache was not refreshed: %+v", again)
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		static.Lock()
+		at := static.at
+		static.Unlock()
+		if at.After(old) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the stale reading was never taken again")
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 
@@ -72,13 +46,12 @@ func TestParsePSSnapshot(t *testing.T) {
 // PowerProbeTTL (2 minutes) old, and at once when the coordinator asks to
 // check again.
 func TestPowerIsDetectedAgainAfterItsTTLAndOnCheckAgain(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-	t.Setenv("XDG_CACHE_HOME", "")
-	t.Setenv("TAKT_CACHE_DIR", "")
-	t.Setenv("TAKT_PROBE_NO_CACHE", "")
 	if PowerProbeTTL > 2*time.Minute {
 		t.Fatalf("power is reused for %v; read it again at least every 2 minutes", PowerProbeTTL)
 	}
+	lastPower.Lock()
+	lastPower.info = nil
+	lastPower.Unlock()
 	canSuspend, calls := false, 0
 	defer func(orig func() *power.Info) { detectPower = orig }(detectPower)
 	detectPower = func() *power.Info {

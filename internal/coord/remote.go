@@ -4,10 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"strconv"
-	"strings"
 	"time"
 
 	"takt.now/takt/internal/link"
@@ -15,114 +13,71 @@ import (
 	"takt.now/takt/internal/worker"
 )
 
-// remote is how the coordinator reaches one worker machine: over the link
-// its worker dialed in on.
-type remote interface {
-	// Probe reads the machine's specs and live numbers; fresh detects its
-	// power settings again instead of reusing a recent reading.
-	Probe(ctx context.Context, fresh bool) (model.Machine, error)
-	StartDetachedJob(ctx context.Context, req worker.ExecRequest) error
-	AttachJob(ctx context.Context, jobID string, attempt int, offset int64, out io.Writer) worker.ExecResult
-	StopJob(ctx context.Context, jobID string) error
-	ReapJobs(ctx context.Context, keep []string, grace time.Duration, owner string) (worker.ReapResult, error)
-	// ReceiveBundle fetches a git bundle into the worker's mirror of repoID.
-	ReceiveBundle(ctx context.Context, repoID, ref string, bundle io.Reader) error
-	// CollectArtifacts returns a gzipped tar of the files matching patterns
-	// in job jobID's checkout of repoID on the worker, or in workDir for a
-	// job that ran in place.
-	CollectArtifacts(ctx context.Context, repoID, jobID, workDir string, patterns []string) ([]byte, error)
-}
-
-func (c *Coordinator) remoteFor(m model.Machine) remote {
-	// A machine that never joined has no link, so every call says so and
-	// it goes offline: machines added over SSH join again with the line.
-	return &linkRemote{hub: c.hub, name: m.Name}
-}
-
-type linkRemote struct {
+// remote is how the coordinator reaches one worker machine: calls over the
+// link its worker dialed in on. A machine that isn't connected answers
+// every call with link.ErrNotConnected.
+type remote struct {
 	hub  *link.Hub
 	name string
 }
 
-func (r *linkRemote) run(ctx context.Context, args []string, stdin io.Reader, stdout io.Writer) (string, error) {
-	var stderr bytes.Buffer
-	code, err := r.hub.Exec(ctx, r.name, args, stdin, stdout, &stderr)
-	if err != nil {
-		return stderr.String(), err
-	}
-	if code != 0 {
-		return stderr.String(), fmt.Errorf("takt worker %s on %s exited %d: %s", args[0], r.name, code, strings.TrimSpace(lastLines(stderr.String(), 3)))
-	}
-	return stderr.String(), nil
+func (c *Coordinator) remoteFor(m model.Machine) remote {
+	return remote{hub: c.hub, name: m.Name}
 }
 
-func (r *linkRemote) Probe(ctx context.Context, fresh bool) (model.Machine, error) {
-	var out bytes.Buffer
-	args := []string{"probe", r.name, ""}
+// Probe reads the machine's specs and live numbers; fresh detects its power
+// settings again instead of reusing a recent reading.
+func (r remote) Probe(ctx context.Context, fresh bool) (model.Machine, error) {
+	args := []string{"probe"}
 	if fresh {
-		args = append(args, "--fresh-power") // a worker older than this ignores it
-	}
-	if _, err := r.run(ctx, args, nil, &out); err != nil {
-		return model.Machine{}, err
+		args = append(args, "fresh")
 	}
 	var m model.Machine
-	if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &m); err != nil {
-		return model.Machine{}, fmt.Errorf("decode probe from %s: %w", r.name, err)
+	if err := r.hub.Call(ctx, r.name, args, nil, nil, &m); err != nil {
+		return model.Machine{}, err
 	}
 	m.Link = true
 	m.SSHHost = ""
 	return m, nil
 }
 
-func (r *linkRemote) StartDetachedJob(ctx context.Context, req worker.ExecRequest) error {
+func (r remote) StartDetachedJob(ctx context.Context, req worker.ExecRequest) error {
 	body, _ := json.Marshal(req)
-	_, err := r.run(ctx, []string{"start"}, bytes.NewReader(body), io.Discard)
-	return err
+	return r.hub.Call(ctx, r.name, []string{"start"}, bytes.NewReader(body), nil, nil)
 }
 
-func (r *linkRemote) AttachJob(ctx context.Context, jobID string, attempt int, offset int64, out io.Writer) worker.ExecResult {
-	var stderr bytes.Buffer
-	code, err := r.hub.Exec(ctx, r.name, []string{"attach", jobID, strconv.Itoa(attempt), strconv.FormatInt(offset, 10)}, nil, out, &stderr)
-	if res, ok := worker.ParseResultMarker(stderr.String()); ok {
-		return res
-	}
-	if err != nil {
+// AttachJob streams an attempt's log from offset to out until it ends, and
+// returns its result.
+func (r remote) AttachJob(ctx context.Context, jobID string, attempt int, offset int64, out io.Writer) worker.ExecResult {
+	var res worker.ExecResult
+	args := []string{"attach", jobID, strconv.Itoa(attempt), strconv.FormatInt(offset, 10)}
+	if err := r.hub.Call(ctx, r.name, args, nil, out, &res); err != nil {
 		return worker.ExecResult{ExitCode: 1, InfraError: "link: " + err.Error()}
 	}
-	return worker.ExecResult{ExitCode: code}
+	return res
 }
 
-func (r *linkRemote) StopJob(ctx context.Context, jobID string) error {
-	_, err := r.run(ctx, []string{"stop", jobID}, nil, io.Discard)
-	return err
+func (r remote) StopJob(ctx context.Context, jobID string) error {
+	return r.hub.Call(ctx, r.name, []string{"stop", jobID}, nil, nil, nil)
 }
 
-func (r *linkRemote) ReapJobs(ctx context.Context, keep []string, grace time.Duration, owner string) (worker.ReapResult, error) {
-	body, _ := json.Marshal(map[string]any{"keep": keep, "grace_sec": int(grace.Seconds()), "owner": owner})
-	var out bytes.Buffer
-	if _, err := r.run(ctx, []string{"reap"}, bytes.NewReader(body), &out); err != nil {
-		return worker.ReapResult{}, err
-	}
+func (r remote) ReapJobs(ctx context.Context, keep []string, grace time.Duration, owner string) (worker.ReapResult, error) {
+	body, _ := json.Marshal(worker.ReapRequest{Keep: keep, GraceSec: int(grace.Seconds()), Owner: owner})
 	var res worker.ReapResult
-	err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &res)
+	err := r.hub.Call(ctx, r.name, []string{"reap"}, bytes.NewReader(body), nil, &res)
 	return res, err
 }
 
-func (r *linkRemote) ReceiveBundle(ctx context.Context, repoID, ref string, bundle io.Reader) error {
-	_, err := r.run(ctx, []string{"receive-bundle", repoID, ref}, bundle, io.Discard)
-	return err
+// ReceiveBundle fetches a git bundle into the worker's mirror of repoID.
+func (r remote) ReceiveBundle(ctx context.Context, repoID, ref string, bundle io.Reader) error {
+	return r.hub.Call(ctx, r.name, []string{"receive-bundle", repoID, ref}, bundle, nil, nil)
 }
 
-func (r *linkRemote) CollectArtifacts(ctx context.Context, repoID, jobID, workDir string, patterns []string) ([]byte, error) {
+// CollectArtifacts returns a gzipped tar of the files matching patterns in
+// job jobID's checkout of repoID on the worker, or in workDir for a job
+// that ran in place.
+func (r remote) CollectArtifacts(ctx context.Context, repoID, jobID, workDir string, patterns []string) ([]byte, error) {
 	var out bytes.Buffer
-	_, err := r.run(ctx, append([]string{"collect-artifacts", repoID, jobID, workDir}, patterns...), nil, &out)
+	err := r.hub.Call(ctx, r.name, append([]string{"collect-artifacts", repoID, jobID, workDir}, patterns...), nil, &out, nil)
 	return out.Bytes(), err
-}
-
-func lastLines(s string, n int) string {
-	lines := strings.Split(strings.TrimSpace(s), "\n")
-	if len(lines) > n {
-		lines = lines[len(lines)-n:]
-	}
-	return strings.Join(lines, "\n")
 }

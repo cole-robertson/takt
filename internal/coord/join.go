@@ -611,7 +611,7 @@ func (c *Coordinator) linkConnected(name string, hello link.Hello) {
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
-			_, _ = c.hub.Exec(ctx, name, []string{"stay-awake"}, nil, nil, nil)
+			_ = c.hub.Call(ctx, name, []string{"stay-awake"}, nil, nil, nil)
 		}()
 	}
 }
@@ -679,13 +679,5 @@ func (c *Coordinator) fetchCanary(ctx context.Context, m model.Machine, version 
 	if m.SSHHost == "local" || m.Name == "local" {
 		return worker.FetchCanary(version)
 	}
-	var stderr strings.Builder
-	code, err := c.hub.Exec(ctx, m.Name, []string{"fetch-canary", version}, nil, nil, &stderr)
-	if err != nil {
-		return err
-	}
-	if code != 0 {
-		return fmt.Errorf("%s", strings.TrimSpace(stderr.String()))
-	}
-	return nil
+	return c.hub.Call(ctx, m.Name, []string{"fetch-canary", version}, nil, nil, nil)
 }

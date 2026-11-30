@@ -1,0 +1,151 @@
+package worker
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"strconv"
+	"time"
+
+	"takt.now/takt/internal/link"
+	"takt.now/takt/internal/power"
+)
+
+// errArgs is what a call answers to arguments it can't take: the
+// coordinator and the worker are the same build, so it is a bug.
+var errArgs = errors.New("wrong arguments")
+
+// workerCalls are what the coordinator asks of the worker named name over
+// its link. They run in the worker's own process; a job's runner is the one
+// thing started apart, so the job outlives a worker restart.
+func workerCalls(name string) map[string]link.Command {
+	return map[string]link.Command{
+		// probe [fresh]: the machine as it is now; fresh reads its power
+		// settings again instead of reusing a recent reading.
+		"probe": func(_ context.Context, args []string, _ io.Reader, _ io.Writer) (any, error) {
+			return ProbeWith(name, "", len(args) == 1 && args[0] == "fresh"), nil
+		},
+		// start: run the ExecRequest on stdin, detached from the worker.
+		"start": func(_ context.Context, _ []string, in io.Reader, _ io.Writer) (any, error) {
+			var req ExecRequest
+			if err := json.NewDecoder(in).Decode(&req); err != nil {
+				return nil, fmt.Errorf("the request: %w", err)
+			}
+			// A Mac woken by network packet can stay in a dark wake, which
+			// macOS ends by sleeping mid-job; starting a job makes it a full wake.
+			_ = stayAwake()
+			return nil, StartDetached(req)
+		},
+		// attach <job> <attempt> <offset>: stream the attempt's log from
+		// offset until it ends, and answer its result.
+		"attach": func(ctx context.Context, args []string, _ io.Reader, out io.Writer) (any, error) {
+			if len(args) != 3 {
+				return nil, errArgs
+			}
+			attempt, _ := strconv.Atoi(args[1])
+			offset, _ := strconv.ParseInt(args[2], 10, 64)
+			res, ok := Attach(ctx, args[0], attempt, offset, out)
+			if !ok {
+				return nil, errors.New("attach interrupted")
+			}
+			return res, nil
+		},
+		"stop": func(_ context.Context, args []string, _ io.Reader, _ io.Writer) (any, error) {
+			if len(args) != 1 {
+				return nil, errArgs
+			}
+			return nil, Stop(args[0])
+		},
+		// reap: stop job processes the coordinator no longer runs.
+		"reap": func(_ context.Context, _ []string, in io.Reader, _ io.Writer) (any, error) {
+			var req ReapRequest
+			if err := json.NewDecoder(in).Decode(&req); err != nil {
+				return nil, fmt.Errorf("the request: %w", err)
+			}
+			keep := map[string]bool{}
+			for _, k := range req.Keep {
+				keep[k] = true
+			}
+			return Reap(keep, time.Duration(req.GraceSec)*time.Second, req.Owner), nil
+		},
+		// receive-bundle <repo> <ref>: fetch the git bundle on stdin.
+		"receive-bundle": func(_ context.Context, args []string, in io.Reader, _ io.Writer) (any, error) {
+			if len(args) != 2 {
+				return nil, errArgs
+			}
+			return nil, receiveBundle(args[0], args[1], in)
+		},
+		// collect-artifacts <repo> <job> <work-dir> <pattern>...: a gzipped
+		// tar of the matching files.
+		"collect-artifacts": func(_ context.Context, args []string, _ io.Reader, out io.Writer) (any, error) {
+			if len(args) < 4 {
+				return nil, errArgs
+			}
+			return nil, collectArtifacts(args[0], args[1], args[2], args[3:], out)
+		},
+		"fetch-canary": func(_ context.Context, args []string, _ io.Reader, _ io.Writer) (any, error) {
+			if len(args) != 1 {
+				return nil, errArgs
+			}
+			return nil, FetchCanary(args[0])
+		},
+		"sleep": func(context.Context, []string, io.Reader, io.Writer) (any, error) {
+			return nil, sleepSoon()
+		},
+		// send-wake <mac> <broadcast>: wake a machine on this one's network.
+		"send-wake": func(_ context.Context, args []string, _ io.Reader, _ io.Writer) (any, error) {
+			if len(args) != 2 {
+				return nil, errArgs
+			}
+			return nil, power.Wake(args[0], args[1], "255.255.255.255")
+		},
+		"stay-awake": func(context.Context, []string, io.Reader, io.Writer) (any, error) {
+			return nil, stayAwake()
+		},
+		// capabilities key=on|off...: what the machine runs besides
+		// containers; answers what it applied, a line each.
+		"capabilities": func(_ context.Context, args []string, _ io.Reader, _ io.Writer) (any, error) {
+			return applyCapabilityArgs(args)
+		},
+		// interactive on|off: answers what it applied, a line each.
+		"interactive": func(_ context.Context, args []string, _ io.Reader, _ io.Writer) (any, error) {
+			if len(args) != 1 || (args[0] != "on" && args[0] != "off") {
+				return nil, errArgs
+			}
+			return ApplyInteractive(args[0] == "on"), nil
+		},
+		// windows-vm start (the spec on stdin, its log streamed) or
+		// windows-vm stop <job> <attempt>.
+		"windows-vm": func(ctx context.Context, args []string, in io.Reader, out io.Writer) (any, error) {
+			switch {
+			case len(args) == 1 && args[0] == "start":
+				var spec WinVMStart
+				if err := json.NewDecoder(in).Decode(&spec); err != nil {
+					return nil, fmt.Errorf("the spec: %w", err)
+				}
+				ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+				defer cancel()
+				return nil, StartWindowsVM(ctx, spec, out)
+			case len(args) == 3 && args[0] == "stop":
+				attempt, _ := strconv.Atoi(args[2])
+				StopWindowsVM(args[1], attempt)
+				return nil, nil
+			}
+			return nil, errArgs
+		},
+		"windows-image-retry": func(context.Context, []string, io.Reader, io.Writer) (any, error) {
+			return nil, RetryWindowsImage()
+		},
+	}
+}
+
+// ReapRequest is what the coordinator sends to reap: the attempts it still
+// runs ("<job>-r<attempt>"), the age under which attempts are spared, and
+// the coordinator's id.
+type ReapRequest struct {
+	Keep     []string `json:"keep"`
+	GraceSec int      `json:"grace_sec"`
+	Owner    string   `json:"owner"`
+}

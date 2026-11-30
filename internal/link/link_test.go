@@ -5,9 +5,9 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"io"
 	"net"
 	"net/http"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -43,10 +43,18 @@ func TestWorkerDialsInAndRunsCommands(t *testing.T) {
 	go (&http.Server{Handler: mux}).Serve(ln)
 	defer ln.Close()
 
-	// The worker runs this test binary's own helper as `worker`.
-	bin, _ := os.Executable()
-	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ExecHandler(bin, map[string]bool{"echo": true}).ServeHTTP(w, r)
+	// echo streams its arguments and input back and answers how long they
+	// were; fail fails.
+	handler := Handler(map[string]Command{
+		"echo": func(_ context.Context, args []string, in io.Reader, out io.Writer) (any, error) {
+			b, _ := io.ReadAll(in)
+			s := strings.Join(args, " ") + " " + string(b)
+			_, _ = io.WriteString(out, s)
+			return len(s), nil
+		},
+		"fail": func(context.Context, []string, io.Reader, io.Writer) (any, error) {
+			return nil, errors.New("it broke\non two lines")
+		},
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -63,15 +71,19 @@ func TestWorkerDialsInAndRunsCommands(t *testing.T) {
 		t.Fatal("worker never connected")
 	}
 
-	var out, errOut bytes.Buffer
-	code, err := hub.Exec(context.Background(), "gpubox", []string{"echo", "hello"}, strings.NewReader("from stdin"), &out, &errOut)
-	if err != nil || code != 3 || out.String() != "hello from stdin" || errOut.String() != "to stderr" {
-		t.Fatalf("code=%d err=%v out=%q stderr=%q", code, err, out.String(), errOut.String())
+	var out bytes.Buffer
+	var n int
+	err = hub.Call(context.Background(), "gpubox", []string{"echo", "hello"}, strings.NewReader("from stdin"), &out, &n)
+	if err != nil || out.String() != "hello from stdin" || n != len("hello from stdin") {
+		t.Fatalf("err=%v out=%q result=%d", err, out.String(), n)
 	}
-	if _, err := hub.Exec(context.Background(), "gpubox", []string{"rm", "-rf"}, nil, nil, nil); err == nil || !strings.Contains(err.Error(), "doesn't run rm") {
+	if err := hub.Call(context.Background(), "gpubox", []string{"fail"}, nil, nil, nil); err == nil || !strings.Contains(err.Error(), "it broke\non two lines") {
+		t.Fatalf("a failing command: %v", err)
+	}
+	if err := hub.Call(context.Background(), "gpubox", []string{"rm", "-rf"}, nil, nil, nil); err == nil || !strings.Contains(err.Error(), "doesn't run rm") {
 		t.Fatalf("ran a command it shouldn't: %v", err)
 	}
-	if _, err := hub.Exec(context.Background(), "laptop", []string{"echo"}, nil, nil, nil); !errors.Is(err, ErrNotConnected) {
+	if err := hub.Call(context.Background(), "laptop", []string{"echo"}, nil, nil, nil); !errors.Is(err, ErrNotConnected) {
 		t.Fatalf("exec on an unconnected machine: %v", err)
 	}
 
@@ -93,18 +105,6 @@ func TestWorkerDialsInAndRunsCommands(t *testing.T) {
 		t.Fatal("worker kept going after its token was revoked")
 	}
 	_ = net.ErrClosed
-}
-
-// TestMain lets this test binary act as `takt worker echo` for the handler.
-func TestMain(m *testing.M) {
-	if len(os.Args) >= 3 && os.Args[1] == "worker" && os.Args[2] == "echo" {
-		in := new(bytes.Buffer)
-		_, _ = in.ReadFrom(os.Stdin)
-		os.Stdout.WriteString(strings.Join(os.Args[3:], " ") + " " + in.String())
-		os.Stderr.WriteString("to stderr")
-		os.Exit(3)
-	}
-	os.Exit(m.Run())
 }
 
 func TestAWorkerThatCantConnectGivesUpForAFreshStart(t *testing.T) {

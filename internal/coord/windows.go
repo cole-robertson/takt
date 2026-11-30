@@ -143,15 +143,10 @@ func (c *Coordinator) runWindowsVMJob(ctx context.Context, j model.Job, host mod
 		cancel()
 	} else {
 		body, _ := json.Marshal(spec)
-		var stderr bytes.Buffer
-		var code int
-		code, err = c.hub.Exec(ctx, host.Name, []string{"windows-vm", "start"}, bytes.NewReader(body), logFile, &stderr)
+		err = c.hub.Call(ctx, host.Name, []string{"windows-vm", "start"}, bytes.NewReader(body), logFile, nil)
 		if err != nil && strings.Contains(err.Error(), "refused") {
 			c.tokens.drop(name)
 			return false // a worker from before ephemeral VMs: its SSH runner takes the job
-		}
-		if err == nil && code != 0 {
-			err = errors.New(strings.TrimSpace(lastLines(stderr.String(), 3)))
 		}
 	}
 	if err != nil {
@@ -204,7 +199,7 @@ func (c *Coordinator) stopWindowsVM(host model.Machine, j model.Job) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	_, _ = c.hub.Exec(ctx, host.Name, []string{"windows-vm", "stop", j.ID, strconv.Itoa(j.Attempt())}, nil, nil, nil)
+	_ = c.hub.Call(ctx, host.Name, []string{"windows-vm", "stop", j.ID, strconv.Itoa(j.Attempt())}, nil, nil, nil)
 }
 
 // forgetFinishedVMs deletes the machines of job VMs whose job no longer
@@ -396,12 +391,8 @@ func (c *Coordinator) retryEvent(id int64) error {
 	case ok && m.Link:
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		code, err := c.hub.Exec(ctx, e.Machine, []string{"windows-image", "retry"}, nil, nil, nil)
-		if err != nil {
-			return err
-		}
-		if code != 0 {
-			return fmt.Errorf("%s couldn't start the retry", e.Machine)
+		if err := c.hub.Call(ctx, e.Machine, []string{"windows-image-retry"}, nil, nil, nil); err != nil {
+			return fmt.Errorf("%s couldn't start the retry: %w", e.Machine, err)
 		}
 	default:
 		return fmt.Errorf("%s isn't connected", e.Machine)

@@ -4,8 +4,6 @@ import (
 	"bufio"
 	"context"
 	"crypto/tls"
-	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -199,61 +197,4 @@ func ResolveLocal(ctx context.Context, hostport string) string {
 		return net.JoinHostPort(f[0], port)
 	}
 	return hostport
-}
-
-// ExecHandler serves the coordinator's /exec: it runs `bin worker <args>`
-// for allowed subcommands only, streaming stdout and sending stderr and the
-// exit code as trailers.
-func ExecHandler(bin string, allowed map[string]bool) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/exec" || r.Method != http.MethodPost {
-			http.NotFound(w, r)
-			return
-		}
-		var args []string
-		if err := json.Unmarshal([]byte(r.Header.Get("X-Takt-Args")), &args); err != nil || len(args) == 0 {
-			http.Error(w, "bad arguments", http.StatusBadRequest)
-			return
-		}
-		if !allowed[args[0]] {
-			http.Error(w, "this worker doesn't run "+args[0], http.StatusForbidden)
-			return
-		}
-		cmd := exec.CommandContext(r.Context(), bin, append([]string{"worker"}, args...)...)
-		cmd.Stdin = r.Body
-		w.Header().Set("Trailer", "X-Takt-Exit, X-Takt-Stderr")
-		w.WriteHeader(http.StatusOK)
-		fw := &flushWriter{w: w}
-		if f, ok := w.(http.Flusher); ok {
-			fw.f = f
-		}
-		cmd.Stdout = fw
-		stderr := &limitedBuffer{max: maxStderr}
-		cmd.Stderr = stderr
-		code := 0
-		if err := cmd.Run(); err != nil {
-			var ee *exec.ExitError
-			if errors.As(err, &ee) {
-				code = ee.ExitCode()
-			} else {
-				code = 127
-				fmt.Fprintf(stderr, "takt worker: %v\n", err)
-			}
-		}
-		w.Header().Set("X-Takt-Exit", fmt.Sprint(code))
-		w.Header().Set("X-Takt-Stderr", base64.StdEncoding.EncodeToString(stderr.buf.Bytes()))
-	})
-}
-
-type flushWriter struct {
-	w http.ResponseWriter
-	f http.Flusher
-}
-
-func (fw *flushWriter) Write(p []byte) (int, error) {
-	n, err := fw.w.Write(p)
-	if fw.f != nil {
-		fw.f.Flush()
-	}
-	return n, err
 }

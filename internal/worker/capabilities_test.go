@@ -58,8 +58,8 @@ func TestCapabilitiesAreKeptAndRead(t *testing.T) {
 		t.Fatal("TAKT_WINDOWS_VMS=off")
 	}
 	// The command the coordinator sends over the link.
-	if code := runCapabilitiesCLI([]string{"windows_vms=sometimes"}); code != 2 {
-		t.Fatalf("a bad value: exit %d", code)
+	if _, err := applyCapabilityArgs([]string{"windows_vms=sometimes"}); err == nil {
+		t.Fatal("took a bad value")
 	}
 }
 
@@ -182,8 +182,8 @@ func TestUndecidedWindowsVMsKeepTheImage(t *testing.T) {
 		t.Fatalf("settings without Windows VMs: image %v, on %v", err, windowsVMsOn())
 	}
 	// Only the coordinator's explicit off deletes it.
-	if code := runCapabilitiesCLI([]string{"windows_vms=off"}); code != 0 {
-		t.Fatalf("exit %d", code)
+	if _, err := applyCapabilityArgs([]string{"windows_vms=off"}); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := os.Stat(disk); err == nil {
 		t.Fatal("an explicit off kept the image")

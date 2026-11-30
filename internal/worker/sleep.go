@@ -31,25 +31,19 @@ func sleepCommand() (string, error) {
 	return "", fmt.Errorf("putting a %s machine to sleep isn't supported yet", runtime.GOOS)
 }
 
-// runSleep suspends this machine two seconds from now, so the coordinator
+// sleepSoon suspends this machine two seconds from now, so the coordinator
 // hears back before the link drops.
-func runSleep() int {
+func sleepSoon() error {
 	cmd, err := sleepCommand()
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "takt worker sleep:", err)
-		return 1
+		return err
 	}
 	if runtime.GOOS == "darwin" {
 		pauseKeepAwake()
 	}
 	c := exec.Command("sh", "-c", "sleep 2; "+cmd)
 	detachProcess(c)
-	if err := c.Start(); err != nil {
-		fmt.Fprintln(os.Stderr, "takt worker sleep:", err)
-		return 1
-	}
-	fmt.Println("going to sleep")
-	return 0
+	return c.Start()
 }
 
 func keepAwakeDir() string { return filepath.Join(gitship.WorkerCacheDir(), "keep-awake") }
@@ -82,24 +76,23 @@ func wokeRecently() bool {
 	return err == nil && time.Since(info.ModTime()) < 10*time.Minute
 }
 
-func stayAwake() int {
+func stayAwake() error {
 	if runtime.GOOS != "darwin" {
-		return 0
+		return nil
 	}
 	_ = os.Remove(filepath.Join(keepAwakeDir(), "paused"))
 	// Declaring user activity turns the display on, and a shared monitor
 	// switches its input to the Mac. Do it only when the Mac has just woken,
 	// which is the only time a dark wake can end in sleep mid-job.
 	if !wokeRecently() {
-		return 0
+		return nil
 	}
 	c := exec.Command("caffeinate", "-u", "-t", "10")
 	if err := c.Start(); err != nil {
-		fmt.Fprintln(os.Stderr, "takt worker stay-awake:", err)
-		return 1
+		return err
 	}
 	go c.Wait() // reap it when its 10 seconds are up
-	return 0
+	return nil
 }
 
 // watchForWake notices that the Mac slept (the wall clock jumped while the

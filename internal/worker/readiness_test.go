@@ -41,9 +41,9 @@ func TestDockerWithoutBuildxNeedsSetup(t *testing.T) {
 	}
 }
 
-// A worker's cached probe said "no Docker" for five minutes after Docker
-// was installed: the machine showed as online while every container job
-// went elsewhere. It is getting ready instead, and the cache is refreshed.
+// A worker's static probe said "no Docker" for minutes after Docker was
+// installed: the machine showed as online while every container job went
+// elsewhere. It is getting ready instead, and the next probe reads again.
 func TestDockerInstalledSinceTheCachedProbeIsPickedUp(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("Linux workers run Docker themselves")
@@ -61,13 +61,18 @@ func TestDockerInstalledSinceTheCachedProbeIsPickedUp(t *testing.T) {
 	dockerReadyAt = time.Time{}
 	dockerReadyMu.Unlock()
 
-	items := readiness(model.Machine{}) // the cached probe found no Docker
+	static.Lock()
+	static.probe, static.at, static.refreshing = staticProbe{}, time.Now(), false
+	static.Unlock()
+	items := readiness(model.Machine{}) // the last static probe found no Docker
 	if len(items) != 1 || !items[0].Blocking || items[0].Fix != "" || !strings.Contains(items[0].Detail, "picking it up") {
 		t.Fatalf("Docker usable, probe stale: %+v", items)
 	}
-	sp, ok := readStaticProbe(staticProbeCachePath())
-	if !ok || sp.Docker == nil {
-		t.Fatalf("the probe cache wasn't refreshed with Docker: %+v", sp)
+	static.Lock()
+	stale := time.Since(static.at) > StaticProbeTTL
+	static.Unlock()
+	if !stale {
+		t.Fatal("the static probe wasn't marked to be read again")
 	}
 }
 

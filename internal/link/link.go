@@ -2,26 +2,22 @@
 // any inbound port on a worker. A worker dials the coordinator over TLS,
 // proves itself with its token, and upgrades the connection; from then on
 // the coordinator speaks HTTP/2 to the worker over that same connection, so
-// it can ask a worker to run one of its own `takt worker` subcommands and
-// read the output as it streams. When the connection drops, the worker dials
+// it can call commands the worker runs in its own process and read their
+// output as it streams. When the connection drops, the worker dials
 // again; jobs it started keep running meanwhile.
 package link
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -33,7 +29,6 @@ const (
 	// ConnectPath is where a worker dials in.
 	ConnectPath = "/worker/connect"
 	upgrade     = "takt-link/1"
-	maxStderr   = 64 << 10
 )
 
 // PingEvery and PingTimeout bound how long a vanished worker still looks
@@ -185,53 +180,6 @@ func (h *Hub) Connected(name string) bool {
 	return cc != nil && cc.CanTakeNewRequest()
 }
 
-// Exec runs `takt worker <args...>` on a connected machine, feeding stdin
-// and streaming its stdout; its stderr is returned whole once it exits.
-// The exit code is the command's; err means it could not be run or finish.
-func (h *Hub) Exec(ctx context.Context, name string, args []string, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
-	h.mu.Lock()
-	cc := h.conns[name]
-	h.mu.Unlock()
-	if cc == nil {
-		return -1, ErrNotConnected
-	}
-	if stdin == nil {
-		stdin = http.NoBody
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://worker/exec", stdin)
-	if err != nil {
-		return -1, err
-	}
-	argsJSON, _ := json.Marshal(args)
-	req.Header.Set("X-Takt-Args", string(argsJSON))
-	resp, err := cc.RoundTrip(req)
-	if err != nil {
-		return -1, fmt.Errorf("%s: %w", name, err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		// Only the subcommand: its arguments can carry a join token.
-		return -1, fmt.Errorf("%s refused %q: %s", name, args[0], strings.TrimSpace(string(msg)))
-	}
-	if stdout == nil {
-		stdout = io.Discard
-	}
-	if _, err := io.Copy(stdout, resp.Body); err != nil {
-		return -1, fmt.Errorf("%s: output cut off: %w", name, err)
-	}
-	if stderr != nil {
-		if b, err := base64.StdEncoding.DecodeString(resp.Trailer.Get("X-Takt-Stderr")); err == nil {
-			_, _ = stderr.Write(b)
-		}
-	}
-	code, err := strconv.Atoi(resp.Trailer.Get("X-Takt-Exit"))
-	if err != nil {
-		return -1, fmt.Errorf("%s: no exit status", name)
-	}
-	return code, nil
-}
-
 // bufConn reads first what a bufio.Reader already took off the connection.
 type bufConn struct {
 	net.Conn
@@ -239,20 +187,6 @@ type bufConn struct {
 }
 
 func (c *bufConn) Read(p []byte) (int, error) { return c.r.Read(p) }
-
-// limitedBuffer keeps the last max bytes written to it.
-type limitedBuffer struct {
-	buf bytes.Buffer
-	max int
-}
-
-func (b *limitedBuffer) Write(p []byte) (int, error) {
-	b.buf.Write(p)
-	if over := b.buf.Len() - b.max; over > 0 {
-		b.buf.Next(over)
-	}
-	return len(p), nil
-}
 
 // TLSConfigPinned verifies the coordinator by its public key pin alone: the
 // certificate is self-signed, so the pin from the join line is the trust.
