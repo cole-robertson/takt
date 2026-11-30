@@ -9,7 +9,7 @@ description: Run jobs on any of your machines, any OS, get the results back. Git
 
 Takt is a pure job runner: run jobs on any of your machines, on any OS, and get the results back. Takt never touches your `main` branch or GitHub.
 
-Agents only type `takt run -- <command>` from where they are. When a repository has a `takt.toml` at its root, Takt moves the code, prepares the worker once per lockfile hash, seals secrets to the chosen worker, and brings results back automatically. Without a `takt.toml`, jobs run locally as a safe default.
+Agents only type `takt run -- <command>` from where they are. Takt moves the code, runs it in the project's image, seals the `takt.toml` secrets to the chosen worker, and brings results back automatically. A project with no image runs its jobs `--here` and says so.
 
 ## How code reaches other machines
 
@@ -17,7 +17,7 @@ Git carries only code, held to the standard of a real commit (what `git status` 
 
 1. **Snapshot.** At submit time, Takt takes `HEAD` if clean, or builds a throwaway commit object using a temporary `GIT_INDEX_FILE` without touching your local index, stash, or working tree, and pushes it to a bare repo on the coordinator.
 2. **Ship.** When `local` has room and fits, Takt may run the job locally for lowest latency; when `local` is busy or a job needs a remote machine's features, the coordinator sends the commit over its own SSH connection into the worker's cached repo under its OS cache directory (`~/.cache/takt` on Linux, `~/Library/Caches/takt` on macOS, `%LOCALAPPDATA%\takt` on Windows). Workers never need to reach the coordinator or GitHub.
-3. **Prepare and run.** The job runs in the project's image, built once per worker and rebuilt when its Dockerfile or lockfiles change, with its compose sidecars started beside it (host-mode jobs run `[prepare]` once per worker instead). Every job receives `TAKT_JOB_ID` in its environment so parallel test suites can isolate databases per job.
+3. **Prepare and run.** The job runs in the project's image, built once per worker and rebuilt when its Dockerfile or lockfiles change, with its compose sidecars started beside it, and `[prepare]` runs inside it before the job. Every job receives `TAKT_JOB_ID` in its environment so parallel test suites can isolate databases per job.
 4. **Collect and pull.** If code changed during the job, the worker commits it and the coordinator fetches that commit. Bring it into your branch only when you ask with `takt pull <job-id>`.
 
 Non-code files (gitignored inputs, media, screenshots, build outputs, logs) travel per job via `--input <path>` and `--artifact <path/glob>` (content-addressed and cached on the coordinator).

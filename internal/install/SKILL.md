@@ -3,7 +3,7 @@ name: takt
 description: Run heavy builds, tests, browsers, renders, and evals through Takt across your machines instead of locally in the agent session.
 license: AGPL-3.0-only
 metadata:
-  version: "0.3.1"
+  version: "0.3.2"
 ---
 
 # Work with Takt
@@ -31,10 +31,10 @@ Repeated jobs with the same `--name` can drop `--mem` and `--cores`: Takt sizes 
 
 - **Linux jobs run in the project's own container.** Takt finds the image itself: a `.devcontainer/`, else a root `Dockerfile`. It builds the image once per machine and rebuilds when the Dockerfile or a lockfile changes. Sidecars (Postgres, Redis) come from the devcontainer's compose file and count toward the job's memory. Package and build caches (cargo, Gradle, npm, ccache, Go) and the image's own VOLUMEs persist per project.
 - **Describe needs, not machines:** `--feature darwin` for macOS (a fresh macOS VM per job), `--feature xcode` or `ios-simulator` when it needs Xcode, `--gpu-mem 8000` or `--feature cuda` for a GPU, `arm64`/`amd64` for an architecture. Takt refuses a machine name.
-- **`--here` only for this machine's running services or devices:** a job that talks to the dev server you started, the local development database, a browser against the app running here, or a device plugged in. It runs in your checkout as it is, on this machine only, while the others idle, so never use it for tests or builds, or because the code is here (Takt ships the code). `takt run` warns when a `--here` job's project has a container and other machines are idle.
+- **`--here` only for this machine's running services or devices:** a job that talks to the dev server you started, the local development database, a browser against the app running here, or a device plugged in. It runs in your checkout as it is, on this machine only, while the others idle, so never use it for tests or builds, or because the code is here (Takt ships the code).
 - A request bigger than any fitting machine runs with the most that machine can give, and the result says so.
 
-When the project has no Dockerfile or devcontainer, add one (the tools only, the checkout is mounted at run time) rather than install things on machines. When detection is ambiguous, `takt.toml` takes one line: `dockerfile = "ci/Dockerfile"` or `image = "ruby:3.4"`.
+When the project has no Dockerfile or devcontainer, its jobs run `--here` and `takt run` says so: add one (the tools only, the checkout is mounted at run time) rather than install things on machines. When detection is ambiguous, `takt.toml` takes one line: `dockerfile = "ci/Dockerfile"` or `image = "ruby:3.4"`.
 
 ## Code in, results out
 

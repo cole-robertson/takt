@@ -15,7 +15,7 @@ description: Complete command-line and Model Context Protocol tool reference for
 takt init
 ```
 
-Inside a git repository, says how its jobs run (its devcontainer or Dockerfile, or the host). Outside one, `takt setup` generates `~/.ssh/takt_ed25519` if missing, installs and starts the coordinator user service (`systemd --user` on Linux, `launchd` on macOS), installs `~/.agents/skills/takt/SKILL.md`, and lists hosts from `~/.ssh/config`.
+Inside a git repository, says how its jobs run (its devcontainer or Dockerfile, or `--here` when it has neither). Outside one, `takt setup` generates `~/.ssh/takt_ed25519` if missing, installs and starts the coordinator user service (`systemd --user` on Linux, `launchd` on macOS), installs `~/.agents/skills/takt/SKILL.md`, and lists hosts from `~/.ssh/config`.
 
 ```sh
 takt serve
@@ -51,8 +51,7 @@ takt submit [flags] -- <command>
 | `--mem` | `512M` | RAM reserved (e.g. `512M`, `8G`, `14G`) |
 | `--gpu-mem` | `0` | GPU VRAM reserved in MB |
 | `--feature` | `""` | What the job needs, never a machine: `darwin` (fresh macOS VM), `xcode` or `ios-simulator`, `cuda` or `gpu`, `arm64` or `amd64`. A machine name is refused |
-| `--here` | `false` | Run on this machine in the working directory as it is, only for this machine's running services (dev server, local database, a browser against the local app) or attached devices. `--local` and `--feature local` are old spellings |
-| `--host` | `false` | Run on a worker's host instead of the project's container |
+| `--here` | `false` | Run on this machine in the working directory as it is, in one systemd scope capped at `--mem` (Linux), only for this machine's running services (dev server, local database, a browser against the local app) or attached devices. `--local` and `--feature local` are old spellings |
 | `--exclusive` | `false` | Require the machine to be completely idle |
 | `--kind` | normalized cmd | Job kind key for learned speed and peak-RAM history |
 | `--cwd` | current dir | Working directory on the target machine |
@@ -75,7 +74,7 @@ Start the stdio MCP server with `takt mcp`. Every tool description includes the 
 
 | Tool | Purpose |
 | :--- | :--- |
-| `submit` | Queue a job with `command`, `work_dir`, `kind`, `cores`, `mem_mb`, `gpu_mem_mb`, `features`, `host`, `exclusive`, `priority`, `group_id`, `fail_fast`, `supersede_key`, `no_cache`, `timeout_sec`. Returns the final result inline if it finishes within 10s, otherwise returns `job_id` and `state`. |
+| `submit` | Queue a job with `command`, `work_dir`, `kind`, `cores`, `mem_mb`, `gpu_mem_mb`, `features`, `here`, `exclusive`, `priority`, `group_id`, `fail_fast`, `supersede_key`, `no_cache`, `timeout_sec`. Returns the final result inline if it finishes within 10s, otherwise returns `job_id` and `state`. |
 | `wait` | Block until `job_id` finishes and return exit code, machine, duration, peak RAM, and the last 60 lines of logs. |
 | `status` | Fleet snapshot: machines (reserved vs real free RAM), running and queued jobs, 24h p50/p90 submit-to-result latency, cache/dedupe hits, and wasted machine-hours by cause. |
 | `logs` | Return the last `lines` (default 100) of a job's log. |

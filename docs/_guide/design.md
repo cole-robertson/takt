@@ -19,7 +19,7 @@ Machines can also declare **constraints** (HTCondor-style symmetric policy): `de
 
 ### 2. Environment
 
-The project's own container image: from its devcontainer or root Dockerfile, built once per machine and keyed by a hash of the Dockerfile and its lockfiles, with compose sidecars and per-project cache volumes. Jobs that need macOS, Windows or one machine's services run on the host instead.
+The project's own container image: from its devcontainer or root Dockerfile, built once per machine and keyed by a hash of the Dockerfile and its lockfiles, with compose sidecars and per-project cache volumes. Jobs that need macOS run in a fresh macOS VM, and jobs that need one machine's own services run `--here`, in one systemd scope.
 
 ### 3. Job
 
