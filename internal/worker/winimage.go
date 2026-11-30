@@ -505,6 +505,10 @@ func (b *winBuilder) build(ctx context.Context) error {
 	return nil
 }
 
+// winBootKeyPresses is how many seconds of the install disc's boot prompt
+// get a key press.
+const winBootKeyPresses = 10
+
 var errSetupDidntStart = errors.New("Windows Setup didn't start writing to the disk")
 
 // install runs Windows Setup in a VM until the first logon has OpenSSH up,
@@ -540,8 +544,11 @@ func (b *winBuilder) install(ctx context.Context, img winImage, varsTemplate, na
 	}
 	// The disc's boot loader asks for a key ("Press any key to boot from
 	// CD or DVD") and boots the disk instead when none comes, so press
-	// one for it until Setup has had time to load.
-	for i := 0; i < 25 && ctx.Err() == nil; i++ {
+	// one for it while it asks: it does within a few seconds of starting.
+	// Not longer: by 20 seconds Setup's window is up, and a space there
+	// presses its Cancel button. A missed prompt leaves the disk empty,
+	// which install catches and starts over.
+	for i := 0; i < winBootKeyPresses && ctx.Err() == nil; i++ {
 		_, _ = virsh(ctx, "send-key", name, "KEY_SPACE")
 		time.Sleep(time.Second)
 	}
