@@ -279,8 +279,11 @@ func RunExec(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 		if runtime.GOOS == "darwin" {
 			return runMacJob(ctx, req, wrappedOut)
 		}
+		if runtime.GOOS == "windows" {
+			return runNativeWindowsJob(ctx, req, wrappedOut) // a Windows job's own worker, in its VM
+		}
 		if asksForWindows(req.Features) {
-			return runWindowsJob(ctx, req, wrappedOut)
+			return runWindowsJob(ctx, req, wrappedOut) // the host's SSH fallback
 		}
 		// Takt runs a shipped job only in its project's image or a VM.
 		return ExecResult{ExitCode: 1, InfraError: "no image to run this job in: Takt runs jobs in the project's container, a macOS or Windows VM, or --here"}
@@ -407,6 +410,10 @@ func RunCLI(args []string) int {
 		return runWindowsImageCLI(args[1:])
 	case "windows-run":
 		return runWindowsRunCLI(args[1:])
+	case "windows-vm":
+		return runWindowsVMCLI(args[1:])
+	case "ephemeral":
+		return runEphemeral(args[1:])
 	case "push-image":
 		if len(args) != 2 {
 			fmt.Fprintln(os.Stderr, "usage: takt worker push-image <request file>")

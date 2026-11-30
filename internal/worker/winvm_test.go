@@ -31,46 +31,82 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// The image goes absent → downloading → installing → ready → renewal due,
-// with only Windows jobs waiting (the note never blocks the machine).
+// The image goes none (ask the coordinator) → downloading or building →
+// ready, and stays ready: Windows 11 Pro doesn't expire. A failure waits
+// for its retry without a note (the coordinator's event log has it), and
+// the note never blocks the machine: only Windows jobs wait for the image.
 func TestWindowsImageStateMachine(t *testing.T) {
 	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.Local)
-	built := func(age time.Duration) *winImage {
-		return &winImage{Format: winImageFormat, BuiltAt: now.Add(-age)}
-	}
 	cases := []struct {
-		name         string
-		cur          *winImage
-		st           winBuildState
-		building     bool
-		ready, build bool
-		note         string
-		pct          int
+		name       string
+		cur        *winImage
+		st         winBuildState
+		busy       bool
+		keeper     winKeeperNote
+		ready, ask bool
+		note       string
+		pct        int
 	}{
-		{"absent", nil, winBuildState{}, false, false, true, "waiting to build", 0},
-		{"downloading", nil, winBuildState{Phase: "downloading", What: "Windows", Done: 34 << 20, Total: 100 << 20}, true, false, false, "downloading Windows 34% of 100 MB", 34},
-		{"installing", nil, winBuildState{Phase: "installing", Done: 6 << 30}, true, false, false, "installing Windows, 6.0 GB written", 0},
-		{"setting up", nil, winBuildState{Phase: "setting up"}, true, false, false, "setting up Windows", 0},
-		{"ready", built(24 * time.Hour), winBuildState{}, false, true, false, "", 0},
-		{"renewal due", built(86 * 24 * time.Hour), winBuildState{}, false, true, true, "renewing (the evaluation ends", 0},
-		{"renewing", built(86 * 24 * time.Hour), winBuildState{Phase: "installing"}, true, true, false, "renewing (the evaluation ends", 0},
-		{"expired", built(91 * 24 * time.Hour), winBuildState{}, false, false, true, "waiting to build", 0},
-		{"older format", &winImage{Format: winImageFormat - 1, BuiltAt: now}, winBuildState{}, false, false, true, "waiting to build", 0},
-		{"failed lately", nil, winBuildState{Error: "no disk", FailedAt: now.Add(-10 * time.Minute)}, false, false, false, "the build failed: no disk; Takt tries again at", 0},
-		{"failed long ago", nil, winBuildState{Error: "no disk", FailedAt: now.Add(-2 * time.Hour)}, false, false, true, "waiting to build", 0},
+		{"none", nil, winBuildState{}, false, winKeeperNote{}, false, true, "", 0},
+		{"waiting on another host", nil, winBuildState{}, false, winKeeperNote{Detail: "waiting for chalk to build the Windows image (34%)"}, false, true, "waiting for chalk to build the Windows image (34%)", 0},
+		{"downloading", nil, winBuildState{Phase: "downloading", What: "Windows", Done: 34 << 20, Total: 100 << 20}, true, winKeeperNote{}, false, false, "downloading Windows 34% of 100 MB", 34},
+		{"pulling", nil, winBuildState{Phase: "downloading", What: "the Windows image from the coordinator", Done: 1 << 30, Total: 4 << 30}, true, winKeeperNote{}, false, false, "downloading the Windows image from the coordinator 25% of 4.0 GB", 25},
+		{"installing", nil, winBuildState{Phase: "installing", Done: 6 << 30}, true, winKeeperNote{}, false, false, "installing Windows, 6.0 GB written", 0},
+		{"ready", &winImage{Format: winImageFormat, BuiltAt: now.AddDate(0, -6, 0)}, winBuildState{}, false, winKeeperNote{}, true, false, "", 0},
+		{"older format", &winImage{Format: winImageFormat - 1, BuiltAt: now}, winBuildState{}, false, winKeeperNote{}, false, true, "", 0},
+		{"failed, retry later", nil, winBuildState{Error: "no disk", FailedAt: now.Add(-time.Minute), NextTry: now.Add(9 * time.Minute)}, false, winKeeperNote{}, false, false, "", 0},
+		{"failed, retry due", nil, winBuildState{Error: "no disk", FailedAt: now.Add(-11 * time.Minute), NextTry: now.Add(-time.Minute)}, false, winKeeperNote{}, false, true, "", 0},
+		{"retrying", nil, winBuildState{Phase: "downloading", What: "Windows"}, true, winKeeperNote{}, false, false, "downloading Windows", 0},
 	}
 	for _, c := range cases {
-		p := planWindowsImage(now, c.cur, c.st, c.building)
-		if p.Ready != c.ready || p.Build != c.build {
-			t.Errorf("%s: ready=%v build=%v, want %v %v", c.name, p.Ready, p.Build, c.ready, c.build)
+		p := planWindowsImage(now, c.cur, c.st, c.busy, c.keeper)
+		if p.Ready != c.ready || p.Need != c.ask {
+			t.Errorf("%s: ready=%v ask=%v, want %v %v", c.name, p.Ready, p.Need, c.ready, c.ask)
 		}
 		switch {
 		case c.note == "" && p.Note != nil:
 			t.Errorf("%s: note %+v, want none", c.name, *p.Note)
-		case c.note != "" && (p.Note == nil || !strings.Contains(p.Note.Detail, c.note)):
+		case c.note != "" && (p.Note == nil || p.Note.Detail != c.note):
 			t.Errorf("%s: note %+v, want %q", c.name, p.Note, c.note)
 		case p.Note != nil && (p.Note.Blocking || p.Note.Fix != "" || p.Note.What != "Windows image" || p.Note.Percent != c.pct):
 			t.Errorf("%s: note %+v", c.name, *p.Note)
+		}
+	}
+	for n, want := range map[int]time.Duration{1: 10 * time.Minute, 2: 30 * time.Minute, 3: 2 * time.Hour, 4: 6 * time.Hour, 9: 6 * time.Hour} {
+		if got := winRetryDelay(n); got != want {
+			t.Errorf("failure %d: retry after %s, want %s", n, got, want)
+		}
+	}
+}
+
+// A laptop on battery gets no image; one on mains power, or a desktop with
+// a wireless mouse's battery, does.
+func TestOnBattery(t *testing.T) {
+	mk := func(supplies map[string][2]string) string {
+		root := t.TempDir()
+		for name, v := range supplies {
+			_ = os.MkdirAll(filepath.Join(root, name), 0o755)
+			_ = os.WriteFile(filepath.Join(root, name, "type"), []byte(v[0]+"\n"), 0o644)
+			if v[0] == "Battery" {
+				_ = os.WriteFile(filepath.Join(root, name, "scope"), []byte(v[1]+"\n"), 0o644)
+			} else {
+				_ = os.WriteFile(filepath.Join(root, name, "online"), []byte(v[1]+"\n"), 0o644)
+			}
+		}
+		return root
+	}
+	cases := []struct {
+		supplies map[string][2]string
+		want     bool
+	}{
+		{map[string][2]string{"BAT0": {"Battery", "System"}, "AC": {"Mains", "0"}}, true},
+		{map[string][2]string{"BAT0": {"Battery", "System"}, "AC": {"Mains", "1"}}, false},
+		{map[string][2]string{"hidpp_battery_0": {"Battery", "Device"}}, false},
+		{map[string][2]string{}, false},
+	}
+	for _, c := range cases {
+		if got := onBatteryIn(mk(c.supplies)); got != c.want {
+			t.Errorf("%v: %v", c.supplies, got)
 		}
 	}
 }
@@ -376,45 +412,26 @@ func TestShallowGitDirIsTheSnapshotAndItsBase(t *testing.T) {
 	}
 }
 
-func TestAnswerFile(t *testing.T) {
-	a := winAnswerFile(`p<&>"w`)
-	if err := xml.Unmarshal([]byte(a), new(struct{})); err != nil {
-		t.Fatalf("not XML: %v", err)
+// Microsoft's download API answers with the SKUs and then the links, as
+// dockur's mido.sh reads them.
+func TestWindowsDownloadAPIAnswers(t *testing.T) {
+	sku, err := englishSKU(`{"Skus":[{"Id":"20047","Language":"English International"},{"Id":"20046","Language":"English"},{"Id":"1","Language":"German"}]}`)
+	if err != nil || sku != "20046" {
+		t.Fatalf("%q %v", sku, err)
 	}
-	for _, want := range []string{"BypassTPMCheck", "BypassSecureBootCheck", "<Name>takt</Name>", "p&lt;&amp;&gt;&#34;w", `D:\viostor\w11\amd64`, `H:\viostor\w11\amd64`,
-		"TAKTSETUP.PS1", "<PreventDeviceEncryption>true</PreventDeviceEncryption>", "<LogonCount>1</LogonCount>"} {
-		if !strings.Contains(a, want) {
-			t.Errorf("no %q", want)
-		}
+	link, err := x64Link(`{"ProductDownloadOptions":[{"Uri":"https://software.download.prss.microsoft.com/dbazure/Win11_25H2_English_Arm64.iso?t=1","DownloadType":2},{"Uri":"https://software.download.prss.microsoft.com/dbazure/Win11_25H2_English_x64_v2.iso?t=2","DownloadType":1}]}`)
+	if err != nil || !strings.Contains(link, "Win11_25H2_English_x64_v2.iso") {
+		t.Fatalf("%q %v", link, err)
 	}
-	if strings.Contains(a, "<Key>") && strings.Contains(a, "NPPR9") {
-		t.Error("the evaluation takes no product key")
+	if _, err := x64Link(`{"Errors":[{"Value":"Sentinel marked this request as rejected."}]}`); err == nil || !strings.Contains(err.Error(), "refused") {
+		t.Fatalf("a refusal: %v", err)
 	}
-}
-
-func TestEvalLinksPickUSEnglishInPageOrder(t *testing.T) {
-	page := `<a href="https://go.microsoft.com/fwlink/?linkid=2234173">x</a>
-<a href="https://go.microsoft.com/fwlink/?LinkId=2382600&amp;clcid=0x409&amp;culture=en-us&amp;country=us">ISO</a>
-<a href="https://go.microsoft.com/fwlink/?LinkId=2382700&clcid=0x809&culture=en-gb&country=gb">GB</a>
-<a href="https://go.microsoft.com/fwlink/?linkid=2289029&amp;clcid=0x409&amp;culture=en-us&amp;country=us">LTSC</a>
-<a href="https://go.microsoft.com/fwlink/?LinkId=2382600&amp;clcid=0x409&amp;culture=en-us&amp;country=us">again</a>`
-	want := []string{
-		"https://go.microsoft.com/fwlink/?LinkId=2382600&clcid=0x409&culture=en-us&country=us",
-		"https://go.microsoft.com/fwlink/?linkid=2289029&clcid=0x409&culture=en-us&country=us",
+	if !strings.Contains(winFallbackISO.URL, "CLIENT_CONSUMER_x64FRE_en-us.iso") {
+		t.Fatal("the fallback isn't the consumer ISO")
 	}
-	if got := evalLinks(page); !reflect.DeepEqual(got, want) {
-		t.Fatalf("%v", got)
-	}
-	for u, want := range map[string]bool{
-		"https://software-static.download.prss.microsoft.com/dbazure/26300.9457.260913-1737.26h2_ge_release_svc_refresh_CLIENTENTERPRISEEVAL_OEMRET_x64FRE_en-us.iso": true,
-		"https://software-static.download.prss.microsoft.com/dbazure/26300.9457.260913-1737.26h2_ge_release_svc_refresh_CLIENTENTERPRISEEVAL_OEMRET_x64FRE_en-gb.iso": false,
-		"https://x/26100.1742.240906-0331.ge_release_svc_refresh_CLIENT_LTSC_EVAL_x64FRE_en-us.iso":                                                                   false,
-		"https://x/26300.1_CLIENTENTERPRISEEVAL_OEMRET_A64FRE_en-us.iso":                                                                                              false,
-		winFallbackISO.URL: true,
-	} {
-		if isEvalISO(u) != want {
-			t.Errorf("%s: %v", u, !want)
-		}
+	id, _ := newUUID()
+	if len(id) != 36 || id[14] != '4' {
+		t.Fatalf("uuid %s", id)
 	}
 }
 

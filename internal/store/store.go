@@ -73,6 +73,15 @@ CREATE TABLE IF NOT EXISTS job_history (
 );
 CREATE INDEX IF NOT EXISTS idx_history_kind_machine ON job_history(kind, machine);
 DROP TABLE IF EXISTS pass_cache;
+CREATE TABLE IF NOT EXISTS events (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	machine TEXT NOT NULL,
+	kind TEXT NOT NULL,
+	text TEXT NOT NULL,
+	retryable INTEGER NOT NULL DEFAULT 0,
+	at INTEGER NOT NULL,
+	dismissed INTEGER NOT NULL DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS images (
 	repo TEXT NOT NULL,
 	tag TEXT NOT NULL,

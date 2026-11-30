@@ -9,10 +9,12 @@ import (
 
 // The Windows image is installed unattended the way dockur/windows
 // (https://github.com/dockur/windows, MIT licence, Copyright (c) the dockur
-// authors) does it: Microsoft's own Windows 11 Enterprise Evaluation ISO,
-// an answer file that partitions the disk, skips the TPM, Secure Boot and
-// RAM checks through LabConfig, and goes through OOBE without questions.
-// The answer file below is adapted from dockur's win11x64-enterprise.xml;
+// authors) does it, which is how Omarchy's Windows VM gets Windows:
+// Microsoft's own Windows 11 ISO, an answer file that picks Pro with
+// Microsoft's generic installation key (it installs, it doesn't activate),
+// partitions the disk, skips the TPM, Secure Boot and RAM checks through
+// LabConfig, and goes through OOBE without questions.
+// The answer file below is adapted from dockur's win11x64.xml;
 // Takt adds the virtio storage driver, a local account for itself and a
 // first-logon script that starts OpenSSH, over which the build finishes.
 
@@ -104,12 +106,6 @@ const winAnswerTemplate = `<?xml version="1.0" encoding="UTF-8"?>
       </DiskConfiguration>
       <ImageInstall>
         <OSImage>
-          <InstallFrom>
-            <MetaData wcm:action="add">
-              <Key>/IMAGE/INDEX</Key>
-              <Value>1</Value>
-            </MetaData>
-          </InstallFrom>
           <InstallTo>
             <DiskID>0</DiskID>
             <PartitionID>3</PartitionID>
@@ -130,7 +126,8 @@ const winAnswerTemplate = `<?xml version="1.0" encoding="UTF-8"?>
         <FullName>Takt</FullName>
         <Organization>Takt</Organization>
         <ProductKey>
-          <WillShowUI>Never</WillShowUI>
+          <Key>VK7JG-NPHTM-C97JM-9MPGT-3V66T</Key>
+          <WillShowUI>OnError</WillShowUI>
         </ProductKey>
       </UserData>
       <EnableFirewall>true</EnableFirewall>
@@ -292,10 +289,19 @@ type winSetupStep struct {
 }
 
 // winSetupSteps install Git for Windows (with its bash on PATH, as on
-// GitHub's runners) and long paths, and turn off what would run in the
-// background of a job: sleep, Windows Update, indexing, scheduled defrag,
-// and Defender scanning the job's checkout and caches.
-var winSetupSteps = []winSetupStep{
+// GitHub's runners) and long paths, the boot task that starts a job's own
+// Takt worker from its join disc (as the takt account, whose password
+// mustn't expire under it), and turn off what would run in the background
+// of a job: sleep, Windows Update, indexing, scheduled defrag, and Defender
+// scanning the job's checkout and caches.
+func winSetupSteps(password string) []winSetupStep {
+	return append([]winSetupStep{
+		{"keeping the account's password from expiring", `net accounts /maxpwage:unlimited`, true},
+		{"installing the boot task that starts a job's Takt worker", `copy /y C:\takt\setup\TAKTBOOT.CMD C:\takt\boot.cmd && schtasks /Create /TN TaktWorker /SC ONSTART /RU takt /RP "` + password + `" /RL HIGHEST /TR C:\takt\boot.cmd /F`, true},
+	}, winBaseSteps...)
+}
+
+var winBaseSteps = []winSetupStep{
 	{"installing Git for Windows", `start "" /wait C:\takt\setup\GIT.EXE /VERYSILENT /NORESTART /NOCANCEL /SP- /SUPPRESSMSGBOXES /o:PathOption=Cmd`, true},
 	{"checking Git", `"C:\Program Files\Git\cmd\git.exe" --version`, true},
 	{"putting Git and its bash on PATH", powershellCommand(`$p = [Environment]::GetEnvironmentVariable('Path', 'Machine'); foreach ($d in 'C:\Program Files\Git\cmd', 'C:\Program Files\Git\bin') { if (($p -split ';') -notcontains $d) { $p = "$p;$d" } }; [Environment]::SetEnvironmentVariable('Path', $p, 'Machine')`), true},
@@ -308,3 +314,21 @@ var winSetupSteps = []winSetupStep{
 	{"keeping Defender out of the checkout and caches", `powershell.exe -NoProfile -NonInteractive -Command "Add-MpPreference -ExclusionPath C:\w, C:\Users\takt"`, false},
 	{"ending the automatic logon", `reg add "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon" /v AutoAdminLogon /t REG_SZ /d 0 /f && (reg delete "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon" /v DefaultPassword /f 2>nul & exit /b 0)`, false},
 }
+
+// winBootScript is C:\takt\boot.cmd, which the TaktWorker task runs at every
+// boot: in a job's VM it finds the join disc (TAKTJOIN.JSON and the
+// coordinator's TAKT.EXE), and runs that build as the VM's worker for its
+// one job. A VM without the disc (the image's build, its test boot) has
+// nothing to do.
+const winBootScript = "@echo off\r\n" +
+	"rem Takt: start this VM's worker for its job, from the join disc.\r\n" +
+	"for /l %%i in (1,1,60) do (\r\n" +
+	"  for %%d in (D E F G H I J K L) do (\r\n" +
+	"    if exist %%d:\\TAKTJOIN.JSON (\r\n" +
+	"      copy /y %%d:\\TAKT.EXE C:\\takt\\takt.exe >nul\r\n" +
+	"      C:\\takt\\takt.exe worker ephemeral %%d:\\TAKTJOIN.JSON > C:\\takt\\worker.log 2>&1\r\n" +
+	"      exit /b\r\n" +
+	"    )\r\n" +
+	"  )\r\n" +
+	"  ping -n 3 127.0.0.1 >nul\r\n" +
+	")\r\n"

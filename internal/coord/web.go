@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"strconv"
 	"time"
 )
 
@@ -151,6 +152,46 @@ func (c *Coordinator) WebHandler() http.Handler {
 			return
 		}
 		writeJSON(w, map[string]any{"machine": req.Machine, "seconds": int(took.Seconds())}, nil)
+	})
+	// The event log: dismiss a line, or retry what failed (the machine
+	// starts it again now).
+	event := func(w http.ResponseWriter, r *http.Request, what string) (int64, bool) {
+		host, _, _ := net.SplitHostPort(r.RemoteAddr)
+		if ip := net.ParseIP(host); ip == nil || !ip.IsLoopback() || r.Header.Get("X-Takt") != "1" {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusForbidden)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": what + " works only from this machine's dashboard"})
+			return 0, false
+		}
+		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		if err != nil {
+			http.Error(w, `{"error":"which event?"}`, http.StatusBadRequest)
+			return 0, false
+		}
+		return id, true
+	}
+	mux.HandleFunc("POST /api/events/{id}/dismiss", func(w http.ResponseWriter, r *http.Request) {
+		id, ok := event(w, r, "dismissing an event")
+		if !ok {
+			return
+		}
+		if err := c.store.DismissEvent(id); err != nil {
+			conflict(w, err)
+			return
+		}
+		c.triggerTick()
+		writeJSON(w, map[string]any{"id": id, "dismissed": true}, nil)
+	})
+	mux.HandleFunc("POST /api/events/{id}/retry", func(w http.ResponseWriter, r *http.Request) {
+		id, ok := event(w, r, "retrying")
+		if !ok {
+			return
+		}
+		if err := c.retryEvent(id); err != nil {
+			conflict(w, err)
+			return
+		}
+		writeJSON(w, map[string]any{"id": id, "retrying": true}, nil)
 	})
 	mux.HandleFunc("GET /events", func(w http.ResponseWriter, r *http.Request) {
 		flusher, ok := w.(http.Flusher)

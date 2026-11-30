@@ -28,31 +28,37 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-// A worker on a KVM host builds its Windows image itself, the way
-// dockur/windows (MIT) gets Windows: the ISO comes from Microsoft's own
-// servers (the Evaluation Center's download links), and Windows installs
-// unattended from an answer file (winunattend.go). No image is kept
-// anywhere else. The steps, each shown on the dashboard:
+// One KVM host builds the fleet's Windows image (winkeep.go hands out the
+// lease), the way Omarchy's Windows VM gets Windows through dockur/windows
+// (MIT): Windows 11 Pro, the ISO from Microsoft's own download servers
+// through the API behind microsoft.com/software-download/windows11, and
+// Windows installed unattended from an answer file (winunattend.go). The
+// steps, each shown on the dashboard:
 //
-//  1. downloading: Windows 11 Enterprise Evaluation (about 8 GB), the
-//     virtio-win drivers (Fedora's), Git for Windows and Win32-OpenSSH;
+//  1. downloading: Windows 11 (about 7.7 GB), the virtio-win drivers
+//     (Fedora's), Git for Windows and Win32-OpenSSH;
 //  2. installing: Windows Setup in a VM, from the ISO and an answer disc,
 //     until the first logon starts OpenSSH;
-//  3. setting up: the rest over SSH (Git, no sleep or updates), then a
-//     clean shutdown;
-//  4. checking: a clone boots and answers, as a job's VM would.
+//  3. setting up: the rest over SSH (Git, the boot task that starts a
+//     job's own Takt worker, no sleep or updates), then a clean shutdown;
+//  4. checking: a clone boots and answers, as a job's VM would;
+//  5. sharing: the disk, compressed, goes to the coordinator's registry,
+//     where the other hosts pull it from.
 //
-// The image then replaces the current one. The evaluation runs 90 days,
-// so the worker builds a new one from 85 days on (winvm.go).
+// Windows stays unactivated: it runs indefinitely that way, which suits
+// VMs that live for one job. A failed build is tried again quietly later.
 
 var (
-	// winEvalPage is the Evaluation Center page with the ISO's links.
-	winEvalPage = "https://www.microsoft.com/en-us/evalcenter/download-windows-11-enterprise"
-	// winFallbackISO is the ISO when the page gives no link: the one
+	// winDownloadPage is the page the download API expects as referrer;
+	// winProductEdition is its Windows 11 edition, as dockur names it.
+	winDownloadPage   = "https://www.microsoft.com/en-us/software-download/windows11"
+	winProductEdition = "3321"
+	// winFallbackISO is the ISO when the API gives no link (Microsoft
+	// refuses automated requests from some addresses): the one
 	// dockur/windows' catalog lists, with its checksum.
 	winFallbackISO = struct{ URL, SHA256 string }{
-		"https://software-static.download.prss.microsoft.com/dbazure/888969d5-f34g-4e03-ac9d-1f9786c66749/26200.6584.250915-1905.25h2_ge_release_svc_refresh_CLIENTENTERPRISEEVAL_OEMRET_x64FRE_en-us.iso",
-		"a61adeab895ef5a4db436e0a7011c92a2ff17bb0357f58b13bbc4062e535e7b9",
+		"https://software-static.download.prss.microsoft.com/dbazure/888969d5-f34g-4e03-ac9d-1f9786c66749/26200.6584.250915-1905.25h2_ge_release_svc_refresh_CLIENT_CONSUMER_x64FRE_en-us.iso",
+		"d141f6030fed50f75e2b03e1eb2e53646c4b21e5386047cb860af5223f102a32",
 	}
 	winVirtioURL = "https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/stable-virtio/virtio-win.iso"
 
@@ -63,41 +69,15 @@ var (
 	winOpenSSHAsset   = regexp.MustCompile(`^OpenSSH-Win64-v[0-9.]+\.msi$`)
 	winOpenSSHFallbck = "https://github.com/PowerShell/Win32-OpenSSH/releases/download/10.4.0.0p1-Preview/OpenSSH-Win64-v10.4.0.0.msi"
 
-	// A browser's user agent for Microsoft, whose pages answer scripts
+	// A browser's user agent for Microsoft, whose servers answer scripts
 	// differently; a plain one elsewhere, as fedorapeople.org puts browsers
 	// through a bot check (Anubis) and hands them a web page instead.
 	winBrowserAgent = "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0"
 	winPlainAgent   = "takt"
 
-	winFwlinkRe  = regexp.MustCompile(`(?i)https://go\.microsoft\.com/fwlink(?:/p)?/\?[^"'<>\s]+`)
-	winEvalISORe = regexp.MustCompile(`(?i)CLIENTENTERPRISEEVAL.*x64FRE_en-us\.iso$`)
+	winOVTokenRe = regexp.MustCompile(`[?&]w=([A-Fa-f0-9]+)`)
+	winOVTicksRe = regexp.MustCompile(`rticks="\+?([0-9]+)`)
 )
-
-// evalLinks are the page's download links for US English, in page order:
-// Microsoft lists the x64 Enterprise ISO first, then LTSC and ARM.
-func evalLinks(page string) []string {
-	page = strings.NewReplacer("&amp;", "&", "&#38;", "&").Replace(page)
-	var links []string
-	seen := map[string]bool{}
-	for _, l := range winFwlinkRe.FindAllString(page, -1) {
-		low := strings.ToLower(l)
-		if !strings.Contains(low, "culture=en-us") || !strings.Contains(low, "country=us") || seen[low] {
-			continue
-		}
-		seen[low] = true
-		links = append(links, l)
-	}
-	return links
-}
-
-// isEvalISO says whether a resolved download is the x64 Enterprise
-// Evaluation ISO in US English (not LTSC, IoT or ARM).
-func isEvalISO(u string) bool {
-	if p, err := url.Parse(u); err == nil {
-		u = p.Path
-	}
-	return winEvalISORe.MatchString(path.Base(u))
-}
 
 var winHTTP = &http.Client{
 	// fedorapeople.org redirects to plain http: stay on https.
@@ -129,28 +109,127 @@ func winRequest(ctx context.Context, method, u string) (*http.Response, error) {
 	return winHTTP.Do(req)
 }
 
-// resolveWindowsISO finds the ISO's URL: the Evaluation Center's link that
-// resolves to the x64 Enterprise ISO, else the catalogued one (whose
-// checksum is known).
+// resolveWindowsISO finds the ISO's URL: a fresh link from Microsoft's
+// download API, else the catalogued ISO (whose checksum is known).
 func resolveWindowsISO(ctx context.Context, log io.Writer) (u, sum string) {
-	if resp, err := winRequest(ctx, "GET", winEvalPage); err == nil {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
-		resp.Body.Close()
-		for _, l := range evalLinks(string(body)) {
-			hr, err := winRequest(ctx, "HEAD", l)
-			if err != nil {
-				continue
-			}
-			hr.Body.Close()
-			if hr.StatusCode < 400 && isEvalISO(hr.Request.URL.String()) {
-				return hr.Request.URL.String(), ""
-			}
-		}
-		fmt.Fprintln(log, "takt: the Evaluation Center page gave no x64 Enterprise link; using the catalogued ISO")
-	} else {
-		fmt.Fprintf(log, "takt: the Evaluation Center page: %v; using the catalogued ISO\n", err)
+	link, err := windowsDownloadLink(ctx)
+	if err == nil {
+		return link, ""
 	}
+	fmt.Fprintf(log, "takt: Microsoft's download API: %v; using the catalogued ISO\n", err)
 	return winFallbackISO.URL, winFallbackISO.SHA256
+}
+
+// windowsDownloadLink asks Microsoft's software download API for the
+// Windows 11 x64 ISO in US English, as the download page does (and as
+// dockur's mido.sh does): register a session, answer the page's
+// fingerprinting script, ask for the language's SKU, then for its link.
+func windowsDownloadLink(ctx context.Context) (string, error) {
+	session, err := newUUID()
+	if err != nil {
+		return "", err
+	}
+	get := func(u string, referer bool) (string, error) {
+		req, err := http.NewRequestWithContext(ctx, "GET", u, nil)
+		if err != nil {
+			return "", err
+		}
+		req.Header.Set("User-Agent", winBrowserAgent)
+		if referer {
+			req.Header.Set("Referer", winDownloadPage)
+		}
+		resp, err := winHTTP.Do(req)
+		if err != nil {
+			return "", err
+		}
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		if resp.StatusCode >= 400 {
+			return "", fmt.Errorf("%s: %s", resp.Request.URL.Host, resp.Status)
+		}
+		return string(body), nil
+	}
+	const instance = "560dc9f3-1aa5-4a2f-b63c-9e18f8d0e175"
+	if _, err := get("https://vlscppe.microsoft.com/tags?org_id=y6jn8c31&session_id="+session, false); err != nil {
+		return "", err
+	}
+	ov, err := get("https://ov-df.microsoft.com/mdt.js?instanceId="+instance+"&PageId=si&session_id="+session, false)
+	if err != nil {
+		return "", err
+	}
+	w, ticks := winOVTokenRe.FindStringSubmatch(ov), winOVTicksRe.FindStringSubmatch(ov)
+	if w == nil || ticks == nil {
+		return "", errors.New("no session data from ov-df.microsoft.com")
+	}
+	time.Sleep(200 * time.Millisecond)
+	if _, err := get(fmt.Sprintf("https://ov-df.microsoft.com/?session_id=%s&CustomerId=%s&PageId=si&w=%s&mdt=%d&rticks=%s", session, instance, w[1], time.Now().UnixMilli(), ticks[1]), false); err != nil {
+		return "", err
+	}
+	api := "https://www.microsoft.com/software-download-connector/api/"
+	skus, err := get(api+"getskuinformationbyproductedition?profile=606624d44113&ProductEditionId="+winProductEdition+"&SKU=undefined&friendlyFileName=undefined&Locale=en-US&sessionID="+session, true)
+	if err != nil {
+		return "", err
+	}
+	sku, err := englishSKU(skus)
+	if err != nil {
+		return "", err
+	}
+	links, err := get(api+"GetProductDownloadLinksBySku?profile=606624d44113&ProductEditionId=undefined&SKU="+sku+"&friendlyFileName=undefined&Locale=en-US&sessionID="+session, true)
+	if err != nil {
+		return "", err
+	}
+	return x64Link(links)
+}
+
+// englishSKU picks US English from the API's SKUs.
+func englishSKU(body string) (string, error) {
+	var r struct {
+		Skus []struct {
+			ID       string `json:"Id"`
+			Language string `json:"Language"`
+		} `json:"Skus"`
+	}
+	if err := json.Unmarshal([]byte(body), &r); err != nil {
+		return "", fmt.Errorf("the SKU list isn't JSON: %s", firstLine(body))
+	}
+	for _, s := range r.Skus {
+		if s.Language == "English" || s.Language == "English (United States)" {
+			return s.ID, nil
+		}
+	}
+	return "", errors.New("no US English SKU")
+}
+
+// x64Link picks the x64 ISO from the API's download options (type 1).
+func x64Link(body string) (string, error) {
+	if strings.Contains(body, "Sentinel marked this request as rejected") || strings.Contains(body, "unable to complete your request") {
+		return "", errors.New("Microsoft refused the automated download from this address")
+	}
+	var r struct {
+		Options []struct {
+			URI  string `json:"Uri"`
+			Type int    `json:"DownloadType"`
+		} `json:"ProductDownloadOptions"`
+	}
+	if err := json.Unmarshal([]byte(body), &r); err != nil {
+		return "", fmt.Errorf("the download links aren't JSON: %s", firstLine(body))
+	}
+	for _, o := range r.Options {
+		if o.Type == 1 && strings.HasPrefix(o.URI, "https://") && strings.Contains(o.URI, "x64") {
+			return o.URI, nil
+		}
+	}
+	return "", errors.New("no x64 ISO among the download links")
+}
+
+func newUUID() (string, error) {
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	b[6] = b[6]&0x0f | 0x40
+	b[8] = b[8]&0x3f | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:]), nil
 }
 
 // latestAsset is the download URL of the newest release's asset matching
@@ -296,45 +375,118 @@ func allocatedBytes(p string) int64 {
 // winBuilder is one image build: its state goes to dir/build.json for the
 // dashboard, its log to log.
 type winBuilder struct {
-	dir   string
-	log   io.Writer
-	mu    sync.Mutex
-	state winBuildState
+	dir      string
+	log      io.Writer
+	lease    bool // report progress to the coordinator: this host holds the build lease
+	mu       sync.Mutex
+	state    winBuildState
+	reported time.Time
 }
 
 func (b *winBuilder) set(f func(*winBuildState)) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	phase := b.state.Phase
 	f(&b.state)
 	writeWinBuildState(b.dir, b.state)
+	// The other hosts wait on this build and show how far it is.
+	if b.lease && (phase != b.state.Phase || time.Since(b.reported) > 30*time.Second) {
+		b.reported = time.Now()
+		detail, pct := b.state.progress()
+		go func() { _, _ = askLease("progress", detail, pct, 0) }()
+	}
 }
 
 func (b *winBuilder) say(format string, a ...any) {
 	fmt.Fprintf(b.log, time.Now().Format("15:04:05")+" takt: "+format+"\n", a...)
 }
 
-// BuildWindowsImage builds a Windows image in dir and makes it current.
-// One build runs at a time (dir/build.lock).
-func BuildWindowsImage(ctx context.Context, dir string, log io.Writer) error {
+// lockImageDir takes dir/build.lock, which a build or a pull holds.
+func lockImageDir(dir string) (func(), error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
+		return nil, err
 	}
 	lock, err := os.OpenFile(filepath.Join(dir, "build.lock"), os.O_CREATE|os.O_RDWR, 0o644)
 	if err != nil {
+		return nil, err
+	}
+	if syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
+		lock.Close()
+		return nil, errWinBuildRunning
+	}
+	return func() { lock.Close() }, nil
+}
+
+// winRetryDelay is how long after its nth failure in a row a host tries
+// to get the image again: 10 minutes, 30 minutes, 2 hours, then every 6.
+func winRetryDelay(n int) time.Duration {
+	switch {
+	case n <= 1:
+		return 10 * time.Minute
+	case n == 2:
+		return 30 * time.Minute
+	case n == 3:
+		return 2 * time.Hour
+	}
+	return 6 * time.Hour
+}
+
+// failed records a failed build or pull for a quiet retry later, frees the
+// lease, and tells the coordinator once.
+func (b *winBuilder) failed(what string, err error, before winBuildState) {
+	n := before.Failures + 1
+	next := time.Now().Add(winRetryDelay(n))
+	reason := firstLine(err.Error())
+	b.say("%s failed: %v; trying again at %s", what, err, next.Local().Format("15:04"))
+	b.lease = false
+	b.set(func(s *winBuildState) {
+		*s = winBuildState{Error: reason, FailedAt: time.Now(), Failures: n, NextTry: next}
+	})
+	_, _ = askLease("failed", reason, 0, 0)
+	if ReportEvent != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		_ = ReportEvent(ctx, "image", fmt.Sprintf("%s failed: %s; Takt tries again at %s", what, reason, next.Local().Format("15:04")))
+	}
+}
+
+// BuildWindowsImage builds a Windows image in dir, makes it current, and
+// shares it through the coordinator's registry. One build or pull runs at
+// a time (dir/build.lock).
+func BuildWindowsImage(ctx context.Context, dir string, log io.Writer) error {
+	unlock, err := lockImageDir(dir)
+	if err != nil {
 		return err
 	}
-	defer lock.Close()
-	if syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
-		return errWinBuildRunning
+	defer unlock()
+	before := readWinBuildState(dir)
+	b := &winBuilder{dir: dir, log: log, lease: true}
+	start := time.Now()
+	if err := b.build(ctx); err != nil {
+		b.failed("the Windows image build", err, before)
+		return err
 	}
+	_, _ = askLease("ready", "", 0, 0)
+	b.say("the image is ready after %s", time.Since(start).Round(time.Second))
+	b.set(func(s *winBuildState) { *s = winBuildState{} })
+	return nil
+}
+
+// PullWindowsImageInto fetches the fleet's image into dir (see winkeep.go).
+func PullWindowsImageInto(ctx context.Context, dir, tag string, log io.Writer) error {
+	unlock, err := lockImageDir(dir)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	before := readWinBuildState(dir)
 	b := &winBuilder{dir: dir, log: log}
 	start := time.Now()
-	err = b.build(ctx)
-	if err != nil {
-		b.say("the build failed after %s: %v", time.Since(start).Round(time.Second), err)
-		b.set(func(s *winBuildState) { *s = winBuildState{Error: firstLine(err.Error()), FailedAt: time.Now()} })
+	if err := PullWindowsImage(ctx, dir, tag, b.say, b.set); err != nil {
+		b.failed("downloading the Windows image", err, before)
 		return err
 	}
+	_, _ = askLease("ready", "", 0, 0)
 	b.say("the image is ready after %s", time.Since(start).Round(time.Second))
 	b.set(func(s *winBuildState) { *s = winBuildState{} })
 	return nil
@@ -444,7 +596,7 @@ func (b *winBuilder) build(ctx context.Context) error {
 	// 3. Set up over SSH, then shut down cleanly.
 	b.say("Windows is up; setting it up over SSH")
 	b.set(func(s *winBuildState) { *s = winBuildState{Phase: "setting up"} })
-	for _, step := range winSetupSteps {
+	for _, step := range winSetupSteps(password) {
 		b.say("%s", step.What)
 		code, err := winRun(ctx, cl, step.Command, nil, b.log)
 		if err != nil {
@@ -467,11 +619,27 @@ func (b *winBuilder) build(ctx context.Context) error {
 	_ = os.Remove(answer)
 
 	// 4. A clone boots and answers, as a job's would.
-	b.say("starting a test VM from the new image")
 	b.set(func(s *winBuildState) { *s = winBuildState{Phase: "checking"} })
 	img.BuiltAt = time.Now()
+	if err := checkWinImage(ctx, b.dir, stamp, &img, b.say); err != nil {
+		return err
+	}
+	if err := makeCurrent(b.dir, stamp, img); err != nil {
+		return err
+	}
+	ok = true
+
+	// 5. Share it, so the other hosts pull it instead of building it.
+	b.share(ctx, img)
+	return nil
+}
+
+// checkWinImage boots a clone of img as a job's VM would be and checks it
+// answers, has Git and bash, and has the boot task for a job's worker.
+func checkWinImage(ctx context.Context, dir, stamp string, img *winImage, say func(string, ...any)) error {
+	say("starting a test VM from the new image")
 	t0 := time.Now()
-	vm, err := startWinVM(ctx, img, winCheckPrefix+stamp, filepath.Join(b.dir, "check-"+stamp), 2, 4096)
+	vm, err := startWinVM(ctx, *img, winCheckPrefix+stamp, filepath.Join(dir, "check-"+stamp), 2, 4096, nil)
 	if err != nil {
 		return fmt.Errorf("test VM: %w", err)
 	}
@@ -480,34 +648,88 @@ func (b *winBuilder) build(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("the test VM didn't answer over SSH: %w", err)
 	}
+	defer tc.Close()
 	img.BootSec = time.Since(t0).Seconds()
-	out, err := winRunOutput(ctx, tc, "ver && git --version && where bash", nil)
-	tc.Close()
+	out, err := winRunOutput(ctx, tc, `ver && git --version && where bash && schtasks /Query /TN TaktWorker >nul && echo boot task: ok`, nil)
 	if err != nil {
 		return fmt.Errorf("the test VM: %w", err)
 	}
-	b.say("the test VM answered after %.0fs:\n%s", img.BootSec, strings.TrimSpace(out))
+	say("the test VM answered after %.0fs:\n%s", img.BootSec, strings.TrimSpace(out))
 	img.Windows = windowsVersion(out)
-	vm.stop()
+	return nil
+}
 
-	// The image is ready: point current at it.
+// makeCurrent writes img's image.json and points dir/current at it.
+func makeCurrent(dir, stamp string, img winImage) error {
 	raw, _ := json.MarshalIndent(img, "", "  ")
-	if err := os.WriteFile(filepath.Join(vdir, "image.json"), raw, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(img.Dir, "image.json"), raw, 0o644); err != nil {
 		return err
 	}
-	tmp := filepath.Join(b.dir, "current.tmp")
+	tmp := filepath.Join(dir, "current.tmp")
 	_ = os.Remove(tmp)
 	if err := os.Symlink(filepath.Join("images", stamp), tmp); err != nil {
 		return err
 	}
-	if err := os.Rename(tmp, filepath.Join(b.dir, "current")); err != nil {
+	if err := os.Rename(tmp, filepath.Join(dir, "current")); err != nil {
 		return err
 	}
-	ok = true
 	if os.Getenv("TAKT_PROBE_NO_CACHE") != "1" { // a test build leaves the worker's cache alone
 		RefreshStaticProbe() // offer windows now, not at the next refresh
 	}
 	return nil
+}
+
+// share compresses the image's disk and pushes the image to the
+// coordinator's registry, when the coordinator can hold it. Without that,
+// the other hosts build their own; this host keeps its image either way.
+func (b *winBuilder) share(ctx context.Context, img winImage) {
+	reply, err := askLease("share", "", 0, allocatedBytes(img.disk()))
+	if err != nil {
+		if !errors.Is(err, ErrNoLease) {
+			b.say("not sharing the image: %v", err)
+		}
+		return
+	}
+	if !reply.Share {
+		b.say("the coordinator can't hold the image (%s); the other hosts build their own", reply.Why)
+		return
+	}
+	acc := winImageRegistry(reply)
+	if acc == nil {
+		b.say("not sharing the image: no way to reach the coordinator's registry")
+		_, _ = askLease("failed", "no registry", 0, 0)
+		return
+	}
+	shareDir := filepath.Join(img.Dir, "share")
+	_ = os.MkdirAll(shareDir, 0o755)
+	defer os.RemoveAll(shareDir)
+	b.set(func(s *winBuildState) { *s = winBuildState{Phase: "sharing"} })
+	b.say("compressing the disk to share it")
+	t0 := time.Now()
+	if out, err := exec.CommandContext(ctx, "qemu-img", "convert", "-c", "-m", "8", "-W", "-O", "qcow2", "-o", "compression_type=zstd", img.disk(), filepath.Join(shareDir, "disk.qcow2")).CombinedOutput(); err != nil {
+		b.say("not sharing the image: qemu-img: %v: %s", err, strings.TrimSpace(string(out)))
+		_, _ = askLease("failed", "compress", 0, 0)
+		return
+	}
+	b.say("compressed to %s in %s; pushing it to the coordinator", humanBytes(fileSize(filepath.Join(shareDir, "disk.qcow2"))), time.Since(t0).Round(time.Second))
+	addr, closeProxy, err := openRegistry(ctx, *acc)
+	if err != nil {
+		b.say("not sharing the image: %v", err)
+		_, _ = askLease("failed", "registry", 0, 0)
+		return
+	}
+	defer closeProxy()
+	t0 = time.Now()
+	tag := WinImageTag(winImageFormat, runtime.GOARCH)
+	if err := pushWindowsImage(ctx, "http://"+addr, img, shareDir, tag, func(done, total int64) {
+		b.set(func(s *winBuildState) { s.Done, s.Total = done, total })
+	}); err != nil {
+		b.say("not sharing the image: %v", err)
+		_, _ = askLease("failed", "push", 0, 0)
+		return
+	}
+	b.say("shared as %s:%s in %s", WinImageRepo, tag, time.Since(t0).Round(time.Second))
+	_, _ = askLease("done", tag, 0, 0)
 }
 
 // winBootKeyPresses is how many seconds of the install disc's boot prompt
@@ -693,6 +915,7 @@ func writeAnswerDisc(dst, password, pubKey, gitExe, sshMSI string) error {
 		{Name: "AUTOUNATTEND.XML", Data: []byte(winAnswerFile(password))},
 		{Name: "TAKTSETUP.PS1", Data: []byte(winFirstLogonScript)},
 		{Name: "TAKT.PUB", Data: []byte(pubKey + "\n")},
+		{Name: "TAKTBOOT.CMD", Data: []byte(winBootScript)},
 		{Name: "GIT.EXE", Path: gitExe},
 		{Name: "OPENSSH.MSI", Path: sshMSI},
 	}, time.Now())
@@ -702,30 +925,47 @@ func writeAnswerDisc(dst, password, pubKey, gitExe, sshMSI string) error {
 	return err
 }
 
-// runWindowsImageCLI is `takt worker windows-image <build|status>`.
+// runWindowsImageCLI is `takt worker windows-image <build|pull TAG|status>`.
 func runWindowsImageCLI(args []string) int {
-	dir, _ := windowsImageDir()
+	dir := windowsImageDir()
 	if len(args) == 0 {
 		args = []string{"status"}
 	}
-	switch args[0] {
-	case "build":
+	logTo := func() (io.Writer, func(), error) {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
-			fmt.Fprintln(os.Stderr, "takt worker windows-image:", err)
-			return 1
+			return nil, nil, err
 		}
-		logf, err := os.OpenFile(filepath.Join(dir, "build.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+		f, err := os.OpenFile(filepath.Join(dir, "build.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+		if err != nil {
+			return nil, nil, err
+		}
+		return io.MultiWriter(f, os.Stderr), func() { f.Close() }, nil
+	}
+	switch {
+	case args[0] == "build" || args[0] == "pull" && len(args) == 2:
+		w, done, err := logTo()
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "takt worker windows-image:", err)
 			return 1
 		}
-		defer logf.Close()
-		if err := BuildWindowsImage(context.Background(), dir, io.MultiWriter(logf, os.Stderr)); err != nil {
+		defer done()
+		if args[0] == "build" {
+			err = BuildWindowsImage(context.Background(), dir, w)
+		} else {
+			err = PullWindowsImageInto(context.Background(), dir, args[1], w)
+		}
+		if err != nil {
 			fmt.Fprintln(os.Stderr, "takt worker windows-image:", err)
 			return 1
 		}
 		return 0
-	case "status":
+	case args[0] == "retry":
+		if err := RetryWindowsImage(); err != nil {
+			fmt.Fprintln(os.Stderr, "takt worker windows-image retry:", err)
+			return 1
+		}
+		return 0
+	case args[0] == "status":
 		fmt.Println("image dir:", dir)
 		if item, bad := winHostItem(checkWindowsHost()); bad {
 			fmt.Printf("%s: %s (fix: %s)\n", item.What, item.Detail, item.Fix)
@@ -734,23 +974,16 @@ func runWindowsImageCLI(args []string) int {
 		if cur != nil {
 			fmt.Printf("current: %s, built %s, %s, boots in %.0fs\n", cur.Dir, cur.BuiltAt.Local().Format("2 Jan 2006 15:04"), cur.Windows, cur.BootSec)
 		}
-		plan := planWindowsImage(time.Now(), cur, readWinBuildState(dir), winBuildRunning(dir))
+		st := readWinBuildState(dir)
+		plan := planWindowsImage(time.Now(), cur, st, winBuildRunning(dir), readKeeperNote(dir))
 		if plan.Note != nil {
 			fmt.Printf("%s: %s\n", plan.Note.What, plan.Note.Detail)
 		}
+		if st.Error != "" {
+			fmt.Printf("last failure: %s; next try %s\n", st.Error, st.NextTry.Local().Format("2 Jan 15:04"))
+		}
 		return 0
 	}
-	fmt.Fprintln(os.Stderr, "usage: takt worker windows-image <build|status>")
+	fmt.Fprintln(os.Stderr, "usage: takt worker windows-image <build|pull TAG|status>")
 	return 2
-}
-
-// windowsVersion is the line ver prints ("Microsoft Windows [Version
-// 10.0.26300.9457]") from a command's output.
-func windowsVersion(out string) string {
-	for _, l := range strings.Split(out, "\n") {
-		if l = strings.TrimSpace(l); strings.HasPrefix(l, "Microsoft Windows") {
-			return l
-		}
-	}
-	return ""
 }

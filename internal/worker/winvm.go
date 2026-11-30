@@ -19,6 +19,7 @@ import (
 	"syscall"
 	"time"
 
+	"takt.now/takt/internal/datadir"
 	"takt.now/takt/internal/gitship"
 	"takt.now/takt/internal/model"
 )
@@ -42,15 +43,9 @@ const (
 	winCheckPrefix = "takt-wincheck-" // the build's test boot
 
 	// winImageFormat changes when an image built by an older Takt can't
-	// serve jobs any more; such an image is rebuilt.
-	winImageFormat = 1
-
-	// The evaluation image runs 90 days from its install. Takt builds a new
-	// one from 85 days, keeps the old one until it is ready, and stops
-	// offering Windows at 90.
-	winRebuildAge = 85 * 24 * time.Hour
-	winExpireAge  = 90 * 24 * time.Hour
-	winRetryAfter = time.Hour
+	// serve jobs any more; such an image is rebuilt. 2: Windows 11 Pro, with
+	// the boot task that starts a job's own worker.
+	winImageFormat = 2
 
 	// winMinFreeGB is what a build needs: the ISO (8 GB), the drivers, and
 	// the installed image (about 25 GB) with room to spare.
@@ -69,25 +64,9 @@ func windowsVMsWanted() bool {
 	return err == nil
 }
 
-// windowsImageDir is where the image lives: on the scratch disk when the
-// machine has one (never the root disk on chalk and flow), else in the
-// worker's cache, which onRootDisk says.
-func windowsImageDir() (dir string, onRootDisk bool) {
-	if d := os.Getenv("TAKT_WINDOWS_IMAGE_DIR"); d != "" {
-		return d, false
-	}
-	if isMountPoint("/mnt/scratch-disk") {
-		return "/mnt/scratch-disk/takt/images/windows", false
-	}
-	return filepath.Join(gitship.WorkerCacheDir(), "images", "windows"), true
-}
-
-func isMountPoint(dir string) bool {
-	var a, b syscall.Stat_t
-	if syscall.Stat(dir, &a) != nil || syscall.Stat(filepath.Dir(dir), &b) != nil {
-		return false
-	}
-	return a.Dev != b.Dev
+// windowsImageDir is where the image lives: in Takt's data directory.
+func windowsImageDir() string {
+	return filepath.Join(datadir.Dir(), "images", "windows")
 }
 
 // winImage is a built image: its directory holds disk.qcow2, vars.fd (the
@@ -109,10 +88,9 @@ func (w winImage) disk() string { return filepath.Join(w.Dir, "disk.qcow2") }
 func (w winImage) vars() string { return filepath.Join(w.Dir, "vars.fd") }
 func (w winImage) key() string  { return filepath.Join(w.Dir, "id_ed25519") }
 
-// usable says whether jobs can run in w at now: built by this Takt's
-// format and within its evaluation.
-func (w *winImage) usable(now time.Time) bool {
-	return w != nil && w.Format == winImageFormat && now.Sub(w.BuiltAt) < winExpireAge
+// usable says whether jobs can run in w: an image of this Takt's format.
+func (w *winImage) usable() bool {
+	return w != nil && w.Format == winImageFormat
 }
 
 // currentWindowsImage reads the image dir/current points at, or nil.
@@ -145,6 +123,8 @@ type winBuildState struct {
 	Total    int64     `json:"total,omitempty"`
 	Error    string    `json:"error,omitempty"`
 	FailedAt time.Time `json:"failed_at,omitempty"`
+	Failures int       `json:"failures,omitempty"` // in a row; the next try waits longer each time
+	NextTry  time.Time `json:"next_try,omitempty"`
 	Updated  time.Time `json:"updated"`
 }
 
@@ -166,6 +146,14 @@ func (s winBuildState) progress() (string, int) {
 		return "setting up Windows: Git, no sleep or updates", 0
 	case "checking":
 		return "starting a test VM from the new image", 0
+	case "sharing":
+		if s.Total > 0 {
+			pct := int(s.Done * 100 / s.Total)
+			return fmt.Sprintf("sharing the image with the other hosts %d%% of %s", pct, humanBytes(s.Total)), pct
+		}
+		return "compressing the image to share it", 0
+	case "unpacking":
+		return "unpacking the Windows image", 0
 	}
 	return "starting", 0
 }
@@ -209,41 +197,6 @@ func winBuildRunning(dir string) bool {
 	}
 	_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
 	return false
-}
-
-// winImagePlan is what the worker does about its Windows image now.
-type winImagePlan struct {
-	Ready bool             // jobs can run here
-	Build bool             // start a build now
-	Note  *model.ReadyItem // what the dashboard says, if anything
-}
-
-// planWindowsImage is the image's state machine. No image: build one
-// (downloading, installing, setting up, checking), then ready. From 85 days
-// a new one is built beside it, and it stays ready until the new one
-// replaces it or it reaches 90 days. A failed build is tried again after an
-// hour. The note is never blocking: only Windows jobs wait for the image.
-func planWindowsImage(now time.Time, cur *winImage, st winBuildState, building bool) winImagePlan {
-	p := winImagePlan{Ready: cur.usable(now)}
-	due := !p.Ready || now.Sub(cur.BuiltAt) >= winRebuildAge
-	prefix := ""
-	if p.Ready && due {
-		prefix = "renewing (the evaluation ends " + cur.BuiltAt.Add(winExpireAge).Local().Format("2 Jan") + "): "
-	}
-	note := func(detail string, pct int) {
-		p.Note = &model.ReadyItem{What: "Windows image", Detail: prefix + detail, Percent: pct}
-	}
-	switch {
-	case building:
-		note(st.progress())
-	case !due:
-	case st.Error != "" && now.Sub(st.FailedAt) < winRetryAfter:
-		note("the build failed: "+st.Error+"; Takt tries again at "+st.FailedAt.Add(winRetryAfter).Local().Format("15:04"), 0)
-	default:
-		p.Build = true
-		note("waiting to build", 0)
-	}
-	return p
 }
 
 // winHostCheck is what a KVM host has of what Windows VMs need.
@@ -396,31 +349,6 @@ func windowsHostProblem() (model.ReadyItem, bool) {
 	return winHostItm, winHostBad
 }
 
-// windowsReadiness is this machine's note about Windows VMs: what it needs
-// installed, or how far its image is.
-func windowsReadiness() []model.ReadyItem {
-	if !windowsVMsWanted() {
-		return nil
-	}
-	if item, bad := windowsHostProblem(); bad {
-		return []model.ReadyItem{item}
-	}
-	dir, onRoot := windowsImageDir()
-	plan := planWindowsImage(time.Now(), currentWindowsImage(dir), readWinBuildState(dir), winBuildRunning(dir))
-	if plan.Note == nil {
-		return nil
-	}
-	if plan.Build {
-		if free := freeGB(dir); free >= 0 && free < winMinFreeGB {
-			plan.Note.Detail = fmt.Sprintf("needs %d GB free in %s to build, has %d GB", winMinFreeGB, dir, free)
-		}
-	}
-	if onRoot {
-		plan.Note.Detail += "; it is on the root disk (/mnt/scratch-disk isn't mounted)"
-	}
-	return []model.ReadyItem{*plan.Note}
-}
-
 // freeGB is the free space of the disk dir is on (or will be), or -1.
 func freeGB(dir string) int {
 	for d := dir; ; d = filepath.Dir(d) {
@@ -432,19 +360,6 @@ func freeGB(dir string) int {
 			return -1
 		}
 	}
-}
-
-// windowsVMReady says whether this machine runs Windows jobs now: its
-// tools are in and its image is built and within its evaluation.
-func windowsVMReady() bool {
-	if !windowsVMsWanted() {
-		return false
-	}
-	if _, bad := windowsHostProblem(); bad {
-		return false
-	}
-	dir, _ := windowsImageDir()
-	return currentWindowsImage(dir).usable(time.Now())
 }
 
 // asksForWindows says whether a job's needs send it to a Windows VM.
@@ -532,7 +447,8 @@ type winDomain struct {
 	Code      string // OVMF firmware
 	Vars      string // this VM's copy of the firmware's variables
 	CDROMs    []string
-	SSHPort   int // the guest's port 22 on 127.0.0.1
+	DiskFirst bool // boot the disk, with the discs only for reading (a job's join disc)
+	SSHPort   int  // the guest's port 22 on 127.0.0.1
 }
 
 // XML is the domain's libvirt definition: q35 with UEFI, Hyper-V
@@ -593,7 +509,7 @@ func (d winDomain) XML() string {
 		cache = "writeback"
 	}
 	diskBoot := 1
-	if len(d.CDROMs) > 0 {
+	if len(d.CDROMs) > 0 && !d.DiskFirst {
 		diskBoot = 2 // the install disc boots first; once Windows is on the disk, the disc's prompt times out to it
 	}
 	fmt.Fprintf(&b, `    <disk type='file' device='disk'>
@@ -605,7 +521,7 @@ func (d winDomain) XML() string {
 `, cache, esc(d.Disk), diskBoot)
 	for i, iso := range d.CDROMs {
 		boot := ""
-		if i == 0 {
+		if i == 0 && !d.DiskFirst {
 			boot = "\n      <boot order='1'/>"
 		}
 		fmt.Fprintf(&b, `    <disk type='file' device='cdrom'>
@@ -677,7 +593,8 @@ type winVM struct {
 // startWinVM boots a fresh VM from img: an overlay and a firmware variables
 // copy in dir, a transient domain named name. stop destroys it and deletes
 // dir. Its scope is in takt-jobs.slice, whose weights carry Interactive mode.
-func startWinVM(ctx context.Context, img winImage, name, dir string, cores, memMB int) (*winVM, error) {
+// cdroms are discs it gets (a job's join disc).
+func startWinVM(ctx context.Context, img winImage, name, dir string, cores, memMB int, cdroms []string) (*winVM, error) {
 	ensureLibvirtSession()
 	_, _ = virsh(context.Background(), "destroy", name) // left by an earlier try
 	_ = os.RemoveAll(dir)
@@ -702,7 +619,7 @@ func startWinVM(ctx context.Context, img winImage, name, dir string, cores, memM
 			vm.stop()
 			return nil, err
 		}
-		d := winDomain{Name: name, Cores: cores, MemMB: memMB, Disk: overlay, DiskCache: "unsafe", Code: img.Code, Vars: vars, SSHPort: port}
+		d := winDomain{Name: name, Cores: cores, MemMB: memMB, Disk: overlay, DiskCache: "unsafe", Code: img.Code, Vars: vars, SSHPort: port, CDROMs: cdroms, DiskFirst: true}
 		xmlPath := filepath.Join(dir, "domain.xml")
 		if err := os.WriteFile(xmlPath, []byte(d.XML()), 0o600); err != nil {
 			vm.stop()
@@ -725,6 +642,7 @@ func (vm *winVM) stop() {
 	defer cancel()
 	_, _ = virsh(ctx, "destroy", vm.name)
 	_ = os.RemoveAll(vm.dir)
+	_ = os.Remove(winJoinDisc(vm.dir))
 }
 
 func copyVMFile(src, dst string) error {
@@ -750,9 +668,9 @@ func runWindowsJob(ctx context.Context, req ExecRequest, out io.Writer) ExecResu
 	if !windowsVMsWanted() {
 		return ExecResult{ExitCode: 1, InfraError: "Windows VMs run only on Linux x86_64 machines with KVM"}
 	}
-	dir, _ := windowsImageDir()
+	dir := windowsImageDir()
 	img := currentWindowsImage(dir)
-	if !img.usable(time.Now()) {
+	if !img.usable() {
 		return ExecResult{ExitCode: 1, InfraError: "this machine's Windows image isn't ready"}
 	}
 	checkout, _, err := gitship.WorkerClone("", req.RepoID, req.RemoteGitURL, req.SnapshotRef, req.JobID)
@@ -779,7 +697,7 @@ func runInWindowsVM(ctx context.Context, img winImage, jobsDir string, req ExecR
 	name := winJobDomain(req.JobID, req.Attempt)
 	fmt.Fprintf(out, "takt: starting a Windows VM (%d cores, %s) from the image built %s\n", cores, formatMemCap(mem), img.BuiltAt.Local().Format("2 Jan"))
 	prepareJobSlices(req.Interactive)
-	vm, err := startWinVM(ctx, img, name, filepath.Join(jobsDir, name), cores, mem)
+	vm, err := startWinVM(ctx, img, name, filepath.Join(jobsDir, name), cores, mem, nil)
 	if err != nil {
 		return ExecResult{ExitCode: 1, InfraError: "Windows VM: " + err.Error()}
 	}
@@ -837,7 +755,7 @@ var ReapWindowsVMs = func(reapable func(job string) bool) {
 	if !windowsVMsWanted() || !lookTool("virsh") {
 		return
 	}
-	dir, _ := windowsImageDir()
+	dir := windowsImageDir()
 	reapWindowsVMs(reapable, filepath.Join(dir, "jobs"))
 }
 
@@ -884,107 +802,6 @@ func reapWindowsVMs(reapable func(job string) bool, jobsDir string) []string {
 		_ = os.RemoveAll(filepath.Join(jobsDir, e.Name()))
 	}
 	return reaped
-}
-
-// keepWindowsImage builds the Windows image when this machine can run
-// Windows VMs and has none, and a new one before the evaluation ends.
-// The build runs as a process of its own, so it survives worker restarts.
-func keepWindowsImage(ctx context.Context) {
-	if !windowsVMsWanted() {
-		return
-	}
-	for {
-		maintainWindowsImage()
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(time.Minute):
-		}
-	}
-}
-
-func maintainWindowsImage() {
-	if _, bad := windowsHostProblem(); bad {
-		return
-	}
-	dir, _ := windowsImageDir()
-	building := winBuildRunning(dir)
-	plan := planWindowsImage(time.Now(), currentWindowsImage(dir), readWinBuildState(dir), building)
-	if !building {
-		pruneWindowsImages(dir)
-	}
-	if !plan.Build {
-		return
-	}
-	if free := freeGB(dir); free >= 0 && free < winMinFreeGB {
-		return
-	}
-	if err := spawnWindowsImageBuild(dir); err != nil {
-		fmt.Fprintf(os.Stderr, "takt worker: couldn't start the Windows image build: %v\n", err)
-		return
-	}
-	fmt.Fprintf(os.Stderr, "takt worker: building the Windows image in %s\n", dir)
-}
-
-// spawnWindowsImageBuild starts `takt worker windows-image build` as a unit
-// in takt-jobs.slice (or a session of its own without systemd).
-func spawnWindowsImageBuild(dir string) error {
-	exe, err := workerExecutable()
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	if hasSystemdUser() {
-		out, err := exec.Command("systemd-run", "--user", "--quiet", "--collect",
-			"--unit=takt-windows-image", "--slice=takt-jobs.slice",
-			"--property=RuntimeMaxSec=14400",
-			"--setenv=TAKT_WINDOWS_IMAGE_DIR="+dir,
-			"--description=Takt: build the Windows image",
-			"--", exe, "worker", "windows-image", "build").CombinedOutput()
-		if err != nil {
-			return fmt.Errorf("systemd-run: %w (%s)", err, strings.TrimSpace(string(out)))
-		}
-		return nil
-	}
-	cmd := exec.Command(exe, "worker", "windows-image", "build")
-	cmd.Env = append(os.Environ(), "TAKT_WINDOWS_IMAGE_DIR="+dir)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if err := cmd.Start(); err != nil {
-		return err
-	}
-	return cmd.Process.Release()
-}
-
-// pruneWindowsImages deletes built images other than the current one once
-// no Windows VM runs (a running job's overlay reads from its image).
-func pruneWindowsImages(dir string) {
-	entries, err := os.ReadDir(filepath.Join(dir, "images"))
-	if err != nil {
-		return
-	}
-	cur := currentWindowsImage(dir)
-	if cur == nil {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	out, err := virsh(ctx, "list", "--name")
-	if err != nil {
-		return
-	}
-	for _, n := range strings.Fields(out) {
-		if strings.HasPrefix(n, "takt-win") {
-			return
-		}
-	}
-	for _, e := range entries {
-		p := filepath.Join(dir, "images", e.Name())
-		if p != cur.Dir {
-			_ = os.RemoveAll(p)
-		}
-	}
 }
 
 var errWinBuildRunning = errors.New("a Windows image build is already running")

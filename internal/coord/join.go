@@ -45,6 +45,7 @@ type joinToken struct {
 	Machine string    `json:"machine,omitempty"` // bound on first connect
 	Created time.Time `json:"created"`
 	Revoked bool      `json:"revoked,omitempty"`
+	Job     string    `json:"job,omitempty"` // a Windows job's VM: good for that one job
 }
 
 type tokenStore struct {
@@ -396,6 +397,7 @@ func (c *Coordinator) ServeLink(ctx context.Context, addr string) error {
 	mux.HandleFunc("GET /bin/{file}", c.serveBinary)
 	mux.HandleFunc("GET /bin/canary/{file}", c.serveCanaryBinary)
 	mux.HandleFunc("POST /worker/bye", c.workerBye)
+	mux.Handle("POST /worker/event", c.remoteClientAPI()) // a worker reports for the event log, with its token
 	// The CLI and MCP on other joined machines, with their worker's token.
 	mux.Handle(ClientPath+"/", http.StripPrefix(ClientPath, c.remoteClientAPI()))
 	if c.registry != nil {
@@ -435,7 +437,7 @@ func BinDir() string {
 	return filepath.Join(home, ".local", "share", "takt", "bin")
 }
 
-var binaryName = regexp.MustCompile(`^takt-(linux|darwin)-(amd64|arm64)$`)
+var binaryName = regexp.MustCompile(`^takt-(linux|darwin)-(amd64|arm64)$|^takt-windows-amd64\.exe$`)
 
 // binaryPath is the file served as takt-<os>-<arch>: the build in BinDir
 // when there is one, else the coordinator's own binary for its own OS and
@@ -497,6 +499,7 @@ func (c *Coordinator) linkConnected(name string, hello link.Hello) {
 	m.Link = true
 	m.SSHHost = ""
 	m.Version = hello.Version
+	m.EphemeralJob = c.tokens.ephemeralJob(name)
 	m.ShutDownAt = time.Time{}
 	if m.Asleep() {
 		fmt.Fprintf(os.Stderr, "takt: %s woke up (asleep since %s)\n", name, m.AsleepSince.Local().Format("15:04"))

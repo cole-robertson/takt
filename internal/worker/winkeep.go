@@ -1,0 +1,386 @@
+//go:build !windows
+
+package worker
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"syscall"
+	"time"
+
+	"takt.now/takt/internal/model"
+	"takt.now/takt/internal/registry"
+)
+
+// One KVM host in the fleet builds the Windows image; the others pull it.
+// Before a host downloads anything it asks the coordinator, which hands out
+// one lease per architecture: the leaseholder builds, verifies and pushes
+// the image to the coordinator's registry, the others wait for it ("waiting
+// for chalk to build the Windows image (34%)") and then pull it. When the
+// registry can't hold the image, every host builds its own. A machine
+// someone stopped using, or a laptop on battery, neither builds nor pulls:
+// only machines that could run Windows jobs get the image.
+
+func askLease(op, detail string, pct int, size int64) (WinLeaseReply, error) {
+	if WindowsImageLease == nil {
+		return WinLeaseReply{}, ErrNoLease
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	return WindowsImageLease(ctx, WinLeaseRequest{Op: op, Arch: runtime.GOARCH, Format: winImageFormat, Detail: detail, Percent: pct, Size: size})
+}
+
+// winImageRegistry is how this host reaches the coordinator's registry:
+// what the coordinator handed its own machine, else this worker's link.
+func winImageRegistry(r WinLeaseReply) *registry.Access {
+	if r.Registry != nil {
+		return r.Registry
+	}
+	return registryFor(ExecRequest{})
+}
+
+// winKeeperNote is the keeper's last word for the dashboard, in
+// dir/keeper.json: the probe runs in another process.
+type winKeeperNote struct {
+	Detail  string    `json:"detail,omitempty"`
+	Percent int       `json:"percent,omitempty"`
+	At      time.Time `json:"at"`
+}
+
+func writeKeeperNote(dir, detail string, pct int) {
+	_ = os.MkdirAll(dir, 0o755)
+	raw, _ := json.Marshal(winKeeperNote{Detail: detail, Percent: pct, At: time.Now()})
+	tmp := filepath.Join(dir, fmt.Sprintf("keeper.json.%d.tmp", os.Getpid()))
+	if os.WriteFile(tmp, raw, 0o644) == nil {
+		_ = os.Rename(tmp, filepath.Join(dir, "keeper.json"))
+	}
+}
+
+func readKeeperNote(dir string) winKeeperNote {
+	var n winKeeperNote
+	if raw, err := os.ReadFile(filepath.Join(dir, "keeper.json")); err == nil {
+		_ = json.Unmarshal(raw, &n)
+	}
+	if time.Since(n.At) > 5*time.Minute {
+		return winKeeperNote{} // a keeper that stopped (the worker went away)
+	}
+	return n
+}
+
+// winImagePlan is what the dashboard says about the image, and whether the
+// keeper should get one.
+type winImagePlan struct {
+	Ready bool             // jobs can run here
+	Need  bool             // ask the coordinator for an image now
+	Note  *model.ReadyItem // what the dashboard says, if anything
+}
+
+// planWindowsImage is the image's state on this host: none (the keeper
+// asks the coordinator, which says build, pull or wait), being built or
+// pulled, failed (tried again after an hour), or ready. The note never
+// blocks the machine: only Windows jobs wait for the image.
+func planWindowsImage(now time.Time, cur *winImage, st winBuildState, busy bool, keeper winKeeperNote) winImagePlan {
+	p := winImagePlan{Ready: cur.usable()}
+	note := func(detail string, pct int) {
+		p.Note = &model.ReadyItem{What: "Windows image", Detail: detail, Percent: pct}
+	}
+	switch {
+	case p.Ready:
+	case busy:
+		note(st.progress())
+	case st.Error != "" && now.Before(st.NextTry):
+		// A failure waits quietly for its retry; the coordinator's event
+		// log has it.
+	default:
+		p.Need = true
+		if keeper.Detail != "" {
+			note(keeper.Detail, keeper.Percent)
+		}
+	}
+	return p
+}
+
+// windowsReadiness is this machine's note about Windows VMs: what it needs
+// installed, or how far its image is.
+func windowsReadiness() []model.ReadyItem {
+	if !windowsVMsWanted() {
+		return nil
+	}
+	if item, bad := windowsHostProblem(); bad {
+		return []model.ReadyItem{item}
+	}
+	dir := windowsImageDir()
+	plan := planWindowsImage(time.Now(), currentWindowsImage(dir), readWinBuildState(dir), winBuildRunning(dir), readKeeperNote(dir))
+	if plan.Note == nil {
+		return nil
+	}
+	return []model.ReadyItem{*plan.Note}
+}
+
+// windowsVMReady says whether this machine runs Windows jobs now: its
+// tools are in and its image is here.
+func windowsVMReady() bool {
+	if !windowsVMsWanted() {
+		return false
+	}
+	if _, bad := windowsHostProblem(); bad {
+		return false
+	}
+	return currentWindowsImage(windowsImageDir()).usable()
+}
+
+// onBattery says whether this machine runs on its battery now: it has one
+// and no mains supply is online.
+func onBattery() bool {
+	return onBatteryIn("/sys/class/power_supply")
+}
+
+func onBatteryIn(root string) bool {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return false
+	}
+	battery, mains := false, false
+	for _, e := range entries {
+		typ, _ := os.ReadFile(filepath.Join(root, e.Name(), "type"))
+		switch strings.TrimSpace(string(typ)) {
+		case "Battery":
+			if scope, _ := os.ReadFile(filepath.Join(root, e.Name(), "scope")); strings.TrimSpace(string(scope)) != "Device" {
+				battery = true // not a mouse's
+			}
+		case "Mains", "USB":
+			if on, _ := os.ReadFile(filepath.Join(root, e.Name(), "online")); strings.TrimSpace(string(on)) == "1" {
+				mains = true
+			}
+		}
+	}
+	return battery && !mains
+}
+
+// keepWindowsImage gets this host its Windows image when it can run
+// Windows VMs: from the coordinator's registry, or by building it when the
+// coordinator says this host is the one to. The build and the pull run as
+// processes of their own, so they survive worker restarts.
+func keepWindowsImage(ctx context.Context) {
+	if !windowsVMsWanted() {
+		return
+	}
+	for {
+		maintainWindowsImage()
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(time.Minute):
+		}
+	}
+}
+
+// KeepWindowsImage is keepWindowsImage for the coordinator's own machine,
+// which runs no worker service.
+func KeepWindowsImage(ctx context.Context) { keepWindowsImage(ctx) }
+
+func maintainWindowsImage() {
+	if !windowsVMsWanted() {
+		return
+	}
+	if _, bad := windowsHostProblem(); bad {
+		return
+	}
+	dir := windowsImageDir()
+	busy := winBuildRunning(dir)
+	plan := planWindowsImage(time.Now(), currentWindowsImage(dir), readWinBuildState(dir), busy, winKeeperNote{})
+	if !busy {
+		pruneWindowsImages(dir)
+	}
+	if !plan.Need {
+		return
+	}
+	if onBattery() {
+		writeKeeperNote(dir, "waits for mains power before it gets the Windows image", 0)
+		return
+	}
+	if free := freeGB(dir); free >= 0 && free < winMinFreeGB {
+		writeKeeperNote(dir, fmt.Sprintf("needs %d GB free in %s to get the Windows image, has %d GB", winMinFreeGB, dir, free), 0)
+		return
+	}
+	reply, err := askLease("ask", "", 0, 0)
+	if errors.Is(err, ErrNoLease) {
+		reply = WinLeaseReply{Action: "build"} // an older coordinator: build here, as before
+	} else if err != nil {
+		writeKeeperNote(dir, "can't ask the coordinator about the Windows image: "+firstLine(err.Error()), 0)
+		return
+	}
+	switch reply.Action {
+	case "build":
+		writeKeeperNote(dir, "starting the build", 0)
+		if err := spawnWindowsImageJob(dir, "build"); err != nil {
+			fmt.Fprintf(os.Stderr, "takt worker: couldn't start the Windows image build: %v\n", err)
+		}
+	case "pull":
+		writeKeeperNote(dir, "starting the download from the coordinator", 0)
+		if err := spawnWindowsImageJob(dir, "pull", reply.Tag); err != nil {
+			fmt.Fprintf(os.Stderr, "takt worker: couldn't start the Windows image download: %v\n", err)
+		}
+	case "wait":
+		detail := "waiting for " + reply.Holder + " to build the Windows image"
+		if reply.Percent > 0 {
+			detail += fmt.Sprintf(" (%d%%)", reply.Percent)
+		}
+		writeKeeperNote(dir, detail, 0)
+	default: // stop: a machine someone stopped using gets nothing
+		writeKeeperNote(dir, "", 0)
+	}
+}
+
+// spawnWindowsImageJob starts `takt worker windows-image <args>` (a build
+// or a pull) as a unit in takt-jobs.slice, or a session of its own without
+// systemd.
+func spawnWindowsImageJob(dir string, args ...string) error {
+	exe, err := workerExecutable()
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	cmdArgs := append([]string{"worker", "windows-image"}, args...)
+	if hasSystemdUser() {
+		unit := "takt-windows-image-" + args[0]
+		sr := []string{"--user", "--quiet", "--collect",
+			"--unit=" + unit, "--slice=takt-jobs.slice",
+			"--property=RuntimeMaxSec=14400",
+			"--setenv=TAKT_DATA_DIR=" + filepath.Dir(filepath.Dir(dir)),
+			"--description=Takt: " + args[0] + " the Windows image"}
+		// The unit starts from the user manager's environment: carry this
+		// process's own Takt settings over (a second coordinator's, say).
+		for _, k := range []string{"HOME", "TAKT_STATE_DIR", "TAKT_PROBE_NO_CACHE", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME"} {
+			if v, ok := os.LookupEnv(k); ok {
+				sr = append(sr, "--setenv="+k+"="+v)
+			}
+		}
+		out, err := exec.Command("systemd-run", append(append(sr, "--", exe), cmdArgs...)...).CombinedOutput()
+		if err != nil {
+			return fmt.Errorf("systemd-run: %w (%s)", err, strings.TrimSpace(string(out)))
+		}
+		return nil
+	}
+	cmd := exec.Command(exe, cmdArgs...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	return cmd.Process.Release()
+}
+
+// pruneWindowsImages deletes images other than the current one once no
+// Windows VM runs (a running job's overlay reads from its image).
+func pruneWindowsImages(dir string) {
+	entries, err := os.ReadDir(filepath.Join(dir, "images"))
+	if err != nil {
+		return
+	}
+	cur := currentWindowsImage(dir)
+	if cur == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	out, err := virsh(ctx, "list", "--name")
+	if err != nil {
+		return
+	}
+	for _, n := range strings.Fields(out) {
+		if strings.HasPrefix(n, "takt-win") {
+			return
+		}
+	}
+	for _, e := range entries {
+		p := filepath.Join(dir, "images", e.Name())
+		if p != cur.Dir {
+			_ = os.RemoveAll(p)
+		}
+	}
+}
+
+// pullWindowsImageInto fetches the shared image into dir and makes it
+// current: download, unpack the disk, check it boots like a job's VM.
+func PullWindowsImage(ctx context.Context, dir, tag string, log func(string, ...any), set func(func(*winBuildState))) error {
+	reply, err := askLease("ask", "", 0, 0)
+	if err != nil && !errors.Is(err, ErrNoLease) {
+		return err
+	}
+	acc := winImageRegistry(reply)
+	if acc == nil {
+		return errors.New("no way to reach the coordinator's registry")
+	}
+	addr, closeProxy, err := openRegistry(ctx, *acc)
+	if err != nil {
+		return err
+	}
+	defer closeProxy()
+	stamp := time.Now().Format("20060102-150405")
+	vdir := filepath.Join(dir, "images", stamp)
+	if err := os.MkdirAll(vdir, 0o755); err != nil {
+		return err
+	}
+	ok := false
+	defer func() {
+		if !ok {
+			_ = os.RemoveAll(vdir)
+		}
+	}()
+	set(func(s *winBuildState) {
+		*s = winBuildState{Phase: "downloading", What: "the Windows image from the coordinator"}
+	})
+	log("downloading %s from the coordinator", tag)
+	img, err := pullWindowsImage(ctx, "http://"+addr, tag, vdir, func(done, total int64) {
+		set(func(s *winBuildState) { s.Done, s.Total = done, total })
+	})
+	if err != nil {
+		return err
+	}
+	set(func(s *winBuildState) { *s = winBuildState{Phase: "unpacking"} })
+	log("unpacking the disk")
+	shared := filepath.Join(vdir, "disk-shared.qcow2")
+	if out, err := exec.CommandContext(ctx, "qemu-img", "convert", "-O", "qcow2", shared, img.disk()).CombinedOutput(); err != nil {
+		return fmt.Errorf("qemu-img convert: %v: %s", err, strings.TrimSpace(string(out)))
+	}
+	_ = os.Remove(shared)
+	// The firmware is this host's: its OVMF, and its variables template
+	// when the shared one is for a firmware of another size (Windows then
+	// boots from the disk's fallback loader).
+	code, varsTemplate, found := findOVMF()
+	if !found {
+		return errors.New("no OVMF firmware here")
+	}
+	img.Code = code
+	if a, b := fileSize(img.vars()), fileSize(varsTemplate); a != b {
+		if err := copyVMFile(varsTemplate, img.vars()); err != nil {
+			return err
+		}
+	}
+	set(func(s *winBuildState) { *s = winBuildState{Phase: "checking"} })
+	if err := checkWinImage(ctx, dir, stamp, &img, log); err != nil {
+		return err
+	}
+	if err := makeCurrent(dir, stamp, img); err != nil {
+		return err
+	}
+	ok = true
+	return nil
+}
+
+func fileSize(p string) int64 {
+	st, err := os.Stat(p)
+	if err != nil {
+		return -1
+	}
+	return st.Size()
+}

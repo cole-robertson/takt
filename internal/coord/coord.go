@@ -85,6 +85,8 @@ func SocketPath(stateDir string) string {
 }
 
 type Coordinator struct {
+	win               *winLeases // the Windows image's build lease (windows.go)
+	winOnce           sync.Once
 	stateDir          string
 	id                string // CoordinatorID: names the jobs this coordinator starts, so its reaper stops only those
 	logsDir           string
@@ -471,6 +473,7 @@ func (c *Coordinator) StartLoops() {
 					return
 				case <-t.C:
 					c.reapAllMachines()
+					c.forgetFinishedVMs()
 				}
 			}
 		}()
@@ -1058,6 +1061,10 @@ func (c *Coordinator) runJob(j model.Job, m model.Machine) {
 		_, _ = fmt.Fprintf(logFile, "takt: canary: this job runs with takt %s\n", j.Canary)
 	}
 
+	if sched.IsWindowsVMJob(j) && c.runWindowsVMJob(ctx, j, m, req, capMem, logFile) {
+		return // ran on a worker of its own in its VM; else the host's SSH runner takes it
+	}
+
 	if m.SSHHost == "local" {
 		req = c.withRegistry(req)
 		if worker.IsJobScopeActive(j.ID, j.Attempt()) {
@@ -1599,6 +1606,9 @@ func (c *Coordinator) Status() (model.StatusSummary, error) {
 	usageByMachine := make(map[string]sched.MachineUsage, len(machines))
 	ms := make([]model.MachineStatus, 0, len(machines))
 	for _, m := range machines {
+		if m.EphemeralJob != "" {
+			continue // a Windows job's own VM: its host shows the job
+		}
 		if t, ok := telLatest[m.Name]; ok {
 			m.Telemetry = t
 		}
@@ -1652,6 +1662,10 @@ func (c *Coordinator) Status() (model.StatusSummary, error) {
 		w := waitWordsFor(queued[i], ms, usageByMachine, held[queued[i].ID], history, draining, now)
 		queued[i].WaitReason, queued[i].WaitRoom, queued[i].WaitShort = w.why, w.room, w.short
 	}
+	events, _ := c.store.ListEvents(50)
+	if events == nil {
+		events = []model.Event{}
+	}
 	return model.StatusSummary{
 		CoordinatorVersion: model.BuildVersion,
 		Machines:           ms,
@@ -1662,6 +1676,7 @@ func (c *Coordinator) Status() (model.StatusSummary, error) {
 		P90SubmitSec:       p90,
 		WasteHours:         waste,
 		DedupeHits:         dedupeHits,
+		Events:             events,
 	}, nil
 }
 
@@ -1704,6 +1719,7 @@ func (c *Coordinator) routes() http.Handler {
 // they stay with whoever sits at the coordinator. A machine's own settings
 // (pause, auto-sleep) are its own to change from there too.
 func (c *Coordinator) addRoutes(mux *http.ServeMux, remote bool) {
+	c.addWindowsRoutes(mux)
 	withVersion := func(h http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("X-Takt-Version", model.BuildVersion)

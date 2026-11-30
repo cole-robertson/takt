@@ -27,14 +27,15 @@ func WindowsVMWait(machines []model.Machine, features []string) (string, bool) {
 	}
 	var building, other []string
 	for _, m := range machines {
-		if !m.Online {
+		if !m.Online || m.EphemeralJob != "" {
 			continue
 		}
 		for _, r := range m.Readiness {
 			switch {
 			case r.What == "Windows VMs":
 				other = append(other, m.Name+" needs setup for Windows VMs (see the note on "+m.Name+")")
-			case r.What != "Windows image":
+			case r.What != "Windows image", strings.HasPrefix(r.Detail, "waiting for "):
+				// Not about the image, or a host waiting on another's build.
 			case strings.Contains(r.Detail, "build failed"):
 				other = append(other, m.Name+"'s Windows image build failed (see the note on "+m.Name+")")
 			case strings.HasPrefix(r.Detail, "needs "):

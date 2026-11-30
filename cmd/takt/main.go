@@ -33,6 +33,7 @@ func main() {
 	sub := os.Args[1]
 	args := os.Args[2:]
 	stateDir := os.Getenv("TAKT_STATE_DIR")
+	coord.UseForWindowsImages(stateDir)
 
 	switch sub {
 	case "worker":
@@ -221,6 +222,7 @@ func runServe(stateDir string, args []string) {
 		}()
 		fmt.Printf("takt workers dial in on %s\n", *linkAddr)
 	}
+	go c.KeepLocalWindowsImage(ctx) // this machine's Windows image, when it can run Windows VMs
 	fmt.Printf("takt coordinator listening on %s\n", coord.SocketPath(stateDir))
 	if err := c.ServeUnix(ctx); err != nil {
 		fatal(err)

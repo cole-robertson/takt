@@ -258,6 +258,9 @@ func Refuse(m model.Machine, u MachineUsage, j model.Job, n model.Needs, now tim
 	if m.Paused() {
 		return Refusal{State: "stopped since " + SinceClock(m.PausedSince, now) + "; it runs jobs once someone uses it again"}
 	}
+	if m.EphemeralJob != "" {
+		return Refusal{State: "a Windows job's own VM"}
+	}
 	if m.Asleep() {
 		return Refusal{State: "asleep since " + m.AsleepSince.Local().Format("15:04") + "; Takt wakes it when work needs it", Busy: true}
 	}
@@ -532,8 +535,8 @@ func OverAskHint(j model.Job, history map[string]model.HistoryStats) string {
 
 // MachineFitsStatic checks constraints that do not depend on currently running jobs.
 func MachineFitsStatic(m model.Machine, j model.Job, n model.Needs, now time.Time) bool {
-	if !m.Online || m.Asleep() || m.Paused() {
-		return false
+	if !m.Online || m.Asleep() || m.Paused() || m.EphemeralJob != "" {
+		return false // a Windows job's VM runs its own job only, never one placed there
 	}
 	if !m.CooldownUntil.IsZero() && now.Before(m.CooldownUntil) {
 		return false

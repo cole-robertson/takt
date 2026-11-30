@@ -131,6 +131,7 @@ type Machine struct {
 	Power         *power.Info       `json:"power,omitempty"`        // whether it can sleep and be woken over the network
 	AsleepSince   time.Time         `json:"asleep_since,omitempty"` // Takt put it to sleep; a magic packet wakes it
 	Readiness     []ReadyItem       `json:"readiness,omitempty"`    // what it still needs before it takes some or all jobs
+	EphemeralJob  string            `json:"ephemeral_job,omitempty"` // a Windows job's VM: it runs that job only, and goes with it
 	State         string            `json:"state,omitempty"`        // filled in for status: see MachineState
 	AutoSleep     bool              `json:"auto_sleep,omitempty"`   // sleep it when idle, wake it when work needs it
 	Interactive   *bool             `json:"interactive,omitempty"`  // someone uses it: keep it responsive (nil: never set, see InteractiveMode)
@@ -612,6 +613,21 @@ type StatusSummary struct {
 	P90SubmitSec       float64            `json:"p90_submit_sec"`
 	WasteHours         map[string]float64 `json:"waste_hours"`
 	DedupeHits         int                `json:"dedupe_hits"`
+	// Events is what happened outside jobs that someone may want to know
+	// (an image build that failed), newest first, until dismissed.
+	Events []Event `json:"events"`
+}
+
+// Event is one line of the dashboard's event log: a machine's background
+// work that failed, say, and when it tries again. Retryable ones can be
+// started again now (POST /api/events/{id}/retry).
+type Event struct {
+	ID        int64     `json:"id"`
+	Machine   string    `json:"machine"`
+	Kind      string    `json:"kind"` // "image": the Windows image
+	Text      string    `json:"text"`
+	At        time.Time `json:"at"`
+	Retryable bool      `json:"retryable,omitempty"`
 }
 
 type MachineStatus struct {
