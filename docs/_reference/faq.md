@@ -13,11 +13,14 @@ description: Common questions about Windows, Docker, Nomad, security, and archit
 
 ## Why not just use HashiCorp Nomad?
 
-Nomad is great for server clusters, but it is a heavy fit for a personal or small-team fleet of laptops and workstations:
+Takt and Nomad now have a similar shape: a coordinator, a worker on every machine that dials in, containers and VMs, and placement by what a job needs. Nomad is the more mature system, with highly available servers, ACLs, a web UI and years of production use. Takt is built for a different fleet: the laptops, workstations and Macs your agents already work on, rather than servers set aside for jobs.
 
-1. **Operational overhead.** Nomad requires persistent agent daemons on every machine, Raft consensus, Serf gossip, open network ports, and mTLS certificates. Takt runs over SSH with a single static binary and zero worker daemons.
-2. **Licensing.** In August 2023, HashiCorp moved Nomad from MPL 2.0 to the Business Source License (BSL) 1.1, which restricts commercial or competitive offerings. Takt is MIT-licensed.
-3. **Agent-native semantics.** Nomad does not know about coding agents, MCP, in-flight job deduplication, `supersede_key`, cross-machine `group_id` fail-fast, or learned per-job-kind speed and peak RAM.
+1. **Placement on real use.** Nomad places jobs by the resources they ask for. Agents ask for far more than they use, so a fleet scheduled by asks sits mostly idle. Takt learns each kind of job's real CPU and peak memory, places on what machines are actually using, and refuses a job that asks for more memory than any machine has.
+2. **Sessions come first.** On a machine where people and agents work, Takt runs agent sessions in a protected systemd slice and every job in its own capped scope in a slice that is reclaimed first, so memory pressure stops a job, never a session. Nomad caps each task, but it assumes the machine belongs to it.
+3. **Machines that sleep.** Takt puts idle machines to sleep, wakes them with Wake-on-LAN when queued work needs them, and shows them as asleep rather than offline. To Nomad, a sleeping machine is a lost node.
+4. **Macs.** Takt runs every macOS job in a fresh Tart VM and Linux containers in a Linux VM it starts on demand, on a stock Mac with FileVault on. Nomad has no Tart driver.
+5. **Agent semantics.** Nomad does not know about coding agents, MCP, shipping your uncommitted changes, in-flight job deduplication, `supersede_key`, cross-machine `group_id` fail-fast, or per-project devcontainer images.
+6. **Licensing.** In August 2023 HashiCorp moved Nomad from MPL 2.0 to the Business Source License 1.1, which restricts competing offerings. Takt is MIT-licensed.
 
 ## Does Takt use Docker?
 
