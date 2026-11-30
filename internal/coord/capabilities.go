@@ -232,6 +232,9 @@ func (c *Coordinator) applyCapabilities(name string, probe bool) {
 // it from Windows jobs and the image lease until it updates.
 func (c *Coordinator) applyCapabilitiesOn(ctx context.Context, m model.Machine, caps worker.Capabilities) error {
 	if m.SSHHost == "local" {
+		if !c.ownsThisMachine() {
+			return nil // a test's coordinator: the host's settings and images aren't its own
+		}
 		for _, l := range worker.ApplyCapabilities(caps) {
 			fmt.Fprintf(os.Stderr, "takt: %s: %s\n", m.Name, l)
 		}
