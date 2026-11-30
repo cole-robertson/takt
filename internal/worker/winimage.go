@@ -63,8 +63,11 @@ var (
 	winOpenSSHAsset   = regexp.MustCompile(`^OpenSSH-Win64-v[0-9.]+\.msi$`)
 	winOpenSSHFallbck = "https://github.com/PowerShell/Win32-OpenSSH/releases/download/10.4.0.0p1-Preview/OpenSSH-Win64-v10.4.0.0.msi"
 
-	// A browser's user agent: Microsoft's pages answer scripts differently.
-	winUserAgent = "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0"
+	// A browser's user agent for Microsoft, whose pages answer scripts
+	// differently; a plain one elsewhere, as fedorapeople.org puts browsers
+	// through a bot check (Anubis) and hands them a web page instead.
+	winBrowserAgent = "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0"
+	winPlainAgent   = "takt"
 
 	winFwlinkRe  = regexp.MustCompile(`(?i)https://go\.microsoft\.com/fwlink(?:/p)?/\?[^"'<>\s]+`)
 	winEvalISORe = regexp.MustCompile(`(?i)CLIENTENTERPRISEEVAL.*x64FRE_en-us\.iso$`)
@@ -109,12 +112,20 @@ var winHTTP = &http.Client{
 	},
 }
 
+// userAgentFor picks the user agent a download host answers properly.
+func userAgentFor(u string) string {
+	if p, err := url.Parse(u); err == nil && (p.Host == "microsoft.com" || strings.HasSuffix(p.Host, ".microsoft.com")) {
+		return winBrowserAgent
+	}
+	return winPlainAgent
+}
+
 func winRequest(ctx context.Context, method, u string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, method, u, nil)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", winUserAgent)
+	req.Header.Set("User-Agent", userAgentFor(u))
 	return winHTTP.Do(req)
 }
 
@@ -182,7 +193,7 @@ func download(ctx context.Context, u, dst string, progress func(done, total int6
 	if err != nil {
 		return err
 	}
-	req.Header.Set("User-Agent", winUserAgent)
+	req.Header.Set("User-Agent", userAgentFor(u))
 	if have > 0 {
 		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", have))
 	}
@@ -202,6 +213,9 @@ func download(ctx context.Context, u, dst string, progress func(done, total int6
 		return os.Rename(part, dst) // it was all there
 	default:
 		return fmt.Errorf("%s: %s", u, resp.Status)
+	}
+	if strings.HasPrefix(resp.Header.Get("Content-Type"), "text/html") {
+		return fmt.Errorf("%s: got a web page, not the file (a bot check or an error page)", u)
 	}
 	total := int64(-1)
 	if resp.ContentLength >= 0 {
@@ -348,6 +362,9 @@ func (b *winBuilder) build(ctx context.Context) error {
 		})
 	}
 	b.set(func(s *winBuildState) { *s = winBuildState{Phase: "downloading", What: "Windows"} })
+	if st, err := os.Stat(filepath.Join(dl, "virtio-win.iso")); err == nil && st.Size() < 100<<20 {
+		_ = os.Remove(filepath.Join(dl, "virtio-win.iso")) // a web page an older build kept
+	}
 	isoURL, isoSum := resolveWindowsISO(ctx, b.log)
 	isoName := path.Base(mustURLPath(isoURL))
 	iso := filepath.Join(dl, isoName)
@@ -482,7 +499,9 @@ func (b *winBuilder) build(ctx context.Context) error {
 		return err
 	}
 	ok = true
-	RefreshStaticProbe() // offer windows now, not at the next refresh
+	if os.Getenv("TAKT_PROBE_NO_CACHE") != "1" { // a test build leaves the worker's cache alone
+		RefreshStaticProbe() // offer windows now, not at the next refresh
+	}
 	return nil
 }
 
