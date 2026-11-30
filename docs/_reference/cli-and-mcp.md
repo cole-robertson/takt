@@ -40,7 +40,7 @@ takt remove <machine>
 takt machines
 ```
 
-Lists every machine with its state (online, getting ready, asleep since, offline since, waiting for login, cooldown), cores, available memory and features, plus anything it still needs and the command that fixes it.
+Lists every machine with its state (online, getting ready, paused since, asleep since, offline since, waiting for login, cooldown), cores, available memory and features, plus anything it still needs and the command that fixes it.
 
 ```sh
 takt sleep <machine>
@@ -48,7 +48,15 @@ takt wake <machine>
 takt machine set <machine> --auto-sleep on|off
 ```
 
-Put a machine to sleep, wake it with a Wake-on-LAN packet (waiting up to 3 minutes for it), or let Takt sleep it after 30 idle minutes and wake it when queued work needs it.
+Put a machine to sleep, wake it with a Wake-on-LAN packet (waiting up to 3 minutes for it), or let Takt sleep it after 30 idle minutes and wake it when queued work needs it. A joined machine can set its own auto-sleep; the coordinator's machine can set any machine's.
+
+```sh
+takt pause [machine]
+takt resume [machine]
+takt machine set <machine> --paused on|off
+```
+
+Stop placing new jobs on a machine, or take them again. Running jobs finish, and Takt neither sleeps nor wakes a paused machine. With no machine, on a joined machine, they pause and resume that machine. Another joined machine can't pause it; the coordinator's machine can pause any. The MCP `machines` tool shows each machine's `state` and `paused_since`. See [Machines](/machines/#pause-and-resume).
 
 ```sh
 takt drain
