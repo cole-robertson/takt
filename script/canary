@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# Runs the jobs in script/canary.jobs with a staged takt build on every
-# machine type, before deploy-local switches that build live. Exits non-zero
+# Runs the operator's canary jobs with a staged takt build on every machine
+# type, before deploy-local switches that build live. The jobs come from
+# $TAKT_CANARY_JOBS, else ~/.config/takt/canary.jobs, else the example in
+# script/canary.jobs.example (fixtures only), whose header gives the format. Exits non-zero
 # naming each failed job; it wakes machines that are asleep first, and skips jobs on
 # machines that are offline, not ready or stopped (it never wakes a stopped one).
 #
@@ -8,7 +10,15 @@
 set -euo pipefail
 VER=${1:?usage: script/canary <version>}
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-JOBS=$ROOT/script/canary.jobs
+JOBS=${TAKT_CANARY_JOBS:-${XDG_CONFIG_HOME:-$HOME/.config}/takt/canary.jobs}
+if [ ! -f "$JOBS" ]; then
+  if [ -n "${TAKT_CANARY_JOBS:-}" ]; then
+    echo "canary: no such jobs file: $JOBS" >&2
+    exit 2
+  fi
+  echo "canary: no $JOBS; running the fixture jobs in script/canary.jobs.example (copy it there and list your own)" >&2
+  JOBS=$ROOT/script/canary.jobs.example
+fi
 PROJ=${TAKT_CANARY_PROJECTS:-$HOME/.cache/takt-canary/projects}
 TAKT=${TAKT_CANARY_CLIENT:-takt}
 RUN=$(mktemp -d)
@@ -53,7 +63,7 @@ stopped=$("$TAKT" status --json | python3 -c 'import json,sys; print(" ".join(m[
 
 # Wake machines Takt sleeps (auto-sleep on) that are asleep and can be woken,
 # so a deploy at night is tested on them too. A machine with auto-sleep off is
-# never woken: the Mac mini's wakes hijack a shared monitor. Woken machines
+# never woken (its owner may not want it lit up at night). Woken machines
 # go back to sleep on their own.
 asleep=$("$TAKT" status --json | python3 -c 'import json,sys; print(" ".join(m["name"] for m in json.load(sys.stdin)["machines"] if m.get("auto_sleep") and m.get("state") in ("asleep", "offline") and (m.get("power") or {}).get("wakeable") and (m.get("paused_since") or "0001").startswith("0001")))')
 for m in $asleep; do
@@ -108,8 +118,8 @@ while IFS= read -r line; do
   name=$(trim "$name"); machine=$(trim "$machine"); project=$(trim "$project")
   features=$(trim "$features"); mem=$(trim "$mem"); cores=$(trim "$cores"); env=$(trim "$env"); cmd=$(trim "$cmd")
   n=$((n+1))
-  # "@feature" means whichever ready machine advertises that feature (hardware
-  # moves: the NVIDIA card went from flow to chalk on 2026-11-30). A machine
+  # "@feature" means whichever ready machine advertises that feature, so a
+  # job follows hardware that moves between machines. A machine
   # advertises a GPU capability only when its jobs can use it, so no machine
   # having it skips the job.
   if [[ $machine == @* ]]; then

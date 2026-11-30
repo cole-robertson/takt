@@ -1,0 +1,38 @@
+# An example of the jobs script/canary runs with a staged takt build before
+# deploy-local switches it live. Copy it to ~/.config/takt/canary.jobs (or
+# point TAKT_CANARY_JOBS at your own file) and list the jobs that matter on
+# your fleet: your projects' real test suites on each kind of machine you
+# have. Without a file of your own, script/canary runs this one, which only
+# uses the fixtures in script/canary-fixtures.
+#
+# One job per line, fields separated by " | ":
+#   name | machine | project | features | mem | cores | env | command
+# A machine is a machine's name in Takt ("local" is the coordinator's own),
+# or "@feature": whichever ready machine advertises that feature; with none,
+# the job is skipped. Jobs on machines that are offline are skipped, not
+# failed.
+# A project is "repo:NAME" (a clone script/canary keeps at the ref in a
+# repo line) or "fixture:NAME" (script/canary-fixtures/NAME).
+#
+# repo NAME SOURCE REFSPEC [SETUP: a shell command run in the clone after checkout]
+# For example, a project of yours checked out on this machine:
+# repo myapp       ~/src/myapp                          refs/remotes/origin/main
+# myapp tests      | local    | repo:myapp        |        | 8G | 4 |  | bin/test
+
+# Bubblewrap as the job's non-root user. Add a line per Linux machine.
+sandbox probe         | local    | fixture:sandbox   |        | 1G | 1 |  | id -u && bwrap --unshare-all --ro-bind / / --proc /proc --dev /dev true
+
+# GPUs in a container on whichever machine offers the capability. The cuda
+# probe asks through the devcontainer's hostRequirements.gpu; the vaapi one
+# opens the render nodes as the job's non-root user (the device groups it
+# joins), and passes when one has a working VA-API driver.
+cuda probe            | @cuda    | fixture:gpu       |        | 1G | 1 |  | nvidia-smi -L
+vaapi probe           | @vaapi   | fixture:vaapi     | vaapi  | 1G | 1 |  | id && ls -l /dev/dri && ok=; for n in /dev/dri/renderD*; do vainfo --display drm --device "$n" && ok=1; done; [ -n "$ok" ]
+
+# A macOS VM build on whichever Mac is ready.
+macos vm build        | @darwin  | fixture:macos     | darwin | 4G | 2 |  | sw_vers && cc main.c -o main && ./main && echo built
+
+# A Windows job in a fresh Windows VM on whichever KVM host has its image
+# ready ("windows-vm": a Windows machine's own "windows" is its host OS). Its
+# command goes to cmd.exe as it is, not through sh -c.
+windows probe         | @windows-vm | fixture:windows | windows | 4G | 2 |  | cmd /c ver && type hello.txt
