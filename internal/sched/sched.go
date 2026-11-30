@@ -162,7 +162,7 @@ func ExplainRefusal(m model.Machine, u MachineUsage, j model.Job, n model.Needs,
 	if m.Asleep() {
 		return "asleep since " + m.AsleepSince.Local().Format("15:04") + "; Takt wakes it when work needs it"
 	}
-	if WaitsForVMs(m) {
+	if WaitsForVMs(m) && !j.Here {
 		return "a stock Mac; it runs jobs once macOS jobs run in Tart VMs"
 	}
 	if !m.Online {
@@ -186,7 +186,7 @@ func ExplainRefusal(m model.Machine, u MachineUsage, j model.Job, n model.Needs,
 			return "already tried after infra failure"
 		}
 	}
-	if j.SnapshotRef == "" && j.WorkDir != "" && m.SSHHost != "local" && m.Name != "local" {
+	if !j.Here && j.SnapshotRef == "" && j.WorkDir != "" && m.SSHHost != "local" && m.Name != "local" {
 		return "no git snapshot (local checkout only)"
 	}
 	for _, req := range n.Features {
@@ -211,10 +211,10 @@ func ExplainRefusal(m model.Machine, u MachineUsage, j model.Job, n model.Needs,
 			return dockerTooSmall(m, j, n)
 		}
 	}
-	if takesOnlyMacJobs(m) && j.Container == nil && !asksForMac(n) {
+	if takesOnlyMacJobs(m) && !j.Here && j.Container == nil && !asksForMac(n) {
 		return "a Mac runs only macOS jobs and container jobs (in its Linux VM)"
 	}
-	if takesOnlyMacJobs(m) && j.Container == nil && !m.HasFeature("macos-vm") {
+	if takesOnlyMacJobs(m) && !j.Here && j.Container == nil && !m.HasFeature("macos-vm") {
 		return "its macOS image is still downloading"
 	}
 	if takesOnlyMacJobs(m) && isMacVMJob(j) && u.MacJobs >= MaxMacVMs {
@@ -402,13 +402,15 @@ func MachineFitsStatic(m model.Machine, j model.Job, n model.Needs, now time.Tim
 			return false
 		}
 	}
-	if j.SnapshotRef == "" && j.WorkDir != "" && m.SSHHost != "local" && m.Name != "local" {
+	// A --here job runs in place on the machine it names (its submitter's),
+	// which may be any machine: placement pins it there.
+	if !j.Here && j.SnapshotRef == "" && j.WorkDir != "" && m.SSHHost != "local" && m.Name != "local" {
 		return false
 	}
-	if WaitsForVMs(m) {
+	if WaitsForVMs(m) && !j.Here {
 		return false
 	}
-	if takesOnlyMacJobs(m) && j.Container == nil && (!asksForMac(n) || !m.HasFeature("macos-vm")) {
+	if takesOnlyMacJobs(m) && !j.Here && j.Container == nil && (!asksForMac(n) || !m.HasFeature("macos-vm")) {
 		return false // host work stays off a Mac; macOS jobs need its macOS image
 	}
 	if !featuresFit(m, n) {
@@ -455,7 +457,7 @@ func takesOnlyMacJobs(m model.Machine) bool {
 // isMacVMJob says whether j would run in a macOS VM on a Mac (not in its
 // Linux VM): Apple's two-VM limit counts these.
 func isMacVMJob(j model.Job) bool {
-	return j.Container == nil
+	return j.Container == nil && !j.Here // a --here job runs on the Mac itself
 }
 
 func asksForMac(n model.Needs) bool {

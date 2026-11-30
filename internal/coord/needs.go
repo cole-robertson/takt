@@ -28,9 +28,15 @@ func placeByNeeds(j *model.Job) error {
 		}
 	}
 	if j.Here {
-		// Every submitter runs where the coordinator does: the CLI and MCP
-		// reach it over its local socket. "local" is that machine's feature.
-		feats = append(feats, "local")
+		if j.Submitter != "" {
+			// Submitted from another joined machine over HTTPS: it runs
+			// there, on that machine's own worker, in its checkout.
+			feats = append(feats, "on:"+j.Submitter)
+		} else {
+			// Submitted over the coordinator's own socket: "local" is that
+			// machine's feature.
+			feats = append(feats, "local")
+		}
 	}
 	if j.PinMachine != "" {
 		feats = append(feats, "on:"+j.PinMachine)
@@ -41,12 +47,14 @@ func placeByNeeds(j *model.Job) error {
 
 // describeNeeds words a job's needs for its wait reason: --here and an
 // operator pin read as what they are, not as features.
-func describeNeeds(features []string) string {
+func describeNeeds(features []string, here bool) string {
 	var parts []string
 	for _, f := range features {
 		switch {
 		case f == "local":
 			parts = append(parts, "runs here")
+		case here && strings.HasPrefix(f, "on:"):
+			parts = append(parts, "runs here on "+strings.TrimPrefix(f, "on:"))
 		case strings.HasPrefix(f, "on:"):
 			parts = append(parts, "pinned to "+strings.TrimPrefix(f, "on:")+" by the operator")
 		default:
