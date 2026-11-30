@@ -223,6 +223,7 @@ func runServe(stateDir string, args []string) {
 		fmt.Printf("takt workers dial in on %s\n", *linkAddr)
 	}
 	go c.KeepLocalWindowsImage(ctx) // this machine's Windows image, when it can run Windows VMs
+	go c.KeepDisksTidy(ctx)         // this machine's disks, and the registry's garbage, hourly
 	fmt.Printf("takt coordinator listening on %s\n", coord.SocketPath(stateDir))
 	if err := c.ServeUnix(ctx); err != nil {
 		fatal(err)
