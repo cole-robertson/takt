@@ -66,8 +66,25 @@ func readiness(m model.Machine) []model.ReadyItem {
 		} else if !buildxPresent() {
 			return []model.ReadyItem{BuildxMissing()}
 		}
+		if item, ok := gpuRuntimeReadiness(m); ok {
+			return []model.ReadyItem{item}
+		}
 	}
 	return nil
+}
+
+// gpuRuntimeReadiness notes a GPU that containers can't use: an NVIDIA card
+// moved into a machine whose Docker has no NVIDIA runtime yet. The machine
+// takes every other job, so the note doesn't block it.
+func gpuRuntimeReadiness(m model.Machine) (model.ReadyItem, bool) {
+	if len(m.GPUs) == 0 || m.Docker == nil || m.Docker.GPU {
+		return model.ReadyItem{}, false
+	}
+	return model.ReadyItem{
+		What:   "GPU",
+		Detail: m.GPUs[0].Model + " is here, but Docker can't pass it to jobs; GPU jobs go elsewhere until it can",
+		Fix:    "sudo nvidia-ctk runtime configure --runtime=docker && sudo systemctl restart docker (restarting Docker stops the jobs running here)",
+	}, true
 }
 
 func macReadiness() []model.ReadyItem {

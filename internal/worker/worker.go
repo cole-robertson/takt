@@ -121,7 +121,9 @@ func ProbeWith(name, sshHost string, freshPower bool) model.Machine {
 	})
 	prof.step("power", func() { m.Power = loadPower(freshPower) })
 	prof.step("readiness", func() { m.Readiness = readiness(m) })
-	if len(m.GPUs) > 0 {
+	// Offer the GPU only where jobs can use it: on Linux that's through
+	// Docker's NVIDIA runtime (a card can move to a machine without one).
+	if len(m.GPUs) > 0 && (runtime.GOOS != "linux" || (m.Docker != nil && m.Docker.GPU)) {
 		m.Features = append(m.Features, "gpu", "cuda", "nvenc")
 	}
 	if sshHost == "local" {

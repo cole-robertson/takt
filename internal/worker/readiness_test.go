@@ -112,3 +112,15 @@ func TestDockerProblemsComeWithTheirFix(t *testing.T) {
 		}
 	}
 }
+
+func TestAGPUDockerCantUseIsANoteNotABlock(t *testing.T) {
+	m := model.Machine{GPUs: []model.GPU{{Model: "NVIDIA GeForce RTX 3090"}}, Docker: &model.DockerEngine{GPU: false}}
+	item, ok := gpuRuntimeReadiness(m)
+	if !ok || item.Blocking || !strings.Contains(item.Fix, "nvidia-ctk") {
+		t.Fatalf("got %+v, %v", item, ok)
+	}
+	m.Docker.GPU = true
+	if _, ok := gpuRuntimeReadiness(m); ok {
+		t.Fatal("a GPU Docker can use needs no note")
+	}
+}
