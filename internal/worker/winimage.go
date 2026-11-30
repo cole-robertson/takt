@@ -471,7 +471,7 @@ func (b *winBuilder) build(ctx context.Context) error {
 	b.set(func(s *winBuildState) { *s = winBuildState{Phase: "checking"} })
 	img.BuiltAt = time.Now()
 	t0 := time.Now()
-	vm, err := startWinVM(ctx, img, winCheckPrefix+stamp, filepath.Join(b.dir, "check-"+stamp), 2, 4096, false)
+	vm, err := startWinVM(ctx, img, winCheckPrefix+stamp, filepath.Join(b.dir, "check-"+stamp), 2, 4096)
 	if err != nil {
 		return fmt.Errorf("test VM: %w", err)
 	}
@@ -541,7 +541,7 @@ func (b *winBuilder) install(ctx context.Context, img winImage, varsTemplate, na
 	if _, err := virsh(ctx, "create", xmlPath); err != nil {
 		return nil, nil, err
 	}
-	if err := adoptVMScope(name, d.MemMB, false); err != nil {
+	if err := adoptVMScope(name, d.MemMB); err != nil {
 		b.say("the VM stays in libvirt's cgroup: %v", err)
 	}
 	fail := func(err error) (*ssh.Client, ssh.PublicKey, error) {

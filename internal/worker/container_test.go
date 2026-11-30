@@ -200,6 +200,33 @@ func TestSidecarLimitOverrideLimitsOnlyUnlimitedServices(t *testing.T) {
 	}
 }
 
+// With takt-containers.slice every sidecar starts in it, beside the job;
+// the ones without a memory limit of their own also get the allowance.
+func TestSidecarOverridePutsSidecarsInTheContainersSlice(t *testing.T) {
+	if got := sidecarOverride([]string{"db"}, nil, 1024, ""); got != "" {
+		t.Fatalf("nothing to change, got %q", got)
+	}
+	got := sidecarOverride([]string{"db", "cache"}, []string{"cache"}, 512, ContainersSlice)
+	if got != `{"services":{"cache":{"cgroup_parent":"takt-containers.slice","mem_limit":"512m"},"db":{"cgroup_parent":"takt-containers.slice"}}}` {
+		t.Fatalf("got %q", got)
+	}
+}
+
+// The probe reads Docker's cgroup driver and whether it runs rootless.
+func TestParseDockerInfoReadsTheCgroupDriver(t *testing.T) {
+	e := parseDockerInfo(`linux/x86_64 24 67108864000 systemd ["name=seccomp,profile=builtin","name=cgroupns"] {"nvidia":{"path":"nvidia-container-runtime"},"runc":{"path":"runc"}}`)
+	if e == nil || e.Platform != "linux/amd64" || e.CPUs != 24 || e.MemMB != 64000 || e.CgroupDriver != "systemd" || e.Rootless || !e.GPU {
+		t.Fatalf("%+v", e)
+	}
+	e = parseDockerInfo(`linux/aarch64 8 8589934592 cgroupfs ["name=rootless","name=cgroupns"] {"runc":{"path":"runc"}}`)
+	if e == nil || e.CgroupDriver != "cgroupfs" || !e.Rootless || e.GPU {
+		t.Fatalf("%+v", e)
+	}
+	if driver, rootless := parseCgroupInfo(`systemd ["name=rootless"]`); driver != "systemd" || !rootless {
+		t.Fatalf("%q %v", driver, rootless)
+	}
+}
+
 func TestASidecarKilledAtItsCapIsNamedInTheLog(t *testing.T) {
 	dir := dockerTest(t)
 	_ = os.MkdirAll(filepath.Join(dir, ".devcontainer"), 0o755)

@@ -369,6 +369,8 @@ func RunCLI(args []string) int {
 		return runJoin(args[1:])
 	case "stay-awake":
 		return stayAwake()
+	case "desktop":
+		return runDesktopCLI(args[1:])
 	case "send-wake":
 		// Wake a machine on this machine's network for the coordinator.
 		if len(args) != 3 {

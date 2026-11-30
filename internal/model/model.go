@@ -106,6 +106,11 @@ type DockerEngine struct {
 	MemMB    int    `json:"mem_mb"`
 	GPU      bool   `json:"gpu,omitempty"`     // nvidia runtime available
 	Compose  bool   `json:"compose,omitempty"` // docker compose plugin, for sidecars
+	// CgroupDriver is the daemon's cgroup driver (systemd or cgroupfs), and
+	// Rootless says it runs as a user: only a rootful daemon with the
+	// systemd driver can start containers in takt-containers.slice.
+	CgroupDriver string `json:"cgroup_driver,omitempty"`
+	Rootless     bool   `json:"rootless,omitempty"`
 }
 
 // Constraints are machine-side policies limiting what a host will accept.
@@ -154,6 +159,10 @@ type Machine struct {
 	ConsecInfra   int               `json:"consec_infra"`
 	Docker        *DockerEngine     `json:"docker,omitempty"` // Reachable Docker daemon, if any
 	CooldownUntil time.Time         `json:"cooldown_until"`
+
+	// DesktopApplied is the Desktop mode its worker last applied to the jobs
+	// running there (nil: not yet, or a worker too old to apply it live).
+	DesktopApplied *bool `json:"desktop_applied,omitempty"`
 }
 
 // TelemetryPoint is one compact time-series sample kept in a short coordinator ring buffer.
@@ -320,6 +329,7 @@ type ReadyItem struct {
 	Fix      string `json:"fix,omitempty"`     // a command someone runs once; set when it needs setup
 	Percent  int    `json:"percent,omitempty"` // download progress, 0-100
 	Blocking bool   `json:"blocking,omitempty"`
+	Info     bool   `json:"info,omitempty"` // nothing waits for it: the machine takes every job, and the note says what works less well until someone runs Fix
 }
 
 // Machine states, as takt status and the dashboard show them.

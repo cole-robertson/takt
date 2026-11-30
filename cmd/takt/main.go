@@ -170,6 +170,7 @@ Machines:
   takt machine set <m> --desktop on|off      Someone uses it: keep 2 cores (1 on 4 or fewer) and 4 GB
                                              free for them, run jobs there at the lowest priority
                                              (on by default for laptops)
+  takt machine setup-desktop    Once per Linux machine, as root: container jobs yield in Desktop mode too
   takt machine check <m>        Read its power settings again now (after a fix), and say if it can auto-sleep
   takt drain                    Stop starting jobs and wait for running ones (before a restart)
 
@@ -281,6 +282,9 @@ func runMachineSetup(args []string) {
 	exe, _ := os.Executable()
 	if err := install.Init(exe); err != nil {
 		fatal(err)
+	}
+	if hint := worker.ContainersSetupHint(); hint != "" {
+		fmt.Println(hint)
 	}
 }
 
@@ -843,6 +847,9 @@ func runSkill(args []string) {
 }
 
 func runMachineSet(stateDir string, args []string) {
+	if len(args) >= 1 && args[0] == "setup-desktop" {
+		os.Exit(worker.RunSetupDesktop(args[1:]))
+	}
 	if len(args) == 2 && args[0] == "check" {
 		ms, err := coord.NewClient(stateDir).CheckAgain(context.Background(), args[1])
 		if err != nil {
@@ -883,9 +890,9 @@ func runMachineSet(stateDir string, args []string) {
 			fatal(err)
 		}
 		if *desktop == "on" {
-			fmt.Printf("takt: Desktop mode on for %s: Takt keeps 2 of its cores (1 on 4 or fewer) and 4 GB free for whoever uses it, and runs jobs there at the lowest priority\n", name)
+			fmt.Printf("takt: Desktop mode on for %s: Takt keeps 2 of its cores (1 on 4 or fewer) and 4 GB free for whoever uses it, and runs jobs there, the running ones too, at the lowest priority\n", name)
 		} else {
-			fmt.Printf("takt: Desktop mode off for %s: jobs may use all of it\n", name)
+			fmt.Printf("takt: Desktop mode off for %s: jobs there, the running ones too, run at normal priority and may use all of it\n", name)
 		}
 	}
 	if *paused != "" {

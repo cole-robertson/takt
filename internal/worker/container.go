@@ -85,11 +85,25 @@ func dockerStream(ctx context.Context, out io.Writer, args ...string) error {
 func ProbeDocker() *model.DockerEngine {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	out, err := docker(ctx, "info", "--format", "{{.OSType}}/{{.Architecture}} {{.NCPU}} {{.MemTotal}} {{json .Runtimes}}")
+	out, err := docker(ctx, "info", "--format", "{{.OSType}}/{{.Architecture}} {{.NCPU}} {{.MemTotal}} {{.CgroupDriver}} {{json .SecurityOptions}} {{json .Runtimes}}")
 	if err != nil {
 		return nil
 	}
-	f := strings.SplitN(out, " ", 4)
+	e := parseDockerInfo(out)
+	if e == nil {
+		return nil
+	}
+	if _, err := docker(ctx, "compose", "version", "--short"); err == nil {
+		e.Compose = true
+	}
+	return e
+}
+
+// parseDockerInfo reads ProbeDocker's docker info line: platform, CPUs,
+// memory, cgroup driver, security options and runtimes (the last two JSON
+// without spaces).
+func parseDockerInfo(out string) *model.DockerEngine {
+	f := strings.SplitN(out, " ", 6)
 	if len(f) < 3 {
 		return nil
 	}
@@ -98,11 +112,9 @@ func ProbeDocker() *model.DockerEngine {
 	if b, err := strconv.ParseInt(f[2], 10, 64); err == nil {
 		e.MemMB = int(b / (1024 * 1024))
 	}
-	if len(f) == 4 && strings.Contains(f[3], "nvidia") {
-		e.GPU = true
-	}
-	if _, err := docker(ctx, "compose", "version", "--short"); err == nil {
-		e.Compose = true
+	if len(f) == 6 {
+		e.CgroupDriver, e.Rootless = f[3], strings.Contains(f[4], "rootless")
+		e.GPU = strings.Contains(f[5], "nvidia")
 	}
 	return e
 }
@@ -418,13 +430,29 @@ func cacheMounts(ctx context.Context, repoRoot, repoID, image, home string, env 
 // sidecarLimitOverride is a compose file (JSON is YAML) giving each named
 // service a memory limit of mb, or "" when there is nothing to limit.
 func sidecarLimitOverride(services []string, mb int) string {
-	if len(services) == 0 || mb <= 0 {
-		return ""
-	}
-	limit := fmt.Sprintf("%dm", mb)
+	return sidecarOverride(nil, services, mb, "")
+}
+
+// sidecarOverride is a compose file (JSON is YAML) putting every sidecar in
+// cgroupParent, when there is one, and giving each of unlimited a memory
+// limit of mb; "" when it would change nothing.
+func sidecarOverride(sidecars, unlimited []string, mb int, cgroupParent string) string {
 	svcs := map[string]map[string]string{}
-	for _, name := range services {
-		svcs[name] = map[string]string{"mem_limit": limit}
+	if cgroupParent != "" {
+		for _, name := range sidecars {
+			svcs[name] = map[string]string{"cgroup_parent": cgroupParent}
+		}
+	}
+	if mb > 0 {
+		for _, name := range unlimited {
+			if svcs[name] == nil {
+				svcs[name] = map[string]string{}
+			}
+			svcs[name]["mem_limit"] = fmt.Sprintf("%dm", mb)
+		}
+	}
+	if len(svcs) == 0 {
+		return ""
 	}
 	raw, _ := json.Marshal(map[string]any{"services": svcs})
 	return string(raw)
@@ -557,20 +585,26 @@ func imageEnv(ctx context.Context, image, key string) string {
 	return ""
 }
 
-// runInContainer runs req.Command in the project's image with the checkout
-// mounted at its own path, the job's memory cap and CPU weight, its compose
-// sidecars, and warm cache volumes.
-// containerPriorityArgs are docker create's CPU and IO weights for req: by
-// its cores and priority, or in Desktop mode the lowest Docker allows
-// (--cpu-shares 2 and --blkio-weight 10, which cgroup v2 turns into a
-// cpu.weight and io.weight of 1). Docker puts the container in its own
-// cgroup under system.slice, so these weigh it against other containers
-// and services; against the person's session, Desktop mode's unbooked
-// cores and memory are what keep the machine responsive.
-func containerPriorityArgs(req ExecRequest) []string {
+// containerPriorityArgs are docker create's CPU and IO weights for req, and
+// its cgroup parent when it has one (takt-containers.slice, once the
+// one-time setup made it). In that slice the container's weight, by its
+// cores and priority, only ranks it against the other jobs: Desktop mode
+// lowers the slice, at once for every container in it. Without the slice
+// Docker puts the container under system.slice, where only the container's
+// own weight can do anything, so in Desktop mode it gets the lowest Docker
+// allows (--cpu-shares 2 and --blkio-weight 10, which cgroup v2 turns into
+// a cpu.weight and io.weight of 1), against other containers and services.
+func containerPriorityArgs(req ExecRequest, cgroupParent string) []string {
+	if cgroupParent != "" {
+		return append(jobShares(req), "--cgroup-parent="+cgroupParent)
+	}
 	if req.Desktop {
 		return []string{"--cpu-shares", "2", "--blkio-weight", "10"}
 	}
+	return jobShares(req)
+}
+
+func jobShares(req ExecRequest) []string {
 	shares := req.Cores * 1024
 	if shares < 1024 {
 		shares = 1024
@@ -581,6 +615,9 @@ func containerPriorityArgs(req ExecRequest) []string {
 	return []string{"--cpu-shares", strconv.Itoa(shares)}
 }
 
+// runInContainer runs req.Command in the project's image with the checkout
+// mounted at its own path, the job's memory cap and CPU weight, its compose
+// sidecars, and warm cache volumes.
 func runInContainer(ctx context.Context, req ExecRequest, repoRoot string, out io.Writer) ExecResult {
 	if req.TimeoutSec > 0 {
 		var cancel context.CancelFunc
@@ -609,6 +646,15 @@ func runInContainer(ctx context.Context, req ExecRequest, repoRoot string, out i
 	}
 	defer stopSidecarStats()
 	var runOpts, sidecars, unlimited []string
+	// The job and its sidecars start in takt-containers.slice when the
+	// machine has it, which then gets this job's Desktop mode (the
+	// coordinator also sets it live whenever someone changes it).
+	cgroupParent := containerCgroupParent()
+	if cgroupParent != "" {
+		if line := setContainersSlice(req.Desktop); strings.Contains(line, "polkit") {
+			fmt.Fprintln(out, "takt:", line)
+		}
+	}
 	if len(c.Compose) > 0 {
 		var svcEnv map[string]string
 		var err error
@@ -637,14 +683,17 @@ func runInContainer(ctx context.Context, req ExecRequest, repoRoot string, out i
 			args = append(args, "-f", filepath.Join(repoRoot, f))
 		}
 		// A sidecar that sets no memory limit gets the job's sidecar allowance,
-		// so one can't take the machine; ones that set a limit keep it.
-		if override := sidecarLimitOverride(unlimited, req.SidecarMemMB); override != "" {
+		// so one can't take the machine; ones that set a limit keep it. With
+		// takt-containers.slice they all start in it, as the job does.
+		if override := sidecarOverride(sidecars, unlimited, req.SidecarMemMB, cgroupParent); override != "" {
 			if f, err := os.CreateTemp("", "takt-sidecars-*.json"); err == nil {
 				_, _ = f.WriteString(override)
 				_ = f.Close()
 				defer os.Remove(f.Name())
 				args = append(args, "-f", f.Name())
-				fmt.Fprintf(out, "takt: %s may use up to %s each (no memory limit of their own)\n", strings.Join(unlimited, ", "), formatMemCap(req.SidecarMemMB))
+				if len(unlimited) > 0 && req.SidecarMemMB > 0 {
+					fmt.Fprintf(out, "takt: %s may use up to %s each (no memory limit of their own)\n", strings.Join(unlimited, ", "), formatMemCap(req.SidecarMemMB))
+				}
 			}
 		}
 		defer func() {
@@ -703,7 +752,7 @@ func runInContainer(ctx context.Context, req ExecRequest, repoRoot string, out i
 	args := []string{"create", "--name", name, "--init",
 		"--label", "takt.job=" + sanitizeUnit(req.JobID),
 		"--label", fmt.Sprintf("takt.attempt=%d", req.Attempt)}
-	args = append(args, containerPriorityArgs(req)...)
+	args = append(args, containerPriorityArgs(req, cgroupParent)...)
 	args = append(args,
 		"--add-host", "host.docker.internal:host-gateway",
 		"--entrypoint=",

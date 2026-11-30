@@ -1,0 +1,217 @@
+package worker
+
+import (
+	"fmt"
+	"os"
+	"os/user"
+	"path/filepath"
+	"regexp"
+	"strings"
+
+	"takt.now/takt/internal/model"
+)
+
+// Desktop mode, live: someone presses Desktop on the dashboard, plays a
+// game, presses it again and lets the machine rip. The coordinator tells
+// the machine's worker at once (`takt worker desktop on|off`), and the
+// worker turns the weights of the slices its jobs run in down to 1 or back
+// up, so jobs already running yield or stop yielding without a restart.
+//
+// Jobs in place and Windows VMs run in the user's takt-jobs.slice, which
+// the worker changes itself. Docker puts containers in its own cgroup under
+// system.slice, level with the person's session, so a one-time privileged
+// setup (`takt machine setup-desktop`) adds a system slice of Takt's own,
+// takt-containers.slice, and a polkit rule that lets this user change that
+// slice's weights, and nothing else, without a password. Job containers
+// then start in it, and Desktop mode lowers it like takt-jobs.slice.
+
+// ContainersSlice is the system slice job containers run in once the
+// one-time setup made it.
+const ContainersSlice = "takt-containers.slice"
+
+// Where the one-time setup writes its two files.
+const (
+	containersSliceUnitPath = "/etc/systemd/system/" + ContainersSlice
+	containersPolkitPath    = "/etc/polkit-1/rules.d/50-takt-containers.rules"
+)
+
+// takt-containers.slice's weights: systemd's default, level with the
+// person's session as containers were under system.slice, and in Desktop
+// mode the lowest.
+const (
+	containersSliceWeight        = "100"
+	containersSliceDesktopWeight = "1"
+)
+
+// ContainersSliceUnit is takt-containers.slice's unit file.
+func ContainersSliceUnit() string {
+	return `[Unit]
+Description=Takt's container jobs
+Before=slices.target
+
+# Written by takt machine setup-desktop. Takt starts its job containers in
+# this slice (docker --cgroup-parent), and Desktop mode sets its CPU and IO
+# weights to 1 at runtime (systemctl set-property --runtime), so containers
+# yield to the person at the machine; out of Desktop mode they are back to
+# systemd's default, as under system.slice.
+[Slice]
+CPUAccounting=true
+IOAccounting=true
+CPUWeight=` + containersSliceWeight + `
+IOWeight=` + containersSliceWeight + `
+`
+}
+
+// PolkitRule lets user change takt-containers.slice's properties (its
+// weights, for Desktop mode) without a password: only the set-property verb
+// of systemd's manage-units action, and only on that one unit.
+func PolkitRule(username string) string {
+	return fmt.Sprintf(`// Written by takt machine setup-desktop: lets %[1]s change the CPU and IO
+// weights of %[2]s (Takt's Desktop mode), and nothing else, without a password.
+polkit.addRule(function(action, subject) {
+    if (action.id == "org.freedesktop.systemd1.manage-units" &&
+        action.lookup("unit") == "%[2]s" &&
+        action.lookup("verb") == "set-property" &&
+        subject.user == "%[1]s") {
+        return polkit.Result.YES;
+    }
+});
+`, username, ContainersSlice)
+}
+
+// validUser is what a Linux user name may be, so it can sit in the rule's
+// JavaScript string and in a command line as it is.
+var validUser = regexp.MustCompile(`^[a-z_][a-z0-9_.-]*\$?$`)
+
+// SetupDesktopCommand is the one-time command, run as root, that puts this
+// machine's containers in takt-containers.slice.
+func SetupDesktopCommand(exe, username string) string {
+	return fmt.Sprintf("sudo %s machine setup-desktop --user %s", exe, username)
+}
+
+// setupDesktopFix is SetupDesktopCommand for this process's binary and user.
+func setupDesktopFix() string {
+	exe, err := os.Executable()
+	if err != nil {
+		exe = "takt"
+	} else if r, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = r
+	}
+	name := "$USER"
+	if u, err := user.Current(); err == nil && u.Username != "" {
+		name = u.Username
+	}
+	return SetupDesktopCommand(exe, name)
+}
+
+// ContainersSetupHint is the line `takt setup` and `takt worker join` print
+// on a Linux machine whose containers can't yield in Desktop mode until the
+// one-time setup runs, or "".
+func ContainersSetupHint() string {
+	if !containersNeedSetup() {
+		return ""
+	}
+	return "takt: so container jobs yield to whoever uses this machine in Desktop mode, run this once:\n  " + setupDesktopFix()
+}
+
+// containersDesktopNote is the readiness note of a Linux machine whose
+// containers can't yield in Desktop mode: Docker runs them under
+// system.slice until the one-time setup made takt-containers.slice. It
+// blocks nothing: the machine takes every job as before.
+func containersDesktopNote(d *model.DockerEngine, systemd, installed bool, fix string) (model.ReadyItem, bool) {
+	if d == nil || !systemd || d.Rootless || d.CgroupDriver == "" {
+		return model.ReadyItem{}, false
+	}
+	if d.CgroupDriver != "systemd" {
+		return model.ReadyItem{
+			What: "Desktop mode", Info: true,
+			Detail: "Docker uses the " + d.CgroupDriver + " cgroup driver, so container jobs stay in Docker's own cgroup and don't yield to the person at this machine in Desktop mode; jobs in place and VMs do",
+		}, true
+	}
+	if installed {
+		return model.ReadyItem{}, false
+	}
+	return model.ReadyItem{
+		What: "Desktop mode", Info: true,
+		Detail: "container jobs don't yield to the person at this machine in Desktop mode until a one-time setup puts them in " + ContainersSlice + "; jobs in place and VMs already do",
+		Fix:    fix,
+	}, true
+}
+
+// parseCgroupInfo reads `docker info --format '{{.CgroupDriver}} {{json
+// .SecurityOptions}}'`: the driver, and whether the daemon is rootless.
+func parseCgroupInfo(out string) (driver string, rootless bool) {
+	driver, opts, _ := strings.Cut(strings.TrimRight(out, "\n"), " ")
+	return driver, strings.Contains(opts, "rootless")
+}
+
+// desktopStatePath is where the worker keeps the Desktop mode it last
+// applied, to apply it again when it starts (runtime weights are gone after
+// a reboot).
+var desktopStatePath = func() string {
+	return filepath.Join(filepath.Dir(linkConfigPath()), "desktop")
+}
+
+func saveDesktopState(on bool) {
+	state := "off"
+	if on {
+		state = "on"
+	}
+	p := desktopStatePath()
+	_ = os.MkdirAll(filepath.Dir(p), 0o700)
+	_ = os.WriteFile(p, []byte(state+"\n"), 0o600)
+}
+
+// storedDesktop is the Desktop mode this machine last applied; ok is false
+// when it never applied one.
+func storedDesktop() (on, ok bool) {
+	data, err := os.ReadFile(desktopStatePath())
+	if err != nil {
+		return false, false
+	}
+	switch strings.TrimSpace(string(data)) {
+	case "on":
+		return true, true
+	case "off":
+		return false, true
+	}
+	return false, false
+}
+
+// ApplyDesktop puts this machine's job slices in Desktop mode (on) or takes
+// them out of it, at once and for the jobs already running, and remembers
+// it for the next start. It is best effort: each line says what it did or
+// why a part didn't apply.
+func ApplyDesktop(on bool) []string {
+	if !desktopHostSafe() {
+		return nil // tests never change the host's slices
+	}
+	lines := applyDesktopOS(on)
+	saveDesktopState(on)
+	return lines
+}
+
+// reapplyStoredDesktop applies the Desktop mode this machine last applied,
+// when its worker starts: runtime weights don't survive a reboot, and the
+// coordinator may not be reachable yet. The coordinator sends its own
+// setting again once the worker connects.
+func reapplyStoredDesktop() {
+	if on, ok := storedDesktop(); ok {
+		for _, l := range ApplyDesktop(on) {
+			fmt.Fprintln(os.Stderr, "takt worker: Desktop mode:", l)
+		}
+	}
+}
+
+// runDesktopCLI is `takt worker desktop on|off`, which the coordinator runs
+// over the link when someone changes the machine's Desktop mode.
+func runDesktopCLI(args []string) int {
+	if len(args) != 1 || (args[0] != "on" && args[0] != "off") {
+		fmt.Fprintln(os.Stderr, "usage: takt worker desktop on|off")
+		return 2
+	}
+	for _, l := range ApplyDesktop(args[0] == "on") {
+		fmt.Println(l)
+	}
+	return 0
+}

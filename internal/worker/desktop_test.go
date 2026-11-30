@@ -10,10 +10,11 @@ import (
 	"takt.now/takt/internal/model"
 )
 
-// A job in place on a machine in Desktop mode runs in a scope with the
-// lowest CPU and IO weights, at nice 19; elsewhere its weight follows its
-// cores and priority and it runs at its normal nice.
-func TestScopeArgsInDesktopModeTakeTheLowestPriority(t *testing.T) {
+// A job in place runs in a scope whose weight follows its cores and
+// priority, Desktop mode or not: Desktop mode lowers takt-jobs.slice, live,
+// so turning it off reaches the jobs that started in it. A job started in
+// Desktop mode also runs at nice 19.
+func TestScopeArgsLeaveDesktopModeToTheJobsSlice(t *testing.T) {
 	req := ExecRequest{JobID: "j", Command: "make test", Cores: 4, MemMB: 2048, Priority: model.PriorityCheck}
 	got := scopeArgs(req, "takt-j-r1")
 	want := []string{"--user", "--scope", "--quiet", "--collect", "--slice=takt-jobs.slice", "--unit=takt-j-r1",
@@ -25,31 +26,45 @@ func TestScopeArgsInDesktopModeTakeTheLowestPriority(t *testing.T) {
 	req.Desktop = true
 	got = scopeArgs(req, "takt-j-r1")
 	want = []string{"--user", "--scope", "--quiet", "--collect", "--slice=takt-jobs.slice", "--unit=takt-j-r1",
-		"-p", "CPUWeight=1", "-p", "IOWeight=1", "-p", "MemoryMax=2048M", "-p", "MemorySwapMax=2048M",
+		"-p", "CPUWeight=400", "-p", "MemoryMax=2048M", "-p", "MemorySwapMax=2048M",
 		"--", "nice", "-n", "19", "sh", "-c", "make test"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("Desktop scope %q", got)
 	}
 }
 
+// Without takt-containers.slice a container sits under system.slice, where
+// only its own weight can do anything: in Desktop mode, Docker's lowest. In
+// the slice its weight follows its cores and priority, Desktop mode or not,
+// since Desktop mode lowers the slice.
 func TestContainerPriorityInDesktopModeIsDockersLowest(t *testing.T) {
 	req := ExecRequest{Cores: 4, Priority: model.PriorityCheck}
-	if got := strings.Join(containerPriorityArgs(req), " "); got != "--cpu-shares 4096" {
+	if got := strings.Join(containerPriorityArgs(req, ""), " "); got != "--cpu-shares 4096" {
 		t.Fatalf("plain container %q", got)
 	}
 	req.Priority = model.PriorityExplore
-	if got := strings.Join(containerPriorityArgs(req), " "); got != "--cpu-shares 256" {
+	if got := strings.Join(containerPriorityArgs(req, ""), " "); got != "--cpu-shares 256" {
 		t.Fatalf("P2 container %q", got)
 	}
 	req.Desktop = true
-	if got := strings.Join(containerPriorityArgs(req), " "); got != "--cpu-shares 2 --blkio-weight 10" {
+	if got := strings.Join(containerPriorityArgs(req, ""), " "); got != "--cpu-shares 2 --blkio-weight 10" {
 		t.Fatalf("Desktop container %q", got)
+	}
+	req.Priority = model.PriorityCheck
+	if got := strings.Join(containerPriorityArgs(req, ContainersSlice), " "); got != "--cpu-shares 4096 --cgroup-parent=takt-containers.slice" {
+		t.Fatalf("Desktop container in the slice %q", got)
+	}
+	req.Desktop = false
+	if got := strings.Join(containerPriorityArgs(req, ContainersSlice), " "); got != "--cpu-shares 4096 --cgroup-parent=takt-containers.slice" {
+		t.Fatalf("container in the slice %q", got)
 	}
 }
 
-func TestWindowsVMScopeInDesktopModeTakesTheLowestWeights(t *testing.T) {
-	got := strings.Join(vmScopeArgs("takt-vm-x.scope", 42, 5120, true), " ")
-	if !strings.Contains(got, "takt-vm-x.scope fail 6 ") || !strings.Contains(got, "CPUWeight t 1 IOWeight t 1 0") {
+// A Windows VM's scope keeps systemd's default weights: takt-jobs.slice
+// carries Desktop mode, so turning it off reaches a VM already running.
+func TestWindowsVMScopeLeavesDesktopModeToTheSlice(t *testing.T) {
+	got := strings.Join(vmScopeArgs("takt-vm-x.scope", 42, 5120), " ")
+	if !strings.Contains(got, "takt-vm-x.scope fail 4 ") || strings.Contains(got, "Weight") {
 		t.Fatalf("%q", got)
 	}
 }

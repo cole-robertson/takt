@@ -273,10 +273,12 @@ func hasSystemdUser() bool {
 
 // scopeArgs are systemd-run's arguments to run req's command in a scope of
 // its own in takt-jobs.slice: its CPU weight from its cores and priority,
-// capped at its memory. On a machine in Desktop mode the scope gets the
-// lowest CPU and IO weights (1) and the command runs at nice 19, so the
-// person at the machine always comes first. A scope takes no Nice=, so the
-// command runs under nice instead.
+// capped at its memory. The weight only ranks it against the other jobs;
+// Desktop mode lowers takt-jobs.slice itself, live, so the person at the
+// machine comes first and comes first no longer as soon as someone says so.
+// A job started in Desktop mode also runs at nice 19 (a scope takes no
+// Nice=, so under nice), as the worker renices running jobs when Desktop
+// mode turns on.
 func scopeArgs(req ExecRequest, unit string) []string {
 	weight := req.Cores * 100
 	if weight < 50 {
@@ -285,17 +287,11 @@ func scopeArgs(req ExecRequest, unit string) []string {
 	if req.Priority <= model.PriorityExplore {
 		weight = 25
 	}
-	if req.Desktop {
-		weight = 1
-	}
 	args := []string{
 		"--user", "--scope", "--quiet", "--collect",
 		"--slice=takt-jobs.slice",
 		"--unit=" + unit,
 		"-p", fmt.Sprintf("CPUWeight=%d", weight),
-	}
-	if req.Desktop {
-		args = append(args, "-p", "IOWeight=1")
 	}
 	if req.MemMB > 0 {
 		args = append(args, "-p", fmt.Sprintf("MemoryMax=%dM", req.MemMB), "-p", fmt.Sprintf("MemorySwapMax=%dM", req.MemMB))
