@@ -216,14 +216,16 @@ header {
 .lane:last-child { border-bottom: none; }
 .lane-head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 8px 14px;
   margin-bottom: 6px;
 }
 .lane-id { display: inline-flex; align-items: center; gap: 8px; }
-.lane-titles { display: inline-flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+/* Centred, not on the text baseline: the buttons and tags have boxes, and on
+   the baseline they hung below the machine name. */
+.lane-titles { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); flex-shrink: 0; }
 .dot.offline { background: var(--red); }
 .dot.warn { background: var(--amber); }
