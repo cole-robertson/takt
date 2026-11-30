@@ -193,7 +193,9 @@ func runServe() int {
 		return 0 // the service starts the new build
 	}
 	go func() {
-		t := time.NewTicker(5 * time.Minute)
+		// A deploy publishes the new build only after its canary passes;
+		// check each minute so the fleet runs it soon after.
+		t := time.NewTicker(time.Minute)
 		defer t.Stop()
 		for {
 			select {
