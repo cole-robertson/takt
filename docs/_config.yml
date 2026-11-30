@@ -55,12 +55,14 @@ jekyll_vitepress:
     title: Takt Documentation
     description: >-
       Documentation for Takt, a single-binary Go job scheduler for coding agents
-      across multiple Linux and macOS machines over SSH, with priorities,
-      cgroup v2 memory limits, cross-machine fail-fast, and MCP integration.
+      across your Linux and macOS machines. Jobs run in the project's container
+      image or a fresh macOS VM, with memory caps, priorities, cross-machine
+      fail-fast, sealed secrets, and MCP integration.
     full: true
     details: >-
-      Start with why Takt exists, why it beats raw SSH, install and quick start,
-      and the design; then use the CLI/MCP reference, prior art, and FAQ.
+      Start with why Takt exists, install and quick start, machines, code and
+      secrets, and the design; then use the CLI/MCP reference, takt.yml, prior
+      art, and FAQ.
       Source is on [GitHub](https://github.com/crmne/takt).
   branding:
     site_title: false

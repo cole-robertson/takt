@@ -1,113 +1,96 @@
 ---
 layout: default
-title: Install and Quick Start
+title: Install and quick start
 nav_order: 3
-description: Install Takt in one command, add your SSH machines, and run your first scheduled jobs.
+description: Install the coordinator, join your other machines with one line, and run your first jobs.
 ---
 
-# Install and Quick Start
+# Install and quick start
 
-Takt ships as a single static Go binary for Linux (`amd64`, `arm64`), macOS (`amd64`, `arm64`), Windows (`amd64`, `arm64`), and FreeBSD (`amd64`, `arm64`). No runtime, no database server, and no daemons on worker machines.
+Takt is one static Go binary. One machine runs the coordinator; every other machine runs a worker that dials in to it. The coordinator runs on Linux or macOS.
 
-In 0.1.0, the coordinator runs on Linux and macOS (Unix domain socket + `systemd --user` or `launchd`). Windows and FreeBSD machines run the client and the SSH worker (Windows uses OpenSSH Server and Job Objects for memory and CPU limits).
-
-## 1. Install on your coordinator machine
-
-### Shell installer (Linux and macOS)
+## 1. Install the coordinator
 
 ```sh
 curl -fsSL https://takt.now/install | sh
+takt setup
 ```
 
-### Package managers
+The installer puts `takt` in `~/.local/bin`. `takt setup`:
 
-- **macOS (Homebrew)**: `brew install crmne/tap/takt`
-- **Arch Linux (AUR)**: `yay -S takt-bin`
-- **Debian / Ubuntu (`.deb`)**, **Fedora / RHEL (`.rpm`)**, **Alpine (`.apk`)**, **FreeBSD (`.tar.gz`)**: download from the [GitHub Releases](https://github.com/crmne/takt/releases) page.
-- **Windows (PowerShell)**: `irm https://takt.now/install.ps1 | iex`
-- **Windows (Scoop)**: `scoop bucket add crmne https://github.com/crmne/scoop-bucket && scoop install takt`
+1. installs and starts the coordinator as a user service (`systemd --user` on Linux, `launchd` on macOS),
+2. on Linux, sets up the `takt.slice` slices that keep agent sessions safe from jobs (see `takt protect`),
+3. installs the Takt skill for your coding agents,
+4. prints the commands that add Takt's MCP server to Claude Code and Codex.
 
-The shell installer downloads the static binary to `~/.local/bin/takt` and runs `takt init`, which:
+The coordinator listens on a Unix socket for the CLI and MCP, on port 7743 for workers, and serves a live dashboard on `http://127.0.0.1:7742`. The CLI and MCP reach it through that socket, so agents submit jobs from the coordinator's machine.
 
-1. Generates a dedicated Ed25519 SSH key at `~/.ssh/takt_ed25519` (so a locked password manager never stalls your fleet).
-2. Installs and starts the coordinator user service (`systemd --user` on Linux, `launchd` on macOS), listening on `~/.local/state/takt/coord.sock`.
-3. Registers `local` as your first machine.
-4. Installs the Takt agent skill at `~/.agents/skills/takt/SKILL.md` and prints the one-line MCP registration commands for Claude Code and Codex.
-5. Lists reachable hosts from `~/.ssh/config`.
+Package managers: `brew install crmne/tap/takt` on macOS, `yay -S takt-bin` on Arch, and `.deb`, `.rpm` and `.apk` packages on the [GitHub releases](https://github.com/crmne/takt/releases) page.
 
-## 2. Add your other machines
+## 2. Join your other machines
 
-On each worker machine (Linux, macOS, or FreeBSD), run the one-line worker installer (can also be run by an agent over SSH):
+On the coordinator:
 
 ```sh
-TAKT_PUBKEY="$(cat ~/.ssh/takt_ed25519.pub)" curl -fsSL https://takt.now/install | sh -s worker
+takt join-command
 ```
 
-On Windows (PowerShell):
-
-```powershell
-$env:TAKT_WORKER = "1"; $env:TAKT_PUBKEY = "ssh-ed25519 ..."; irm https://takt.now/install.ps1 | iex
-```
-
-The worker installer enables the OS SSH server (macOS Remote Login, Linux `sshd`, Windows OpenSSH Server), installs `takt`, authorizes your coordinator's public key, initializes the worker's X25519 keypair, and prints the exact `takt add` command to run on your coordinator:
-
-```sh
-takt add --name mac-mini mac-mini.local
-takt add --name laptop --deny-features browser laptop.local
-```
-
-`takt add` detects the remote OS and architecture, copies the matching static `takt` binary to `~/.local/bin/takt` over SSH, runs `takt worker probe`, and registers the host:
-
-```text
-Deploying takt-darwin-arm64 (darwin/arm64) to mac-mini.local...
-Added mac-mini (darwin/arm64, 10 cores, 16384 MB RAM, 5907 MB avail, features: darwin,arm64,xcode,ios-simulator,go,ruby,node)
-Deploying takt-linux-amd64 (linux/amd64) to laptop.local...
-Added laptop (linux/amd64, 24 cores, 31180 MB RAM, 17530 MB avail, features: linux,amd64,go,node,ruby,kvm)
-```
-
-Verify your fleet:
+Run the line it prints on each machine you want to add, in a terminal there or over ssh (`ssh flow.local '<line>'`). The machine installs `takt`, starts its worker and dials in. Then check the fleet:
 
 ```sh
 takt machines
 ```
 
-## 3. Run jobs from the CLI
+A Linux worker needs Docker its user can use. A Mac needs nothing: the installer adds Tart, and the Mac downloads its VM images by itself. See [Machines](/machines/) for networks, removing a machine, and sleep and wake.
 
-Run a command and block for output:
+## 3. Run jobs
 
-```sh
-takt run --feature darwin --cwd /tmp -- 'hostname && uname -sm'
-```
-
-Submit two halves in a fail-fast group (Takt ships the checkout to whichever machines fit):
+From a project directory:
 
 ```sh
-UNIT=$(takt submit --priority check --cores 4 --mem 4G --group check-1 --fail-fast -- go test ./... | awk '{print $1}')
-LINT=$(takt submit --priority check --cores 2 --mem 1G --group check-1 --fail-fast -- golangci-lint run | awk '{print $1}')
-takt wait "$UNIT" &
-takt wait "$LINT" &
-wait
+takt run --name "myapp: tests" -- bin/rails test
 ```
 
-Check fleet utilization, latency, and wasted machine-hours:
+Takt snapshots your checkout, uncommitted changes included, and runs the command in the project's own image (its `.devcontainer/` or root `Dockerfile`) on whichever machine has the most room. `takt run` streams the log and exits with the job's exit code.
+
+Say what a job needs, never which machine:
+
+```sh
+takt run --name "myapp: ios" --feature xcode -- xcodebuild test
+takt run --name "film: render" --gpu-mem 8000 -- script/render
+```
+
+Run a split suite in a fail-fast group, so one half failing stops the other:
+
+```sh
+UNIT=$(takt submit --group check-1 --fail-fast -- go test ./... | awk '{print $1}')
+LINT=$(takt submit --group check-1 --fail-fast -- golangci-lint run | awk '{print $1}')
+takt wait "$UNIT" & takt wait "$LINT" & wait
+```
+
+Name the jobs a project runs often in a [`takt.yml`](/takt-yml/), then run them with `takt run test`.
+
+Check the fleet, the queue, and wasted machine-hours:
 
 ```sh
 takt status
 ```
 
-## 4. Connect your coding agents (skill and MCP)
+A project with no image runs its jobs `--here`, on the submitting machine in the checkout as it is, and Takt says so. Add a Dockerfile with the project's tools to run them on any machine.
 
-Takt embeds its version-matched skill (`SKILL.md`) inside the binary so your agents always match the Takt release you run.
+## 4. Connect your coding agents
 
-### Claude Code (plugin or CLI)
+Takt embeds its skill (`SKILL.md`) in the binary, so your agents always get the one that matches the Takt you run.
 
-The repository includes a Claude Code plugin at `plugins/claude-code` that bundles both the `takt mcp` server and the Takt skill in one install:
+### Claude Code
+
+The repository has a Claude Code plugin at `plugins/claude-code` with the MCP server and the skill:
 
 ```sh
 claude --plugin-dir /path/to/takt/plugins/claude-code
 ```
 
-Or install the skill and MCP server directly:
+Or install them on their own:
 
 ```sh
 takt skill install --agents claude
@@ -127,4 +110,4 @@ codex mcp add takt -- ~/.local/bin/takt mcp
 takt skill install --agents claude,codex,cursor
 ```
 
-Every MCP tool description includes the rule: *Takt queues work across your machines; it never vetoes a task.* Agents submit heavy builds and tests instead of running them inside their session or skipping verification when a machine is busy.
+Every MCP tool description says: *Takt queues work across your machines; it never vetoes a task.* Agents submit heavy builds and tests instead of running them in their session, or skipping them when a machine is busy.
