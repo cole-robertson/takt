@@ -34,13 +34,13 @@ Jobs run as a non-root user: the devcontainer's `remoteUser`, else the image's `
 1. **Filter.** Keep machines that are online, have the labels the job needs, and have the cores, memory and GPU memory free, counting reservations. A live floor on `MemAvailable` and Linux PSI keeps processes outside Takt safe.
 2. **Spread.** Pick the fitting machine with the most free capacity left after placing the job. Ties go to a machine that isn't the coordinator's, then to one that already has the project's newest image.
 3. **Wake instead of overcommit.** A machine may reserve up to twice its cores while its real CPU use stays under 85%. When the only fitting awake machine would have to overcommit, and an asleep auto-sleep machine takes the job outright, Takt wakes that machine and the job waits for it. If it isn't back within 3 minutes, the job overcommits after all.
-4. **Queue order.** Priority (`P0` to `P3`), then age. A job that can't be placed doesn't hold up later ones that can.
+4. **Queue order.** Priority (`P0` to `P3`), then age. A `P2` or `P3` job that has waited 30 minutes queues one class higher. A job that can't be placed doesn't hold up later ones that can.
 
 Around that:
 
 - **Sizing.** A job that names no size is sized from its own history of peak memory and cores. A request no machine can ever give is clamped to the most the biggest fitting machine can give, and the job says so.
-- **Retries.** A job killed at its memory cap is retried once with more. A job lost to the infrastructure (a machine dropped, a known crash pattern) is retried once on another machine. Two infrastructure failures in a row put a machine in a short cooldown.
-- **Waste.** A failure in a fail-fast group cancels its siblings on every machine. A newer job with the same supersede key cancels the older one. An identical job already in flight is joined.
+- **Retries.** A job killed at its memory cap is retried once with more. A job lost to the infrastructure (its machine dropped, its process killed by a signal) is retried once on another machine.
+- **Waste.** A failure in a group cancels its siblings on every machine. A newer job with the same supersede key cancels the older one. An identical job already in flight is joined.
 - **Ownership.** When the agent that ran `takt run` goes away, its job is cancelled. `takt submit` jobs are detached and keep running.
 
 ## Workers and transport
@@ -64,14 +64,14 @@ The submitter resolves each secret, seals the values with the public key of the 
 | `cmd/takt` | CLI flags and dispatch |
 | `internal/coord` | Coordinator: the client API (Unix socket, and HTTPS for other machines), the worker links, placement loop, retries, the installer, sleep and wake, the dashboard |
 | `internal/sched` | Pure-function scheduler: filter, spread, wake, sizing, fail-fast, supersede, dedupe |
-| `internal/store` | SQLite schema, jobs, machines, history |
+| `internal/store` | SQLite schema, jobs, machines, history, pruning |
 | `internal/worker` | The worker service: probe, containers, Tart VMs, `--here` scopes, telemetry, readiness |
-| `internal/link` | The worker connection protocol |
+| `internal/link` | The worker connection: the coordinator calls commands the worker runs in its own process |
 | `internal/registry` | The built-in image registry |
 | `internal/container` | Finding a project's image and sidecars |
 | `internal/gitship` | Working-tree snapshots and code transport |
 | `internal/secrets` | Sealing and opening secrets |
-| `internal/config` | `takt.yml` and `takt.toml` |
+| `internal/config` | `takt.yml` |
 | `internal/power` | Wake-on-LAN and sleep |
 | `internal/protect` | Protected agent sessions (`takt protect`, `takt agent`) |
 | `internal/mcp` | The MCP server |
