@@ -404,7 +404,7 @@ func TestDockerRefusalNamesTheVMOnlyWhenThereIsOne(t *testing.T) {
 	}
 	mac := model.Machine{Name: "mini", OS: "darwin", Online: true, Cores: 10, MemTotalMB: 16384, MemAvailMB: 14000,
 		Docker: &model.DockerEngine{CPUs: 6, MemMB: 7923}}
-	if got := ExplainRefusal(mac, MachineUsage{}, j, model.Needs{Cores: 2, MemMB: 12288}, now); got != "Docker VM has 7.7 GB memory, needs 12 GB" {
+	if got := ExplainRefusal(mac, MachineUsage{}, j, model.Needs{Cores: 2, MemMB: 12288}, now); got != "Linux VM has 7.7 GB memory, needs 12 GB" {
 		t.Fatalf("mac docker VM reason = %q", got)
 	}
 	if got := ExplainRefusal(flow, MachineUsage{Cores: 10, Jobs: 2}, j, model.Needs{Cores: 8, MemMB: 4096}, now); got != "2 of 12 cores free, needs 4" {

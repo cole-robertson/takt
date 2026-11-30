@@ -63,7 +63,8 @@ func TestAJobWaitsForAWakeInsteadOfOvercommittingAndSaysSo(t *testing.T) {
 			reason = q.WaitReason
 		}
 	}
-	if reason != "waking flow (fits without overcommitting local)" {
+	local, _, _ := c.store.GetMachine("local")
+	if reason != "waking flow (fits without overcommitting "+machineLabelFor(local)+")" {
 		t.Fatalf("wait reason %q", reason)
 	}
 }

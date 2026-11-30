@@ -91,16 +91,24 @@ func fitsDocker(m model.Machine, j model.Job, n model.Needs) bool {
 // dockerTooSmall says which of the Docker engine's limits a container job
 // exceeds. Only a Docker that runs in a VM (macOS) is called a VM: on Linux the
 // engine is the host itself, so the limit is the machine's.
-func dockerTooSmall(m model.Machine, j model.Job, n model.Needs) string {
+func dockerTooSmall(m model.Machine, j model.Job, n model.Needs) Refusal {
 	engine := "Docker"
 	if InDockerVM(m, j) {
-		engine = "Docker VM"
+		engine = "Linux VM"
 	}
 	minCores := (n.Cores + 1) / 2
 	if m.Docker.CPUs > 0 && m.Docker.CPUs < minCores {
-		return fmt.Sprintf("%s has %d cores, needs %d", engine, m.Docker.CPUs, minCores)
+		return Refusal{State: fmt.Sprintf("%s has %d cores", engine, m.Docker.CPUs), Need: fmt.Sprintf("%d", minCores)}
 	}
-	return fmt.Sprintf("%s has %s memory, needs %s", engine, fmtGB(m.Docker.MemMB), fmtGB(n.MemMB))
+	return Refusal{State: fmt.Sprintf("%s has %s memory", engine, fmtGB(m.Docker.MemMB)), Need: fmtGB(n.MemMB)}
+}
+
+// fmtOf words what is left of a total: "0 of 8 GB", "4 GB of 32 GB".
+func fmtOf(free, total int) string {
+	if free <= 0 {
+		return "0 of " + fmtGB(total)
+	}
+	return fmtGB(free) + " of " + fmtGB(total)
 }
 
 // fmtGB writes megabytes as gigabytes for people: "31 GB", "1.5 GB", "512 MB".
@@ -174,20 +182,43 @@ func SinceClock(t, now time.Time) string {
 	}
 }
 
+// Refusal is why a job can't start on a machine right now, in parts the
+// dashboard and the wait reason compose: State is what the machine is like
+// ("0 of 24 cores free"), Need what the job asks of it ("6"), and Busy says
+// the machine only lacks room at the moment, so it can take the job later.
+type Refusal struct {
+	State string
+	Need  string
+	Busy  bool
+}
+
+// String words the refusal on its own: "0 of 24 cores free, needs 6".
+func (r Refusal) String() string {
+	if r.Need == "" {
+		return r.State
+	}
+	return r.State + ", needs " + r.Need
+}
+
 // ExplainRefusal returns the exact admission check that prevented j from starting on m right now,
 // or "" if j fits on m. Mirrors MachineFitsStatic and MachineFitsNow.
 func ExplainRefusal(m model.Machine, u MachineUsage, j model.Job, n model.Needs, now time.Time) string {
+	return Refuse(m, u, j, n, now).String()
+}
+
+// Refuse is ExplainRefusal in parts; the zero Refusal means j fits on m.
+func Refuse(m model.Machine, u MachineUsage, j model.Job, n model.Needs, now time.Time) Refusal {
 	if m.Paused() {
-		return "stopped since " + SinceClock(m.PausedSince, now) + "; it runs jobs once someone uses it again"
+		return Refusal{State: "stopped since " + SinceClock(m.PausedSince, now) + "; it runs jobs once someone uses it again"}
 	}
 	if m.Asleep() {
-		return "asleep since " + m.AsleepSince.Local().Format("15:04") + "; Takt wakes it when work needs it"
+		return Refusal{State: "asleep since " + m.AsleepSince.Local().Format("15:04") + "; Takt wakes it when work needs it", Busy: true}
 	}
 	if WaitsForVMs(m) && !j.Here {
-		return "a stock Mac; it runs jobs once macOS jobs run in Tart VMs"
+		return Refusal{State: "a stock Mac; it runs jobs once macOS jobs run in Tart VMs"}
 	}
 	if !m.Online {
-		return "offline"
+		return Refusal{State: "offline"}
 	}
 	if !m.CooldownUntil.IsZero() && now.Before(m.CooldownUntil) {
 		rem := int(m.CooldownUntil.Sub(now).Seconds())
@@ -195,102 +226,105 @@ func ExplainRefusal(m model.Machine, u MachineUsage, j model.Job, n model.Needs,
 			rem = 1
 		}
 		if m.ConsecInfra >= 2 {
-			return fmt.Sprintf("resting %ds after %d machine failures in a row", rem, m.ConsecInfra)
+			return Refusal{State: fmt.Sprintf("resting %ds after %d machine failures in a row", rem, m.ConsecInfra), Busy: true}
 		}
-		return fmt.Sprintf("resting %ds after a machine failure", rem)
+		return Refusal{State: fmt.Sprintf("resting %ds after a machine failure", rem), Busy: true}
 	}
 	if j.Priority < m.Constraints.MinPriority {
-		return fmt.Sprintf("priority %s < min %s", j.Priority.String(), m.Constraints.MinPriority.String())
+		return Refusal{State: fmt.Sprintf("priority %s < min %s", j.Priority.String(), m.Constraints.MinPriority.String())}
 	}
 	for _, tried := range j.TriedMachines {
 		if tried == m.Name {
-			return "already tried after infra failure"
+			return Refusal{State: "already tried after infra failure"}
 		}
 	}
 	if !j.Here && j.SnapshotRef == "" && j.WorkDir != "" && m.SSHHost != "local" && m.Name != "local" {
-		return "no git snapshot (local checkout only)"
+		return Refusal{State: "no git snapshot (local checkout only)"}
 	}
 	for _, req := range n.Features {
 		if !m.HasFeature(req) {
 			if why := GPUCapMissing(m, req); why != "" {
-				return "needs " + model.GPUCapability(req) + ": " + why
+				return Refusal{State: "needs " + model.GPUCapability(req) + ": " + why}
 			}
-			return "missing feature " + req
+			return Refusal{State: "missing feature " + req}
 		}
 		for _, denied := range m.Constraints.DenyFeatures {
 			if denied == req {
-				return "denies feature " + req
+				return Refusal{State: "denies feature " + req}
 			}
 		}
 	}
 	if !fitsDocker(m, j, n) {
 		switch {
 		case m.Docker == nil:
-			return "no Docker daemon"
+			return Refusal{State: "no Docker daemon"}
 		case j.Container.GPU && !m.HasFeature("cuda"):
 			if why := GPUCapMissing(m, "cuda"); why != "" {
-				return "needs cuda: " + why
+				return Refusal{State: "needs cuda: " + why}
 			}
-			return "needs cuda: no NVIDIA GPU here"
+			return Refusal{State: "needs cuda: no NVIDIA GPU here"}
 		case len(j.Container.Compose) > 0 && !m.Docker.Compose:
-			return "no docker compose for sidecars"
+			return Refusal{State: "no docker compose for sidecars"}
 		default:
 			return dockerTooSmall(m, j, n)
 		}
 	}
 	if takesOnlyMacJobs(m) && !j.Here && j.Container == nil && !asksForMac(n) {
-		return "a Mac runs only macOS jobs and container jobs (in its Linux VM)"
+		return Refusal{State: "a Mac runs only macOS jobs and container jobs (in its Linux VM)"}
 	}
 	if takesOnlyMacJobs(m) && !j.Here && j.Container == nil && !m.HasFeature("macos-vm") {
-		return "its macOS image is still downloading"
+		return Refusal{State: "its macOS image is still downloading", Busy: true}
 	}
 	if takesOnlyMacJobs(m) && isMacVMJob(j) && u.MacJobs >= MaxMacVMs {
-		return "runs two macOS VMs already, the most Apple allows"
+		return Refusal{State: "runs two macOS VMs already, the most Apple allows", Busy: true}
 	}
 	minElasticCores := (n.Cores + 1) / 2
 	if minElasticCores < 1 {
 		minElasticCores = 1
 	}
 	if m.EffectiveCores() < minElasticCores {
-		return fmt.Sprintf("needs %dc (max %dc)", n.Cores, m.EffectiveCores())
+		return Refusal{State: fmt.Sprintf("has %d cores", m.EffectiveCores()), Need: fmt.Sprintf("%d", n.Cores)}
 	}
 	if m.MemTotalMB > 0 && m.MemTotalMB < n.MemMB {
-		return fmt.Sprintf("has %s memory in all, needs %s", fmtGB(m.MemTotalMB), fmtGB(n.MemMB))
+		return Refusal{State: fmt.Sprintf("has %s memory in all", fmtGB(m.MemTotalMB)), Need: fmtGB(n.MemMB)}
 	}
 	if n.GPUMemMB > 0 && m.TotalGPUMemMB(n.Features...) < n.GPUMemMB {
-		return fmt.Sprintf("has %s GPU memory in all, needs %s", fmtGB(m.TotalGPUMemMB(n.Features...)), fmtGB(n.GPUMemMB))
+		return Refusal{State: fmt.Sprintf("has %s GPU memory in all", fmtGB(m.TotalGPUMemMB(n.Features...))), Need: fmtGB(n.GPUMemMB)}
 	}
 	if u.Exclusive {
-		return "exclusive job running"
+		return Refusal{State: "exclusive job running", Busy: true}
 	}
 	if n.Exclusive && u.Jobs > 0 {
-		return "waiting for idle machine (exclusive)"
+		return Refusal{State: "waiting for idle machine (exclusive)", Busy: true}
 	}
 	if elastic := (model.Needs{Cores: minElasticCores}); !coresFit(m, usage{cores: u.Cores}, elastic) {
+		free := max(m.EffectiveCores()-u.Cores, 0)
 		busy := ""
-		if m.CPUUsePct > 0 {
+		if free > 0 && m.CPUUsePct > 0 {
+			// Free cores it won't use: the CPU is what is busy. With none
+			// free, the reservations say it all.
 			busy = fmt.Sprintf(" and CPU %.0f%% busy", m.CPUUsePct)
 		}
-		return fmt.Sprintf("%d of %d cores free%s, needs %d", max(m.EffectiveCores()-u.Cores, 0), m.EffectiveCores(), busy, minElasticCores)
+		return Refusal{State: fmt.Sprintf("%d of %d cores free%s", free, m.EffectiveCores(), busy), Need: fmt.Sprintf("%d", minElasticCores), Busy: true}
 	}
 	if free := m.MemTotalMB - u.MemMB; m.MemTotalMB > 0 && free < n.MemMB {
-		return fmt.Sprintf("%s of %s memory unreserved, needs %s", fmtGB(max(free, 0)), fmtGB(m.MemTotalMB), fmtGB(n.MemMB))
+		return Refusal{State: fmtOf(free, m.MemTotalMB) + " memory unreserved", Need: fmtGB(n.MemMB), Busy: true}
 	}
 	headroom := memHeadroomMB(m)
 	if InDockerVM(m, j) {
 		if m.Docker.MemMB > 0 && m.Docker.MemMB-u.VMMemMB < n.MemMB {
-			return fmt.Sprintf("Docker VM has %s of %s memory free, needs %s", fmtGB(max(m.Docker.MemMB-u.VMMemMB, 0)), fmtGB(m.Docker.MemMB), fmtGB(n.MemMB))
+			return Refusal{State: "Linux VM has " + fmtOf(m.Docker.MemMB-u.VMMemMB, m.Docker.MemMB) + " memory free", Need: fmtGB(n.MemMB), Busy: true}
 		}
 	} else if m.MemAvailMB > 0 && m.MemAvailMB < n.MemMB+headroom {
-		return fmt.Sprintf("%s memory free right now, needs %s plus %s kept for the system", fmtGB(m.MemAvailMB), fmtGB(n.MemMB), fmtGB(headroom))
+		return Refusal{State: fmtGB(m.MemAvailMB) + " memory free right now", Need: fmtGB(n.MemMB) + " plus " + fmtGB(headroom) + " kept for the system", Busy: true}
 	}
 	if m.MemPSI >= MaxMemPSI {
-		return fmt.Sprintf("memory pressure %.0f%%", m.MemPSI)
+		return Refusal{State: fmt.Sprintf("memory pressure %.0f%%", m.MemPSI), Busy: true}
 	}
 	if n.GPUMemMB > 0 && m.TotalGPUMemMB(n.Features...)-u.GPUMemMB < n.GPUMemMB {
-		return "GPU VRAM full"
+		return Refusal{State: "GPU VRAM full", Busy: true}
 	}
-	return ""
+	return Refusal{}
 }
 
 // EffectiveNeeds combines declared needs with learned peak RAM from history.
@@ -763,7 +797,7 @@ func Plan(snap Snapshot) []Action {
 					Kind:    ActionWait,
 					JobID:   j.ID,
 					Machine: w,
-					Reason:  fmt.Sprintf("waking %s (fits without overcommitting %s)", w, best.m.Name),
+					Reason:  fmt.Sprintf("waking %s (fits without overcommitting %s)", w, displayName(best.m)),
 				})
 				continue
 			}
@@ -861,4 +895,13 @@ func FindInFlightDuplicate(incoming model.Job, active []model.Job) (model.Job, b
 		}
 	}
 	return model.Job{}, false
+}
+
+// displayName is the name people know a machine by: the coordinator's own
+// machine is "local" to Takt but its hostname (chalk) to them.
+func displayName(m model.Machine) string {
+	if m.Name == "local" && m.Hostname != "" {
+		return m.Hostname
+	}
+	return m.Name
 }

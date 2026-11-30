@@ -207,7 +207,7 @@ func TestAJobThatFitsOnlyStoppedMachinesSaysSo(t *testing.T) {
 	usage["local"] = sched.MachineUsage{Cores: 48}
 	ms[0].CPUUsePct = 99
 	got := explainWaitReason(plain, ms, usage, "", nil, false, now)
-	if !strings.HasPrefix(got, "local: ") || !strings.Contains(got, "mac-mini: stopped since") {
+	if !strings.HasPrefix(got, "chalk: ") || !strings.Contains(got, "mac-mini: stopped since") {
 		t.Fatalf("wait reason %q", got)
 	}
 }

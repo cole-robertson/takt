@@ -1610,7 +1610,7 @@ func (c *Coordinator) Status() (model.StatusSummary, error) {
 		return ms[i].Name < ms[j].Name
 	})
 	for i := range queued {
-		queued[i].WaitReason = explainWaitReason(queued[i], ms, usageByMachine, held[queued[i].ID], history, draining, now)
+		queued[i].WaitReason, queued[i].WaitRoom = waitReason(queued[i], ms, usageByMachine, held[queued[i].ID], history, draining, now)
 	}
 	return model.StatusSummary{
 		CoordinatorVersion: model.BuildVersion,
@@ -1898,6 +1898,7 @@ func newJobID() string {
 	return fmt.Sprintf("%s-%s", time.Now().Format("20060102-150405"), hex.EncodeToString(b[:]))
 }
 
+// explainWaitReason says why a queued job hasn't started, in words.
 func explainWaitReason(
 	j model.Job,
 	machines []model.MachineStatus,
@@ -1907,11 +1908,28 @@ func explainWaitReason(
 	draining bool,
 	now time.Time,
 ) string {
+	why, _ := waitReason(j, machines, usageByMachine, waking, history, draining, now)
+	return why
+}
+
+// waitReason is explainWaitReason plus room: when the job waits only for
+// room on machines any job could use, what those machines are short of,
+// without the job's own needs ("chalk: 0 of 24 cores free · flow: ..."). Jobs
+// waiting for the same room say so once on the dashboard.
+func waitReason(
+	j model.Job,
+	machines []model.MachineStatus,
+	usageByMachine map[string]sched.MachineUsage,
+	waking string,
+	history map[string]model.HistoryStats,
+	draining bool,
+	now time.Time,
+) (why, room string) {
 	if draining {
-		return "coordinator draining for restart"
+		return "coordinator draining for restart", ""
 	}
 	if waking != "" {
-		return waking
+		return waking, ""
 	}
 	n := sched.EffectiveNeeds(j, history)
 	plain := make([]model.Machine, 0, len(machines))
@@ -1919,14 +1937,14 @@ func explainWaitReason(
 		plain = append(plain, m.Machine)
 	}
 	n, clampNote := sched.ClampNeeds(plain, func(name string) sched.MachineUsage { return usageByMachine[name] }, j, n, now)
-	why := explainRefusals(j, n, machines, usageByMachine, now)
+	why, room = explainRefusals(j, n, machines, usageByMachine, now)
 	if clampNote != "" {
-		return clampNote + "; " + why
+		return clampNote + "; " + why, ""
 	}
-	return why
+	return why, room
 }
 
-func explainRefusals(j model.Job, n model.Needs, machines []model.MachineStatus, usageByMachine map[string]sched.MachineUsage, now time.Time) string {
+func explainRefusals(j model.Job, n model.Needs, machines []model.MachineStatus, usageByMachine map[string]sched.MachineUsage, now time.Time) (why, room string) {
 	var featMatch, paused []model.MachineStatus
 	for _, m := range machines {
 		if !m.Online && !m.Paused() {
@@ -1958,37 +1976,99 @@ func explainRefusals(j model.Job, n model.Needs, machines []model.MachineStatus,
 		for i, m := range paused {
 			names[i] = machineLabelFor(m.Machine)
 		}
-		return "waits for " + joinOr(names) + " to be used again"
+		return "waits for " + joinOr(names) + " to be used again", ""
 	}
 	featMatch = append(featMatch, paused...)
 	if len(featMatch) == 0 {
+		// Pinned to a machine that is away: say what it is doing.
+		for _, f := range n.Features {
+			if f != "local" && !strings.HasPrefix(f, "on:") {
+				continue
+			}
+			for _, m := range machines {
+				if m.HasFeature(f) {
+					why = "waits for " + machineLabelFor(m.Machine) + ": " + sched.ExplainRefusal(m.Machine, usageByMachine[m.Name], j, n, now)
+					if asked := askedFeatures(n.Features); len(asked) > 0 {
+						why = "needs " + strings.Join(asked, ", ") + "; " + why
+					}
+					return why, ""
+				}
+			}
+		}
 		all := make([]model.Machine, len(machines))
 		for i, m := range machines {
 			all[i] = m.Machine
 		}
 		if why, ok := sched.GPUCapWait(all, n.Features); ok {
-			return why
+			return why, ""
 		}
 		if len(n.Features) > 0 {
-			return describeNeeds(n.Features, j.Here) + " (no online machine)"
+			return describeNeeds(n.Features, j.Here) + " (no online machine)", ""
 		}
-		return "no online machine"
+		return "no online machine", ""
 	}
-	reasons := make([]string, 0, len(featMatch))
-	for _, m := range featMatch {
-		r := sched.ExplainRefusal(m.Machine, usageByMachine[m.Name], j, n, now)
-		if r == "" {
-			r = "scheduling on next tick"
+	refusals := make([]sched.Refusal, len(featMatch))
+	for i, m := range featMatch {
+		refusals[i] = sched.Refuse(m.Machine, usageByMachine[m.Name], j, n, now)
+		if refusals[i].State == "" {
+			refusals[i] = sched.Refusal{State: "scheduling on next tick", Busy: true}
 		}
-		reasons = append(reasons, m.Name+": "+r)
 	}
-	if len(featMatch) == 1 && len(n.Features) > 0 {
-		return describeNeeds(n.Features, j.Here) + " (" + reasons[0] + ")"
+	// One machine can run it (--here, the operator's pin, or the only one
+	// with a feature): name it once.
+	if len(featMatch) == 1 {
+		r := refusals[0]
+		state := r.State
+		if strings.HasPrefix(state, "Linux VM ") || strings.HasPrefix(state, "Docker ") {
+			state = "its " + state
+		}
+		why = "waits for " + machineLabelFor(featMatch[0].Machine) + ": " + sched.Refusal{State: state, Need: r.Need}.String()
+		if asked := askedFeatures(n.Features); len(asked) > 0 {
+			why = "needs " + strings.Join(asked, ", ") + "; " + why
+		}
+		return why, ""
 	}
-	if len(reasons) <= 2 {
-		return strings.Join(reasons, "; ")
+	// Several could: each one's state, the ones only short of room first,
+	// and what the job needs the first time it differs. The ones that can't
+	// take it as things are come last, in short ("thinkpad: stopped since
+	// 18:01", without what to do about it).
+	var parts, roomParts []string
+	saidNeed := map[string]bool{}
+	for _, wantBusy := range []bool{true, false} {
+		for i, m := range featMatch {
+			r := refusals[i]
+			if r.Busy != wantBusy {
+				continue
+			}
+			label := machineLabelFor(m.Machine)
+			state, _, _ := strings.Cut(r.State, "; ")
+			part := label + ": " + state
+			if r.Need != "" && !saidNeed[r.Need] {
+				part += " (needs " + r.Need + ")"
+				saidNeed[r.Need] = true
+			}
+			parts = append(parts, part)
+			if r.Busy {
+				roomParts = append(roomParts, label+": "+state)
+			}
+		}
 	}
-	return fmt.Sprintf("%s (+%d more)", reasons[0], len(reasons)-1)
+	if len(askedFeatures(n.Features)) == 0 && len(roomParts) > 0 {
+		room = strings.Join(roomParts, " · ")
+	}
+	return strings.Join(parts, " · "), room
+}
+
+// askedFeatures are the features a job asked for itself, without --here and
+// the operator's pin, which the wait reason says by naming the machine.
+func askedFeatures(features []string) []string {
+	var out []string
+	for _, f := range features {
+		if f != "local" && !strings.HasPrefix(f, "on:") {
+			out = append(out, f)
+		}
+	}
+	return out
 }
 
 // joinOr lists names for people: "a", "a or b", "a, b or c".

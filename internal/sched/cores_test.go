@@ -26,7 +26,7 @@ func TestBusyReservationsAdmitMoreWhileTheCPUIsIdle(t *testing.T) {
 	if MachineFitsNow(m, reserved, job, n, time.Now()) {
 		t.Fatal("a machine 84% busy took a job that would push it past 85%")
 	}
-	if got := ExplainRefusal(m, MachineUsage{Cores: 31, MemMB: 32768, Jobs: 4}, job, model.Needs{Cores: 2, MemMB: 2048}, time.Now()); !strings.Contains(got, "0 of 24 cores free and CPU 84% busy, needs 1") {
+	if got := ExplainRefusal(m, MachineUsage{Cores: 31, MemMB: 32768, Jobs: 4}, job, model.Needs{Cores: 2, MemMB: 2048}, time.Now()); !strings.Contains(got, "0 of 24 cores free, needs 1") {
 		t.Fatalf("refusal %q", got)
 	}
 
