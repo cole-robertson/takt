@@ -104,7 +104,8 @@ func ProbeWith(name, sshHost string, freshPower bool) model.Machine {
 	prof.step("cpu_load", func() { m.CPUUsePct, m.Load1 = probeCPUAndLoad() })
 	prof.step("memory", func() { m.MemTotalMB, m.MemAvailMB, m.MemPSI = probeMemory() })
 	prof.step("disk", func() { m.FreeDiskGB = probeFreeDiskGB() })
-	prof.step("gpus", func() { m.GPUs = probeGPUs() })
+	var gpus []hostGPU
+	prof.step("gpus", func() { gpus = probeHostGPUs(); m.GPUs = publicGPUs(gpus) })
 	prof.step("telemetry", func() { m.Telemetry = probeTelemetry(m.MemTotalMB, m.MemAvailMB, m.GPUs) })
 	if m.Telemetry != nil {
 		if m.Telemetry.CPUUserPct+m.Telemetry.CPUSysPct > 0 {
@@ -121,10 +122,19 @@ func ProbeWith(name, sshHost string, freshPower bool) model.Machine {
 	})
 	prof.step("power", func() { m.Power = loadPower(freshPower) })
 	prof.step("readiness", func() { m.Readiness = readiness(m) })
-	// Offer the GPU only where jobs can use it: on Linux that's through
-	// Docker's NVIDIA runtime (a card can move to a machine without one).
-	if len(m.GPUs) > 0 && (runtime.GOOS != "linux" || (m.Docker != nil && m.Docker.GPU)) {
-		m.Features = append(m.Features, "gpu", "cuda", "nvenc")
+	// Offer each GPU capability only where jobs can use it: CUDA on Linux
+	// only through Docker's NVIDIA runtime (a card can move to a machine
+	// without one), Metal only inside the Mac's macOS VMs.
+	if len(gpus) > 0 {
+		if runtime.GOOS == "darwin" {
+			if m.HasFeature("macos-vm") {
+				gpus[0].Caps = []string{"metal"}
+			}
+		} else {
+			realGPUHost().assignCaps(gpus, runtime.GOOS != "linux" || (m.Docker != nil && m.Docker.GPU))
+		}
+		m.GPUs = publicGPUs(gpus)
+		m.Features = append(m.Features, gpuFeatures(m.GPUs)...)
 	}
 	if sshHost == "local" {
 		m.Features = append(m.Features, "local")
@@ -312,56 +322,6 @@ func runContainerJob(ctx context.Context, req ExecRequest, out io.Writer) ExecRe
 		res = runInContainer(ctx, req, repoRoot, out)
 	}
 	return res
-}
-
-func probeGPUs() []model.GPU {
-	if runtime.GOOS == "darwin" {
-		return nil // no NVIDIA driver on macOS; skip the PATH search for nvidia-smi
-	}
-	out, err := exec.Command("nvidia-smi", "--query-gpu=name,memory.total,memory.used,utilization.gpu,temperature.gpu,power.draw,fan.speed", "--format=csv,noheader,nounits").Output()
-	if err != nil {
-		return nil
-	}
-	var gpus []model.GPU
-	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-		if line == "" {
-			continue
-		}
-		parts := strings.Split(line, ",")
-		if len(parts) < 2 {
-			continue
-		}
-		mem, _ := strconv.Atoi(strings.TrimSpace(parts[1]))
-		var used, util, temp, power, fan int
-		if len(parts) >= 3 {
-			used, _ = strconv.Atoi(strings.TrimSpace(parts[2]))
-		}
-		if len(parts) >= 4 {
-			util, _ = strconv.Atoi(strings.TrimSpace(parts[3]))
-		}
-		if len(parts) >= 5 {
-			temp, _ = strconv.Atoi(strings.TrimSpace(parts[4]))
-		}
-		if len(parts) >= 6 {
-			if pf, err := strconv.ParseFloat(strings.TrimSpace(parts[5]), 64); err == nil {
-				power = int(pf + 0.5)
-			}
-		}
-		if len(parts) >= 7 {
-			fan, _ = strconv.Atoi(strings.TrimSpace(parts[6]))
-		}
-		gpus = append(gpus, model.GPU{
-			Vendor:    "nvidia",
-			Model:     strings.TrimSpace(parts[0]),
-			MemMB:     mem,
-			MemUsedMB: used,
-			UtilPct:   util,
-			TempC:     temp,
-			PowerW:    power,
-			FanPct:    fan,
-		})
-	}
-	return gpus
 }
 
 func formatMemCap(mb int) string {

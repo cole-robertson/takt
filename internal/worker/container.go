@@ -707,8 +707,15 @@ func runInContainer(ctx context.Context, req ExecRequest, repoRoot string, out i
 		args = append(args, "--mount", m)
 	}
 	args = append(args, user.Args...)
-	if c.GPU {
-		args = append(args, "--gpus", "all")
+	// Only a job that asked for a GPU capability gets a card.
+	if c.GPU || asksGPU(req.Features) {
+		gr := gpuRunFor(req.Features, c.GPU, localGPUs(), deviceGIDs)
+		args = append(args, gr.Args...)
+		for k, v := range gr.Env {
+			if _, set := env[k]; !set {
+				env[k] = v
+			}
+		}
 	}
 	if network != "" {
 		args = append(args, "--network", network)

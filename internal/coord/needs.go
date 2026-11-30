@@ -9,7 +9,7 @@ import (
 
 // ErrPinnedToMachine refuses a job that names a machine instead of what it
 // needs: agents that could pin always did, and the other machines idled.
-var ErrPinnedToMachine = errors.New("Takt places jobs by what they need; ask for a capability like darwin or gpu instead of a machine (or --here for this machine's running services)")
+var ErrPinnedToMachine = errors.New("Takt places jobs by what they need; ask for a capability like darwin or cuda instead of a machine (or --here for this machine's running services)")
 
 // placeByNeeds turns a submission into needs Takt can place: it refuses
 // machine pins, makes --here (and its old spelling, the local feature) run on
@@ -17,7 +17,9 @@ var ErrPinnedToMachine = errors.New("Takt places jobs by what they need; ask for
 // the internal machine pin.
 func placeByNeeds(j *model.Job) error {
 	var feats []string
-	for _, f := range j.Needs.Features {
+	// The old plain gpu means cuda (the client said so on stderr).
+	canon, _ := model.CanonicalFeatures(j.Needs.Features)
+	for _, f := range canon {
 		switch {
 		case strings.HasPrefix(f, "on:"):
 			return ErrPinnedToMachine

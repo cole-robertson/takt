@@ -70,7 +70,9 @@ func fitsDocker(m model.Machine, j model.Job, n model.Needs) bool {
 	if m.Docker == nil {
 		return false
 	}
-	if j.Container.GPU && !m.Docker.GPU {
+	// A devcontainer's hostRequirements.gpu means cuda: Docker's NVIDIA
+	// runtime alone isn't enough (it outlives a card that moved away).
+	if j.Container.GPU && !m.HasFeature("cuda") {
 		return false
 	}
 	if len(j.Container.Compose) > 0 && !m.Docker.Compose {
@@ -210,6 +212,9 @@ func ExplainRefusal(m model.Machine, u MachineUsage, j model.Job, n model.Needs,
 	}
 	for _, req := range n.Features {
 		if !m.HasFeature(req) {
+			if why := GPUCapMissing(m, req); why != "" {
+				return "needs " + model.GPUCapability(req) + ": " + why
+			}
 			return "missing feature " + req
 		}
 		for _, denied := range m.Constraints.DenyFeatures {
@@ -222,8 +227,11 @@ func ExplainRefusal(m model.Machine, u MachineUsage, j model.Job, n model.Needs,
 		switch {
 		case m.Docker == nil:
 			return "no Docker daemon"
-		case j.Container.GPU && !m.Docker.GPU:
-			return "Docker has no GPU runtime"
+		case j.Container.GPU && !m.HasFeature("cuda"):
+			if why := GPUCapMissing(m, "cuda"); why != "" {
+				return "needs cuda: " + why
+			}
+			return "needs cuda: no NVIDIA GPU here"
 		case len(j.Container.Compose) > 0 && !m.Docker.Compose:
 			return "no docker compose for sidecars"
 		default:
@@ -249,8 +257,8 @@ func ExplainRefusal(m model.Machine, u MachineUsage, j model.Job, n model.Needs,
 	if m.MemTotalMB > 0 && m.MemTotalMB < n.MemMB {
 		return fmt.Sprintf("has %s memory in all, needs %s", fmtGB(m.MemTotalMB), fmtGB(n.MemMB))
 	}
-	if n.GPUMemMB > 0 && m.TotalGPUMemMB() < n.GPUMemMB {
-		return fmt.Sprintf("has %s GPU memory in all, needs %s", fmtGB(m.TotalGPUMemMB()), fmtGB(n.GPUMemMB))
+	if n.GPUMemMB > 0 && m.TotalGPUMemMB(n.Features...) < n.GPUMemMB {
+		return fmt.Sprintf("has %s GPU memory in all, needs %s", fmtGB(m.TotalGPUMemMB(n.Features...)), fmtGB(n.GPUMemMB))
 	}
 	if u.Exclusive {
 		return "exclusive job running"
@@ -279,7 +287,7 @@ func ExplainRefusal(m model.Machine, u MachineUsage, j model.Job, n model.Needs,
 	if m.MemPSI >= MaxMemPSI {
 		return fmt.Sprintf("memory pressure %.0f%%", m.MemPSI)
 	}
-	if n.GPUMemMB > 0 && m.TotalGPUMemMB()-u.GPUMemMB < n.GPUMemMB {
+	if n.GPUMemMB > 0 && m.TotalGPUMemMB(n.Features...)-u.GPUMemMB < n.GPUMemMB {
 		return "GPU VRAM full"
 	}
 	return ""
@@ -448,7 +456,7 @@ func MachineFitsStatic(m model.Machine, j model.Job, n model.Needs, now time.Tim
 	if m.MemTotalMB > 0 && m.MemTotalMB < n.MemMB {
 		return false
 	}
-	if n.GPUMemMB > 0 && m.TotalGPUMemMB() < n.GPUMemMB {
+	if n.GPUMemMB > 0 && m.TotalGPUMemMB(n.Features...) < n.GPUMemMB {
 		return false
 	}
 	return true
@@ -464,7 +472,7 @@ func WaitsForVMs(m model.Machine) bool {
 
 // macVMFeatures are needs a Mac running jobs in Tart VMs meets inside the
 // VM (the image has Xcode and its simulators), not on its stock host.
-var macVMFeatures = map[string]bool{"darwin": true, "macos": true, "xcode": true, "ios-simulator": true}
+var macVMFeatures = map[string]bool{"darwin": true, "macos": true, "xcode": true, "ios-simulator": true, "metal": true}
 
 // takesOnlyMacJobs says whether m is a Mac that runs jobs only in VMs:
 // macOS jobs each in a fresh macOS VM, container jobs in its Linux VM that
@@ -481,7 +489,7 @@ func isMacVMJob(j model.Job) bool {
 
 func asksForMac(n model.Needs) bool {
 	for _, f := range n.Features {
-		if f == "darwin" || f == "macos" || f == "xcode" || f == "ios-simulator" {
+		if macVMFeatures[f] {
 			return true
 		}
 	}
@@ -565,7 +573,7 @@ func MachineFitsNow(m model.Machine, u usage, j model.Job, n model.Needs, now ti
 	if m.MemPSI >= MaxMemPSI {
 		return false
 	}
-	if n.GPUMemMB > 0 && m.TotalGPUMemMB()-u.gpuMemMB < n.GPUMemMB {
+	if n.GPUMemMB > 0 && m.TotalGPUMemMB(n.Features...)-u.gpuMemMB < n.GPUMemMB {
 		return false
 	}
 	return true

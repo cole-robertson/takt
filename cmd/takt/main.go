@@ -307,7 +307,7 @@ func runSubmit(stateDir string, args []string, block bool) {
 	cores := fs.Int("cores", 0, "CPU cores needed; omit to auto-size from history, 1 for a new kind")
 	mem := fs.String("mem", "", "RAM needed (e.g. 512M, 4G); omit to auto-size from history, 2G for a new kind")
 	gpuMem := fs.Int("gpu-mem", 0, "GPU VRAM needed in MB")
-	features := fs.String("feature", "", "What the job needs, comma-separated, never a machine: darwin (macOS VM), xcode, ios-simulator, gpu, cuda, arm64, amd64. Leave it out by default")
+	features := fs.String("feature", "", "What the job needs, comma-separated, never a machine: darwin (macOS VM), xcode, ios-simulator, arm64, amd64, or a GPU capability: cuda, nvenc, vaapi, vulkan, opengl, rocm, metal. Leave it out by default")
 	here := fs.Bool("here", false, "Run on this machine, in the working directory as it is: only for this machine's running services (a dev server you look at, the local database, a browser against the local app) or attached devices")
 	exclusive := fs.Bool("exclusive", false, "Require machine to be idle")
 	kind := fs.String("kind", "", "Job kind/name for history and dashboard")
@@ -443,6 +443,11 @@ func runSubmit(stateDir string, args []string, block bool) {
 		if jobReq.TimeoutSec == 0 {
 			jobReq.TimeoutSec = *timeoutSec
 		}
+	}
+	// The plain gpu (a flag or takt.yml's runs-on) still means cuda; say so once.
+	var aliased bool
+	if jobReq.Needs.Features, aliased = model.CanonicalFeatures(jobReq.Needs.Features); aliased {
+		fmt.Fprintln(os.Stderr, model.GPUAliasNote)
 	}
 
 	// Ship the git repo to any eligible worker, to run in the project's own

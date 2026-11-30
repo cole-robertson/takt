@@ -348,8 +348,11 @@ func probeLinuxSensors(t *model.MachineTelemetry, gpus []model.GPU) {
 			})
 		}
 	}
-	// Include NVIDIA GPU sensors from probeGPUs
+	// NVIDIA's sensors come from nvidia-smi; AMD's are hwmon chips, read above.
 	for _, g := range gpus {
+		if g.Vendor != "nvidia" {
+			continue
+		}
 		if g.TempC > 0 {
 			temps = append(temps, model.SensorReading{Name: "GPU", Kind: "temp", Value: float64(g.TempC), Unit: "°C"})
 		}

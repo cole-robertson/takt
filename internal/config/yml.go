@@ -21,7 +21,7 @@ import (
 type Job struct {
 	Name       string
 	Run        string
-	RunsOn     []string // needs, never machines: darwin, xcode, gpu, arm64...
+	RunsOn     []string // needs, never machines: darwin, xcode, cuda, vaapi, arm64...
 	Cores      int
 	MemMB      int
 	GPUMemMB   int
@@ -284,7 +284,7 @@ func (p *ymlParser) job(name string, n *yaml.Node) (Job, error) {
 			j.RunsOn, err = p.list(v, key)
 			for _, l := range j.RunsOn {
 				if strings.HasPrefix(l, "on:") {
-					return j, p.errf(v, key, "%s names a machine; say what the job needs (darwin, gpu, arm64...) and Takt places it", l)
+					return j, p.errf(v, key, "%s names a machine; say what the job needs (darwin, cuda, vaapi, arm64...) and Takt places it", l)
 				}
 				if l == "local" || l == "here" {
 					return j, p.errf(v, key, "use here: true to run on the submitting machine")

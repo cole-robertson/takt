@@ -19,7 +19,7 @@ import (
 
 // macFeatures are needs only a macOS VM meets: jobs asking for them run in
 // a fresh macOS VM, never in the project's container.
-var macFeatures = map[string]bool{"darwin": true, "macos": true, "xcode": true, "ios-simulator": true}
+var macFeatures = map[string]bool{"darwin": true, "macos": true, "xcode": true, "ios-simulator": true, "metal": true}
 
 // RunsInMacVM reports whether a job's needs send it to a macOS VM.
 func RunsInMacVM(features []string) bool {
@@ -109,8 +109,19 @@ func ShipProject(ctx context.Context, cl *Client, machines []model.Machine, j *m
 	}
 
 	if spec != nil {
-		if j.Needs.GPUMemMB > 0 || hasAny(j.Needs.Features, "gpu", "cuda", "nvenc") {
+		// spec.GPU means Docker's NVIDIA runtime (--gpus all): cuda and
+		// nvenc, or a bare --gpu-mem that names no capability. The other
+		// capabilities get their devices on the worker. A devcontainer's
+		// hostRequirements.gpu means cuda, so the job asks for it.
+		asksGPU := false
+		for _, f := range j.Needs.Features {
+			asksGPU = asksGPU || model.IsGPUCapability(model.GPUCapability(f))
+		}
+		if hasAny(j.Needs.Features, "gpu", "cuda", "nvenc") || (j.Needs.GPUMemMB > 0 && !asksGPU) {
 			spec.GPU = true
+		}
+		if spec.GPU && !hasAny(j.Needs.Features, "gpu", "cuda", "nvenc") {
+			j.Needs.Features = append(j.Needs.Features, "cuda")
 		}
 		spec.Project = gitship.ProjectKey(repoRoot)
 		container.MeasureSidecars(repoRoot, spec)

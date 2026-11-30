@@ -210,24 +210,98 @@ type MachineTelemetry struct {
 	TopMem       []ProcStat      `json:"top_mem,omitempty"`
 }
 
+// GPU is one graphics card a machine has. Caps are the GPU capabilities
+// jobs on this machine can really use through it (see GPUCapabilities):
+// empty when the card is here but nothing can reach it yet.
 type GPU struct {
-	Vendor    string `json:"vendor"`
-	Model     string `json:"model"`
-	MemMB     int    `json:"mem_mb"`
-	MemUsedMB int    `json:"mem_used_mb,omitempty"`
-	UtilPct   int    `json:"util_pct,omitempty"`
-	TempC     int    `json:"temp_c,omitempty"`
-	PowerW    int    `json:"power_w,omitempty"`
-	FanPct    int    `json:"fan_pct,omitempty"`
+	Vendor    string   `json:"vendor"`           // nvidia, amd, intel, apple
+	Model     string   `json:"model"`            // e.g. "AMD Radeon RX 570"
+	Driver    string   `json:"driver,omitempty"` // the kernel driver: nvidia, amdgpu, i915, xe
+	Target    string   `json:"target,omitempty"` // AMD's shader ISA, e.g. gfx803: says whether ROCm can use it
+	Shared    bool     `json:"shared,omitempty"` // integrated: it uses system memory, MemMB is 0
+	Caps      []string `json:"caps,omitempty"`
+	MemMB     int      `json:"mem_mb"`
+	MemUsedMB int      `json:"mem_used_mb,omitempty"`
+	UtilPct   int      `json:"util_pct,omitempty"`
+	TempC     int      `json:"temp_c,omitempty"`
+	PowerW    int      `json:"power_w,omitempty"`
+	FanPct    int      `json:"fan_pct,omitempty"`
+}
+
+// GPUCapabilities are what a job asks for to use a GPU, named by what it
+// does, never by vendor. A machine advertises one only when its jobs can
+// really use it.
+var GPUCapabilities = []string{"cuda", "nvenc", "vaapi", "vulkan", "opengl", "rocm", "metal"}
+
+// IsGPUCapability says whether f is one of GPUCapabilities.
+func IsGPUCapability(f string) bool {
+	for _, c := range GPUCapabilities {
+		if c == f {
+			return true
+		}
+	}
+	return false
+}
+
+// GPUAliasNote is what Takt says once to a job that asks for the old plain gpu.
+const GPUAliasNote = "takt: --feature gpu means cuda; ask for the capability you need (cuda, nvenc, vaapi, vulkan, opengl, rocm, metal)"
+
+// GPUCapability maps the old plain "gpu" to the capability it always meant,
+// cuda (an NVIDIA card through Docker's NVIDIA runtime); anything else is
+// itself.
+func GPUCapability(f string) string {
+	if f == "gpu" {
+		return "cuda"
+	}
+	return f
+}
+
+// CanonicalFeatures maps the gpu alias in a job's features to cuda, without
+// repeating one it already has. aliased says whether it did, so the caller
+// can tell the person once.
+func CanonicalFeatures(features []string) (out []string, aliased bool) {
+	seen := map[string]bool{}
+	for _, f := range features {
+		if f == "gpu" {
+			aliased = true
+		}
+		f = GPUCapability(f)
+		if seen[f] {
+			continue
+		}
+		seen[f] = true
+		out = append(out, f)
+	}
+	return out, aliased
+}
+
+// HasAnyCap says whether g offers one of caps. A card reported by a worker
+// from before capabilities were named carries none: an NVIDIA card meant
+// cuda and nvenc then.
+func (g GPU) HasAnyCap(caps ...string) bool {
+	have := g.Caps
+	if len(have) == 0 && g.Vendor == "nvidia" && g.Driver == "" {
+		have = []string{"cuda", "nvenc"}
+	}
+	for _, c := range caps {
+		for _, h := range have {
+			if h == c {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // HasFeature reports a probed feature; "on:<name>" pins a job to one machine.
+// The old plain "gpu" means cuda.
 func (m Machine) HasFeature(f string) bool {
+	f = GPUCapability(f)
 	if name, ok := strings.CutPrefix(f, "on:"); ok {
 		return name == m.Name || (name == m.Hostname && m.Hostname != "")
 	}
 	for _, have := range m.Features {
-		if have == f {
+		if GPUCapability(have) == f { // a worker from before advertised gpu too
 			return true
 		}
 	}
@@ -315,10 +389,21 @@ func (m Machine) EffectiveCores() int {
 	return m.Cores
 }
 
-func (m Machine) TotalGPUMemMB() int {
+// TotalGPUMemMB is the GPU memory a job asking for features can use: on the
+// cards with one of the GPU capabilities it asked for, or on every card when
+// it asked for none (a bare --gpu-mem).
+func (m Machine) TotalGPUMemMB(features ...string) int {
+	var want []string
+	for _, f := range features {
+		if f = GPUCapability(f); IsGPUCapability(f) {
+			want = append(want, f)
+		}
+	}
 	total := 0
 	for _, g := range m.GPUs {
-		total += g.MemMB
+		if len(want) == 0 || g.HasAnyCap(want...) {
+			total += g.MemMB
+		}
 	}
 	return total
 }

@@ -4,6 +4,7 @@ package worker
 
 import (
 	"encoding/binary"
+	"strings"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -53,4 +54,13 @@ func sysctlSwapMB() (totalMB, usedMB int, ok bool) {
 	total := binary.LittleEndian.Uint64(raw[0:8])
 	used := binary.LittleEndian.Uint64(raw[16:24])
 	return int(total / (1024 * 1024)), int(used / (1024 * 1024)), true
+}
+
+// appleChip names an Apple Silicon Mac's chip ("Apple M4"); "" on Intel.
+func appleChip() string {
+	s, err := unix.Sysctl("machdep.cpu.brand_string")
+	if err != nil || !strings.HasPrefix(s, "Apple") {
+		return ""
+	}
+	return strings.TrimSpace(s)
 }

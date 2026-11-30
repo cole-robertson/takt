@@ -1962,6 +1962,13 @@ func explainRefusals(j model.Job, n model.Needs, machines []model.MachineStatus,
 	}
 	featMatch = append(featMatch, paused...)
 	if len(featMatch) == 0 {
+		all := make([]model.Machine, len(machines))
+		for i, m := range machines {
+			all[i] = m.Machine
+		}
+		if why, ok := sched.GPUCapWait(all, n.Features); ok {
+			return why
+		}
 		if len(n.Features) > 0 {
 			return describeNeeds(n.Features, j.Here) + " (no online machine)"
 		}

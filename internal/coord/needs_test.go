@@ -26,9 +26,9 @@ func TestJobsAskForNeedsNotMachines(t *testing.T) {
 		}
 	}
 
-	// Takt's own canary pins on purpose.
+	// Takt's own canary pins on purpose; the old plain gpu becomes cuda.
 	op := model.Job{PinMachine: "flow", Needs: model.Needs{Features: []string{"gpu"}}}
-	if err := placeByNeeds(&op); err != nil || !slices.Equal(op.Needs.Features, []string{"gpu", "on:flow"}) {
+	if err := placeByNeeds(&op); err != nil || !slices.Equal(op.Needs.Features, []string{"cuda", "on:flow"}) {
 		t.Fatalf("operator pin: %v %v", err, op.Needs.Features)
 	}
 	if got := describeNeeds([]string{"local"}, true); got != "runs here" {

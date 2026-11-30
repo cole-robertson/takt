@@ -27,7 +27,7 @@ type SubmitInput struct {
 	Cores        int      `json:"cores,omitempty" jsonschema:"CPU cores needed; omit to size from history (1 for a new kind)"`
 	MemMB        int      `json:"mem_mb,omitempty" jsonschema:"RAM needed in MB; omit to size from history (2048 for a new kind)"`
 	GPUMemMB     int      `json:"gpu_mem_mb,omitempty" jsonschema:"GPU VRAM needed in MB"`
-	Features     []string `json:"features,omitempty" jsonschema:"What the job needs, never a machine: e.g. darwin (macOS VM), xcode or ios-simulator, gpu or cuda, arm64 or amd64. Leave empty by default: jobs go wherever there is room"`
+	Features     []string `json:"features,omitempty" jsonschema:"What the job needs, never a machine: e.g. darwin (macOS VM), xcode or ios-simulator, arm64 or amd64, or the GPU capability the job uses: cuda, nvenc, vaapi, vulkan, opengl, rocm or metal (plain gpu means cuda). Leave empty by default: jobs go wherever there is room"`
 	Here         bool     `json:"here,omitempty" jsonschema:"Run on this machine in the working directory as it is. Only for this machine's running services (a dev server you look at, the local database, a browser against the local app) or attached devices; never for tests or builds"`
 	Exclusive    bool     `json:"exclusive,omitempty" jsonschema:"Run alone on the machine (for benchmarks)"`
 	Priority     string   `json:"priority,omitempty" jsonschema:"Priority class: P0 (urgent/ship), P1 (check, default), P2 (explore), or P3 (idle)"`
@@ -124,6 +124,8 @@ func ServeStdio(ctx context.Context, stateDir string) error {
 		if named != nil {
 			named.Apply(&job)
 		}
+		var aliased bool
+		job.Needs.Features, aliased = model.CanonicalFeatures(job.Needs.Features)
 		if !job.Here {
 			machines, _ := client.Machines(ctx)
 			sealed, err := coord.ShipProject(ctx, client, machines, &job)
@@ -145,7 +147,11 @@ func ServeStdio(ctx context.Context, stateDir string) error {
 				j = done
 			}
 		}
-		return jsonResult(j), nil, nil
+		res := jsonResult(j)
+		if aliased {
+			res.Content = append(res.Content, &mcp.TextContent{Text: model.GPUAliasNote})
+		}
+		return res, nil, nil
 	})
 
 	mcp.AddTool(srv, &mcp.Tool{
