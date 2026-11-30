@@ -142,12 +142,15 @@ USER %[2]s
 
 // namedUserImage builds (once) an image where uid and gid have passwd and
 // group entries, as a job's user needs: libpq, ssh, git and whoami look the
-// user up and fail without one (Postgres clients refuse to connect).
+// user up and fail without one (Postgres clients refuse to connect). It also
+// gives the job user the image's gem directory, so a `bundle install` in
+// prepare can add gems the image's Gemfile didn't have.
 func namedUserImage(ctx context.Context, image string, uid, gid int, out io.Writer) (string, error) {
 	dockerfile := fmt.Sprintf(`FROM %s
 USER root
 RUN grep -q '^[^:]*:[^:]*:%[2]d:' /etc/passwd || echo 'takt:x:%[2]d:%[3]d:Takt job:%[4]s:/bin/sh' >> /etc/passwd; \
-    grep -q '^[^:]*:[^:]*:%[3]d:' /etc/group || echo 'takt:x:%[3]d:' >> /etc/group
+    grep -q '^[^:]*:[^:]*:%[3]d:' /etc/group || echo 'takt:x:%[3]d:' >> /etc/group; \
+    for d in "$GEM_HOME" "$BUNDLE_PATH"; do if [ -n "$d" ] && [ -d "$d" ]; then chown -R %[2]d:%[3]d "$d"; fi; done
 `, image, uid, gid, jobHome)
 	return userImage(ctx, image, dockerfile, fmt.Sprintf("naming uid %d in %s", uid, image), out)
 }

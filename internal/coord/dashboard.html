@@ -444,7 +444,7 @@ header {
   overflow: hidden;
 }
 .strip { position: relative; height: 12px; }
-.use-mark { position: absolute; top: -2px; bottom: -2px; width: 2px; margin-left: -1px; background: var(--text); border-radius: 1px; pointer-events: none; }
+
 .seg {
   flex: 0 0 auto;
   min-width: 3px;
@@ -1392,27 +1392,23 @@ function segHTML(f, value, total, unit) {
   return `<span class="seg ${f.pcls}" data-job-id="${esc(f.j.id)}" style="width:${pct.toFixed(3)}%" title="${esc(`${f.label}: ${unit}`)}"></span>`;
 }
 
-// One bar per resource: each job's reservation as a segment, and a mark at
-// what the machine really uses, so "full" and "busy" read apart.
+// One bar per resource: each job's reservation as a segment. The stats strip
+// above already shows what the machine really uses.
 function renderAlloc(m, rows) {
   const resMem = rows.reduce((a, f) => a + f.mem, 0);
   const resCores = rows.reduce((a, f) => a + f.cores, 0);
-  const useMem = Math.max(0, (m.mem_total_mb || 0) - (m.mem_avail_mb || 0));
-  const useCores = (m.cpu_use_pct || 0) / 100 * (m.cores || 0);
   // Scale to the larger of capacity and reservations, so an overcommitted strip still fits.
   const memTotal = Math.max(1, m.mem_total_mb || 0, resMem);
   const coreTotal = Math.max(1, m.cores || 0, resCores);
   const memSegs = rows.map(f => segHTML(f, f.mem, memTotal, fmtMem(f.mem))).join('');
   const coreSegs = rows.map(f => segHTML(f, f.cores, coreTotal, `${f.cores}c`)).join('');
-  const live = m.online; // an offline machine's use is hours old: show only what its jobs reserve
-  const mark = (v, t, what) => !live ? '' : `<span class="use-mark" style="left:${Math.min(100, v / t * 100).toFixed(2)}%" title="${esc(what)}"></span>`;
   return `
     <span class="alloc-lbl">CPU</span>
-    <div class="strip" aria-label="cores reserved by job, and cores in use">${coreSegs}${mark(useCores, coreTotal, `${useCores.toFixed(1)} cores in use`)}</div>
-    <span class="alloc-cap">${live ? `<strong>${useCores.toFixed(0)}</strong> used · ` : ''}${resCores}/${m.cores || 0} reserved</span>
+    <div class="strip" aria-label="cores reserved by job">${coreSegs}</div>
+    <span class="alloc-cap"><strong>${resCores}</strong> / ${m.cores || 0} cores reserved</span>
     <span class="alloc-lbl">MEM</span>
-    <div class="strip" aria-label="memory reserved by job, and memory in use">${memSegs}${mark(useMem, memTotal, `${fmtMem(useMem)} in use`)}</div>
-    <span class="alloc-cap">${live ? `<strong>${fmtMem(useMem)}</strong> used · ` : ''}${fmtMem(resMem)}/${fmtMem(m.mem_total_mb)} reserved</span>`;
+    <div class="strip" aria-label="memory reserved by job">${memSegs}</div>
+    <span class="alloc-cap"><strong>${fmtMem(resMem)}</strong> / ${fmtMem(m.mem_total_mb)} reserved</span>`;
 }
 
 // The project tag, unless the job's name or requester line already names it.
