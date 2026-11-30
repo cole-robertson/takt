@@ -1,3 +1,8 @@
+//go:build unix
+
+// These run jobs through a shell and check their processes end, as on
+// the Linux and macOS machines Takt runs jobs on.
+
 package coord
 
 import (
