@@ -24,7 +24,7 @@ Takt and Nomad now have a similar shape: a coordinator, a worker on every machin
 
 ## Does Takt use Docker?
 
-Yes, always: most projects already have a Dockerfile or a devcontainer, so Takt runs each job in that image instead of asking every machine to install the project's tools. A Mac takes Linux jobs in a Linux VM of its own, and Mac builds that need macOS or Xcode in a fresh macOS VM. The one exception is `--here`, for jobs that need this machine's own running services or devices: it runs in the checkout as it is, in a systemd scope capped at the job's memory. See the [`takt.toml` reference](takt-toml.html).
+Yes, always: most projects already have a Dockerfile or a devcontainer, so Takt runs each job in that image instead of asking every machine to install the project's tools. A Mac takes Linux jobs in a Linux VM of its own, and Mac builds that need macOS or Xcode in a fresh macOS VM. The one exception is `--here`, for jobs that need this machine's own running services or devices: it runs in the checkout as it is, in a systemd scope capped at the job's memory. See the [`takt.yml` reference](/takt-yml/).
 
 ## What about Windows and FreeBSD?
 

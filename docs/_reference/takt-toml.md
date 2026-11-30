@@ -1,11 +1,13 @@
 ---
 layout: default
 title: takt.toml Reference
-nav_order: 4
+nav_order: 5
 description: The few lines a project's takt.toml may hold, and how Takt picks a job's container.
 ---
 
 # `takt.toml` Reference
+
+New projects use [`takt.yml`](/takt-yml/), which also names jobs (`takt run test`). Existing `takt.toml` files keep working unchanged; beside a `takt.yml`, they fill in what it leaves out.
 
 Most projects need no `takt.toml`. Linux jobs run in the project's own container, which Takt finds by itself:
 

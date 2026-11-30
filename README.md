@@ -37,6 +37,16 @@ takt run --name "myapp: tests" -- bin/test
 
 The job runs in the project's own container (its `.devcontainer/` or `Dockerfile`) on whichever machine fits. Never name a machine: describe what the job needs (`--feature darwin`, `--feature gpu`) and Takt places it. Add `--here` only when the job needs this machine's running services (a dev server, the local database, a browser against the local app) or an attached device: it runs in your checkout on this machine while the others idle.
 
+No config is needed. To name the jobs a project runs again and again, add an optional [`takt.yml`](https://takt.now/takt-yml/):
+
+```yaml
+jobs:
+  test: { run: bin/rails test, mem: 6G }
+  ios:  { run: xcodebuild test, runs-on: darwin }
+```
+
+Then `takt run test` runs it; `takt run -- <command>` still runs anything.
+
 ## Build from source
 
 ```sh

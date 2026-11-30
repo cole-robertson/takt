@@ -25,6 +25,8 @@ Quick commands stay in your session: `ls`, `git status`, a search, reading a fil
 
 Repeated jobs with the same `--name` can drop `--mem` and `--cores`: Takt sizes them from history. Every result says what the job used next to what it asked.
 
+When the project has a `takt.yml` with `jobs:`, run them by name: `takt run test` (MCP `submit` with `job: "test"`) runs that job's command with its needs, size, env and secrets; flags you add win. Use them before retyping their commands. `takt run -- <command>` still runs anything, and a word `takt.yml` doesn't name is a command as always.
+
 ## Where it runs
 
 **Never pick a machine.** Takt places every job wherever there's room, by what it needs. Leave `--feature` out by default; every machine then helps.
@@ -34,7 +36,7 @@ Repeated jobs with the same `--name` can drop `--mem` and `--cores`: Takt sizes 
 - **`--here` only for this machine's running services or devices:** a job that talks to the dev server you started, the local development database, a browser against the app running here, or a device plugged in. It runs in your checkout as it is, on this machine only, while the others idle, so never use it for tests or builds, or because the code is here (Takt ships the code).
 - A request bigger than any fitting machine runs with the most that machine can give, and the result says so.
 
-When the project has no Dockerfile or devcontainer, its jobs run `--here` and `takt run` says so: add one (the tools only, the checkout is mounted at run time) rather than install things on machines. When detection is ambiguous, `takt.toml` takes one line: `dockerfile = "ci/Dockerfile"` or `image = "ruby:3.4"`.
+When the project has no Dockerfile or devcontainer, its jobs run `--here` and `takt run` says so: add one (the tools only, the checkout is mounted at run time) rather than install things on machines. When detection is ambiguous, `takt.yml` takes one line: `image: ci/Dockerfile` or `image: ruby:3.4`.
 
 ## Code in, results out
 
@@ -42,7 +44,7 @@ Each job runs a clean snapshot of your checkout, uncommitted changes included. B
 
 ## Secrets and environment
 
-Secrets go in `takt.toml`'s `[secrets]` (`RAILS_MASTER_KEY = { from_file = "config/master.key" }`): sealed to the worker, never on disk or in logs. Plain values go on `--env NAME=VALUE`. Every job gets `TAKT_JOB_ID`, `TAKT_CORES` and `TAKT_MEM_MB`; size test parallelism from them.
+Secrets go in `takt.yml`'s `secrets:` (`RAILS_MASTER_KEY: { from_file: config/master.key }`, or `API_KEY: $(op-cache read "op://...")`), or an existing `takt.toml`'s `[secrets]`: read when you submit, sealed to the worker, never on disk or in logs. Never write a secret's value into either file. Plain values go on `--env NAME=VALUE`. Every job gets `TAKT_JOB_ID`, `TAKT_CORES` and `TAKT_MEM_MB`; size test parallelism from them.
 
 ## Never poll
 

@@ -15,7 +15,7 @@ description: Complete command-line and Model Context Protocol tool reference for
 takt init
 ```
 
-Inside a git repository, says how its jobs run (its devcontainer or Dockerfile, or `--here` when it has neither). Outside one, `takt setup` generates `~/.ssh/takt_ed25519` if missing, installs and starts the coordinator user service (`systemd --user` on Linux, `launchd` on macOS), installs `~/.agents/skills/takt/SKILL.md`, and lists hosts from `~/.ssh/config`.
+Inside a git repository, says how its jobs run (its devcontainer or Dockerfile, or `--here` when it has neither) and writes a commented `takt.yml` when there is none. Outside one, `takt setup` generates `~/.ssh/takt_ed25519` if missing, installs and starts the coordinator user service (`systemd --user` on Linux, `launchd` on macOS), installs `~/.agents/skills/takt/SKILL.md`, and lists hosts from `~/.ssh/config`.
 
 ```sh
 takt serve
@@ -39,10 +39,14 @@ Lists every registered machine with its online/cooldown state, effective cores, 
 
 ```sh
 takt run [flags] -- <command>
+takt run [flags] <job>
 takt submit [flags] -- <command>
+takt submit [flags] <job>
 ```
 
 `takt submit` returns `<job-id> <state>` immediately. `takt run` submits, blocks until completion, streams the log, and exits with the job's exit code.
+
+`<job>` is a job named in the project's [`takt.yml`](/takt-yml/): a single word with no `--` before it, which `takt.yml` defines. Any other word is a command, as always. Flags given win over the job's keys.
 
 | Flag | Default | Description |
 | :--- | :--- | :--- |
@@ -74,7 +78,7 @@ Start the stdio MCP server with `takt mcp`. Every tool description includes the 
 
 | Tool | Purpose |
 | :--- | :--- |
-| `submit` | Queue a job with `command`, `work_dir`, `kind`, `cores`, `mem_mb`, `gpu_mem_mb`, `features`, `here`, `exclusive`, `priority`, `group_id`, `fail_fast`, `supersede_key`, `no_cache`, `timeout_sec`. Returns the final result inline if it finishes within 10s, otherwise returns `job_id` and `state`. |
+| `submit` | Queue a job with `command` (or `job`, a job named in the project's `takt.yml`), `work_dir`, `kind`, `cores`, `mem_mb`, `gpu_mem_mb`, `features`, `here`, `exclusive`, `priority`, `group_id`, `fail_fast`, `supersede_key`, `no_cache`, `timeout_sec`. Returns the final result inline if it finishes within 10s, otherwise returns `job_id` and `state`. |
 | `wait` | Block until `job_id` finishes and return exit code, machine, duration, peak RAM, and the last 60 lines of logs. |
 | `status` | Fleet snapshot: machines (reserved vs real free RAM), running and queued jobs, 24h p50/p90 submit-to-result latency, cache/dedupe hits, and wasted machine-hours by cause. |
 | `logs` | Return the last `lines` (default 100) of a job's log. |
