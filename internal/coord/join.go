@@ -410,6 +410,19 @@ func (c *Coordinator) linkConnected(name string, hello link.Hello) {
 	c.mu.Unlock()
 	fmt.Fprintf(os.Stderr, "takt: %s connected (takt %s, %s/%s)\n", name, hello.Version, hello.OS, hello.Arch)
 	go c.probeRemoteMachine(m)
+	c.mu.Lock()
+	wokenByTakt := !c.wokeAt[name].IsZero() && time.Since(c.wokeAt[name]) < 5*time.Minute
+	c.mu.Unlock()
+	if wokenByTakt && hello.OS == "darwin" {
+		// Takt woke it for work: make the dark wake a full one, or macOS puts
+		// it back to sleep within seconds. A wake macOS made by itself is left
+		// alone and ends in sleep again.
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			_, _ = c.hub.Exec(ctx, name, []string{"stay-awake"}, nil, nil, nil)
+		}()
+	}
 }
 
 func (c *Coordinator) linkDisconnected(name string) {

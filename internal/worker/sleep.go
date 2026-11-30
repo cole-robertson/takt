@@ -71,12 +71,27 @@ func pauseKeepAwake() {
 
 const keepAwakePause = 3 * time.Minute
 
+// stayAwake turns the wake Takt asked for into a full one: a wake by network
+// packet is a "dark wake", which macOS ends within seconds whatever idle-sleep
+// assertions are held (a job the coordinator had woken the Mac for was lost).
+// Declaring user activity makes it a full wake; the keep-awake then holds it.
+func stayAwake() int {
+	if runtime.GOOS != "darwin" {
+		return 0
+	}
+	_ = os.Remove(filepath.Join(keepAwakeDir(), "paused"))
+	if err := exec.Command("caffeinate", "-u", "-t", "10").Start(); err != nil {
+		fmt.Fprintln(os.Stderr, "takt worker stay-awake:", err)
+		return 1
+	}
+	return 0
+}
+
 // watchForWake notices that the Mac slept (the wall clock jumped while the
-// process was frozen) and makes the wake a full one. A wake by network
-// packet is a "dark wake": macOS goes back to sleep within seconds whatever
-// idle-sleep assertions are held, which dropped a job the coordinator had
-// just woken the Mac for. Declaring user activity turns it into a full wake,
-// and the keep-awake pause from Takt's own sleep no longer applies.
+// process was frozen) and lifts the keep-awake pause from Takt's own sleep.
+// It doesn't keep the Mac awake: macOS also wakes by itself for maintenance
+// and should go back to sleep. When Takt woke the Mac for work, the
+// coordinator runs `takt worker stay-awake` once it reconnects.
 func watchForWake(ctx context.Context) {
 	if runtime.GOOS != "darwin" {
 		return
@@ -93,8 +108,7 @@ func watchForWake(ctx context.Context) {
 		now := time.Now().Round(0) // wall clock: it keeps running while the Mac sleeps
 		if now.Sub(last) > 20*time.Second {
 			_ = os.Remove(filepath.Join(keepAwakeDir(), "paused"))
-			_ = exec.Command("caffeinate", "-u", "-t", "10").Start()
-			fmt.Fprintf(os.Stderr, "takt worker: woke after %s asleep; staying awake\n", now.Sub(last).Round(time.Second))
+			fmt.Fprintf(os.Stderr, "takt worker: woke after %s asleep\n", now.Sub(last).Round(time.Second))
 		}
 		last = now
 	}
