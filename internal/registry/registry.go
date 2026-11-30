@@ -361,7 +361,7 @@ func (s *Server) manifest(w http.ResponseWriter, r *http.Request, machine, repo,
 				return
 			}
 			digest = strings.TrimSpace(string(d))
-			if r.Method == http.MethodGet && s.OnUse != nil {
+			if s.OnUse != nil { // a pull resolves its tag with HEAD, then fetches by digest
 				s.OnUse(machine, repo, ref, false)
 			}
 		}
