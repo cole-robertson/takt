@@ -75,11 +75,24 @@ const keepAwakePause = 3 * time.Minute
 // packet is a "dark wake", which macOS ends within seconds whatever idle-sleep
 // assertions are held (a job the coordinator had woken the Mac for was lost).
 // Declaring user activity makes it a full wake; the keep-awake then holds it.
+// wokeRecently says whether the worker saw the Mac wake from sleep in the
+// last ten minutes.
+func wokeRecently() bool {
+	info, err := os.Stat(filepath.Join(keepAwakeDir(), "woke"))
+	return err == nil && time.Since(info.ModTime()) < 10*time.Minute
+}
+
 func stayAwake() int {
 	if runtime.GOOS != "darwin" {
 		return 0
 	}
 	_ = os.Remove(filepath.Join(keepAwakeDir(), "paused"))
+	// Declaring user activity turns the display on, and a shared monitor
+	// switches its input to the Mac. Do it only when the Mac has just woken,
+	// which is the only time a dark wake can end in sleep mid-job.
+	if !wokeRecently() {
+		return 0
+	}
 	c := exec.Command("caffeinate", "-u", "-t", "10")
 	if err := c.Start(); err != nil {
 		fmt.Fprintln(os.Stderr, "takt worker stay-awake:", err)
@@ -110,6 +123,8 @@ func watchForWake(ctx context.Context) {
 		now := time.Now().Round(0) // wall clock: it keeps running while the Mac sleeps
 		if now.Sub(last) > 20*time.Second {
 			_ = os.Remove(filepath.Join(keepAwakeDir(), "paused"))
+			_ = os.MkdirAll(keepAwakeDir(), 0o755)
+			_ = os.WriteFile(filepath.Join(keepAwakeDir(), "woke"), nil, 0o644)
 			fmt.Fprintf(os.Stderr, "takt worker: woke after %s asleep\n", now.Sub(last).Round(time.Second))
 		}
 		last = now
