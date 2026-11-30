@@ -2,7 +2,7 @@
 # Runs the jobs in script/canary.jobs with a staged takt build on every
 # machine type, before deploy-local switches that build live. Exits non-zero
 # naming each failed job; it wakes machines that are asleep first, and skips jobs on
-# machines that are offline or not ready.
+# machines that are offline, not ready or paused (it never wakes a paused one).
 #
 #   script/canary <version>        (the version deploy-local staged)
 set -euo pipefail
@@ -48,9 +48,12 @@ for fx in "$ROOT"/script/canary-fixtures/*/; do
   git -C "$dir" -c user.name=takt -c user.email=takt@localhost -c commit.gpgsign=false commit -qm "canary fixture"
 done
 
+# Someone paused these: the canary neither wakes them nor runs jobs there.
+paused=$("$TAKT" status --json | python3 -c 'import json,sys; print(" ".join(m["name"] for m in json.load(sys.stdin)["machines"] if not (m.get("paused_since") or "0001").startswith("0001")))')
+
 # Wake machines that are asleep and can be woken, so a deploy at night is
 # tested on them too, not skipped (they go back to sleep on their own).
-asleep=$("$TAKT" status --json | python3 -c 'import json,sys; print(" ".join(m["name"] for m in json.load(sys.stdin)["machines"] if (m.get("state") == "asleep" or (m.get("state") == "offline" and m.get("auto_sleep"))) and (m.get("power") or {}).get("wakeable")))')
+asleep=$("$TAKT" status --json | python3 -c 'import json,sys; print(" ".join(m["name"] for m in json.load(sys.stdin)["machines"] if (m.get("state") == "asleep" or (m.get("state") == "offline" and m.get("auto_sleep"))) and (m.get("power") or {}).get("wakeable") and (m.get("paused_since") or "0001").startswith("0001")))')
 for m in $asleep; do
   echo "canary: waking $m"
   "$TAKT" wake "$m" >/dev/null 2>&1 &
@@ -96,6 +99,10 @@ while IFS= read -r line; do
   name=$(trim "$name"); machine=$(trim "$machine"); project=$(trim "$project")
   features=$(trim "$features"); mem=$(trim "$mem"); cores=$(trim "$cores"); env=$(trim "$env"); cmd=$(trim "$cmd")
   n=$((n+1))
+  if grep -qw -- "$machine" <<<"$paused"; then
+    printf '%s\t%s\t%s\t%s\n' "$name" "$machine" "-" "skipped (paused)" >> "$RUN/jobs"
+    continue
+  fi
   if ! grep -qw -- "$machine" <<<"$online"; then
     printf '%s\t%s\t%s\t%s\n' "$name" "$machine" "-" "skipped (offline or not ready)" >> "$RUN/jobs"
     continue
@@ -149,11 +156,16 @@ done < "$RUN/jobs"
 failed=0
 ran=0
 skipped=""
+paused_skipped=""
 printf '\n%-24s %-10s %-26s %s\n' JOB MACHINE ID RESULT
 while IFS=$'\t' read -r name machine id state; do
   if [ "$id" = "-" ]; then
     printf '%-24s %-10s %-26s %s\n' "$name" "$machine" "-" "$state"
-    case " $skipped " in *" $machine "*) ;; *) skipped="${skipped:+$skipped }$machine" ;; esac
+    if [ "$state" = "skipped (paused)" ]; then
+      case " $paused_skipped " in *" $machine "*) ;; *) paused_skipped="${paused_skipped:+$paused_skipped }$machine" ;; esac
+    else
+      case " $skipped " in *" $machine "*) ;; *) skipped="${skipped:+$skipped }$machine" ;; esac
+    fi
     continue
   fi
   ran=$((ran+1))
@@ -168,7 +180,10 @@ done < "$RUN/jobs"
 # Say plainly which machines weren't tested: a skipped machine must never
 # read as a tested one.
 summary=$(printf '%d ran, %d failed' "$ran" "$failed")
-[ -n "$skipped" ] && summary="$summary, $((n - ran)) skipped (not tested on: $skipped)"
+why=""
+[ -n "$paused_skipped" ] && why="paused: $paused_skipped"
+[ -n "$skipped" ] && why="${why:+$why; }not tested on: $skipped"
+[ -n "$why" ] && summary="$summary, $((n - ran)) skipped ($why)"
 printf '\ncanary %s: %s, %ds\n' "$VER" "$summary" "$(( $(date +%s) - start ))"
 if [ "$failed" -gt 0 ]; then
   echo "canary: see each failed job with: takt logs <id>" >&2
