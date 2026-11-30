@@ -34,8 +34,11 @@ jobs:
     runs-on: [darwin, xcode]
   render:
     run: script/render
-    runs-on: gpu
+    runs-on: nvenc      # the capability it uses, not a vendor
     gpu-mem: 8G
+  transcode:
+    run: script/transcode
+    runs-on: vaapi      # AMD or Intel video engine, through /dev/dri
     secrets:
       HEYGEN_API_KEY: $(op-cache read "op://Plenty/HeyGen/credential")
 ```
@@ -73,7 +76,7 @@ Flags given on the command line win over the job's keys: `--mem`, `--cores`, `--
 | Key | Description |
 | :--- | :--- |
 | `run` | The command, run with `sh -c` in the job's working directory. Required. |
-| `runs-on` | What the job needs, one or a list: `darwin` (a fresh macOS VM), `xcode`, `ios-simulator`, `gpu`, `cuda`, `arm64`, `amd64`. Never a machine: `on:<machine>` is refused. Leave it out and the job runs on any Linux machine with room. |
+| `runs-on` | What the job needs, one or a list: `darwin` (a fresh macOS VM), `xcode`, `ios-simulator`, `arm64`, `amd64`, or a GPU capability (`cuda`, `nvenc`, `vaapi`, `vulkan`, `opengl`, `rocm`, `metal`; plain `gpu` still means `cuda`, with a note). Never a machine: `on:<machine>` is refused. Leave it out and the job runs on any Linux machine with room. |
 | `cores` | CPU cores. Leave it out to size from history. |
 | `mem` | Memory: `512M`, `6G`. Leave it out to size from history. |
 | `gpu-mem` | GPU memory: `8G`, or megabytes. |
@@ -106,7 +109,7 @@ A key Takt doesn't read is named in one line when a job is submitted and otherwi
 
 ```text
 takt: takt.yml:7: jobs.test.mem: "6Q" is not a size (use 512M or 6G)
-takt: takt.yml:4: jobs.ios.runs-on: on:mac-mini names a machine; say what the job needs (darwin, gpu, arm64...) and Takt places it
+takt: takt.yml:4: jobs.ios.runs-on: on:mac-mini names a machine; say what the job needs (darwin, cuda, vaapi, arm64...) and Takt places it
 ```
 
 ## `takt.toml`

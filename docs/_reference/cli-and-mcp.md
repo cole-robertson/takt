@@ -92,7 +92,7 @@ If the coordinator can't be reached, `takt run` runs the command on this machine
 | `--cores` | from history, else 1 | CPU cores to reserve |
 | `--mem` | from history, else 2G | Memory to reserve and cap the job at (`512M`, `8G`) |
 | `--gpu-mem` | `0` | GPU memory in MB |
-| `--feature` | none | What the job needs, comma-separated, never a machine: `darwin` (a fresh macOS VM), `xcode`, `ios-simulator`, `gpu`, `cuda`, `arm64`, `amd64`. A machine name is refused |
+| `--feature` | none | What the job needs, comma-separated, never a machine: `darwin` (a fresh macOS VM), `xcode`, `ios-simulator`, `arm64`, `amd64`, or a GPU capability (`cuda`, `nvenc`, `vaapi`, `vulkan`, `opengl`, `rocm`, `metal`; plain `gpu` still means `cuda`, with a note). A machine name is refused |
 | `--here` | off | Run on this machine, in the working directory as it is, capped at `--mem`. Only for this machine's running services (a dev server, the local database, a browser against the local app) or attached devices. `--local` and `--feature local` are old spellings |
 | `--cwd` | current directory | The directory to run from |
 | `--env` | none | A plain environment variable, `NAME` or `NAME=VALUE` (repeatable). Secrets go in `takt.yml` |

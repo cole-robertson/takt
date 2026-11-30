@@ -98,6 +98,29 @@ On a joined machine, `takt stop-using` and `takt use-again` with no machine name
 
 A queued job that only stopped machines could run, such as a `--here` job or one needing a feature only that machine has, says so, for example "waits for mac-mini to be used again", and runs once someone uses it again. A stop lasts until someone uses the machine again, through restarts of the coordinator and the machine.
 
+## GPUs
+
+A job asks for what it does with a GPU, never for a vendor or a machine. Each machine finds its NVIDIA, AMD and Intel cards and offers only the capabilities its jobs can really use:
+
+| Capability | What it means | Offered when |
+|---|---|---|
+| `cuda` | CUDA on an NVIDIA card | Docker has the NVIDIA runtime and `nvidia-smi` sees the card |
+| `nvenc` | NVIDIA's video encoder | as `cuda`, on cards that have one (not the A100 or H100) |
+| `vaapi` | VA-API video decode and encode | an AMD or Intel card with a render node, and `vainfo` opens it (or, without `vainfo`, the host has the card's VA-API driver: `radeonsi`, `iHD` or `i965`) |
+| `vulkan`, `opengl` | Vulkan and OpenGL | an AMD or Intel card with a render node (Mesa), or an NVIDIA card as for `cuda` |
+| `rocm` | ROCm on an AMD card | `/dev/kfd` is there and current ROCm supports the card's gfx target (RDNA 2 and newer, and AMD's Instinct cards; not Polaris or Vega) |
+| `metal` | Metal on a Mac | the Mac's macOS VM image is in: the job runs in a macOS VM, which gets Apple's paravirtualized GPU |
+
+`--feature gpu` still works and means `cuda`, with a note on stderr to ask for the capability instead. A devcontainer's `hostRequirements.gpu` also means `cuda`.
+
+A job gets a card only for the capabilities it asked for: `cuda` and `nvenc` through Docker's NVIDIA runtime (`--gpus all`), the others on AMD and Intel as `/dev/dri` (and `/dev/kfd` for `rocm`). The job runs as a normal user, so it joins the groups that own those device files. The image brings the user-space drivers: Mesa's VA-API and Vulkan drivers, or ROCm's runtime.
+
+`--gpu-mem` counts the memory of the cards with the capability the job asked for. An Intel iGPU shares system memory, so it has no GPU memory of its own to reserve.
+
+When no machine offers a capability, the job waits and says so: "needs vaapi: no machine has it". An NVIDIA card whose Docker has no NVIDIA runtime shows a note on its machine with the command that adds it, and a `cuda` job says "needs cuda: chalk's Docker can't use its GPU yet (see the note on chalk)".
+
+Metal in a macOS VM is Apple's paravirtualized GPU: Metal works, but it is slower than the Mac's own GPU and lacks some of its features, so check that a Metal-heavy job runs there before relying on it.
+
 ## Macs
 
 A Mac runs `takt worker` and Tart, nothing else. Each macOS job runs in a fresh Tart VM that is deleted afterwards: the base image for most jobs, and an image with Xcode for jobs that need `xcode` or `ios-simulator`. A Mac runs at most two macOS VMs at a time, as Apple's licence allows. Linux container jobs run on the Mac too, in one Linux VM that starts on demand and stops after 15 minutes without jobs.

@@ -11,7 +11,7 @@ Takt is GitHub CI for your own machines. A job is a command that runs in an isol
 
 ## Five concepts
 
-- **Job**: a command, its image, the resources it needs (cores, memory, GPU memory), what it runs on (`darwin`, `gpu`, `arm64`...), its secrets, priority and timeout.
+- **Job**: a command, its image, the resources it needs (cores, memory, GPU memory), what it runs on (`darwin`, `cuda`, `vaapi`, `arm64`...), its secrets, priority and timeout.
 - **Machine**: a worker, with its labels and capacity.
 - **Image**: a container image for Linux jobs, or a Tart VM image for macOS jobs.
 - **Secret**: an environment variable the submitter resolves, sealed to the worker that runs the job, masked in its log.
