@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -400,10 +399,7 @@ func runSubmit(stateDir string, args []string, block bool) {
 
 	commandStr := joinCommandArgs(cmdParts)
 	resolvedEnv := resolveEnvFlags(envSpecs)
-	project := filepath.Base(*cwd)
-	if root, rerr := gitship.RepoRoot(*cwd); rerr == nil && root != "" {
-		project = filepath.Base(root)
-	}
+	project := gitship.ProjectName(*cwd)
 	jobReq := model.Job{
 		Command:      commandStr,
 		WorkDir:      *cwd,

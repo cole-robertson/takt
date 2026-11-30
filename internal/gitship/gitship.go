@@ -31,19 +31,27 @@ func RepoID(repoRoot string) string {
 	return fmt.Sprintf("%s-%s", base, hex.EncodeToString(sum[:])[:8])
 }
 
-// ProjectKey names a project the same in every worktree and clone: the main
-// checkout's directory name and its first root commit. Caches and images are
-// shared under it; RepoID stays per checkout.
-func ProjectKey(repoRoot string) string {
-	name := filepath.Base(repoRoot)
-	if out, err := exec.Command("git", "-C", repoRoot, "rev-parse", "--path-format=absolute", "--git-common-dir").Output(); err == nil {
-		common := filepath.Clean(strings.TrimSpace(string(out)))
-		if filepath.Base(common) == ".git" {
-			name = filepath.Base(filepath.Dir(common))
-		} else {
-			name = strings.TrimSuffix(filepath.Base(common), ".git")
-		}
+// ProjectName is the project dir belongs to, the same in each of its
+// worktrees: the main checkout's directory (the git common dir's), or a
+// bare repository's name. Outside git it is dir's own name. Jobs are
+// shown, and sized from history, under it.
+func ProjectName(dir string) string {
+	out, err := exec.Command("git", "-C", dir, "rev-parse", "--path-format=absolute", "--git-common-dir").Output()
+	if err != nil {
+		return filepath.Base(dir)
 	}
+	common := filepath.Clean(strings.TrimSpace(string(out)))
+	if filepath.Base(common) == ".git" {
+		return filepath.Base(filepath.Dir(common))
+	}
+	return strings.TrimSuffix(filepath.Base(common), ".git")
+}
+
+// ProjectKey names a project the same in every worktree and clone: its
+// ProjectName and its first root commit. Caches and images are shared
+// under it; RepoID stays per checkout.
+func ProjectKey(repoRoot string) string {
+	name := ProjectName(repoRoot)
 	root := ""
 	if out, err := exec.Command("git", "-C", repoRoot, "rev-list", "--max-parents=0", "HEAD").Output(); err == nil {
 		roots := strings.Fields(string(out))

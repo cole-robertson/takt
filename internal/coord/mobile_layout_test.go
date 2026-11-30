@@ -197,7 +197,7 @@ func TestDashboardMobileNoHorizontalOverflow(t *testing.T) {
 		id, kind, who, dir, project string
 		cores, mem                  int
 	}{
-		{"q-s1", "takt: queue cleanup check", "Claude Code (w1:pBZ)", "/home/dev/Code/takt/.claude/worktrees/agent-ad884088a6a325bee", "agent-ad884088a6a325bee", 8, 12288},
+		{"q-s1", "takt: queue cleanup check", "Claude Code (w1:pBZ)", "/home/dev/Code/takt/.claude/worktrees/agent-ad884088a6a325bee", "takt", 8, 12288},
 		{"q-s2", "Web app: system tests, shard 1/4", "Codex", "/home/dev/Work/webapp", "webapp", 6, 8192},
 		{"q-s3", "llmlib: full suite", "Claude Code (w2:aZ9)", "/home/dev/Code/llmlib", "llmlib", 8, 6144},
 	}

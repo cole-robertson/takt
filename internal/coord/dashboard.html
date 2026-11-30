@@ -1487,13 +1487,9 @@ const cleanName = (j) => {
   }
   return j.id.slice(-8);
 };
-// The project a job comes from. An agent's worktree
-// (takt/.claude/worktrees/agent-1f2e...) names its repository, not itself.
-const projectOf = (j) => {
-  const wt = String(j.work_dir || '').match(/^(.*?)\/\.[^/]+\/worktrees\/[^/]+/);
-  if (wt) return dirBase(wt[1]);
-  return j.project || dirBase(j.work_dir);
-};
+// The project a job comes from: its repository, which the submitter names
+// the same from any worktree.
+const projectOf = (j) => j.project || dirBase(j.work_dir);
 // Who asked for a job: the harness by its short name ("Claude" for Claude
 // Code), and the session it came from (a herdr pane), which only the
 // details show.

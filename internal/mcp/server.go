@@ -12,6 +12,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"takt.now/takt/internal/config"
 	"takt.now/takt/internal/coord"
+	"takt.now/takt/internal/gitship"
 	"takt.now/takt/internal/model"
 	"takt.now/takt/internal/protect"
 )
@@ -112,7 +113,7 @@ func newServer(client *coord.Client) *mcp.Server {
 		}
 		project := ""
 		if in.WorkDir != "" {
-			project = filepath.Base(in.WorkDir)
+			project = gitship.ProjectName(in.WorkDir)
 		}
 		job := model.Job{
 			Command:      in.Command,
