@@ -136,7 +136,7 @@ func TestWindowsHostNeedsSetupWithTheFix(t *testing.T) {
 }
 
 func TestWindowsDomainXML(t *testing.T) {
-	d := winDomain{Name: "takt-win-20261130-120000-abcdef01-r1", Cores: 4, MemMB: 8192, Disk: "/scratch/jobs/a&b/disk.qcow2", DiskCache: "unsafe",
+	d := winDomain{Name: "takt-winvm-20261130-120000-abcdef01-r1", Cores: 4, MemMB: 8192, Disk: "/scratch/jobs/a&b/disk.qcow2", DiskCache: "unsafe",
 		Code: "/usr/share/edk2/x64/OVMF_CODE.4m.fd", Vars: "/scratch/jobs/x/vars.fd", SSHPort: 40022}
 	x := d.XML()
 	var parsed struct {
@@ -195,7 +195,7 @@ func TestOverlayArgsBackTheJobDiskWithTheImage(t *testing.T) {
 
 func TestWindowsJobDomainNames(t *testing.T) {
 	name := winJobDomain("20261130-120000-abcdef01", 2)
-	if name != "takt-win-20261130-120000-abcdef01-r2" || winJobOfDomain(name) != "20261130-120000-abcdef01" {
+	if name != "takt-winvm-20261130-120000-abcdef01-r2" || winJobOfDomain(name) != "20261130-120000-abcdef01" {
 		t.Fatalf("%s → %s", name, winJobOfDomain(name))
 	}
 	for _, n := range []string{"takt-winbuild-20261130-120000", "takt-wincheck-x", "win11", "takt-20261130-120000-abcdef01-r1"} {
@@ -210,7 +210,7 @@ func TestWindowsJobDomainNames(t *testing.T) {
 // overlays nothing runs.
 func TestReapWindowsVMs(t *testing.T) {
 	const kept, gone, orphan = "20261130-120000-aaaaaaaa", "20261130-120000-bbbbbbbb", "20261130-120000-cccccccc"
-	running := []string{"takt-win-" + kept + "-r1", "takt-win-" + gone + "-r1", "takt-win-windows-run-20261130-120000-r0", "takt-winbuild-20261130-120000", "someone-elses-vm"}
+	running := []string{"takt-winvm-" + kept + "-r1", "takt-winvm-" + gone + "-r1", "takt-winvm-windows-run-20261130-120000-r0", "takt-winbuild-20261130-120000", "someone-elses-vm"}
 	var destroyed []string
 	old := virsh
 	virsh = func(_ context.Context, args ...string) (string, error) {
@@ -224,14 +224,14 @@ func TestReapWindowsVMs(t *testing.T) {
 	}
 	defer func() { virsh = old }()
 	jobs := t.TempDir()
-	for _, n := range []string{"takt-win-" + kept + "-r1", "takt-win-" + gone + "-r1", "takt-win-" + orphan + "-r3", "takt-win-windows-run-20261130-120000-r0"} {
+	for _, n := range []string{"takt-winvm-" + kept + "-r1", "takt-winvm-" + gone + "-r1", "takt-winvm-" + orphan + "-r3", "takt-winvm-windows-run-20261130-120000-r0"} {
 		if err := os.MkdirAll(filepath.Join(jobs, n), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
 	reapable := func(job string) bool { return job != kept && coordinatorJobID.MatchString(job) }
 	reaped := reapWindowsVMs(reapable, jobs)
-	if want := []string{"takt-win-" + gone + "-r1"}; !reflect.DeepEqual(reaped, want) || !reflect.DeepEqual(destroyed, want) {
+	if want := []string{"takt-winvm-" + gone + "-r1"}; !reflect.DeepEqual(reaped, want) || !reflect.DeepEqual(destroyed, want) {
 		t.Fatalf("reaped %v, destroyed %v", reaped, destroyed)
 	}
 	var left []string
@@ -240,7 +240,7 @@ func TestReapWindowsVMs(t *testing.T) {
 		left = append(left, e.Name())
 	}
 	sort.Strings(left)
-	if want := []string{"takt-win-" + kept + "-r1", "takt-win-windows-run-20261130-120000-r0"}; !reflect.DeepEqual(left, want) {
+	if want := []string{"takt-winvm-" + kept + "-r1", "takt-winvm-windows-run-20261130-120000-r0"}; !reflect.DeepEqual(left, want) {
 		t.Fatalf("left %v", left)
 	}
 }
@@ -251,7 +251,7 @@ func TestReapWindowsVMsWithoutLibvirtTouchesNothing(t *testing.T) {
 	virsh = func(context.Context, ...string) (string, error) { return "", os.ErrNotExist }
 	defer func() { virsh = old }()
 	jobs := t.TempDir()
-	dir := filepath.Join(jobs, "takt-win-20261130-120000-bbbbbbbb-r1")
+	dir := filepath.Join(jobs, "takt-winvm-20261130-120000-bbbbbbbb-r1")
 	_ = os.MkdirAll(dir, 0o755)
 	reapWindowsVMs(func(string) bool { return true }, jobs)
 	if _, err := os.Stat(dir); err != nil {

@@ -128,7 +128,7 @@ func (c *Coordinator) runWindowsVMJob(ctx context.Context, j model.Job, host mod
 		return false
 	}
 	spec := worker.WinVMStart{Machine: name, JobID: j.ID, Attempt: j.Attempt(), Cores: req.Cores, MemMB: req.MemMB,
-		URLs: c.vmLinkURLs(host), Pin: c.linkPin, Token: token}
+		URLs: c.vmLinkURLs(host), Pin: c.linkPin, Token: token, Interactive: req.Interactive, Owner: c.id}
 	start := time.Now()
 	cleanup := func() {
 		c.tokens.drop(name)

@@ -21,6 +21,12 @@ type WinVMStart struct {
 	URLs    []string `json:"urls"` // where the VM reaches the coordinator, best first
 	Pin     string   `json:"pin"`
 	Token   string   `json:"token"` // good for this one machine
+	// Interactive: someone uses the host, so its jobs' slices get the lowest
+	// weights, the VM's too.
+	Interactive bool `json:"interactive,omitempty"`
+	// Owner names the coordinator that started the job, so only its reaper
+	// ever destroys this VM (see OwnsJob).
+	Owner string `json:"owner,omitempty"`
 	// BinaryPath is the Windows build on the coordinator's own machine;
 	// another host fetches it from the coordinator's /bin.
 	BinaryPath string `json:"binary_path,omitempty"`

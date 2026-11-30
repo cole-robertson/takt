@@ -124,20 +124,20 @@ type Constraints struct {
 type Machine struct {
 	Name          string            `json:"name"`
 	Hostname      string            `json:"hostname,omitempty"`
-	SSHHost       string            `json:"ssh_host"`               // "local" for coordinator host
-	Link          bool              `json:"link,omitempty"`         // joined with takt join-command: reached over its own link, not SSH
-	Version       string            `json:"version,omitempty"`      // the takt build its worker runs
-	FileVault     bool              `json:"filevault,omitempty"`    // macOS disk encryption on: after a reboot, nothing runs until someone logs in
-	Power         *power.Info       `json:"power,omitempty"`        // whether it can sleep and be woken over the network
-	AsleepSince   time.Time         `json:"asleep_since,omitempty"` // Takt put it to sleep; a magic packet wakes it
-	Readiness     []ReadyItem       `json:"readiness,omitempty"`    // what it still needs before it takes some or all jobs
+	SSHHost       string            `json:"ssh_host"`                // "local" for coordinator host
+	Link          bool              `json:"link,omitempty"`          // joined with takt join-command: reached over its own link, not SSH
+	Version       string            `json:"version,omitempty"`       // the takt build its worker runs
+	FileVault     bool              `json:"filevault,omitempty"`     // macOS disk encryption on: after a reboot, nothing runs until someone logs in
+	Power         *power.Info       `json:"power,omitempty"`         // whether it can sleep and be woken over the network
+	AsleepSince   time.Time         `json:"asleep_since,omitempty"`  // Takt put it to sleep; a magic packet wakes it
+	Readiness     []ReadyItem       `json:"readiness,omitempty"`     // what it still needs before it takes some or all jobs
 	EphemeralJob  string            `json:"ephemeral_job,omitempty"` // a Windows job's VM: it runs that job only, and goes with it
-	State         string            `json:"state,omitempty"`        // filled in for status: see MachineState
-	AutoSleep     bool              `json:"auto_sleep,omitempty"`   // sleep it when idle, wake it when work needs it
-	Interactive   *bool             `json:"interactive,omitempty"`  // someone uses it: keep it responsive (nil: never set, see InteractiveMode)
-	Laptop        bool              `json:"laptop,omitempty"`       // it has a battery: Interactive mode is on unless someone turned it off
-	PausedSince   time.Time         `json:"paused_since,omitempty"` // someone stopped using it ("paused" before): it runs nothing, and Takt never sleeps or wakes it
-	ShutDownAt    time.Time         `json:"shut_down_at,omitempty"` // its worker said the system was shutting down
+	State         string            `json:"state,omitempty"`         // filled in for status: see MachineState
+	AutoSleep     bool              `json:"auto_sleep,omitempty"`    // sleep it when idle, wake it when work needs it
+	Interactive   *bool             `json:"interactive,omitempty"`   // someone uses it: keep it responsive (nil: never set, see InteractiveMode)
+	Laptop        bool              `json:"laptop,omitempty"`        // it has a battery: Interactive mode is on unless someone turned it off
+	PausedSince   time.Time         `json:"paused_since,omitempty"`  // someone stopped using it ("paused" before): it runs nothing, and Takt never sleeps or wakes it
+	ShutDownAt    time.Time         `json:"shut_down_at,omitempty"`  // its worker said the system was shutting down
 	OS            string            `json:"os"`
 	Arch          string            `json:"arch"`
 	Cores         int               `json:"cores"`

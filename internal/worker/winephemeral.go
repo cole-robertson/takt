@@ -89,8 +89,20 @@ func StartWindowsVM(ctx context.Context, spec WinVMStart, log io.Writer) error {
 		return fmt.Errorf("join disc: %w", err)
 	}
 	fmt.Fprintf(log, "takt: starting a Windows VM (%d cores, %s) from the image built %s\n", spec.Cores, formatMemCap(spec.MemMB), img.BuiltAt.Local().Format("2 Jan"))
+	// The job's runtime directory names its coordinator, as a runner's
+	// does: the reaper destroys the VM only for that coordinator.
+	rt := JobRuntimeDir(spec.JobID, spec.Attempt)
+	if err := os.MkdirAll(rt, 0o700); err != nil {
+		return err
+	}
+	owner, _ := json.Marshal(map[string]any{"job_id": spec.JobID, "attempt": spec.Attempt, "owner": spec.Owner, "windows_vm": true})
+	if err := os.WriteFile(filepath.Join(rt, "req.json"), owner, 0o600); err != nil {
+		return err
+	}
+	prepareJobSlices(spec.Interactive)
 	if _, err := startWinVM(ctx, *img, name, vmDir, spec.Cores, spec.MemMB, []string{disc}); err != nil {
 		_ = os.Remove(disc)
+		_ = os.RemoveAll(rt)
 		return err
 	}
 	return nil
@@ -103,6 +115,7 @@ func StopWindowsVM(jobID string, attempt int) {
 	name := winJobDomain(jobID, attempt)
 	vmDir := filepath.Join(windowsImageDir(), "jobs", name)
 	(&winVM{name: name, dir: vmDir}).stop()
+	_ = os.RemoveAll(JobRuntimeDir(jobID, attempt))
 }
 
 // fetchWindowsBinary downloads the coordinator's Windows build to dst over

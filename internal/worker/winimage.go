@@ -682,23 +682,23 @@ func makeCurrent(dir, stamp string, img winImage) error {
 // share compresses the image's disk and pushes the image to the
 // coordinator's registry, when the coordinator can hold it. Without that,
 // the other hosts build their own; this host keeps its image either way.
-func (b *winBuilder) share(ctx context.Context, img winImage) {
+func (b *winBuilder) share(ctx context.Context, img winImage) bool {
 	reply, err := askLease("share", "", 0, allocatedBytes(img.disk()))
 	if err != nil {
 		if !errors.Is(err, ErrNoLease) {
 			b.say("not sharing the image: %v", err)
 		}
-		return
+		return false
 	}
 	if !reply.Share {
 		b.say("the coordinator can't hold the image (%s); the other hosts build their own", reply.Why)
-		return
+		return false
 	}
 	acc := winImageRegistry(reply)
 	if acc == nil {
 		b.say("not sharing the image: no way to reach the coordinator's registry")
 		_, _ = askLease("failed", "no registry", 0, 0)
-		return
+		return false
 	}
 	shareDir := filepath.Join(img.Dir, "share")
 	_ = os.MkdirAll(shareDir, 0o755)
@@ -709,14 +709,14 @@ func (b *winBuilder) share(ctx context.Context, img winImage) {
 	if out, err := exec.CommandContext(ctx, "qemu-img", "convert", "-c", "-m", "8", "-W", "-O", "qcow2", "-o", "compression_type=zstd", img.disk(), filepath.Join(shareDir, "disk.qcow2")).CombinedOutput(); err != nil {
 		b.say("not sharing the image: qemu-img: %v: %s", err, strings.TrimSpace(string(out)))
 		_, _ = askLease("failed", "compress", 0, 0)
-		return
+		return false
 	}
 	b.say("compressed to %s in %s; pushing it to the coordinator", humanBytes(fileSize(filepath.Join(shareDir, "disk.qcow2"))), time.Since(t0).Round(time.Second))
 	addr, closeProxy, err := openRegistry(ctx, *acc)
 	if err != nil {
 		b.say("not sharing the image: %v", err)
 		_, _ = askLease("failed", "registry", 0, 0)
-		return
+		return false
 	}
 	defer closeProxy()
 	t0 = time.Now()
@@ -726,10 +726,11 @@ func (b *winBuilder) share(ctx context.Context, img winImage) {
 	}); err != nil {
 		b.say("not sharing the image: %v", err)
 		_, _ = askLease("failed", "push", 0, 0)
-		return
+		return false
 	}
 	b.say("shared as %s:%s in %s", WinImageRepo, tag, time.Since(t0).Round(time.Second))
 	_, _ = askLease("done", tag, 0, 0)
+	return true
 }
 
 // winBootKeyPresses is how many seconds of the install disc's boot prompt
@@ -959,6 +960,32 @@ func runWindowsImageCLI(args []string) int {
 			return 1
 		}
 		return 0
+	case args[0] == "share":
+		// Push the current image to the coordinator again (its registry was
+		// wiped, or the image was built without one).
+		cur := currentWindowsImage(dir)
+		if cur == nil {
+			fmt.Fprintln(os.Stderr, "takt worker windows-image share: no image here")
+			return 1
+		}
+		unlock, err := lockImageDir(dir)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "takt worker windows-image share:", err)
+			return 1
+		}
+		defer unlock()
+		w, done, err := logTo()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "takt worker windows-image share:", err)
+			return 1
+		}
+		defer done()
+		b := &winBuilder{dir: dir, log: w}
+		if !b.share(context.Background(), *cur) {
+			return 1
+		}
+		b.set(func(s *winBuildState) { *s = winBuildState{} })
+		return 0
 	case args[0] == "retry":
 		if err := RetryWindowsImage(); err != nil {
 			fmt.Fprintln(os.Stderr, "takt worker windows-image retry:", err)
@@ -984,6 +1011,6 @@ func runWindowsImageCLI(args []string) int {
 		}
 		return 0
 	}
-	fmt.Fprintln(os.Stderr, "usage: takt worker windows-image <build|pull TAG|status>")
+	fmt.Fprintln(os.Stderr, "usage: takt worker windows-image <build|pull TAG|share|retry|status>")
 	return 2
 }

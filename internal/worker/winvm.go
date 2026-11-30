@@ -19,9 +19,9 @@ import (
 	"syscall"
 	"time"
 
-	"takt.now/takt/internal/datadir"
 	"takt.now/takt/internal/gitship"
 	"takt.now/takt/internal/model"
+	"takt.now/takt/internal/paths"
 )
 
 // Windows-native jobs run like GitHub's hosted Windows runners: each in a
@@ -38,7 +38,10 @@ const (
 	// MaxWindowsVMs is how many Windows VMs one host runs at a time.
 	MaxWindowsVMs = 2
 
-	winJobPrefix   = "takt-win-"      // job VMs: takt-win-<job>-r<attempt>
+	// winJobPrefix names job VMs: takt-winvm-<job>-r<attempt>. A coordinator
+	// from before reapers checked owners took takt-win-<job> VMs of another
+	// coordinator on the machine for its own orphans; it doesn't know this name.
+	winJobPrefix   = "takt-winvm-"
 	winBuildPrefix = "takt-winbuild-" // the image build's VM
 	winCheckPrefix = "takt-wincheck-" // the build's test boot
 
@@ -64,9 +67,10 @@ func windowsVMsWanted() bool {
 	return err == nil
 }
 
-// windowsImageDir is where the image lives: in Takt's data directory.
+// windowsImageDir is where the image lives: in Takt's cache directory
+// (TAKT_CACHE_DIR moves it).
 func windowsImageDir() string {
-	return filepath.Join(datadir.Dir(), "images", "windows")
+	return filepath.Join(paths.CacheDir(), "images", "windows")
 }
 
 // winImage is a built image: its directory holds disk.qcow2, vars.fd (the
@@ -417,8 +421,12 @@ var ensureLibvirtSession = func() {
 		return
 	}
 	if hasSystemdUser() {
-		_ = exec.Command("systemd-run", "--user", "--quiet", "--collect", "--unit=takt-libvirt",
-			"--slice=takt-jobs.slice", "--description=libvirt for Takt's Windows VMs", "--", daemon).Run()
+		args := []string{"--user", "--quiet", "--collect", "--unit=takt-libvirt",
+			"--slice=takt-jobs.slice", "--description=libvirt for Takt's Windows VMs"}
+		for _, kv := range paths.Overrides() {
+			args = append(args, "--setenv="+kv)
+		}
+		_ = exec.Command("systemd-run", append(args, "--", daemon)...).Run()
 	} else {
 		cmd := exec.Command(daemon)
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"takt.now/takt/internal/model"
+	"takt.now/takt/internal/paths"
 	"takt.now/takt/internal/registry"
 )
 
@@ -256,11 +257,13 @@ func spawnWindowsImageJob(dir string, args ...string) error {
 		sr := []string{"--user", "--quiet", "--collect",
 			"--unit=" + unit, "--slice=takt-jobs.slice",
 			"--property=RuntimeMaxSec=14400",
-			"--setenv=TAKT_DATA_DIR=" + filepath.Dir(filepath.Dir(dir)),
 			"--description=Takt: " + args[0] + " the Windows image"}
 		// The unit starts from the user manager's environment: carry this
 		// process's own Takt settings over (a second coordinator's, say).
-		for _, k := range []string{"HOME", "TAKT_STATE_DIR", "TAKT_PROBE_NO_CACHE", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME"} {
+		for _, kv := range paths.Overrides() {
+			sr = append(sr, "--setenv="+kv)
+		}
+		for _, k := range []string{"HOME", "TAKT_PROBE_NO_CACHE", "XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_CONFIG_HOME"} {
 			if v, ok := os.LookupEnv(k); ok {
 				sr = append(sr, "--setenv="+k+"="+v)
 			}
