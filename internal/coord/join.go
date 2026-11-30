@@ -427,9 +427,43 @@ func (c *Coordinator) linkConnected(name string, hello link.Hello) {
 
 func (c *Coordinator) linkDisconnected(name string) {
 	fmt.Fprintf(os.Stderr, "takt: %s disconnected\n", name)
-	if m, ok, _ := c.store.GetMachine(name); ok {
-		go c.probeRemoteMachine(m)
+	m, ok, _ := c.store.GetMachine(name)
+	if !ok {
+		return
 	}
+	// An idle auto-sleep machine that drops off has almost surely gone back
+	// to sleep (a Mac ending a maintenance wake): show it asleep, not offline.
+	// Queued work it can run wakes it either way.
+	// A worker restarting to update is back within seconds, so wait first.
+	if m.AutoSleep && m.Power.Ready() && !m.Asleep() && !c.hasRunningJobs(name) {
+		go func() {
+			time.Sleep(DozedAfter)
+			if c.hub.Connected(name) {
+				return
+			}
+			if m, ok, _ := c.store.GetMachine(name); ok && !m.Asleep() && !c.hasRunningJobs(name) {
+				m.AsleepSince = time.Now()
+				m.Online = false
+				_ = c.store.UpsertMachine(m)
+				fmt.Fprintf(os.Stderr, "takt: %s went back to sleep\n", name)
+			}
+		}()
+	}
+	go c.probeRemoteMachine(m)
+}
+
+// DozedAfter is how long an idle auto-sleep machine stays away before Takt
+// shows it as asleep rather than offline.
+var DozedAfter = 30 * time.Second
+
+func (c *Coordinator) hasRunningJobs(machine string) bool {
+	running, _ := c.store.ListJobsByStates(model.StateRunning)
+	for _, j := range running {
+		if j.Machine == machine {
+			return true
+		}
+	}
+	return false
 }
 
 // serveCanaryBinary serves a build deploy-local staged for its canary,
