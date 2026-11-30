@@ -97,7 +97,6 @@ func ShipProject(stateDir string, machines []model.Machine, j *model.Job) (seale
 	j.GitRepo = repoRoot
 	j.RepoID = repoID
 	j.SnapshotRef = snapRef
-	j.ResultRef = snapRef + "-result"
 	j.GitCommit = snapSHA
 	// The default branch goes along, so checkouts have origin/main for tools
 	// that compare against it (undercover, changed-files lint).

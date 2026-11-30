@@ -278,66 +278,6 @@ func WorkerClone(cacheBase, repoID, remoteURL, refName, jobID string) (workDir, 
 	return workDir, objectsDir, nil
 }
 
-// WorktreeStatus returns trimmed porcelain git status for workDir.
-func WorktreeStatus(workDir string) string {
-	out, err := outputGitEnv(workDir, os.Environ(), "status", "--porcelain")
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(out)
-}
-
-// WorkerCommitResult commits any code changes (tracked + untracked-not-gitignored) made
-// during the job and pushes them to resultRef on remoteURL. Returns the result commit SHA
-// (empty if the job made no code changes).
-func WorkerCommitResult(workDir, remoteURL, resultRef string) (string, error) {
-	return WorkerCommitResultSince(workDir, remoteURL, resultRef, "")
-}
-
-// WorkerCommitResultSince commits code changes made after baselineStatus (e.g. after [prepare])
-// and pushes them to resultRef on remoteURL. If the worktree status is empty or identical to
-// baselineStatus, no commit is created and an empty SHA is returned.
-func WorkerCommitResultSince(workDir, remoteURL, resultRef, baselineStatus string) (string, error) {
-	statusOut, err := outputGitEnv(workDir, os.Environ(), "status", "--porcelain")
-	if err != nil {
-		return "", err
-	}
-	cur := strings.TrimSpace(statusOut)
-	if cur == "" || cur == strings.TrimSpace(baselineStatus) {
-		return "", nil
-	}
-	env := append(os.Environ(),
-		"GIT_AUTHOR_NAME=Takt Worker",
-		"GIT_AUTHOR_EMAIL=takt@localhost",
-		"GIT_COMMITTER_NAME=Takt Worker",
-		"GIT_COMMITTER_EMAIL=takt@localhost",
-	)
-	if err := runGitEnv(workDir, env, "add", "-A"); err != nil {
-		return "", err
-	}
-	if err := runGitEnv(workDir, env, "commit", "--no-verify", "-q", "--no-gpg-sign", "-m", "takt job result"); err != nil {
-		return "", err
-	}
-	shaOut, err := outputGitEnv(workDir, env, "rev-parse", "HEAD")
-	if err != nil {
-		return "", err
-	}
-	sha := strings.TrimSpace(shaOut)
-	if err := runGitEnv(workDir, env, "push", "--no-verify", "--force", "-q", remoteURL, sha+":"+resultRef); err != nil {
-		return "", fmt.Errorf("push result commit: %w", err)
-	}
-	return sha, nil
-}
-
-// PullResult fetches resultRef from bareRepoPath and applies its changes to repoRoot.
-func PullResult(repoRoot, bareRepoPath, resultRef string) error {
-	if err := runGitEnv(repoRoot, os.Environ(), "fetch", "-q", bareRepoPath, resultRef); err != nil {
-		return fmt.Errorf("fetch result ref: %w", err)
-	}
-	// Apply the single result commit's diff cleanly onto the caller's working branch.
-	return runGitEnv(repoRoot, os.Environ(), "cherry-pick", "--no-commit", "FETCH_HEAD")
-}
-
 // PutBlob stores a file in the content-addressed blob cache and returns its SHA-256 hex.
 func PutBlob(blobDir, srcPath string) (string, error) {
 	data, err := os.ReadFile(srcPath)

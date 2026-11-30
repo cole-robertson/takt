@@ -676,8 +676,7 @@ func (c *Coordinator) Submit(j model.Job) (model.Job, error) {
 	if j.DedupeKey == "" && j.Command != "" && j.GitCommit != "" {
 		feats := strings.Join(j.Needs.Features, ",")
 		envs := strings.Join(j.Env, "\x01")
-		inputs := strings.Join(j.Inputs, "\x01")
-		sum := sha256.Sum256([]byte(j.Command + "\x00" + j.GitCommit + "\x00" + j.PrepareCmd + "\x00" + j.Canary + "\x00" + feats + "\x00" + envs + "\x00" + inputs))
+		sum := sha256.Sum256([]byte(j.Command + "\x00" + j.GitCommit + "\x00" + j.PrepareCmd + "\x00" + j.Canary + "\x00" + feats + "\x00" + envs))
 		j.DedupeKey = hex.EncodeToString(sum[:8])
 	}
 	if machines, err := c.store.ListMachines(); err == nil {
@@ -787,33 +786,6 @@ func (c *Coordinator) scheduleTick() {
 				c.notifyWaitersLocked(j)
 				continue
 			}
-		}
-		if j.AfterJobID != "" {
-			prev, ok, _ := c.store.GetJob(j.AfterJobID)
-			if !ok || !prev.State.Terminal() {
-				continue
-			}
-			if prev.State != model.StateDone {
-				j.State = model.StateFailed
-				j.ExitCode = 1
-				j.Reason = fmt.Sprintf("chain stopped: predecessor %s %s", prev.ID, prev.State)
-				j.EndedAt = time.Now()
-				_ = c.store.SaveJob(j)
-				c.notifyWaitersLocked(j)
-				continue
-			}
-			if prev.ResultRef != "" && prev.ResultCommit != "" {
-				j.SnapshotRef = prev.ResultRef
-				j.GitCommit = prev.ResultCommit
-			} else if prev.SnapshotRef != "" {
-				j.SnapshotRef = prev.SnapshotRef
-				j.GitCommit = prev.GitCommit
-			}
-			if j.RepoID == "" {
-				j.RepoID = prev.RepoID
-			}
-			j.AfterJobID = ""
-			_ = c.store.SaveJob(j)
 		}
 		realQueued = append(realQueued, j)
 	}
@@ -965,7 +937,6 @@ func (c *Coordinator) runJob(j model.Job, m model.Machine) {
 		SnapshotRef:   j.SnapshotRef,
 		BaseRef:       j.BaseRef,
 		BaseBranch:    j.BaseBranch,
-		ResultRef:     j.ResultRef,
 		PrepareCmd:    j.PrepareCmd,
 		Container:     j.Container,
 		CanaryVersion: j.Canary,
@@ -1210,12 +1181,6 @@ func (c *Coordinator) completeJobExecution(ctx context.Context, j model.Job, m m
 				_, _ = fmt.Fprintf(logFile, "\ntakt: warning collecting artifacts: %v\n", aerr)
 			} else if len(collected) > 0 {
 				_, _ = fmt.Fprintf(logFile, "\ntakt: collected %d artifact(s): %s\n", len(collected), strings.Join(collected, ", "))
-			}
-		}
-		if res.ResultCommit != "" {
-			if latest, ok, _ := c.store.GetJob(j.ID); ok {
-				latest.ResultCommit = res.ResultCommit
-				_ = c.store.SaveJob(latest)
 			}
 		}
 		c.finishJob(j.ID, model.StateDone, 0, res.PeakMemMB, res.AvgCPUCores, res.PeakCPUCores, "", "", m)
@@ -1757,13 +1722,6 @@ func explainWaitReason(
 	draining bool,
 	now time.Time,
 ) string {
-	if j.AfterJobID != "" {
-		short := j.AfterJobID
-		if len(short) > 8 {
-			short = short[len(short)-8:]
-		}
-		return "after " + short
-	}
 	if draining {
 		return "coordinator draining for restart"
 	}

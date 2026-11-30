@@ -326,15 +326,11 @@ type Job struct {
 	SnapshotRef   string            `json:"snapshot_ref,omitempty"`
 	BaseRef       string            `json:"base_ref,omitempty"`    // the default branch's commit, shipped beside the snapshot
 	BaseBranch    string            `json:"base_branch,omitempty"` // its name, e.g. main: checkouts get origin/<it>
-	ResultRef     string            `json:"result_ref,omitempty"`
-	ResultCommit  string            `json:"result_commit,omitempty"`
 	PrepareCmd    string            `json:"prepare_cmd,omitempty"` // takt.yml prepare (or takt.toml [prepare]): runs before the job in its container or VM
 	Container     *Container        `json:"container,omitempty"`   // Set when the job runs in a Docker container
-	Inputs        []string          `json:"inputs,omitempty"`
 	Artifacts     []string          `json:"artifacts,omitempty"`
-	AfterJobID    string            `json:"after_job_id,omitempty"` // Chain: start from this job's result commit
-	Detached      bool              `json:"detached,omitempty"`     // True for `takt submit`; false for waiting `takt run`
-	Canary        string            `json:"canary,omitempty"`       // run with this staged takt build (deploy canary)
+	Detached      bool              `json:"detached,omitempty"` // True for `takt submit`; false for waiting `takt run`
+	Canary        string            `json:"canary,omitempty"`   // run with this staged takt build (deploy canary)
 	SubmitterPID  int               `json:"submitter_pid,omitempty"`
 	WaitReason    string            `json:"wait_reason,omitempty"`  // Populated live in Status() for queued jobs
 	Here          bool              `json:"here,omitempty"`         // --here: runs on the submitting machine, in its working directory as it is

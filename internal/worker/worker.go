@@ -43,7 +43,6 @@ type ExecRequest struct {
 	SnapshotRef   string           `json:"snapshot_ref,omitempty"`
 	BaseRef       string           `json:"base_ref,omitempty"`
 	BaseBranch    string           `json:"base_branch,omitempty"`
-	ResultRef     string           `json:"result_ref,omitempty"`
 	RemoteGitURL  string           `json:"remote_git_url,omitempty"`
 	PrepareCmd    string           `json:"prepare_cmd,omitempty"` // runs before the job, in its container or VM
 	Container     *model.Container `json:"container,omitempty"`
@@ -67,7 +66,6 @@ type ExecResult struct {
 	RunSec        float64 `json:"run_sec,omitempty"`
 	InfraError    string  `json:"infra_error,omitempty"`
 	FailReason    string  `json:"fail_reason,omitempty"`
-	ResultCommit  string  `json:"result_commit,omitempty"`
 }
 
 // Probe collects live machine specs, free memory, PSI, GPUs, and features.
@@ -301,17 +299,11 @@ func runContainerJob(ctx context.Context, req ExecRequest, out io.Writer) ExecRe
 		}
 	}
 	req.objectsDir = objects
-	baseline := gitship.WorktreeStatus(repoRoot)
 	var res ExecResult
 	if runtime.GOOS == "darwin" {
 		res = runContainerInLinuxVM(ctx, req, repoRoot, out) // a Mac's Linux jobs run in its VM
 	} else {
 		res = runInContainer(ctx, req, repoRoot, out)
-	}
-	if res.ExitCode == 0 && req.ResultRef != "" && req.RemoteGitURL != "" {
-		if sha, err := gitship.WorkerCommitResultSince(repoRoot, req.RemoteGitURL, req.ResultRef, baseline); err == nil && sha != "" {
-			res.ResultCommit = sha
-		}
 	}
 	return res
 }

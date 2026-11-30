@@ -24,8 +24,8 @@ type SubmitInput struct {
 	WorkDir      string   `json:"work_dir,omitempty" jsonschema:"Working directory on the target machine"`
 	Kind         string   `json:"kind,omitempty" jsonschema:"Job kind/name for speed/RAM history and dashboard (e.g. rails-unit, rails-system)"`
 	Name         string   `json:"name,omitempty" jsonschema:"Job name (alias of kind)"`
-	Cores        int      `json:"cores,omitempty" jsonschema:"CPU cores needed (default 1)"`
-	MemMB        int      `json:"mem_mb,omitempty" jsonschema:"RAM needed in MB (default 512)"`
+	Cores        int      `json:"cores,omitempty" jsonschema:"CPU cores needed; omit to size from history (1 for a new kind)"`
+	MemMB        int      `json:"mem_mb,omitempty" jsonschema:"RAM needed in MB; omit to size from history (2048 for a new kind)"`
 	GPUMemMB     int      `json:"gpu_mem_mb,omitempty" jsonschema:"GPU VRAM needed in MB"`
 	Features     []string `json:"features,omitempty" jsonschema:"What the job needs, never a machine: e.g. darwin (macOS VM), xcode or ios-simulator, gpu or cuda, arm64 or amd64. Leave empty by default: jobs go wherever there is room"`
 	Here         bool     `json:"here,omitempty" jsonschema:"Run on this machine in the working directory as it is. Only for this machine's running services (a dev server you look at, the local database, a browser against the local app) or attached devices; never for tests or builds"`

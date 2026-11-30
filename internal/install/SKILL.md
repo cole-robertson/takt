@@ -3,7 +3,7 @@ name: takt
 description: Run heavy builds, tests, browsers, renders, and evals through Takt across your machines instead of locally in the agent session.
 license: AGPL-3.0-only
 metadata:
-  version: "0.3.3"
+  version: "0.3.4"
 ---
 
 # Work with Takt
@@ -40,7 +40,7 @@ When the project has no Dockerfile or devcontainer, its jobs run `--here` and `t
 
 ## Code in, results out
 
-Each job runs a clean snapshot of your checkout, uncommitted changes included. Bring files back with `--artifact 'out/*.mp4'`, send extra files with `--input`, chain with `--after <job>`, and apply a job's code changes with `takt pull <job>`.
+Each job runs a clean snapshot of your checkout, uncommitted changes and untracked files included (gitignored files stay behind). Bring files back with `--artifact 'out/*.mp4'`. A job's edits to the code stay in its box: to change code, edit it in your checkout. To run one job after another, `takt wait` for the first, then submit the next.
 
 ## Secrets and environment
 

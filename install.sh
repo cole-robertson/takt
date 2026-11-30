@@ -1,16 +1,26 @@
 #!/usr/bin/env sh
-# Install Takt on Linux (amd64, arm64) or macOS (amd64, arm64).
+# Install the takt binary on Linux (amd64, arm64) or macOS (amd64, arm64).
+# On the machine that runs the coordinator, follow it with takt setup.
+# Other machines join with the line takt join-command prints on the
+# coordinator, which serves its own installer; this script is not for them.
 #
 # Usage:
 #   curl -fsSL https://takt.now/install | sh
-#   curl -fsSL https://takt.now/install | sh -s worker
-#   TAKT_PUBKEY="ssh-ed25519 ..." curl -fsSL https://takt.now/install | sh -s worker
 #   TAKT_VERSION=0.1.0 curl -fsSL https://takt.now/install | sh
-#   TAKT_FROM_DIR=./dist sh install.sh [worker]
+#   TAKT_FROM_DIR=./dist sh install.sh
 set -eu
 
-MODE="${1:-coordinator}"
-PUBKEY="${TAKT_PUBKEY:-${2:-}}"
+case "${1:-}" in
+  ""|coordinator) ;;
+  worker)
+    # The old worker mode set up SSH for takt add. v2 has no SSH: a
+    # machine joins by running the coordinator's own join line.
+    echo "takt install: worker mode is gone. On the coordinator, run: takt join-command" >&2
+    echo "then run the line it prints on this machine (or: ssh <this-host> '<line>')." >&2
+    exit 2
+    ;;
+  *) echo "takt install: unknown argument $1 (usage: sh install.sh)" >&2; exit 2 ;;
+esac
 
 OS=$(uname -s | tr '[:upper:]' '[:lower:]')
 ARCH=$(uname -m)
@@ -66,45 +76,16 @@ chmod 755 "${INSTALL_DIR}/takt.new"
 mv "${INSTALL_DIR}/takt.new" "${INSTALL_DIR}/takt"
 echo "Installed takt ${VERSION} to ${INSTALL_DIR}/takt"
 
-if [ "$MODE" = "worker" ]; then
-  # Enable SSH server if not already active.
-  case "$OS" in
-    darwin)
-      if ! launchctl list 2>/dev/null | grep -q com.openssh.sshd; then
-        sudo -n systemsetup -setremotelogin on 2>/dev/null || echo "Note: enable Remote Login in System Settings -> General -> Sharing -> Remote Login (or run: sudo systemsetup -setremotelogin on)"
-      fi
-      ;;
-    linux)
-      if command -v systemctl >/dev/null 2>&1; then
-        if ! systemctl is-active --quiet sshd 2>/dev/null && ! systemctl is-active --quiet ssh 2>/dev/null; then
-          sudo -n systemctl enable --now sshd 2>/dev/null || sudo -n systemctl enable --now ssh 2>/dev/null || echo "Note: enable SSH server with: sudo systemctl enable --now sshd"
-        fi
-      fi
-      ;;
-  esac
-
-  if [ -n "$PUBKEY" ]; then
-    mkdir -p "$HOME/.ssh"
-    chmod 700 "$HOME/.ssh"
-    touch "$HOME/.ssh/authorized_keys"
-    chmod 600 "$HOME/.ssh/authorized_keys"
-    if ! grep -Fq "$PUBKEY" "$HOME/.ssh/authorized_keys"; then
-      printf '%s\n' "$PUBKEY" >> "$HOME/.ssh/authorized_keys"
-      echo "Added coordinator public key to $HOME/.ssh/authorized_keys"
-    fi
-  fi
-
-  # Initialize worker X25519 keypair for sealed Takt secrets.
-  "${INSTALL_DIR}/takt" worker probe >/dev/null 2>&1 || true
-
-  HOST_SHORT=$(hostname -s 2>/dev/null || hostname)
-  USER_NAME=$(id -un)
-  echo ""
-  echo "Worker ready. Run this on your coordinator:"
-  echo "  takt add --name ${HOST_SHORT} ${USER_NAME}@${HOST_SHORT}.local"
-  exit 0
-fi
-
-if [ "${TAKT_SKIP_INIT:-0}" != "1" ]; then
-  "${INSTALL_DIR}/takt" init
-fi
+# The installer only installs the binary: setting up the coordinator
+# (services, slices, skills) is takt setup's job, and the person decides
+# which machine runs it.
+TAKT="${INSTALL_DIR}/takt"
+case ":${PATH}:" in
+  *":${INSTALL_DIR}:"*) TAKT=takt ;;
+  *) echo "Note: ${INSTALL_DIR} is not on your PATH; add it, or run ${INSTALL_DIR}/takt." ;;
+esac
+echo ""
+echo "Next:"
+echo "  On the machine that will run the coordinator: ${TAKT} setup"
+echo "  To join this machine to a coordinator instead: run takt join-command there,"
+echo "  then run the line it prints here."
