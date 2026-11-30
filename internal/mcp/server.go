@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"takt.now/takt/internal/config"
 	"takt.now/takt/internal/coord"
 	"takt.now/takt/internal/model"
 	"takt.now/takt/internal/protect"
@@ -18,7 +19,8 @@ import (
 const queueNeverVetoes = "Takt queues work across your machines; it never vetoes a task. Submit work and wait for the result rather than skipping verification."
 
 type SubmitInput struct {
-	Command      string   `json:"command" jsonschema:"Shell command to execute"`
+	Command      string   `json:"command,omitempty" jsonschema:"Shell command to execute (or give job instead)"`
+	Job          string   `json:"job,omitempty" jsonschema:"A job named in the project's takt.yml (e.g. test), instead of command: runs its command with its needs, size, env and secrets; other arguments given here win"`
 	WorkDir      string   `json:"work_dir,omitempty" jsonschema:"Working directory on the target machine"`
 	Kind         string   `json:"kind,omitempty" jsonschema:"Job kind/name for speed/RAM history and dashboard (e.g. rails-unit, rails-system)"`
 	Name         string   `json:"name,omitempty" jsonschema:"Job name (alias of kind)"`
@@ -68,8 +70,12 @@ func ServeStdio(ctx context.Context, stateDir string) error {
 
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "submit",
-		Description: "Queue a command; Takt places it wherever there is room by what it needs, never on a named machine. Linux jobs run in the project's own container (its devcontainer or Dockerfile); darwin and xcode jobs run in a fresh macOS VM. Leave features empty by default. Use here only for this machine's running services or attached devices. Returns immediately with the final result if it finishes within 10s, otherwise returns job_id and state. " + queueNeverVetoes,
+		Description: "Queue a command; Takt places it wherever there is room by what it needs, never on a named machine. Linux jobs run in the project's own container (its devcontainer or Dockerfile); darwin and xcode jobs run in a fresh macOS VM. Give job to run a job named in the project's takt.yml instead of a command. Leave features empty by default. Use here only for this machine's running services or attached devices. Returns immediately with the final result if it finishes within 10s, otherwise returns job_id and state. " + queueNeverVetoes,
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in SubmitInput) (*mcp.CallToolResult, any, error) {
+		named, err := resolveJob(&in)
+		if err != nil {
+			return nil, nil, err
+		}
 		prio, err := model.ParsePriority(in.Priority)
 		if err != nil {
 			return nil, nil, err
@@ -112,7 +118,10 @@ func ServeStdio(ctx context.Context, stateDir string) error {
 				Exclusive: in.Exclusive,
 			},
 		}
-		if !here {
+		if named != nil {
+			named.Apply(&job)
+		}
+		if !job.Here {
 			machines, _ := client.Machines(ctx)
 			sealed, err := coord.ShipProject(stateDir, machines, &job)
 			if err != nil {
@@ -246,6 +255,41 @@ func ServeStdio(ctx context.Context, stateDir string) error {
 	})
 
 	return srv.Run(ctx, &mcp.StdioTransport{})
+}
+
+// resolveJob finds the takt.yml job a submit names, from work_dir (else
+// the server's directory), and takes its priority unless one was given.
+// A submit gives a command or a job, never both.
+func resolveJob(in *SubmitInput) (*config.Job, error) {
+	if in.Job == "" {
+		if strings.TrimSpace(in.Command) == "" {
+			return nil, fmt.Errorf("give a command, or job: the name of a job in the project's takt.yml")
+		}
+		return nil, nil
+	}
+	if in.Command != "" {
+		return nil, fmt.Errorf("give command or job, not both (job %s runs the command takt.yml gives it)", in.Job)
+	}
+	dir := in.WorkDir
+	if dir == "" {
+		dir, _ = os.Getwd()
+		in.WorkDir = dir
+	}
+	cfg, _, err := config.FindAndLoad(dir)
+	if err != nil {
+		return nil, err
+	}
+	j, ok := cfg.Job(in.Job)
+	if !ok {
+		if names := cfg.JobNames(); len(names) > 0 {
+			return nil, fmt.Errorf("no job %q in takt.yml (jobs: %s)", in.Job, strings.Join(names, ", "))
+		}
+		return nil, fmt.Errorf("no job %q: %s has no takt.yml with jobs", in.Job, dir)
+	}
+	if in.Priority == "" {
+		in.Priority = j.Priority
+	}
+	return &j, nil
 }
 
 func jsonResult(v any) *mcp.CallToolResult {

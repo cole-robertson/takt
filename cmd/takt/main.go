@@ -134,12 +134,13 @@ func usage() {
 	fmt.Println(`takt: the software factory floor for your agents
 
 Commands:
-  takt init                     Set up SSH key, coordinator service, and agent skill
+  takt init                     Say how Takt runs this repository; write a takt.yml stub
   takt serve                    Run the coordinator daemon
   takt add <ssh-host> [flags]   Deploy takt to a machine, probe it, and register it
   takt machines                 List registered machines and capabilities
   takt run [flags] -- <cmd>     Submit a job, wait for completion, and print logs
-  takt submit [flags] -- <cmd>  Submit a job and print its ID immediately
+  takt run [flags] <job>        Run a job named in the project's takt.yml
+  takt submit [flags] -- <cmd>  Submit a job and print its ID immediately (or: takt submit <job>)
   takt wait <job-id>            Block until a job finishes
   takt pull <job-id>            Fetch and apply a job's code result commit
   takt skill install [flags]    Install the version-matched Takt skill for your coding agents
@@ -199,7 +200,7 @@ func runProjectInit(args []string) {
 	dir := fs.String("dir", "", "Repository directory (defaults to current working directory)")
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage: takt init [--dir DIR]")
-		fmt.Fprintln(os.Stderr, "Say how Takt runs this repository: in its devcontainer or Dockerfile.")
+		fmt.Fprintln(os.Stderr, "Say how Takt runs this repository: in its devcontainer or Dockerfile, and write a commented takt.yml when there is none.")
 		fmt.Fprintln(os.Stderr, "For machine setup (SSH key, coordinator service, takt protect, skills), run: takt setup")
 		fs.PrintDefaults()
 	}
@@ -226,6 +227,13 @@ func runProjectInit(args []string) {
 		detected = spec.Source
 	}
 	fmt.Println(config.InitProject(root, detected))
+	wrote, err := config.WriteStub(root)
+	if err != nil {
+		fatal(err)
+	}
+	if wrote {
+		fmt.Println("Wrote takt.yml (all commented out): name jobs there, then takt run <job>.")
+	}
 }
 
 func runMachineSetup(args []string) {
@@ -309,21 +317,30 @@ func runSubmit(stateDir string, args []string, block bool) {
 	fs.Var(&inputs, "input", "Non-code input file to ship to the worker (repeatable)")
 	fs.Var(&artifacts, "artifact", "Output artifact path or glob to copy back (repeatable)")
 	_ = fs.Parse(args)
+	setFlags := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { setFlags[f.Name] = true })
 
 	cmdParts := fs.Args()
-	if len(cmdParts) == 0 {
-		fatal(fmt.Errorf("missing command after --"))
-	}
-	prio, err := model.ParsePriority(*prioStr)
-	if err != nil {
-		fatal(err)
-	}
 	if *cwd == "" {
 		*cwd, _ = os.Getwd()
 	} else {
 		if st, err := os.Stat(*cwd); err != nil || !st.IsDir() {
 			fatal(fmt.Errorf("working directory does not exist: %s", *cwd))
 		}
+	}
+	named, err := namedJob(*cwd, args, cmdParts)
+	if err != nil {
+		fatal(err)
+	}
+	if len(cmdParts) == 0 {
+		fatal(fmt.Errorf("missing command after --%s", jobsHint(*cwd)))
+	}
+	if named != nil && !setFlags["priority"] && named.Priority != "" {
+		*prioStr = named.Priority
+	}
+	prio, err := model.ParsePriority(*prioStr)
+	if err != nil {
+		fatal(err)
 	}
 	var featList []string
 	hasLocalFeature := *here || *forceLocal
@@ -392,11 +409,22 @@ func runSubmit(stateDir string, args []string, block bool) {
 			Exclusive: *exclusive,
 		},
 	}
+	if named != nil {
+		// takt run <name>: the takt.yml job, with any flags given winning.
+		jobReq.Command = ""
+		if !setFlags["timeout"] {
+			jobReq.TimeoutSec = 0
+		}
+		named.Apply(&jobReq)
+		if jobReq.TimeoutSec == 0 {
+			jobReq.TimeoutSec = *timeoutSec
+		}
+	}
 
 	// Ship the git repo to any eligible worker, to run in the project's own
-	// container (its Dockerfile, devcontainer or takt.toml image) or a macOS VM.
+	// container (its Dockerfile, devcontainer or takt.yml image) or a macOS VM.
 	client := coord.NewClient(stateDir)
-	if !hasLocalFeature {
+	if !jobReq.Here {
 		machines, _ := client.Machines(context.Background())
 		sealed, shipErr := coord.ShipProject(stateDir, machines, &jobReq)
 		if shipErr != nil {
@@ -410,17 +438,17 @@ func runSubmit(stateDir string, args []string, block bool) {
 		if block {
 			// Instant fallback: if the coordinator is unreachable, run locally under a
 			// native systemd scope with the same memory cap and say so.
-			memMB := parseMemMB(*mem)
+			memMB := jobReq.Needs.MemMB
 			fmt.Fprintf(os.Stderr, "takt: coordinator unreachable (%v); running locally under native limits (mem=%dMB)\n", err, memMB)
 			res := worker.Exec(context.Background(), worker.ExecRequest{
 				JobID:      fmt.Sprintf("local-%d", time.Now().Unix()),
-				Command:    commandStr,
+				Command:    jobReq.Command,
 				WorkDir:    *cwd,
-				Env:        resolvedEnv,
-				Cores:      *cores,
+				Env:        jobReq.Env,
+				Cores:      jobReq.Needs.Cores,
 				MemMB:      memMB,
 				Priority:   prio,
-				TimeoutSec: *timeoutSec,
+				TimeoutSec: jobReq.TimeoutSec,
 			}, os.Stdout)
 			if res.ExitCode != 0 {
 				os.Exit(res.ExitCode)
@@ -597,6 +625,44 @@ func runStatus(stateDir string, args []string) {
 		}
 		fmt.Println()
 	}
+}
+
+// namedJob resolves `takt run <name>` to the takt.yml job of that name.
+// Only a single word with no `--` before it can name a job, and only one
+// the project's takt.yml defines: anything else runs as a command, exactly
+// as it always has, so `takt run make` still runs make.
+func namedJob(cwd string, args, rest []string) (*config.Job, error) {
+	if len(rest) != 1 || !config.IsJobName(rest[0]) {
+		return nil, nil
+	}
+	if i := len(args) - len(rest) - 1; i >= 0 && args[i] == "--" {
+		return nil, nil
+	}
+	cfg, _, err := config.FindAndLoad(cwd)
+	if err != nil {
+		// A broken takt.yml stops `takt run test` here rather than running a
+		// command called test; a broken takt.toml is warned about at submit.
+		if strings.HasPrefix(err.Error(), "takt.y") {
+			return nil, err
+		}
+		return nil, nil
+	}
+	if j, ok := cfg.Job(rest[0]); ok {
+		return &j, nil
+	}
+	if names := cfg.JobNames(); len(names) > 0 {
+		fmt.Fprintf(os.Stderr, "takt: %s is not a job in takt.yml (%s), so it runs as a command\n", rest[0], strings.Join(names, ", "))
+	}
+	return nil, nil
+}
+
+// jobsHint names the takt.yml jobs for a usage error, when there are any.
+func jobsHint(cwd string) string {
+	cfg, _, _ := config.FindAndLoad(cwd)
+	if names := cfg.JobNames(); len(names) > 0 {
+		return " (or name a takt.yml job: " + strings.Join(names, ", ") + ")"
+	}
+	return ""
 }
 
 func parseMemMB(s string) int {

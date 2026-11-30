@@ -3,25 +3,36 @@ package config
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/BurntSushi/toml"
 )
 
-// Config represents a repository's project-only takt.toml: the image jobs
-// run in, a [prepare] command, and [secrets].
+// Config is a project's Takt config, from takt.yml, takt.toml, or both:
+// the image jobs run in, a prepare command, secrets, and (takt.yml only)
+// named jobs. Every key is optional; most projects have no config at all.
 type Config struct {
 	Image      string                  `toml:"image"`      // run jobs in this image instead of a detected one
 	Dockerfile string                  `toml:"dockerfile"` // build jobs' image from this Dockerfile
 	Prepare    PrepareConfig           `toml:"prepare"`    // runs before each job, in its container or macOS VM
 	Secrets    map[string]SecretSource `toml:"secrets"`
 
+	// Jobs are takt.yml's named jobs, run with `takt run <name>`.
+	Jobs map[string]Job `toml:"-"`
+
+	// Files names the config files read, takt.yml first.
+	Files []string `toml:"-"`
+
 	// Unknown lists keys Takt doesn't read, so the submitter can say so.
 	// Keys that only ever described host jobs (requires, [prepare] inputs)
 	// are left out of it: they are ignored without a word.
 	Unknown []string `toml:"-"`
+
+	// Warnings are one-line notes for the submitter (keys Takt doesn't
+	// read), never errors.
+	Warnings []string `toml:"-"`
 }
 
 // PrepareConfig is a command that runs before each job, where the job runs.
@@ -33,14 +44,65 @@ type PrepareConfig struct {
 // files that still set them keep working.
 var retiredKeys = map[string]bool{"requires": true, "prepare.inputs": true, "prepare.requires": true}
 
-// SecretSource defines where a Takt env-var secret is read at submit time.
+// SecretSource defines where a Takt env-var secret is read at submit time:
+// an env var, a file in the repository, or (takt.yml) a value expanded like
+// a double-quoted shell string, so `$(op-cache read "op://...")` and
+// `$TOKEN` work the way they do in a .env file.
 type SecretSource struct {
 	FromEnv  string `toml:"from_env"`
 	FromFile string `toml:"from_file"`
+	Value    string `toml:"-"`
 }
 
-// FindAndLoad walks up from dir looking for takt.toml.
-// Returns (nil, "", nil) if no takt.toml exists in dir or any ancestor up to .git.
+// JobNames lists the named jobs, sorted.
+func (c *Config) JobNames() []string {
+	if c == nil {
+		return nil
+	}
+	names := make([]string, 0, len(c.Jobs))
+	for n := range c.Jobs {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// Job returns the named job, if the config has one by that name.
+func (c *Config) Job(name string) (Job, bool) {
+	if c == nil {
+		return Job{}, false
+	}
+	j, ok := c.Jobs[name]
+	return j, ok
+}
+
+// SecretsFor is what a job gets: the project's secrets, plus (for a named
+// job) the job's own, which win by name.
+func (c *Config) SecretsFor(job string) map[string]SecretSource {
+	if c == nil {
+		return nil
+	}
+	out := map[string]SecretSource{}
+	for k, v := range c.Secrets {
+		out[k] = v
+	}
+	if j, ok := c.Jobs[job]; ok {
+		for k, v := range j.Secrets {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+// yamlNames are takt.yml's spellings, read before takt.toml.
+var yamlNames = []string{"takt.yml", "takt.yaml"}
+
+// FindAndLoad walks up from dir to the repository root looking for
+// takt.yml (or takt.yaml) and takt.toml, and reads what it finds in the
+// first directory that has either. When both are there, takt.yml wins key
+// by key and takt.toml fills in what it leaves out, so a project can add
+// named jobs without moving its takt.toml first.
+// Returns (nil, root, nil) when there is no config; root is "" outside git.
 func FindAndLoad(dir string) (*Config, string, error) {
 	abs, err := filepath.Abs(dir)
 	if err != nil {
@@ -48,13 +110,28 @@ func FindAndLoad(dir string) (*Config, string, error) {
 	}
 	cur := abs
 	for {
-		cand := filepath.Join(cur, "takt.toml")
-		if st, err := os.Stat(cand); err == nil && !st.IsDir() {
-			cfg, err := Load(cand)
-			if err != nil {
-				return nil, cur, err
+		ymlPath := ""
+		for _, n := range yamlNames {
+			if isFile(filepath.Join(cur, n)) {
+				ymlPath = filepath.Join(cur, n)
+				break
 			}
-			return cfg, cur, nil
+		}
+		tomlPath := filepath.Join(cur, "takt.toml")
+		hasTOML := isFile(tomlPath)
+		if ymlPath != "" || hasTOML {
+			var yml, tml *Config
+			if ymlPath != "" {
+				if yml, err = LoadYAML(ymlPath); err != nil {
+					return nil, cur, err
+				}
+			}
+			if hasTOML {
+				if tml, err = Load(tomlPath); err != nil {
+					return nil, cur, err
+				}
+			}
+			return merge(yml, tml), cur, nil
 		}
 		if _, err := os.Stat(filepath.Join(cur, ".git")); err == nil {
 			return nil, cur, nil
@@ -67,6 +144,39 @@ func FindAndLoad(dir string) (*Config, string, error) {
 	}
 }
 
+// merge lays takt.yml over takt.toml: the image (image or dockerfile, as
+// one choice), prepare and each secret come from takt.yml when it sets
+// them, else from takt.toml.
+func merge(yml, tml *Config) *Config {
+	if yml == nil {
+		return tml
+	}
+	if tml == nil {
+		return yml
+	}
+	out := *yml
+	out.Files = append(append([]string{}, yml.Files...), tml.Files...)
+	out.Warnings = append(append([]string{}, yml.Warnings...), tml.Warnings...)
+	out.Unknown = append(append([]string{}, yml.Unknown...), tml.Unknown...)
+	if out.Image == "" && out.Dockerfile == "" {
+		out.Image, out.Dockerfile = tml.Image, tml.Dockerfile
+	}
+	if out.Prepare.Command == "" {
+		out.Prepare = tml.Prepare
+	}
+	if len(tml.Secrets) > 0 {
+		secrets := map[string]SecretSource{}
+		for k, v := range tml.Secrets {
+			secrets[k] = v
+		}
+		for k, v := range yml.Secrets {
+			secrets[k] = v
+		}
+		out.Secrets = secrets
+	}
+	return &out
+}
+
 // Load parses a takt.toml file and validates its schema.
 func Load(path string) (*Config, error) {
 	var cfg Config
@@ -74,6 +184,7 @@ func Load(path string) (*Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("parse %s: %w", path, err)
 	}
+	cfg.Files = []string{filepath.Base(path)}
 	undecoded := md.Undecoded()
 	for _, k := range undecoded {
 		key := k.String()
@@ -91,6 +202,9 @@ func Load(path string) (*Config, error) {
 			cfg.Unknown = append(cfg.Unknown, key)
 		}
 	}
+	if len(cfg.Unknown) > 0 {
+		cfg.Warnings = append(cfg.Warnings, fmt.Sprintf("takt.toml: ignoring %s (not a key Takt reads)", strings.Join(cfg.Unknown, ", ")))
+	}
 	if cfg.Image != "" && cfg.Dockerfile != "" {
 		return nil, fmt.Errorf("%s: set image or dockerfile, not both", path)
 	}
@@ -106,60 +220,7 @@ func Load(path string) (*Config, error) {
 	return &cfg, nil
 }
 
-// ResolveSecrets reads the declared env-var secrets on the submitter machine.
-func (c *Config) ResolveSecrets(repoRoot string) (map[string]string, error) {
-	if len(c.Secrets) == 0 {
-		return nil, nil
-	}
-	out := make(map[string]string, len(c.Secrets))
-	for name, src := range c.Secrets {
-		if src.FromFile != "" {
-			clean := filepath.Clean(src.FromFile)
-			if filepath.IsAbs(clean) || strings.HasPrefix(clean, "..") {
-				return nil, fmt.Errorf("secret %q from_file must stay inside repo: %s", name, src.FromFile)
-			}
-			data, err := os.ReadFile(filepath.Join(repoRoot, clean))
-			if err != nil && os.IsNotExist(err) {
-				if mainRoot := mainWorktreeRoot(repoRoot); mainRoot != "" && mainRoot != repoRoot {
-					data, err = os.ReadFile(filepath.Join(mainRoot, clean))
-				}
-			}
-			if err != nil {
-				return nil, fmt.Errorf("read secret %q from %s: %w", name, clean, err)
-			}
-			out[name] = strings.TrimSpace(string(data))
-		} else {
-			envKey := src.FromEnv
-			if envKey == "" {
-				envKey = name
-			}
-			val, ok := os.LookupEnv(envKey)
-			if !ok {
-				return nil, fmt.Errorf("secret %q: environment variable %s is not set", name, envKey)
-			}
-			out[name] = val
-		}
-	}
-	return out, nil
-}
-
-// mainWorktreeRoot returns the main repository root when repoRoot is a linked git worktree,
-// so gitignored secret files (like config/master.key) in the main checkout are still found.
-func mainWorktreeRoot(repoRoot string) string {
-	out, err := exec.Command("git", "-C", repoRoot, "rev-parse", "--git-common-dir").Output()
-	if err != nil {
-		return ""
-	}
-	common := strings.TrimSpace(string(out))
-	if common == "" {
-		return ""
-	}
-	if !filepath.IsAbs(common) {
-		common = filepath.Join(repoRoot, common)
-	}
-	common = filepath.Clean(common)
-	if filepath.Base(common) == ".git" {
-		return filepath.Dir(common)
-	}
-	return ""
+func isFile(p string) bool {
+	st, err := os.Stat(p)
+	return err == nil && !st.IsDir()
 }

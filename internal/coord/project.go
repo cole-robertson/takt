@@ -35,7 +35,7 @@ var ErrNoWindowsJobs = errors.New("Takt doesn't run Windows-native jobs yet; cro
 
 // ShipProject snapshots the git repository around j.WorkDir so any worker
 // can run it: in the project's own container (its Dockerfile, devcontainer
-// or takt.toml image), or in a fresh macOS VM for jobs that need macOS. A
+// or takt.yml image), or in a fresh macOS VM for jobs that need macOS. A
 // job with nothing to run in (no git repository, or a project with no
 // image) runs --here instead, and Takt says so on stderr.
 // Secrets are sealed to each machine's key; sealed is nil when there are none.
@@ -49,11 +49,13 @@ func ShipProject(stateDir string, machines []model.Machine, j *model.Job) (seale
 	repoRoot, rerr := gitship.RepoRoot(j.WorkDir)
 	cfg, cfgRoot, cfgErr := config.FindAndLoad(j.WorkDir)
 	if cfgErr != nil {
-		fmt.Fprintf(os.Stderr, "takt: warning: failed to parse takt.toml: %v\n", cfgErr)
+		fmt.Fprintf(os.Stderr, "takt: warning: ignoring the project's config: %v\n", cfgErr)
 		cfg = nil
 	}
-	if cfg != nil && len(cfg.Unknown) > 0 {
-		fmt.Fprintf(os.Stderr, "takt: takt.toml: ignoring %s (not a key Takt reads)\n", strings.Join(cfg.Unknown, ", "))
+	if cfg != nil {
+		for _, w := range cfg.Warnings {
+			fmt.Fprintf(os.Stderr, "takt: %s\n", w)
+		}
 	}
 	if (rerr != nil || repoRoot == "") && cfgRoot != "" {
 		repoRoot = cfgRoot
@@ -73,7 +75,7 @@ func ShipProject(stateDir string, machines []model.Machine, j *model.Job) (seale
 			return nil, err
 		}
 		if spec == nil {
-			runHere(j, filepath.Base(repoRoot)+" has no image (no .devcontainer, Dockerfile or takt.toml image)")
+			runHere(j, filepath.Base(repoRoot)+" has no image (no .devcontainer, Dockerfile or takt.yml image)")
 			return sealSecrets(cfg, repoRoot, machines, j), nil
 		}
 	}
@@ -129,14 +131,19 @@ func runHere(j *model.Job, why string) {
 	fmt.Fprintf(os.Stderr, "takt: %s, so this job runs here (--here), in this checkout as it is. Add a Dockerfile with the project's tools to run it on any machine.\n", why)
 }
 
-// sealSecrets resolves the project's takt.toml secrets and seals them to
-// each machine's key, naming them on j; nil when there are none.
+// sealSecrets resolves the secrets the project's config gives j (its own
+// and, for a takt.yml job, the job's) and seals them to each machine's key,
+// naming them on j; nil when there are none.
 func sealSecrets(cfg *config.Config, repoRoot string, machines []model.Machine, j *model.Job) map[string]string {
 	if cfg == nil {
 		return nil
 	}
-	plain, serr := cfg.ResolveSecrets(repoRoot)
-	if serr != nil || len(plain) == 0 {
+	plain, serr := config.ResolveSecrets(repoRoot, cfg.SecretsFor(j.NamedJob))
+	if serr != nil {
+		fmt.Fprintf(os.Stderr, "takt: warning: the job runs without its secrets: %v\n", serr)
+		return nil
+	}
+	if len(plain) == 0 {
 		return nil
 	}
 	names := make([]string, 0, len(plain))

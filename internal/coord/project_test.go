@@ -98,6 +98,27 @@ func TestPrepareGoesIntoTheImageJob(t *testing.T) {
 	}
 }
 
+// A takt.yml job gets the project's secrets and its own; any other job only
+// the project's. The image takt.yml names is the one the job runs in.
+func TestShipProjectReadsTaktYML(t *testing.T) {
+	t.Setenv("TAKT_TEST_SHARED", "s")
+	t.Setenv("TAKT_TEST_OWN", "o")
+	yml := "image: ci.Dockerfile\nprepare: bin/setup\nsecrets: [TAKT_TEST_SHARED]\njobs:\n  test:\n    run: go test ./...\n    secrets: { OWN: $TAKT_TEST_OWN }\n"
+	dir := gitRepo(t, map[string]string{"ci.Dockerfile": "FROM alpine\n", "takt.yml": yml})
+	for named, want := range map[string]string{"test": "OWN,TAKT_TEST_SHARED", "": "TAKT_TEST_SHARED"} {
+		j := model.Job{Command: "go test ./...", WorkDir: dir, NamedJob: named}
+		if _, err := ShipProject(t.TempDir(), nil, &j); err != nil {
+			t.Fatal(err)
+		}
+		if j.Container == nil || j.Container.Dockerfile != "ci.Dockerfile" || j.PrepareCmd != "bin/setup" {
+			t.Fatalf("%q: container %+v prepare %q", named, j.Container, j.PrepareCmd)
+		}
+		if got := strings.Join(j.SecretNames, ","); got != want {
+			t.Fatalf("%q: secrets %s, want %s", named, got, want)
+		}
+	}
+}
+
 func TestTheDefaultBranchShipsWithTheSnapshot(t *testing.T) {
 	dir := gitRepo(t, map[string]string{"Dockerfile": "FROM alpine\n"})
 	git := func(d string, args ...string) string {

@@ -328,7 +328,7 @@ type Job struct {
 	BaseBranch    string            `json:"base_branch,omitempty"` // its name, e.g. main: checkouts get origin/<it>
 	ResultRef     string            `json:"result_ref,omitempty"`
 	ResultCommit  string            `json:"result_commit,omitempty"`
-	PrepareCmd    string            `json:"prepare_cmd,omitempty"` // takt.toml [prepare]: runs before the job in its container or VM
+	PrepareCmd    string            `json:"prepare_cmd,omitempty"` // takt.yml prepare (or takt.toml [prepare]): runs before the job in its container or VM
 	Container     *Container        `json:"container,omitempty"`   // Set when the job runs in a Docker container
 	Inputs        []string          `json:"inputs,omitempty"`
 	Artifacts     []string          `json:"artifacts,omitempty"`
@@ -344,6 +344,7 @@ type Job struct {
 	SecretNames   []string          `json:"secret_names,omitempty"`
 	SealedSecrets map[string]string `json:"-"` // In-memory only: machineName -> base64 NaCl sealed box; never persisted.
 	Kind          string            `json:"kind"`
+	NamedJob      string            `json:"named_job,omitempty"` // the takt.yml job it runs (takt run <name>)
 	Needs         Needs             `json:"needs"`
 	Priority      Priority          `json:"priority"`
 	GroupID       string            `json:"group_id,omitempty"`
