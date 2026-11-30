@@ -61,3 +61,14 @@ func TestPmsetSaysWhetherAMacHasABattery(t *testing.T) {
 		t.Fatal("pmset battery detection is wrong")
 	}
 }
+
+// Desktop mode lowers takt-jobs.slice itself: a scope's weight counts only
+// against the other jobs, the slice's against the person's programs.
+func TestDesktopModeLowersTheJobsSlice(t *testing.T) {
+	if got := strings.Join(desktopSliceArgs(jobsSliceDesktopWeight), " "); got != "--user set-property --runtime takt-jobs.slice CPUWeight=1 IOWeight=1" {
+		t.Fatalf("%q", got)
+	}
+	if got := strings.Join(desktopSliceArgs(jobsSliceWeight), " "); got != "--user set-property --runtime takt-jobs.slice CPUWeight=50 IOWeight=50" {
+		t.Fatalf("%q", got)
+	}
+}

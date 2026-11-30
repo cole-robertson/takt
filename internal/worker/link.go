@@ -209,6 +209,7 @@ func runServe() int {
 	if selfUpdate(ctx, cfg, exe) {
 		return 0 // the service starts the new build
 	}
+	ensureJobSlices() // a bare machine has none: jobs would sit level with its desktop
 	go func() {
 		// A deploy publishes the new build only after its canary passes;
 		// check each minute so the fleet runs it soon after.

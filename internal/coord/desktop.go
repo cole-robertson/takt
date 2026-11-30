@@ -7,8 +7,8 @@ import (
 
 // SetDesktopFrom turns a machine's Desktop mode on or off and logs who
 // asked ("the dashboard", "the CLI or MCP"), as SetAutoSleepFrom does. In
-// Desktop mode someone uses the machine: Takt leaves a quarter of its cores
-// (at least 2) and 4 GB unbooked for them, and runs jobs there at the
+// Desktop mode someone uses the machine: Takt leaves 2 of its cores (1 on a
+// machine with 4 or fewer) and 4 GB unbooked for them, and runs jobs there at the
 // lowest CPU and IO priority. Jobs already running keep their priority; the
 // next ones placed there get the new one.
 func (c *Coordinator) SetDesktopFrom(name string, on bool, from string) error {

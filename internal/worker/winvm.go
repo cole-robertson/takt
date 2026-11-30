@@ -778,6 +778,7 @@ func runInWindowsVM(ctx context.Context, img winImage, jobsDir string, req ExecR
 	}
 	name := winJobDomain(req.JobID, req.Attempt)
 	fmt.Fprintf(out, "takt: starting a Windows VM (%d cores, %s) from the image built %s\n", cores, formatMemCap(mem), img.BuiltAt.Local().Format("2 Jan"))
+	prepareJobSlices(req.Desktop)
 	vm, err := startWinVM(ctx, img, name, filepath.Join(jobsDir, name), cores, mem, req.Desktop)
 	if err != nil {
 		return ExecResult{ExitCode: 1, InfraError: "Windows VM: " + err.Error()}

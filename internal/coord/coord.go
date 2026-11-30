@@ -1616,7 +1616,8 @@ func (c *Coordinator) Status() (model.StatusSummary, error) {
 		return ms[i].Name < ms[j].Name
 	})
 	for i := range queued {
-		queued[i].WaitReason, queued[i].WaitRoom = waitReason(queued[i], ms, usageByMachine, held[queued[i].ID], history, draining, now)
+		w := waitWordsFor(queued[i], ms, usageByMachine, held[queued[i].ID], history, draining, now)
+		queued[i].WaitReason, queued[i].WaitRoom, queued[i].WaitShort = w.why, w.room, w.short
 	}
 	return model.StatusSummary{
 		CoordinatorVersion: model.BuildVersion,
@@ -1935,11 +1936,33 @@ func waitReason(
 	draining bool,
 	now time.Time,
 ) (why, room string) {
+	w := waitWordsFor(j, machines, usageByMachine, waking, history, draining, now)
+	return w.why, w.room
+}
+
+// waitWords is why a queued job waits: in full (why), the room the
+// machines it could use lack (room, see waitReason), and in a few words for
+// the dashboard's queue line (short: "workstation full · server full",
+// "needs cuda", "waits for mac-builder").
+type waitWords struct {
+	why, room, short string
+}
+
+func waitWordsFor(
+	j model.Job,
+	machines []model.MachineStatus,
+	usageByMachine map[string]sched.MachineUsage,
+	waking string,
+	history map[string]model.HistoryStats,
+	draining bool,
+	now time.Time,
+) waitWords {
 	if draining {
-		return "coordinator draining for restart", ""
+		return waitWords{why: "coordinator draining for restart", short: "draining for a restart"}
 	}
 	if waking != "" {
-		return waking, ""
+		short, _, _ := strings.Cut(waking, " (")
+		return waitWords{why: waking, short: short}
 	}
 	n := sched.EffectiveNeeds(j, history)
 	plain := make([]model.Machine, 0, len(machines))
@@ -1947,32 +1970,135 @@ func waitReason(
 		plain = append(plain, m.Machine)
 	}
 	n, clampNote := sched.ClampNeeds(plain, func(name string) sched.MachineUsage { return usageByMachine[name] }, j, n, now)
-	why, room = explainRefusals(j, n, machines, usageByMachine, now)
+	w := explainRefusals(j, n, machines, usageByMachine, now)
 	if clampNote != "" {
-		return clampNote + "; " + why, ""
+		w.why, w.room = clampNote+"; "+w.why, ""
 	}
-	return why, room
+	return w
 }
 
-func explainRefusals(j model.Job, n model.Needs, machines []model.MachineStatus, usageByMachine map[string]sched.MachineUsage, now time.Time) (why, room string) {
+// shortState is a machine's refusal in a word or two: "full", "asleep",
+// "stopped".
+func shortState(r sched.Refusal) string {
+	s := r.State
+	switch {
+	case strings.HasPrefix(s, "asleep"):
+		return "asleep"
+	case strings.HasPrefix(s, "stopped"):
+		return "stopped"
+	case s == "offline":
+		return "offline"
+	case strings.HasPrefix(s, "resting"):
+		return "resting"
+	case strings.HasPrefix(s, "has room"):
+		return "starting"
+	case r.Busy:
+		return "full"
+	case r.Need != "":
+		return "too small"
+	}
+	return "can't run it"
+}
+
+// neededShort is "needs cuda · " for a job that asked for features, or "".
+func neededShort(features []string) string {
+	if asked := askedFeatures(features); len(asked) > 0 {
+		return "needs " + strings.Join(asked, ", ") + " · "
+	}
+	return ""
+}
+
+func explainRefusals(j model.Job, n model.Needs, machines []model.MachineStatus, usageByMachine map[string]sched.MachineUsage, now time.Time) waitWords {
+	why, room := explainRefusalsWhy(j, n, machines, usageByMachine, now)
+	return waitWords{why: why, room: room, short: shortRefusals(j, n, machines, usageByMachine, now)}
+}
+
+// shortRefusals is explainRefusals' reason in a few words.
+func shortRefusals(j model.Job, n model.Needs, machines []model.MachineStatus, usageByMachine map[string]sched.MachineUsage, now time.Time) string {
+	var could, paused []model.MachineStatus
+	for _, m := range machines {
+		if !m.Online && !m.Paused() {
+			continue
+		}
+		if !featuresMatch(m.Machine, n.Features) {
+			continue
+		}
+		if m.Paused() {
+			paused = append(paused, m)
+		} else {
+			could = append(could, m)
+		}
+	}
+	if len(could) == 0 && len(paused) > 0 {
+		names := make([]string, len(paused))
+		for i, m := range paused {
+			names[i] = machineLabelFor(m.Machine)
+		}
+		return neededShort(n.Features) + joinOr(names) + " stopped"
+	}
+	could = append(could, paused...)
+	if len(could) == 0 {
+		for _, f := range n.Features {
+			if f != "local" && !strings.HasPrefix(f, "on:") {
+				continue
+			}
+			for _, m := range machines {
+				if m.HasFeature(f) {
+					return neededShort(n.Features) + "waits for " + machineLabelFor(m.Machine)
+				}
+			}
+		}
+		if asked := askedFeatures(n.Features); len(asked) > 0 {
+			return "needs " + strings.Join(asked, ", ")
+		}
+		return "no machine online"
+	}
+	if len(could) == 1 {
+		return neededShort(n.Features) + "waits for " + machineLabelFor(could[0].Machine)
+	}
+	// Busy machines first: they are the ones that take it soonest.
+	var busy, rest []string
+	for _, m := range could {
+		r := sched.Refuse(m.Machine, usageByMachine[m.Name], j, n, now)
+		if r.State == "" {
+			r = sched.Refusal{State: "has room; starts in a moment", Busy: true}
+		}
+		part := machineLabelFor(m.Machine) + " " + shortState(r)
+		if r.Busy {
+			busy = append(busy, part)
+		} else {
+			rest = append(rest, part)
+		}
+	}
+	parts := append(busy, rest...)
+	if len(parts) > 3 {
+		parts = append(parts[:3:3], fmt.Sprintf("%d more", len(parts)-3))
+	}
+	return neededShort(n.Features) + strings.Join(parts, " · ")
+}
+
+// featuresMatch says whether m has every feature asked for and denies none.
+func featuresMatch(m model.Machine, features []string) bool {
+	for _, req := range features {
+		if !m.HasFeature(req) {
+			return false
+		}
+		for _, denied := range m.Constraints.DenyFeatures {
+			if denied == req {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func explainRefusalsWhy(j model.Job, n model.Needs, machines []model.MachineStatus, usageByMachine map[string]sched.MachineUsage, now time.Time) (why, room string) {
 	var featMatch, paused []model.MachineStatus
 	for _, m := range machines {
 		if !m.Online && !m.Paused() {
 			continue
 		}
-		ok := true
-		for _, req := range n.Features {
-			if !m.HasFeature(req) {
-				ok = false
-				break
-			}
-			for _, denied := range m.Constraints.DenyFeatures {
-				if denied == req {
-					ok = false
-					break
-				}
-			}
-		}
+		ok := featuresMatch(m.Machine, n.Features)
 		switch {
 		case ok && m.Paused():
 			paused = append(paused, m)

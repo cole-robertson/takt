@@ -325,6 +325,7 @@ func Exec(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 	}
 
 	unit := fmt.Sprintf("takt-%s-r%d", sanitizeUnit(req.JobID), req.Attempt)
+	prepareJobSlices(req.Desktop)
 	cmd := exec.CommandContext(ctx, "systemd-run", scopeArgs(req, unit)...)
 
 	if req.WorkDir != "" {

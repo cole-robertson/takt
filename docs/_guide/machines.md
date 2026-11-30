@@ -86,10 +86,10 @@ Wake-on-LAN packets don't cross routers or Tailscale. Another awake machine on t
 ## Desktop mode
 
 ```sh
-takt machine set zenbook --desktop on
+takt machine set laptop --desktop on
 ```
 
-Desktop mode is for a machine someone works at: Takt still uses it, but keeps it responsive. It keeps a quarter of the machine's cores (at least 2) and 4 GB of memory unbooked for the person, and keeps 4 GB really free; it overcommits the cores only while measured CPU stays under the share it may book (75% on most machines). Jobs there run at the lowest CPU and IO priority: on Linux, a job in place runs in a scope with a CPU and IO weight of 1 at nice 19, a Windows VM's scope gets the same weights, and a container gets Docker's lowest weights. Jobs already running keep their priority; the next ones get the new one.
+Desktop mode is for a machine someone works at: Takt still uses it, but keeps it responsive. It keeps 2 of the machine's cores (1 on a machine with 4 cores or fewer) and 4 GB of memory unbooked for the person, and keeps 4 GB really free; it overcommits the cores only while measured CPU stays under the share it may book (75% on an 8-core machine, at most 85% as on any machine). Jobs there run at the lowest CPU and IO priority: on Linux, `takt-jobs.slice` and each job's scope get a CPU and IO weight of 1 and a job in place runs at nice 19, a Windows VM's scope gets the same weights, and a container gets Docker's lowest weights. Jobs already running keep their priority; the next ones get the new one.
 
 It is on by default for laptops (a machine with a battery, or a MacBook) and off for the rest, until someone sets it. The dashboard has a Desktop toggle on each machine, and `takt machines` marks the machines in Desktop mode. A joined machine can change its own; the coordinator's machine can change any machine's.
 

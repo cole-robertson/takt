@@ -128,13 +128,17 @@ func fmtGB(mb int) string {
 const DesktopMemMB = 4096
 
 // DesktopCores is how many of m's cores Takt keeps unbooked for the person
-// using it in Desktop mode: a quarter, at least 2, and never all of them.
+// using it in Desktop mode: 2, or 1 on a machine with 4 cores or fewer, and
+// never all of them.
 func DesktopCores(m model.Machine) int {
 	if !m.DesktopMode() {
 		return 0
 	}
 	c := m.EffectiveCores()
-	r := max((c+3)/4, 2)
+	r := 2
+	if c <= 4 {
+		r = 1
+	}
 	if r >= c {
 		r = c - 1
 	}
