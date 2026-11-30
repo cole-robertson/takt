@@ -516,7 +516,9 @@ func BinDir() string {
 	return filepath.Join(home, ".local", "share", "takt", "bin")
 }
 
-var binaryName = regexp.MustCompile(`^takt-(linux|darwin)-(amd64|arm64)$|^takt-windows-amd64\.exe$`)
+// The Windows build comes twice: takt.exe, and the windowless build of the
+// same code (-H windowsgui) a Windows machine's Scheduled Task runs.
+var binaryName = regexp.MustCompile(`^takt-(linux|darwin)-(amd64|arm64)$|^takt-(worker-)?windows-amd64\.exe$`)
 
 // binaryPath is the file served as takt-<os>-<arch>: the build in BinDir
 // when there is one, else the coordinator's own binary for its own OS and

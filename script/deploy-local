@@ -35,12 +35,17 @@ CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -ldflags "$LDFLAGS" -o dist/takt
 CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -ldflags "$LDFLAGS" -o dist/takt-linux-arm64 ./cmd/takt
 # Windows jobs run this build as their own worker, inside their VM.
 CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -ldflags "$LDFLAGS" -o dist/takt-windows-amd64.exe ./cmd/takt
+# A Windows machine's Scheduled Task runs the same code built windowless
+# (no console window at logon); the installer downloads both.
+CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -ldflags "$LDFLAGS -H windowsgui" -o dist/takt-worker-windows-amd64.exe ./cmd/takt
+# Signed with Authenticode when signing is configured (script/sign-windows says how).
+script/sign-windows dist/takt-windows-amd64.exe dist/takt-worker-windows-amd64.exe
 
 # Stage the build beside the live one and run real jobs with it on every
 # machine type (script/canary). Only if they all pass does it go live.
 CANARY=~/.local/share/takt/bin/canary
 mkdir -p "$CANARY"
-for f in takt-linux-amd64 takt-linux-arm64 takt-darwin-arm64 takt-windows-amd64.exe; do
+for f in takt-linux-amd64 takt-linux-arm64 takt-darwin-arm64 takt-windows-amd64.exe takt-worker-windows-amd64.exe; do
   cp dist/$f "$CANARY/$f.new" && mv "$CANARY/$f.new" "$CANARY/$f"
 done
 echo "$VER" > "$CANARY/VERSION"
@@ -59,7 +64,7 @@ fi
 # The coordinator serves these to joined workers, which update themselves to
 # its build within a few minutes (takt join-command machines).
 mkdir -p ~/.local/share/takt/bin
-for f in takt-linux-amd64 takt-linux-arm64 takt-darwin-arm64 takt-windows-amd64.exe; do
+for f in takt-linux-amd64 takt-linux-arm64 takt-darwin-arm64 takt-windows-amd64.exe takt-worker-windows-amd64.exe; do
   cp dist/$f ~/.local/share/takt/bin/$f.new && mv ~/.local/share/takt/bin/$f.new ~/.local/share/takt/bin/$f
 done
 

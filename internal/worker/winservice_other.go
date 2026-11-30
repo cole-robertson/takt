@@ -23,7 +23,8 @@ func runSupervise() int {
 
 func serveOS(string, <-chan struct{}) {}
 
-func afterSelfUpdate(string) {}
-
-// replaceExe moves newPath over exe; a running program can be replaced.
-func replaceExe(newPath, exe string) error { return os.Rename(newPath, exe) }
+// finishUpdate puts the downloaded build over the running one, which Linux
+// and macOS allow; the service manager starts it.
+func finishUpdate(exe string, _ func(name, dst string) error) error {
+	return os.Rename(exe+".new", exe)
+}

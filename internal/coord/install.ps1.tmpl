@@ -1,9 +1,11 @@
 # Takt worker installer for Windows, served by the coordinator at [[.URL]] (takt [[.Version]]).
 # Join-Takt installs takt for this user into %LOCALAPPDATA%\takt\bin (no
-# administrator needed), joins this machine, and starts its worker, which
-# then starts at each logon (a Scheduled Task of this user's). Running it
-# again changes nothing that is already right; takt remove <name> on the
-# coordinator removes it all. It runs in Windows PowerShell 5.1 and later.
+# administrator needed), joins this machine, and registers its worker as a
+# Scheduled Task of this user's that starts at logon. Running it again
+# changes nothing that is already right. takt remove <name> on the
+# coordinator removes it all (with uninstall.ps1, which this writes beside
+# takt.exe; running that removes it too). It runs in Windows PowerShell 5.1
+# and later.
 
 function Join-Takt {
   param(
@@ -18,6 +20,10 @@ function Join-Takt {
   # SHA-256 of its SubjectPublicKeyInfo (the key with this prefix).
   $keyPrefix = [Convert]::FromBase64String('[[.KeyPrefix]]')
   $keyHash = '[[.KeyHash]]'
+  $task = 'takt-worker'
+  $dir = Join-Path $env:LOCALAPPDATA 'takt\bin'
+  $exe = Join-Path $dir 'takt.exe'
+  $worker = Join-Path $dir 'takt-worker.exe'
   try {
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072 # TLS 1.2
     [Net.ServicePointManager]::ServerCertificateValidationCallback = {
@@ -30,24 +36,63 @@ function Join-Takt {
     if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') {
       Write-Host 'takt: this is an ARM64 machine; the amd64 build runs under emulation'
     }
-    $dir = Join-Path $env:LOCALAPPDATA 'takt\bin'
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
-    $exe = Join-Path $dir 'takt.exe'
     Write-Host "takt: installing takt [[.Version]] for windows/amd64 into $dir"
-    try {
-      (New-Object Net.WebClient).DownloadFile("$url/bin/takt-windows-amd64.exe", "$exe.new")
-    } catch {
-      Remove-Item "$exe.new" -Force -ErrorAction SilentlyContinue
-      throw "takt install: couldn't download takt for windows/amd64 from ${url}: $($_.Exception.GetBaseException().Message)"
+    $web = New-Object Net.WebClient
+    foreach ($pair in @(@('takt-windows-amd64.exe', $exe), @('takt-worker-windows-amd64.exe', $worker))) {
+      try {
+        $web.DownloadFile("$url/bin/$($pair[0])", "$($pair[1]).new")
+      } catch {
+        Remove-Item "$($pair[1]).new" -Force -ErrorAction SilentlyContinue
+        throw "takt install: couldn't download $($pair[0]) from ${url}: $($_.Exception.GetBaseException().Message)"
+      }
     }
-    # A worker that runs already keeps its program open: Windows lets it be
-    # renamed, not replaced.
-    Remove-Item "$exe.old" -Force -ErrorAction SilentlyContinue
-    if (Test-Path $exe) {
-      try { Move-Item -Force "$exe.new" $exe } catch { Move-Item -Force $exe "$exe.old"; Move-Item -Force "$exe.new" $exe }
-    } else {
-      Move-Item "$exe.new" $exe
+
+    # A worker that runs already (joining again) stops first; the jobs it
+    # started run on, and the new worker finds them again.
+    if (Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue) {
+      Stop-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue
     }
+    $deadline = (Get-Date).AddSeconds(20)
+    while ((Get-Date) -lt $deadline -and (Get-Process -Name 'takt-worker' -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $worker })) {
+      Start-Sleep -Milliseconds 500
+    }
+    # A job that still runs keeps takt.exe open: Windows lets a running
+    # program be renamed, not replaced, so it goes aside until next time.
+    foreach ($f in @($exe, $worker)) {
+      Remove-Item "$f.old" -Force -ErrorAction SilentlyContinue
+      try { Move-Item -Force "$f.new" $f } catch { Move-Item -Force $f "$f.old"; Move-Item -Force "$f.new" $f }
+    }
+
+    Set-Content -Path (Join-Path $dir 'uninstall.ps1') -Encoding UTF8 -Value @'
+# Removes this user's Takt worker: its Scheduled Task, its programs, its
+# config and its folder on the PATH. Takt's caches and worker key in
+# %LOCALAPPDATA%\takt stay. The worker runs this when the machine is removed
+# from Takt (takt remove on the coordinator); running it by hand works too:
+#   powershell -NoProfile -ExecutionPolicy Bypass -File "%LOCALAPPDATA%\takt\bin\uninstall.ps1"
+$ErrorActionPreference = 'SilentlyContinue'
+$dir = Join-Path $env:LOCALAPPDATA 'takt\bin'
+Remove-Item (Join-Path $env:APPDATA 'takt\worker.json') -Force
+Stop-ScheduledTask -TaskName 'takt-worker'
+Unregister-ScheduledTask -TaskName 'takt-worker' -Confirm:$false
+# Takt's own programs from that folder end (the worker sees its config
+# gone); those still running after half a minute are stopped.
+$ours = { @(Get-Process -Name 'takt', 'takt-worker' | Where-Object { $_.Path -and $_.Path.StartsWith($dir, [StringComparison]::OrdinalIgnoreCase) -and $_.Id -ne $PID }) }
+$deadline = (Get-Date).AddSeconds(30)
+while ((Get-Date) -lt $deadline -and (& $ours).Count -gt 0) { Start-Sleep -Milliseconds 500 }
+& $ours | ForEach-Object { Stop-Process -Id $_.Id -Force }
+Start-Sleep -Seconds 1
+$envKey = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)
+$userPath = [string]$envKey.GetValue('Path', '', 'DoNotExpandEnvironmentNames')
+$kept = @($userPath -split ';' | Where-Object { $_ -and $_.TrimEnd('\') -ne $dir.TrimEnd('\') })
+if (($kept -join ';') -ne $userPath) {
+  $envKey.SetValue('Path', ($kept -join ';'), [Microsoft.Win32.RegistryValueKind]::ExpandString)
+  [Environment]::SetEnvironmentVariable('TAKT_PATH_CHANGED', $null, 'User')
+}
+$envKey.Close()
+Remove-Item -Recurse -Force $dir
+Write-Host 'takt: removed the Takt worker from this machine'
+'@
 
     # takt on this user's PATH, kept as the registry has it (%VARS% stay).
     $envKey = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)
@@ -67,6 +112,21 @@ function Join-Takt {
     if ($Name) { $joinArgs += @('--name', $Name) }
     & $exe @joinArgs
     if ($LASTEXITCODE -ne 0) { throw "takt install: takt worker join failed (exit $LASTEXITCODE)" }
+
+    # The worker: at this user's logon, as them with their normal rights, on
+    # battery too, with no time limit, started again if it fails. Its
+    # supervisor (takt-worker.exe) runs takt.exe worker serve with no window.
+    # Who runs this, as Windows names them (%USERDOMAIN% says WORKGROUP over SSH).
+    $user = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+    $action = New-ScheduledTaskAction -Execute $worker -Argument 'worker supervise' -WorkingDirectory $dir
+    $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
+    $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
+    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable `
+      -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew -Priority 7
+    Register-ScheduledTask -TaskName $task -Description 'Takt worker: runs the jobs the coordinator sends. takt remove on the coordinator removes it.' `
+      -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
+    Start-ScheduledTask -TaskName $task
+    Write-Host "takt: the worker runs now, and from each logon on (Scheduled Task $task)"
   } finally {
     # The pinned check is for the coordinator only: other HTTPS in this
     # PowerShell is checked the usual way again.

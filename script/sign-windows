@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# Signs Windows builds with Authenticode, in place, when signing is
+# configured; when it isn't, it says so and leaves them unsigned. Windows
+# Defender's behavior detection trusts a signed program far more than an
+# unsigned one (it quarantined an unsigned takt.exe on a Windows worker).
+#
+#   script/sign-windows FILE.exe...      (script/deploy-local runs it)
+#
+# Signing is configured outside the repository, in
+# ${XDG_CONFIG_HOME:-~/.config}/takt/sign-windows.env (or the environment),
+# in one of two ways:
+#
+#   TAKT_SIGN_COMMAND   Any command that signs, in place, the file given as
+#                       its last argument: a cloud signing service's client
+#                       (Azure Trusted Signing through `sign code
+#                       trusted-signing ...`, jsign with a cloud HSM, ...).
+#                       It finds its own credentials.
+#
+#   TAKT_SIGN_PFX_OP    A code-signing certificate and key (.pfx, as base64)
+#   TAKT_SIGN_PFX_PASSWORD_OP
+#                       and its password, as 1Password references
+#                       (op://Vault/Item/field), read with op-cache; the
+#                       files are signed with osslsigncode.
+#
+# Optional: TAKT_SIGN_TIMESTAMP_URL (default http://timestamp.digicert.com),
+# TAKT_SIGN_NAME (default Takt), TAKT_SIGN_INFO_URL (default https://takt.now).
+# Secrets never reach the repository, the log or the command line.
+set -euo pipefail
+
+[ $# -gt 0 ] || { echo "usage: script/sign-windows FILE.exe..." >&2; exit 2; }
+conf=${XDG_CONFIG_HOME:-$HOME/.config}/takt/sign-windows.env
+# shellcheck disable=SC1090
+[ -f "$conf" ] && . "$conf"
+
+name=${TAKT_SIGN_NAME:-Takt}
+info=${TAKT_SIGN_INFO_URL:-https://takt.now}
+ts=${TAKT_SIGN_TIMESTAMP_URL:-http://timestamp.digicert.com}
+
+if [ -n "${TAKT_SIGN_COMMAND:-}" ]; then
+  for f in "$@"; do
+    # The command is the operator's own, from their config: split as words.
+    # shellcheck disable=SC2086
+    if ! $TAKT_SIGN_COMMAND "$f" >/dev/null; then
+      echo "sign-windows: signing $f failed (TAKT_SIGN_COMMAND)" >&2
+      exit 1
+    fi
+    echo "sign-windows: signed $(basename "$f")"
+  done
+  exit 0
+fi
+
+if [ -n "${TAKT_SIGN_PFX_OP:-}" ]; then
+  command -v osslsigncode >/dev/null || { echo "sign-windows: TAKT_SIGN_PFX_OP is set but osslsigncode isn't installed" >&2; exit 1; }
+  command -v op-cache >/dev/null || { echo "sign-windows: TAKT_SIGN_PFX_OP needs op-cache" >&2; exit 1; }
+  tmp=$(umask 077 && mktemp -d)
+  trap 'rm -rf "$tmp"' EXIT
+  (umask 077
+    op-cache read "$TAKT_SIGN_PFX_OP" | base64 -d > "$tmp/cert.pfx"
+    printf '%s' "$(op-cache read "${TAKT_SIGN_PFX_PASSWORD_OP:?sign-windows: TAKT_SIGN_PFX_PASSWORD_OP is missing}")" > "$tmp/pass")
+  [ -s "$tmp/cert.pfx" ] || { echo "sign-windows: the certificate from TAKT_SIGN_PFX_OP is empty" >&2; exit 1; }
+  for f in "$@"; do
+    if ! osslsigncode sign -pkcs12 "$tmp/cert.pfx" -readpass "$tmp/pass" -h sha256 \
+        -n "$name" -i "$info" -ts "$ts" -in "$f" -out "$f.signed" >/dev/null; then
+      rm -f "$f.signed"
+      echo "sign-windows: signing $f failed (osslsigncode)" >&2
+      exit 1
+    fi
+    mv -f "$f.signed" "$f"
+    echo "sign-windows: signed $(basename "$f")"
+  done
+  exit 0
+fi
+
+echo "sign-windows: no signing configured (TAKT_SIGN_COMMAND or TAKT_SIGN_PFX_OP in $conf); the Windows builds stay unsigned"

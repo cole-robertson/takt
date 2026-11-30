@@ -345,8 +345,11 @@ func sayGoodbye(cfg link.WorkerConfig) {
 	}
 }
 
-// selfUpdate replaces this binary with the coordinator's build when they
-// differ, and reports whether it did.
+// selfUpdate puts the coordinator's build in place of this one when they
+// differ, and reports whether it did. It downloads beside the binary as
+// <exe>.new; on Linux and macOS that is renamed over the running binary at
+// once, on Windows the supervisor renames it before it starts the worker
+// again (finishUpdate), as Windows can't replace a running program.
 func selfUpdate(ctx context.Context, cfg link.WorkerConfig, exe string) bool {
 	client := &http.Client{Timeout: 2 * time.Minute, Transport: &http.Transport{
 		TLSClientConfig: link.TLSConfigPinned(cfg.Pin),
@@ -368,28 +371,36 @@ func selfUpdate(ctx context.Context, cfg link.WorkerConfig, exe string) bool {
 	if want == "" || want == model.BuildVersion || strings.HasPrefix(model.BuildVersion, "dev") {
 		return false
 	}
-	resp, err = get("/bin/" + ownBuild())
-	if err != nil {
+	// download fetches the coordinator's build name to dst, as that version.
+	download := func(name, dst string) error {
+		resp, err := get("/bin/" + name)
+		if err != nil {
+			return err
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK || resp.Header.Get("X-Takt-Version") != want {
+			return fmt.Errorf("%s: %s, version %q", name, resp.Status, resp.Header.Get("X-Takt-Version"))
+		}
+		f, err := os.OpenFile(dst, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o755)
+		if err != nil {
+			return err
+		}
+		_, err = io.Copy(f, resp.Body)
+		if cerr := f.Close(); err == nil {
+			err = cerr
+		}
+		if err != nil {
+			_ = os.Remove(dst)
+		}
+		return err
+	}
+	if err := download(ownBuild(), exe+".new"); err != nil {
 		return false
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK || resp.Header.Get("X-Takt-Version") != want {
+	if err := finishUpdate(exe, download); err != nil {
+		_ = os.Remove(exe + ".new")
 		return false
 	}
-	tmp := exe + ".new"
-	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o755)
-	if err != nil {
-		return false
-	}
-	_, err = io.Copy(f, resp.Body)
-	if cerr := f.Close(); err != nil || cerr != nil {
-		_ = os.Remove(tmp)
-		return false
-	}
-	if err := replaceExe(tmp, exe); err != nil {
-		return false
-	}
-	afterSelfUpdate(exe)
 	fmt.Fprintf(os.Stderr, "takt worker: updated %s -> %s\n", model.BuildVersion, want)
 	return true
 }
