@@ -355,13 +355,13 @@ func buildCacheDir(project string) string {
 // (macOS and Windows), whose disk is the VM's.
 func cacheMounts(ctx context.Context, repoRoot, repoID, image, home string, env map[string]string) []string {
 	base := lowerName(repoID)
-	scratch := ""
+	cacheDir := ""
 	if runtime.GOOS == "linux" {
-		scratch = buildCacheDir(base)
+		cacheDir = buildCacheDir(base)
 	}
 	mount := func(name, dst string) string {
-		if scratch != "" {
-			src := filepath.Join(scratch, name)
+		if cacheDir != "" {
+			src := filepath.Join(cacheDir, name)
 			_ = os.MkdirAll(src, 0o755)
 			touchCache(src)
 			return "type=bind,src=" + src + ",dst=" + dst
@@ -398,7 +398,7 @@ func cacheMounts(ctx context.Context, repoRoot, repoID, image, home string, env 
 			name := "cargo-target-" + id
 			mounts = append(mounts, mount(name, "/takt-target"))
 			env["CARGO_TARGET_DIR"] = "/takt-target"
-			pruneTargetCaches(scratch, base, name)
+			pruneTargetCaches(cacheDir, base, name)
 		}
 		cargoHome := imageEnv(ctx, image, "CARGO_HOME")
 		if cargoHome == "" {
@@ -499,15 +499,15 @@ func imageID(ctx context.Context, image string) string {
 
 // pruneTargetCaches keeps the three newest per-image cargo target caches of a
 // project (the current one always), so older images' build output goes.
-func pruneTargetCaches(scratch, base, current string) {
+func pruneTargetCaches(cacheDir, base, current string) {
 	type entry struct {
 		name string
 		at   time.Time
 	}
 	var all []entry
 	prefix := "cargo-target-"
-	if scratch != "" {
-		dirs, _ := os.ReadDir(scratch)
+	if cacheDir != "" {
+		dirs, _ := os.ReadDir(cacheDir)
 		for _, d := range dirs {
 			if info, err := d.Info(); err == nil && d.IsDir() && strings.HasPrefix(d.Name(), prefix) {
 				all = append(all, entry{d.Name(), info.ModTime()})
@@ -532,8 +532,8 @@ func pruneTargetCaches(scratch, base, current string) {
 		if kept++; kept < 3 {
 			continue
 		}
-		if scratch != "" {
-			_ = os.RemoveAll(filepath.Join(scratch, e.name))
+		if cacheDir != "" {
+			_ = os.RemoveAll(filepath.Join(cacheDir, e.name))
 		} else {
 			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 			_, _ = docker(ctx, "volume", "rm", "takt-"+base+"-"+e.name) // refused while in use
