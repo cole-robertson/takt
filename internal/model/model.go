@@ -128,6 +128,7 @@ type Machine struct {
 	Readiness     []ReadyItem       `json:"readiness,omitempty"`    // what it still needs before it takes some or all jobs
 	State         string            `json:"state,omitempty"`        // filled in for status: see MachineState
 	AutoSleep     bool              `json:"auto_sleep,omitempty"`   // sleep it when idle, wake it when work needs it
+	PausedSince   time.Time         `json:"paused_since,omitempty"` // someone paused it: no new jobs, never slept or woken by Takt
 	ShutDownAt    time.Time         `json:"shut_down_at,omitempty"` // its worker said the system was shutting down
 	OS            string            `json:"os"`
 	Arch          string            `json:"arch"`
@@ -247,17 +248,18 @@ type ReadyItem struct {
 
 // Machine states, as takt status and the dashboard show them.
 const (
-	StateReady        = "ready"
-	StateGettingReady = "getting ready"
-	StateNeedsSetup   = "needs setup"
-	StateAsleep       = "asleep"
-	StateWaitingLogin = "waiting for login"
-	StateOffline      = "offline"
+	StateReady         = "ready"
+	StateGettingReady  = "getting ready"
+	StateNeedsSetup    = "needs setup"
+	StateAsleep        = "asleep"
+	StateMachinePaused = "paused"
+	StateWaitingLogin  = "waiting for login"
+	StateOffline       = "offline"
 )
 
 // MachineState is what m is doing: ready for jobs, getting ready (a
 // download), needing setup (someone runs a fix), asleep, waiting for a
-// login (FileVault) or offline.
+// login (FileVault), offline or paused.
 func (m Machine) MachineState() string {
 	switch {
 	case m.Asleep():
@@ -266,6 +268,8 @@ func (m Machine) MachineState() string {
 		return StateWaitingLogin
 	case !m.Online:
 		return StateOffline
+	case m.Paused():
+		return StateMachinePaused
 	}
 	setup, getting := false, false
 	for _, r := range m.Readiness {
@@ -290,6 +294,12 @@ func (m Machine) MachineState() string {
 // Asleep says whether Takt put m to sleep and it hasn't woken since.
 func (m Machine) Asleep() bool {
 	return !m.AsleepSince.IsZero()
+}
+
+// Paused says whether someone paused m: Takt starts no new jobs there and
+// neither sleeps nor wakes it, while the jobs it already runs finish.
+func (m Machine) Paused() bool {
+	return !m.PausedSince.IsZero()
 }
 
 // WaitingForLogin says whether m is a FileVault Mac that shut down and
@@ -493,6 +503,9 @@ type MachineStatus struct {
 	ReservedCores int `json:"reserved_cores"`
 	ReservedMemMB int `json:"reserved_mem_mb"`
 	RunningJobs   int `json:"running_jobs"`
+	// SleepWhyNot says what keeps Takt from sleeping and waking it, for a
+	// machine other than the coordinator's own that can't; "" when it can.
+	SleepWhyNot string `json:"sleep_why_not,omitempty"`
 }
 
 // ImageRepo is the registry repository a project's built images are pushed

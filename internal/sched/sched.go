@@ -159,6 +159,9 @@ type MachineUsage struct {
 // ExplainRefusal returns the exact admission check that prevented j from starting on m right now,
 // or "" if j fits on m. Mirrors MachineFitsStatic and MachineFitsNow.
 func ExplainRefusal(m model.Machine, u MachineUsage, j model.Job, n model.Needs, now time.Time) string {
+	if m.Paused() {
+		return "paused since " + m.PausedSince.Local().Format("15:04")
+	}
 	if m.Asleep() {
 		return "asleep since " + m.AsleepSince.Local().Format("15:04") + "; Takt wakes it when work needs it"
 	}
@@ -388,7 +391,7 @@ func OverAskHint(j model.Job, history map[string]model.HistoryStats) string {
 
 // MachineFitsStatic checks constraints that do not depend on currently running jobs.
 func MachineFitsStatic(m model.Machine, j model.Job, n model.Needs, now time.Time) bool {
-	if !m.Online || m.Asleep() {
+	if !m.Online || m.Asleep() || m.Paused() {
 		return false
 	}
 	if !m.CooldownUntil.IsZero() && now.Before(m.CooldownUntil) {
@@ -587,11 +590,11 @@ func isLocal(m model.Machine) bool {
 }
 
 // WakeableForWork says whether m is asleep (or dozed off after a network
-// wake) and Takt may wake it for work by itself: auto-sleep is on and it can
-// be woken and put back to sleep.
+// wake) and Takt may wake it for work by itself: auto-sleep is on, it can
+// be woken and put back to sleep, and nobody paused it.
 func WakeableForWork(m model.Machine) bool {
 	asleep := m.Asleep() || (!m.Online && !m.WaitingForLogin())
-	return asleep && m.AutoSleep && m.Power.Ready()
+	return asleep && m.AutoSleep && m.Power.Ready() && !m.Paused()
 }
 
 // awakeAs is m as it will be once woken: online, idle, with no stale live readings.

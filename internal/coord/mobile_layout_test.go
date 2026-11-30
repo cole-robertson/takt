@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"takt.now/takt/internal/model"
+	"takt.now/takt/internal/power"
 )
 
 // TestDashboardMobileNoHorizontalOverflow renders the dashboard in headless
@@ -23,7 +24,12 @@ import (
 // a segment highlights its row, and the offline machine's figures say how old
 // they are. It does the same for the compact view (?view=compact): one row per
 // online machine, the asleep, offline and waiting-for-login machines on one
-// line, and every running job in one list that expands on a click. Set
+// line, and every running job in one list that expands on a click. A paused
+// machine still running a job shows its dot, "paused since" and a Resume
+// button, with its job, in both views; an online one shows Pause. Auto-sleep
+// shows as a toggle on machines Takt can sleep (on for flow, off for the
+// zenbook), "can't sleep" with the reason on the Mac that can't, and nothing
+// on the coordinator's machine. Set
 // TAKT_DASHBOARD_SHOTS to a directory to also save screenshots of both views.
 func TestDashboardMobileNoHorizontalOverflow(t *testing.T) {
 	chromeBin := ""
@@ -48,7 +54,8 @@ func TestDashboardMobileNoHorizontalOverflow(t *testing.T) {
 		Name: "flow", Hostname: "flow", SSHHost: "flow.local", OS: "linux", Arch: "amd64",
 		Cores: 12, CPUUsePct: 42, Load1: 5.4, MemTotalMB: 32768, MemAvailMB: 24000, FreeDiskGB: 400, Online: true,
 		Docker: &model.DockerEngine{Platform: "linux/amd64", CPUs: 12, MemMB: 31736, Compose: true},
-		GPUs:   []model.GPU{{Vendor: "nvidia", Model: "NVIDIA GeForce RTX 3090", MemMB: 24576, MemUsedMB: 1200, UtilPct: 35, TempC: 52}},
+		Power:  &power.Info{Wakeable: true, CanSuspend: true, MAC: "30:c5:99:a8:ed:44", Broadcast: "192.168.8.255"}, AutoSleep: true,
+		GPUs: []model.GPU{{Vendor: "nvidia", Model: "NVIDIA GeForce RTX 3090", MemMB: 24576, MemUsedMB: 1200, UtilPct: 35, TempC: 52}},
 		Telemetry: &model.MachineTelemetry{
 			CPUUserPct: 34, CPUSysPct: 8, PerCorePct: []float64{50, 40, 30, 60, 20, 80, 10, 45, 55, 25, 35, 70},
 			Load1: 5.4, Load5: 4.1, Load15: 3.2, UptimeSec: 18400, MemAppsMB: 7200, MemCachedMB: 4100,
@@ -76,6 +83,7 @@ func TestDashboardMobileNoHorizontalOverflow(t *testing.T) {
 	mini2 := model.Machine{
 		Name: "mac-studio", OS: "darwin", Arch: "arm64", Link: true, Cores: 12, MemTotalMB: 32768, MemAvailMB: 28000,
 		Online: true, LastProbeAt: now, LastSuccessAt: now,
+		Power: &power.Info{CanSuspend: true, Reason: "it reaches the LAN through a USB adapter", Fix: "plug the cable into the built-in port"},
 		Readiness: []model.ReadyItem{
 			{What: "macOS image", Detail: "downloading 45% of 27.1 GB", Percent: 45, Blocking: true},
 			{What: "macOS Xcode image", Detail: "waiting to download"},
@@ -85,7 +93,7 @@ func TestDashboardMobileNoHorizontalOverflow(t *testing.T) {
 	// A Linux laptop whose Docker isn't usable yet: yellow, with the fix.
 	laptop := model.Machine{
 		Name: "zenbook", OS: "linux", Arch: "amd64", Link: true, Cores: 24, MemTotalMB: 31180, MemAvailMB: 26000,
-		Online: true, LastProbeAt: now, LastSuccessAt: now,
+		Online: true, LastProbeAt: now, LastSuccessAt: now, Power: &power.Info{Wakeable: true, CanSuspend: true},
 		Readiness: []model.ReadyItem{{What: "Docker", Detail: "not running", Fix: "sudo systemctl enable --now docker", Blocking: true}},
 	}
 	_ = c.store.UpsertMachine(laptop)
@@ -101,6 +109,19 @@ func TestDashboardMobileNoHorizontalOverflow(t *testing.T) {
 		Online: false, FileVault: true, ShutDownAt: now.Add(-3 * time.Hour), OfflineSince: now.Add(-3 * time.Hour),
 	}
 	_ = c.store.UpsertMachine(air)
+	// A laptop someone paused while it still runs a job: no new jobs go
+	// there, and the one it runs stays in view until it ends.
+	thinkpad := model.Machine{
+		Name: "thinkpad", OS: "linux", Arch: "amd64", Link: true, Cores: 16, MemTotalMB: 32768, MemAvailMB: 20000,
+		Online: true, LastProbeAt: now, LastSuccessAt: now, PausedSince: now.Add(-25 * time.Minute),
+	}
+	_ = c.store.UpsertMachine(thinkpad)
+	_ = c.store.SaveJob(model.Job{
+		ID: "20261129-033000-paused1", Project: "rubyllm", Kind: "RubyLLM: full test suite", Command: "bundle exec rspec",
+		RequestedBy: "Codex", WorkDir: "/home/carmine/Code/rubyllm", SnapshotRef: "refs/takt/snap-paused1",
+		Priority: model.PriorityCheck, State: model.StateRunning, Machine: "thinkpad",
+		Needs: model.Needs{Cores: 4, MemMB: 4096}, CreatedAt: now.Add(-6 * time.Minute), StartedAt: now.Add(-6 * time.Minute),
+	})
 
 	_ = c.store.SaveJob(model.Job{
 		ID: "20261129-033000-run1", Project: "chatwithwork", Kind: "Chat with Work: system tests, shard 1/2",
@@ -214,6 +235,24 @@ document.getElementById('f').addEventListener('load', () => {
         && !!fd.querySelector('.lane[data-machine="zenbook"] .ri-fix')
         && !!fd.querySelector('.lane[data-machine="nuc"] .dot.asleep')
         && !!fd.querySelector('.lane[data-machine="nuc"] .wake-btn'),
+      pausedOK: (() => {
+        const lane = fd.querySelector('.lane[data-machine="thinkpad"]');
+        const flow = fd.querySelector('.lane[data-machine="flow"]');
+        return !!lane && !!lane.querySelector('.dot.paused') && /paused since/.test(lane.querySelector('.lane-head').textContent)
+          && shown(lane.querySelector('.wake-btn[data-resume="thinkpad"]')) && !lane.querySelector('[data-pause]')
+          && lane.querySelectorAll('.jrow').length === 1
+          && !!flow && shown(flow.querySelector('.wake-btn[data-pause="flow"]'))
+          && !fd.querySelector('.lane[data-machine="mac-mini"] [data-pause]');
+      })(),
+      sleepOK: (() => {
+        const head = (n) => fd.querySelector('.lane[data-machine="' + n + '"] .lane-head');
+        const t = (n) => head(n) && head(n).querySelector('[data-autosleep]');
+        const cant = head('mac-studio') && head('mac-studio').querySelector('.cant-sleep');
+        return shown(t('flow')) && t('flow').textContent === 'Auto-sleep on' && t('flow').getAttribute('aria-pressed') === 'true'
+          && shown(t('zenbook')) && t('zenbook').textContent === 'Auto-sleep off'
+          && shown(cant) && /USB adapter/.test(cant.title) && !t('mac-studio')
+          && !head('local').querySelector('[data-autosleep], .cant-sleep');
+      })(),
       viewBtn: fd.getElementById('view-btn').textContent,
       compactShown: shown(compact), lanesShown: shown(fd.getElementById('lanes')),
       queueShown: shown(fd.querySelector('.queue-col')),
@@ -226,6 +265,13 @@ document.getElementById('f').addEventListener('load', () => {
         && !!cAway('nuc') && !!cAway('nuc').querySelector('.dot.asleep') && shown(cAway('nuc').querySelector('.wake-btn[data-wake="nuc"]'))
         && !!cAway('mac-mini') && !!cAway('mac-mini').querySelector('.dot.offline') && /offline since/.test(cAway('mac-mini').textContent)
         && !!cAway('macbook-air') && !!cAway('macbook-air').querySelector('.dot.warn') && /waiting for login since/.test(cAway('macbook-air').textContent),
+      cPausedOK: !!cRow('thinkpad') && !!cRow('thinkpad').querySelector('.dot.paused') && /paused since/.test(cRow('thinkpad').textContent)
+        && shown(cRow('thinkpad').querySelector('.wake-btn[data-resume="thinkpad"]')) && cRow('thinkpad').querySelector('.c-count').textContent.trim() === '1 job'
+        && !!cRow('flow') && shown(cRow('flow').querySelector('.wake-btn[data-pause="flow"]')),
+      cSleepOK: shown(cRow('flow') && cRow('flow').querySelector('[data-autosleep][aria-pressed="true"]'))
+        && shown(cRow('zenbook') && cRow('zenbook').querySelector('[data-autosleep][aria-pressed="false"]'))
+        && shown(cRow('mac-studio') && cRow('mac-studio').querySelector('.cant-sleep'))
+        && !compact.querySelector('.c-mrow[data-machine="local"] [data-autosleep]'),
       cTags: tagsOf('20261129-033000-run1') + '|' + tagsOf('20261129-033000-flow-b'),
     };
     const el = document.createElement('pre');
@@ -306,6 +352,10 @@ func measure(t *testing.T, chromeBin, base, view string, width int, theme string
 		HoverOK      bool     `json:"hoverOK"`
 		StaleOK      bool     `json:"staleOK"`
 		StatesOK     bool     `json:"statesOK"`
+		PausedOK     bool     `json:"pausedOK"`
+		CPausedOK    bool     `json:"cPausedOK"`
+		SleepOK      bool     `json:"sleepOK"`
+		CSleepOK     bool     `json:"cSleepOK"`
 		ViewBtn      string   `json:"viewBtn"`
 		CompactShown bool     `json:"compactShown"`
 		LanesShown   bool     `json:"lanesShown"`
@@ -353,12 +403,18 @@ func measure(t *testing.T, chromeBin, base, view string, width int, theme string
 		if !m.StatesOK {
 			t.Errorf("getting ready, needs setup or asleep isn't shown with its dot, progress, fix and Wake button in %s", at)
 		}
+		if !m.SleepOK {
+			t.Errorf("auto-sleep isn't on for flow, off for the zenbook, \"can't sleep\" with its reason on mac-studio and absent on local, in %s", at)
+		}
+		if !m.PausedOK {
+			t.Errorf("paused thinkpad isn't shown with its dot, paused since, Resume and its running job, or flow has no Pause, in %s", at)
+		}
 	} else {
 		if m.ViewBtn != "Full" || m.LanesShown || !m.CompactShown {
 			t.Errorf("compact view in %s: button %q, lanes shown %v, compact shown %v", at, m.ViewBtn, m.LanesShown, m.CompactShown)
 		}
 		rows := strings.Join(m.CRows, ",")
-		for _, want := range []string{"flow", "mac-studio", "zenbook"} {
+		for _, want := range []string{"flow", "mac-studio", "zenbook", "thinkpad"} {
 			if !strings.Contains(","+rows+",", ","+want+",") {
 				t.Errorf("compact view in %s: no row for %s in %q", at, want, rows)
 			}
@@ -371,8 +427,8 @@ func measure(t *testing.T, chromeBin, base, view string, width int, theme string
 		if m.CFlowSegs != 2*small || m.CFlowCount != fmt.Sprintf("%d jobs", small) {
 			t.Errorf("compact flow row in %s: %d segments and %q, want %d and \"%d jobs\"", at, m.CFlowSegs, m.CFlowCount, 2*small, small)
 		}
-		if m.CJobs != small+1 {
-			t.Errorf("compact job list in %s: %d jobs, want %d", at, m.CJobs, small+1)
+		if m.CJobs != small+2 {
+			t.Errorf("compact job list in %s: %d jobs, want %d", at, m.CJobs, small+2)
 		}
 		if len(m.Outside) > 0 {
 			t.Errorf("compact view reaches past the right edge in %s: %q", at, m.Outside)
@@ -382,6 +438,12 @@ func measure(t *testing.T, chromeBin, base, view string, width int, theme string
 		}
 		if !m.CStatesOK {
 			t.Errorf("compact view in %s doesn't show getting ready with progress, needs setup, asleep with Wake, offline since, or waiting for login", at)
+		}
+		if !m.CSleepOK {
+			t.Errorf("compact view in %s doesn't show auto-sleep on for flow, off for the zenbook, can't sleep for mac-studio, and nothing for local", at)
+		}
+		if !m.CPausedOK {
+			t.Errorf("compact view in %s doesn't show paused thinkpad with its dot, paused since, Resume and 1 job, or Pause on flow", at)
 		}
 		if m.CTags != "here,browser|" {
 			t.Errorf("compact job tags in %s: %q, want \"here,browser|\" (exceptions only)", at, m.CTags)

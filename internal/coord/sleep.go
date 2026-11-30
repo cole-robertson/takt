@@ -240,7 +240,7 @@ func (c *Coordinator) powerTickLocked(machines []model.Machine, running, unplace
 	// to sleep after a network wake) counts too: it is most likely asleep.
 	for _, m := range machines {
 		dozed := !m.Online && m.AutoSleep && !m.WaitingForLogin()
-		if !(m.Asleep() || dozed) || m.Power == nil || !m.Power.Wakeable {
+		if !(m.Asleep() || dozed) || m.Power == nil || !m.Power.Wakeable || m.Paused() {
 			continue
 		}
 		if t, ok := c.wokeAt[m.Name]; ok && now.Sub(t) < rewakeAfter {
@@ -279,7 +279,7 @@ func (c *Coordinator) powerTickLocked(machines []model.Machine, running, unplace
 	}
 	// Sleep: auto-sleep machines idle long enough with nothing queued they could run.
 	for _, m := range machines {
-		if !m.AutoSleep || m.Asleep() || !m.Online || busy[m.Name] || !m.Power.Ready() || m.Name == "local" {
+		if !m.AutoSleep || m.Paused() || m.Asleep() || !m.Online || busy[m.Name] || !m.Power.Ready() || m.Name == "local" {
 			continue
 		}
 		if now.Sub(c.lastBusy[m.Name]) < AutoSleepAfter {
