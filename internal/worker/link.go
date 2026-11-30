@@ -227,6 +227,15 @@ func runServe() int {
 	if selfUpdate(ctx, cfg, exe) {
 		return 0 // the service starts the new build
 	}
+	if runtime.GOOS == "linux" {
+		// A machine that joined before joining wrote the slices, or whose
+		// slices changed in this build, gets them now.
+		if res, err := protect.EnsureSlices(""); err != nil {
+			fmt.Fprintf(os.Stderr, "takt worker: couldn't set up the systemd slices: %v\n", err)
+		} else if len(res.SlicesWritten) > 0 {
+			fmt.Fprintf(os.Stderr, "takt worker: wrote %s: %s\n", strings.Join(res.SlicesWritten, ", "), res.Message)
+		}
+	}
 	go func() {
 		// A deploy publishes the new build only after its canary passes;
 		// check each minute so the fleet runs it soon after.
