@@ -179,6 +179,14 @@ func (c *Coordinator) runWindowsVMJob(ctx context.Context, j model.Job, host mod
 		}
 		req.RemoteGitURL = ""
 	}
+	if j.Canary != "" {
+		// The VM's worker is a fresh one: it needs the staged build too, as
+		// the host did, or a canary job could never run on Windows.
+		if err := c.fetchCanary(ctx, vm, j.Canary); err != nil {
+			c.handleInfraFailure(j, host, "canary build on the Windows VM: "+err.Error(), 0)
+			return true
+		}
+	}
 	if err := c.remoteFor(vm).StartDetachedJob(ctx, req); err != nil {
 		c.handleInfraFailure(j, host, "start on the Windows VM: "+err.Error(), 0)
 		return true

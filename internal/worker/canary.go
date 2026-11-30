@@ -36,7 +36,7 @@ func CanaryStagingDir() string {
 
 // CanaryBinary is where a worker keeps a fetched staged build.
 func CanaryBinary(version string) string {
-	return filepath.Join(gitship.WorkerCacheDir(), "canary", "takt-"+version)
+	return filepath.Join(gitship.WorkerCacheDir(), "canary", "takt-"+version+exeSuffix())
 }
 
 // canaryExecutable is the binary a canary job's runner uses, or an error
@@ -46,7 +46,8 @@ func canaryExecutable(version string) (string, error) {
 		return "", fmt.Errorf("bad canary version %q", version)
 	}
 	p := CanaryBinary(version)
-	if st, err := os.Stat(p); err != nil || st.Mode()&0o111 == 0 {
+	// Windows has no executable bit: a file that's there is runnable.
+	if st, err := os.Stat(p); err != nil || (runtime.GOOS != "windows" && st.Mode()&0o111 == 0) {
 		return "", fmt.Errorf("canary build %s isn't on this machine", version)
 	}
 	return p, nil
@@ -76,7 +77,7 @@ func FetchCanary(version string) error {
 	tmp := f.Name()
 	f.Close()
 	defer os.Remove(tmp)
-	name := "takt-" + runtime.GOOS + "-" + runtime.GOARCH
+	name := "takt-" + runtime.GOOS + "-" + runtime.GOARCH + exeSuffix()
 	if src, err := os.Open(filepath.Join(CanaryStagingDir(), name)); err == nil {
 		err = writeExecutable(tmp, src)
 		src.Close()
@@ -145,4 +146,12 @@ func writeExecutable(path string, r io.Reader) error {
 		return err
 	}
 	return os.Chmod(path, 0o755) // a file made by os.CreateTemp starts at 0600
+}
+
+// exeSuffix is ".exe" on Windows, where a binary needs it to run.
+func exeSuffix() string {
+	if runtime.GOOS == "windows" {
+		return ".exe"
+	}
+	return ""
 }
