@@ -1,9 +1,17 @@
-# Install Takt on Windows (amd64 or arm64).
+# Install the takt binary on Windows (amd64 or arm64).
+# The coordinator runs on Linux or macOS, and Windows workers aren't
+# supported yet, so this installs the binary only.
 # Usage:
 #   irm https://takt.now/install.ps1 | iex
-#   $env:TAKT_WORKER = "1"; $env:TAKT_PUBKEY = "ssh-ed25519 ..."; irm https://takt.now/install.ps1 | iex
 #   $env:TAKT_FROM_DIR = "C:\path\to\dist"; .\install.ps1
 $ErrorActionPreference = "Stop"
+
+if ($env:TAKT_WORKER -eq "1") {
+  # The old worker mode set up OpenSSH for takt add; v2 has no SSH.
+  # return, not exit: under irm | iex, exit would close the person's shell.
+  Write-Warning "takt install: worker mode is gone. Windows workers aren't supported yet; Linux and macOS machines join with the line takt join-command prints on the coordinator."
+  return
+}
 
 $Version = if ($env:TAKT_VERSION) { $env:TAKT_VERSION } else { "0.1.0" }
 $Arch = switch ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture) {
@@ -41,36 +49,6 @@ if (-not ($UserPath -split ";" | Where-Object { $_ -eq $InstallDir })) {
 }
 Write-Host "Installed takt $Version to $(Join-Path $InstallDir 'takt.exe')"
 
-if ($env:TAKT_WORKER -eq "1") {
-  $sshd = Get-Service -Name sshd -ErrorAction SilentlyContinue
-  if (-not $sshd) {
-    Write-Host "Installing Windows OpenSSH Server..."
-    try {
-      Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0 | Out-Null
-    } catch {
-      Write-Warning "Could not install OpenSSH.Server automatically (run elevated): $_"
-    }
-  }
-  try {
-    Start-Service sshd -ErrorAction SilentlyContinue
-    Set-Service -Name sshd -StartupType Automatic -ErrorAction SilentlyContinue
-  } catch {
-    Write-Warning "Enable OpenSSH Server manually in an elevated PowerShell: Start-Service sshd; Set-Service -Name sshd -StartupType Automatic"
-  }
-
-  if ($env:TAKT_PUBKEY) {
-    $sshDir = Join-Path $env:USERPROFILE ".ssh"
-    New-Item -ItemType Directory -Force -Path $sshDir | Out-Null
-    $authKeys = Join-Path $sshDir "authorized_keys"
-    if (-not (Test-Path $authKeys) -or -not ((Get-Content $authKeys -Raw) -like "*$($env:TAKT_PUBKEY)*")) {
-      Add-Content -Path $authKeys -Value $env:TAKT_PUBKEY
-      Write-Host "Added coordinator public key to $authKeys"
-    }
-  }
-
-  & (Join-Path $InstallDir "takt.exe") worker probe | Out-Null
-  $hostShort = $env:COMPUTERNAME.ToLower()
-  Write-Host ""
-  Write-Host "Worker ready. Run this on your coordinator:"
-  Write-Host "  takt add --name $hostShort $($env:USERNAME)@${hostShort}.local"
-}
+Write-Host ""
+Write-Host "Takt's coordinator runs on Linux or macOS, and Windows workers aren't supported yet."
+Write-Host "Linux and macOS machines join with the line takt join-command prints on the coordinator."
