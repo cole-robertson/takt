@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"takt.now/takt/internal/gitship"
+	"takt.now/takt/internal/paths"
 )
 
 // Takt puts machines to sleep and wakes them with a magic packet. The worker
@@ -46,7 +46,7 @@ func sleepSoon() error {
 	return c.Start()
 }
 
-func keepAwakeDir() string { return filepath.Join(gitship.WorkerCacheDir(), "keep-awake") }
+func keepAwakeDir() string { return filepath.Join(paths.CacheDir(), "keep-awake") }
 
 // pauseKeepAwake drops the worker's idle-sleep assertion and keeps it from
 // coming back for a few minutes, so an explicit sleep isn't held off.

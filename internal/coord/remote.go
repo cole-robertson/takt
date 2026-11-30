@@ -68,9 +68,9 @@ func (r remote) ReapJobs(ctx context.Context, keep []string, grace time.Duration
 	return res, err
 }
 
-// ReceiveBundle fetches a git bundle into the worker's mirror of repoID.
-func (r remote) ReceiveBundle(ctx context.Context, repoID, ref string, bundle io.Reader) error {
-	return r.hub.Call(ctx, r.name, []string{"receive-bundle", repoID, ref}, bundle, nil, nil)
+// ReceiveBundle fetches a snapshot bundle into the worker's mirror of repoID.
+func (r remote) ReceiveBundle(ctx context.Context, repoID string, bundle io.Reader) error {
+	return r.hub.Call(ctx, r.name, []string{"receive-bundle", repoID}, bundle, nil, nil)
 }
 
 // CollectArtifacts returns a gzipped tar of the files matching patterns in

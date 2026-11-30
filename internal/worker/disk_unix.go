@@ -18,13 +18,13 @@ import (
 	"syscall"
 	"time"
 
-	"takt.now/takt/internal/gitship"
+	"takt.now/takt/internal/paths"
 )
 
 // The worker's side of the disk policy (disk.go): what it finds on this
 // machine, and how it removes it.
 
-var cacheRoot = gitship.WorkerCacheDir
+var cacheRoot = paths.CacheDir
 
 // touchCache marks a cache directory as used now; writes deep inside it
 // don't change its own time.
@@ -63,16 +63,15 @@ func tartUseMarker(root, ref string) string {
 
 // --- Disks ----------------------------------------------------------------
 
+// statDisk is the free and total bytes of the disk path is on, and that
+// disk's device number.
 func statDisk(path string) (free, size, dev uint64, ok bool) {
-	var st syscall.Statfs_t
-	if syscall.Statfs(path, &st) != nil {
-		return 0, 0, 0, false
-	}
 	var s syscall.Stat_t
 	if syscall.Stat(path, &s) != nil {
 		return 0, 0, 0, false
 	}
-	return uint64(st.Bavail) * uint64(st.Bsize), uint64(st.Blocks) * uint64(st.Bsize), uint64(s.Dev), true
+	free, size, ok = paths.DiskSpace(path)
+	return free, size, uint64(s.Dev), ok
 }
 
 // diskSet gives one tidyDisk per device, so a cache dir and Docker on the

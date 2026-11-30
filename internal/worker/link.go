@@ -9,7 +9,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -24,6 +23,7 @@ import (
 	"takt.now/takt/internal/gitship"
 	"takt.now/takt/internal/link"
 	"takt.now/takt/internal/model"
+	"takt.now/takt/internal/paths"
 	"takt.now/takt/internal/protect"
 )
 
@@ -324,10 +324,7 @@ func systemShuttingDown() bool {
 // sayGoodbye tells the coordinator the system is shutting down, so a
 // FileVault Mac shows as waiting for login rather than lost.
 func sayGoodbye(cfg link.WorkerConfig) {
-	client := &http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{TLSClientConfig: link.TLSConfigPinned(cfg.Pin),
-		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			return (&net.Dialer{Timeout: 2 * time.Second}).DialContext(ctx, link.Network(addr), link.ResolveLocal(ctx, addr))
-		}}}
+	client := &http.Client{Timeout: 2 * time.Second, Transport: link.PinnedTransport(cfg.Pin)}
 	req, _ := http.NewRequest(http.MethodPost, strings.TrimRight(cfg.URL, "/")+"/worker/bye", nil)
 	req.Header.Set("Authorization", "Bearer "+cfg.Token)
 	if resp, err := client.Do(req); err == nil {
@@ -341,12 +338,7 @@ func sayGoodbye(cfg link.WorkerConfig) {
 // once, on Windows the supervisor renames it before it starts the worker
 // again (finishUpdate), as Windows can't replace a running program.
 func selfUpdate(ctx context.Context, cfg link.WorkerConfig, exe string) bool {
-	client := &http.Client{Timeout: 2 * time.Minute, Transport: &http.Transport{
-		TLSClientConfig: link.TLSConfigPinned(cfg.Pin),
-		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			return (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, link.Network(addr), link.ResolveLocal(ctx, addr))
-		},
-	}}
+	client := &http.Client{Timeout: 2 * time.Minute, Transport: link.PinnedTransport(cfg.Pin)}
 	get := func(path string) (*http.Response, error) {
 		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(cfg.URL, "/")+path, nil)
 		return client.Do(req)
@@ -416,34 +408,22 @@ func uninstall(exe string) {
 	}
 }
 
-// receiveBundle fetches a git bundle from stdin into the mirror of repoID.
-func receiveBundle(repoID, ref string, stdin io.Reader) error {
+// receiveBundle fetches the git bundle on stdin into the mirror of repoID.
+func receiveBundle(repoID string, stdin io.Reader) error {
 	if strings.ContainsAny(repoID, "/\\") || strings.HasPrefix(repoID, ".") {
 		return fmt.Errorf("bad repo id %q", repoID)
-	}
-	dir := filepath.Join(gitship.WorkerCacheDir(), "mirrors", repoID+".git")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	if _, err := os.Stat(filepath.Join(dir, "HEAD")); err != nil {
-		if out, err := exec.Command("git", "-C", dir, "init", "--bare", "-q").CombinedOutput(); err != nil {
-			return fmt.Errorf("git init: %v: %s", err, out)
-		}
 	}
 	tmp, err := os.CreateTemp("", "takt-bundle-*")
 	if err != nil {
 		return err
 	}
 	defer os.Remove(tmp.Name())
-	if _, err := io.Copy(tmp, stdin); err != nil {
-		tmp.Close()
+	_, err = io.Copy(tmp, stdin)
+	tmp.Close()
+	if err != nil {
 		return err
 	}
-	tmp.Close()
-	if out, err := exec.Command("git", "-C", dir, "fetch", "--force", "-q", tmp.Name(), ref+":"+ref).CombinedOutput(); err != nil {
-		return fmt.Errorf("git fetch: %v: %s", err, out)
-	}
-	return nil
+	return gitship.ReceiveBundle(gitship.MirrorDir("", repoID), tmp.Name())
 }
 
 // collectArtifacts writes a gzipped tar of the files matching patterns in
@@ -451,7 +431,7 @@ func receiveBundle(repoID, ref string, stdin io.Reader) error {
 func collectArtifacts(repoID, jobID, workDir string, patterns []string, out io.Writer) error {
 	dir := workDir
 	if repoID != "" && jobID != "" {
-		dir = filepath.Join(gitship.WorkerCacheDir(), "worktrees", repoID, jobID)
+		dir = filepath.Join(paths.CacheDir(), "worktrees", repoID, jobID)
 	}
 	var files []string
 	for _, p := range patterns {

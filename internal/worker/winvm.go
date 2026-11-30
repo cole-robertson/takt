@@ -362,9 +362,8 @@ func windowsHostProblem() (model.ReadyItem, bool) {
 // freeGB is the free space of the disk dir is on (or will be), or -1.
 func freeGB(dir string) int {
 	for d := dir; ; d = filepath.Dir(d) {
-		var st syscall.Statfs_t
-		if syscall.Statfs(d, &st) == nil {
-			return int(uint64(st.Bavail) * uint64(st.Bsize) >> 30)
+		if free, _, ok := paths.DiskSpace(d); ok {
+			return int(free >> 30)
 		}
 		if d == filepath.Dir(d) {
 			return -1
@@ -426,20 +425,7 @@ var ensureLibvirtSession = func() {
 	if daemon == "" {
 		return
 	}
-	if hasSystemdUser() {
-		args := []string{"--user", "--quiet", "--collect", "--unit=takt-libvirt",
-			"--slice=takt-jobs.slice", "--description=libvirt for Takt's Windows VMs"}
-		for _, kv := range paths.Overrides() {
-			args = append(args, "--setenv="+kv)
-		}
-		_ = exec.Command("systemd-run", append(args, "--", daemon)...).Run()
-	} else {
-		cmd := exec.Command(daemon)
-		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-		if cmd.Start() == nil {
-			_ = cmd.Process.Release()
-		}
-	}
+	_, _ = startBackground(background{unit: "takt-libvirt", slice: "takt-jobs.slice", description: "libvirt for Takt's Windows VMs"}, daemon)
 	for i := 0; i < 20; i++ {
 		for _, sock := range []string{"virtqemud-sock", "libvirt-sock"} {
 			if c, err := net.DialTimeout("unix", filepath.Join(rt, "libvirt", sock), time.Second); err == nil {
@@ -571,7 +557,7 @@ func overlayArgs(base, overlay string) []string {
 
 // winJobDomain names a job's VM; the reaper reads the job back from it.
 func winJobDomain(jobID string, attempt int) string {
-	return fmt.Sprintf("%s%s-r%d", winJobPrefix, sanitizeUnit(jobID), attempt)
+	return winJobPrefix + AttemptKey(jobID, attempt)
 }
 
 // winJobOfDomain is the job a VM name belongs to, or "".
@@ -580,11 +566,8 @@ func winJobOfDomain(name string) string {
 	if !ok {
 		return ""
 	}
-	i := strings.LastIndex(rest, "-r")
-	if i <= 0 {
-		return ""
-	}
-	return rest[:i]
+	job, _, _ := splitAttemptKey(rest)
+	return job
 }
 
 // freeLocalPort picks a free TCP port on 127.0.0.1 for a VM's SSH.

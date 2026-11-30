@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"takt.now/takt/internal/gitship"
+	"takt.now/takt/internal/paths"
 	"takt.now/takt/internal/registry"
 )
 
@@ -181,7 +181,7 @@ type pushRequest struct {
 // tests replace it. If something kills it anyway, the next machine that
 // needs the image builds and pushes it.
 var startPush = func(p pushRequest) error {
-	dir := filepath.Join(gitship.WorkerCacheDir(), "pushes")
+	dir := filepath.Join(paths.CacheDir(), "pushes")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}

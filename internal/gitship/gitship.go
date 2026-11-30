@@ -143,12 +143,6 @@ func PushSnapshot(repoRoot, bareRepoPath, refName, commitSHA string) error {
 	return runGitEnv(repoRoot, os.Environ(), "push", "--no-verify", "--force", "-q", bareRepoPath, spec)
 }
 
-// WorkerCacheDir is Takt's cache directory: clones, job checkouts, images
-// and build caches (TAKT_CACHE_DIR moves it; see internal/paths).
-func WorkerCacheDir() string { return paths.CacheDir() }
-
-// WorkerCheckout fetches refName from remoteURL into the worker's cached clone under cacheBase
-// and checks out a clean detached worktree for jobID.
 // DefaultBranch returns the repository's upstream default branch and its
 // commit: origin/HEAD's target, else origin/main, else origin/master. It
 // returns "" when there is none.
@@ -174,15 +168,9 @@ func SetBase(cacheBase, repoID, remoteURL, baseRef, branch, workDir string) erro
 	if baseRef == "" || branch == "" {
 		return nil
 	}
-	if cacheBase == "" {
-		cacheBase = WorkerCacheDir()
-	}
-	mirrorDir := filepath.Join(cacheBase, "mirrors", repoID+".git")
-	env := append(os.Environ(), "GIT_LFS_SKIP_SMUDGE=1")
-	if remoteURL != "" {
-		if err := runGitEnv(mirrorDir, env, "fetch", "--force", "-q", remoteURL, baseRef+":"+baseRef); err != nil {
-			return fmt.Errorf("fetch %s: %w", baseRef, err)
-		}
+	mirrorDir, env, err := fetchIntoMirror(cacheBase, repoID, remoteURL, baseRef)
+	if err != nil {
+		return err
 	}
 	sha, err := outputGitEnv(mirrorDir, env, "rev-parse", "--verify", baseRef+"^{commit}")
 	if err != nil {
@@ -195,26 +183,42 @@ func SetBase(cacheBase, repoID, remoteURL, baseRef, branch, workDir string) erro
 	return runGitEnv(workDir, env, "symbolic-ref", "refs/remotes/origin/HEAD", ref)
 }
 
+// MirrorDir is a worker's mirror of a repository: the snapshots it was
+// sent, which job checkouts are made from.
+func MirrorDir(cacheBase, repoID string) string {
+	if cacheBase == "" {
+		cacheBase = paths.CacheDir()
+	}
+	return filepath.Join(cacheBase, "mirrors", repoID+".git")
+}
+
+// fetchIntoMirror makes sure the worker's mirror of repoID exists and,
+// when remoteURL is set, fetches refName into it. It returns the mirror and
+// the environment git runs in there.
+func fetchIntoMirror(cacheBase, repoID, remoteURL, refName string) (mirrorDir string, env []string, err error) {
+	mirrorDir = MirrorDir(cacheBase, repoID)
+	if err := ensureBare(mirrorDir); err != nil {
+		return "", nil, err
+	}
+	env = append(os.Environ(), "GIT_LFS_SKIP_SMUDGE=1")
+	if remoteURL != "" {
+		if err := runGitEnv(mirrorDir, env, "fetch", "--force", "-q", remoteURL, refName+":"+refName); err != nil {
+			return "", nil, fmt.Errorf("fetch %s: %w", refName, err)
+		}
+	}
+	return mirrorDir, env, nil
+}
+
+// WorkerCheckout checks refName out for jobID as a clean detached worktree
+// of the worker's mirror.
 func WorkerCheckout(cacheBase, repoID, remoteURL, refName, jobID string) (string, error) {
 	if cacheBase == "" {
-		cacheBase = WorkerCacheDir()
+		cacheBase = paths.CacheDir()
 	}
-	mirrorDir := filepath.Join(cacheBase, "mirrors", repoID+".git")
-	if _, err := os.Stat(filepath.Join(mirrorDir, "HEAD")); os.IsNotExist(err) {
-		if err := os.MkdirAll(mirrorDir, 0o755); err != nil {
-			return "", err
-		}
-		if err := runGitEnv(mirrorDir, os.Environ(), "init", "--bare", "-q"); err != nil {
-			return "", fmt.Errorf("init worker mirror: %w", err)
-		}
+	mirrorDir, fetchEnv, err := fetchIntoMirror(cacheBase, repoID, remoteURL, refName)
+	if err != nil {
+		return "", err
 	}
-	fetchEnv := append(os.Environ(), "GIT_LFS_SKIP_SMUDGE=1")
-	if remoteURL != "" {
-		if err := runGitEnv(mirrorDir, fetchEnv, "fetch", "--force", "-q", remoteURL, refName+":"+refName); err != nil {
-			return "", fmt.Errorf("fetch %s: %w", refName, err)
-		}
-	}
-
 	workDir := filepath.Join(cacheBase, "worktrees", repoID, jobID)
 	_ = os.RemoveAll(workDir)
 	_ = runGitEnv(mirrorDir, fetchEnv, "worktree", "prune")
@@ -240,22 +244,11 @@ func WorkerCheckout(cacheBase, repoID, remoteURL, refName, jobID string) (string
 // directory, which the container needs to see (read-only is enough).
 func WorkerClone(cacheBase, repoID, remoteURL, refName, jobID string) (workDir, objectsDir string, err error) {
 	if cacheBase == "" {
-		cacheBase = WorkerCacheDir()
+		cacheBase = paths.CacheDir()
 	}
-	mirrorDir := filepath.Join(cacheBase, "mirrors", repoID+".git")
-	if _, err := os.Stat(filepath.Join(mirrorDir, "HEAD")); os.IsNotExist(err) {
-		if err := os.MkdirAll(mirrorDir, 0o755); err != nil {
-			return "", "", err
-		}
-		if err := runGitEnv(mirrorDir, os.Environ(), "init", "--bare", "-q"); err != nil {
-			return "", "", fmt.Errorf("init worker mirror: %w", err)
-		}
-	}
-	env := append(os.Environ(), "GIT_LFS_SKIP_SMUDGE=1")
-	if remoteURL != "" {
-		if err := runGitEnv(mirrorDir, env, "fetch", "--force", "-q", remoteURL, refName+":"+refName); err != nil {
-			return "", "", fmt.Errorf("fetch %s: %w", refName, err)
-		}
+	mirrorDir, env, err := fetchIntoMirror(cacheBase, repoID, remoteURL, refName)
+	if err != nil {
+		return "", "", err
 	}
 	sha, err := outputGitEnv(mirrorDir, env, "rev-parse", "--verify", refName+"^{commit}")
 	if err != nil {

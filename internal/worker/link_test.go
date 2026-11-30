@@ -13,6 +13,7 @@ import (
 func TestReceiveBundleAndCollectArtifacts(t *testing.T) {
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("TAKT_CACHE_DIR", t.TempDir())
 	src := t.TempDir()
 	run := func(dir string, args ...string) {
 		t.Helper()
@@ -32,10 +33,10 @@ func TestReceiveBundleAndCollectArtifacts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := receiveBundle("repo1", "refs/takt/snap/j1", bytes.NewReader(bundle)); err != nil {
+	if err := receiveBundle("repo1", bytes.NewReader(bundle)); err != nil {
 		t.Fatal(err)
 	}
-	if err := receiveBundle("../evil", "refs/x", bytes.NewReader(nil)); err == nil {
+	if err := receiveBundle("../evil", bytes.NewReader(nil)); err == nil {
 		t.Fatal("accepted a repo id outside the mirrors")
 	}
 

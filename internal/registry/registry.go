@@ -173,14 +173,15 @@ func (s *Server) freeBytes() (uint64, bool) {
 	if s.FreeBytes != nil {
 		return s.FreeBytes(s.Dir)
 	}
-	return diskFree(s.Dir)
+	free, _, ok := paths.DiskSpace(s.Dir)
+	return free, ok
 }
 
 // short says whether the registry's disk has less than
 // paths.KeepFreePercent free.
 func (s *Server) short() bool {
 	free, ok := s.freeBytes()
-	size, sok := diskSize(s.Dir)
+	_, size, sok := paths.DiskSpace(s.Dir)
 	if s.SizeBytes != nil {
 		size, sok = s.SizeBytes(s.Dir)
 	}
@@ -196,7 +197,7 @@ func (s *Server) minFree() uint64 {
 		return s.MinFreeBytes
 	}
 	const most = 50 << 30
-	size, ok := diskSize(s.Dir)
+	_, size, ok := paths.DiskSpace(s.Dir)
 	if s.SizeBytes != nil {
 		size, ok = s.SizeBytes(s.Dir)
 	}

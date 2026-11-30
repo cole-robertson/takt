@@ -23,7 +23,8 @@ func JobRuntimeDir(jobID string, attempt int) string {
 	return filepath.Join(paths.DefaultCacheDir(), "jobs", AttemptKey(jobID, attempt))
 }
 
-// AttemptKey names a job attempt the way its units and runtime directory do: "<job>-r<attempt>".
+// AttemptKey names a job attempt the way its units, containers, VMs and
+// runtime directory do: "<job>-r<attempt>".
 func AttemptKey(jobID string, attempt int) string {
 	return fmt.Sprintf("%s-r%d", sanitizeUnit(jobID), attempt)
 }

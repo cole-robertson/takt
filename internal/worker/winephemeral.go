@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -126,12 +125,7 @@ func fetchWindowsBinary(ctx context.Context, dst string) error {
 	if err != nil {
 		return err
 	}
-	client := &http.Client{Timeout: 5 * time.Minute, Transport: &http.Transport{
-		TLSClientConfig: link.TLSConfigPinned(cfg.Pin),
-		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			return (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, link.Network(addr), link.ResolveLocal(ctx, addr))
-		},
-	}}
+	client := &http.Client{Timeout: 5 * time.Minute, Transport: link.PinnedTransport(cfg.Pin)}
 	var lastErr error
 	for _, u := range cfg.Addresses() {
 		req, _ := http.NewRequestWithContext(ctx, "GET", strings.TrimRight(u, "/")+"/bin/"+WindowsBinary, nil)

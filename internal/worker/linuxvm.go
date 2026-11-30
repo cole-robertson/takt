@@ -19,8 +19,8 @@ import (
 	"syscall"
 	"time"
 
-	"takt.now/takt/internal/gitship"
 	"takt.now/takt/internal/model"
+	"takt.now/takt/internal/paths"
 )
 
 // A Mac runs Linux container jobs in one Linux VM that starts when a job
@@ -50,26 +50,16 @@ const (
 	vmTaktBin    = "/usr/local/bin/takt"
 )
 
-func linuxVMStateDir() string { return filepath.Join(gitship.WorkerCacheDir(), "linux-vm") }
+func linuxVMStateDir() string { return filepath.Join(paths.CacheDir(), "linux-vm") }
 
 // linuxVMAvailable says whether this Mac can run Linux jobs in its VM:
 // Tart is here and the VM, or the image it starts from, is downloaded.
 func linuxVMAvailable() bool {
-	if runtime.GOOS != "darwin" || tartBin() == "" {
+	if runtime.GOOS != "darwin" {
 		return false
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	out, err := tart(ctx, "list", "--quiet")
-	if err != nil {
-		return false
-	}
-	for _, l := range strings.Fields(out) {
-		if l == LinuxVMName || l == LinuxVMImage || strings.HasPrefix(l, strings.TrimSuffix(LinuxVMImage, ":latest")+"@") {
-			return true
-		}
-	}
-	return false
+	all := tartList("")
+	return all[LinuxVMName] || tartHas(all, LinuxVMImage)
 }
 
 // linuxVMDocker is the Docker engine the Mac offers through its VM.
@@ -160,7 +150,7 @@ func ensureLinuxVMRunning(ctx context.Context, out io.Writer, canary bool) error
 	_ = os.MkdirAll(linuxVMStateDir(), 0o755)
 	unlock := lockFile(filepath.Join(linuxVMStateDir(), "boot.lock"))
 	defer unlock()
-	if !linuxVMExists(ctx) {
+	if !tartList("local")[LinuxVMName] {
 		fmt.Fprintf(out, "takt: creating the Linux VM from %s (once)\n", LinuxVMImage)
 		if _, err := tart(ctx, "clone", LinuxVMImage, LinuxVMName); err != nil {
 			return err
@@ -188,19 +178,6 @@ func ensureLinuxVMRunning(ctx context.Context, out io.Writer, canary bool) error
 	return provisionLinuxVM(ctx, out, canary)
 }
 
-func linuxVMExists(ctx context.Context) bool {
-	out, err := tart(ctx, "list", "--source", "local", "--quiet")
-	if err != nil {
-		return false
-	}
-	for _, l := range strings.Fields(out) {
-		if l == LinuxVMName {
-			return true
-		}
-	}
-	return false
-}
-
 func linuxVMAnswers(ctx context.Context) bool {
 	ectx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
@@ -223,7 +200,7 @@ func startLinuxVMAgent() error {
   <key>StandardErrorPath</key><string>%s/Library/Logs/takt-linux-vm.log</string>
 </dict>
 </plist>
-`, linuxVMAgent, tartBin(), vmShareTag, gitship.WorkerCacheDir(), LinuxVMName, home, home)
+`, linuxVMAgent, tartBin(), vmShareTag, paths.CacheDir(), LinuxVMName, home, home)
 	path := filepath.Join(home, "Library", "LaunchAgents", linuxVMAgent+".plist")
 	_ = os.MkdirAll(filepath.Dir(path), 0o755)
 	if err := os.WriteFile(path, []byte(plist), 0o644); err != nil {
@@ -246,7 +223,7 @@ func stopLinuxVM() {
 // the coordinator's name at its address, and installs Docker and this
 // takt build when they're missing. It's quick when all is in place.
 func provisionLinuxVM(ctx context.Context, out io.Writer, canary bool) error {
-	cache := gitship.WorkerCacheDir()
+	cache := paths.CacheDir()
 	var hostsLine string
 	if cfg, err := loadLinkConfig(); err == nil {
 		if u, err := url.Parse(cfg.URL); err == nil {

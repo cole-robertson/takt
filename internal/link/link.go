@@ -188,6 +188,19 @@ type bufConn struct {
 
 func (c *bufConn) Read(p []byte) (int, error) { return c.r.Read(p) }
 
+// PinnedTransport reaches the coordinator trusting only its pinned key,
+// and finds .local names as the link's own dial does.
+func PinnedTransport(pin string) *http.Transport {
+	return &http.Transport{
+		TLSClientConfig: TLSConfigPinned(pin),
+		DialContext: func(ctx context.Context, _, addr string) (net.Conn, error) {
+			return (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 15 * time.Second}).DialContext(ctx, Network(addr), ResolveLocal(ctx, addr))
+		},
+		MaxIdleConnsPerHost: 8,
+		IdleConnTimeout:     90 * time.Second,
+	}
+}
+
 // TLSConfigPinned verifies the coordinator by its public key pin alone: the
 // certificate is self-signed, so the pin from the join line is the trust.
 func TLSConfigPinned(pin string) *tls.Config {

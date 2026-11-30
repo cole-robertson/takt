@@ -13,6 +13,7 @@ import (
 
 	"takt.now/takt/internal/gitship"
 	"takt.now/takt/internal/model"
+	"takt.now/takt/internal/paths"
 	"takt.now/takt/internal/registry"
 	"takt.now/takt/internal/secrets"
 )
@@ -70,6 +71,17 @@ type ExecResult struct {
 	FailReason    string  `json:"fail_reason,omitempty"`
 }
 
+// homeDiskGB is the free and total gigabytes of the disk the home
+// directory is on.
+func homeDiskGB() (free, total int) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return 0, 0
+	}
+	f, s, _ := paths.DiskSpace(home)
+	return int(f >> 30), int(s >> 30)
+}
+
 // Probe collects live machine specs, free memory, PSI, GPUs, and features.
 func Probe(name, sshHost string) model.Machine { return ProbeWith(name, sshHost, false) }
 
@@ -97,25 +109,13 @@ func ProbeWith(name, sshHost string, freshPower bool) model.Machine {
 	if runtime.GOOS == "darwin" {
 		m.FileVault = exec.Command("fdesetup", "isactive").Run() == nil
 	}
-	if runtime.GOOS == "darwin" {
-		prefetchLive([][]string{append([]string{"ps"}, psSnapshotArgs...), {"vm_stat"}, {"memory_pressure"}, {"netstat", "-ibn"}})
-	} else if runtime.GOOS == "linux" {
-		prefetchLive([][]string{append([]string{"ps"}, psSnapshotArgs...)})
-	}
-	m.CPUUsePct, m.Load1 = probeCPUAndLoad()
 	m.MemTotalMB, m.MemAvailMB, m.MemPSI = probeMemory()
-	m.FreeDiskGB = probeFreeDiskGB()
+	m.FreeDiskGB, _ = homeDiskGB()
 	gpus := probeHostGPUs()
 	m.GPUs = publicGPUs(gpus)
 	m.Telemetry = probeTelemetry(m.MemTotalMB, m.MemAvailMB, m.GPUs)
-	if m.Telemetry != nil {
-		if m.Telemetry.CPUUserPct+m.Telemetry.CPUSysPct > 0 {
-			m.CPUUsePct = m.Telemetry.CPUUserPct + m.Telemetry.CPUSysPct
-		}
-		if m.Telemetry.Load1 > 0 {
-			m.Load1 = m.Telemetry.Load1
-		}
-	}
+	m.CPUUsePct = m.Telemetry.CPUUserPct + m.Telemetry.CPUSysPct
+	m.Load1 = m.Telemetry.Load1
 	sp := loadStaticProbe()
 	m.Features = append([]string(nil), sp.Features...)
 	m.Docker = sp.Docker

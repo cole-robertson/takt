@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"takt.now/takt/internal/model"
-	"takt.now/takt/internal/paths"
 	"takt.now/takt/internal/registry"
 )
 
@@ -260,35 +259,13 @@ func spawnWindowsImageJob(dir string, args ...string) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	cmdArgs := append([]string{"worker", "windows-image"}, args...)
-	if hasSystemdUser() {
-		unit := "takt-windows-image-" + args[0]
-		sr := []string{"--user", "--quiet", "--collect",
-			"--unit=" + unit, "--slice=takt-jobs.slice",
-			"--property=RuntimeMaxSec=14400",
-			"--description=Takt: " + args[0] + " the Windows image"}
-		// The unit starts from the user manager's environment: carry this
-		// process's own Takt settings over (a second coordinator's, say).
-		for _, kv := range paths.Overrides() {
-			sr = append(sr, "--setenv="+kv)
-		}
-		for _, k := range []string{"HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_CONFIG_HOME"} {
-			if v, ok := os.LookupEnv(k); ok {
-				sr = append(sr, "--setenv="+k+"="+v)
-			}
-		}
-		out, err := exec.Command("systemd-run", append(append(sr, "--", exe), cmdArgs...)...).CombinedOutput()
-		if err != nil {
-			return fmt.Errorf("systemd-run: %w (%s)", err, strings.TrimSpace(string(out)))
-		}
-		return nil
-	}
-	cmd := exec.Command(exe, cmdArgs...)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if err := cmd.Start(); err != nil {
-		return err
-	}
-	return cmd.Process.Release()
+	_, err = startBackground(background{
+		unit:        "takt-windows-image-" + args[0],
+		slice:       "takt-jobs.slice",
+		description: "Takt: " + args[0] + " the Windows image",
+		maxSec:      14400,
+	}, append([]string{exe, "worker", "windows-image"}, args...)...)
+	return err
 }
 
 // removeWindowsImage is what turning Windows VMs off does here: it stops

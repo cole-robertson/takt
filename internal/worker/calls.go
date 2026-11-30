@@ -70,12 +70,12 @@ func workerCalls(name string) map[string]link.Command {
 			}
 			return Reap(keep, time.Duration(req.GraceSec)*time.Second, req.Owner), nil
 		},
-		// receive-bundle <repo> <ref>: fetch the git bundle on stdin.
+		// receive-bundle <repo>: fetch the snapshot bundle on stdin.
 		"receive-bundle": func(_ context.Context, args []string, in io.Reader, _ io.Writer) (any, error) {
-			if len(args) != 2 {
+			if len(args) != 1 {
 				return nil, errArgs
 			}
-			return nil, receiveBundle(args[0], args[1], in)
+			return nil, receiveBundle(args[0], in)
 		},
 		// collect-artifacts <repo> <job> <work-dir> <pattern>...: a gzipped
 		// tar of the matching files.

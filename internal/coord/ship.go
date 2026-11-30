@@ -14,8 +14,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"takt.now/takt/internal/gitship"
 	"takt.now/takt/internal/model"
+	"takt.now/takt/internal/paths"
 )
 
 // SubmitRequest wraps model.Job with in-memory sealed secrets (never persisted).
@@ -24,8 +24,8 @@ type SubmitRequest struct {
 	SealedSecrets map[string]string `json:"sealed_secrets,omitempty"`
 }
 
-// shipBundle streams a git bundle for j.SnapshotRef from the coordinator's
-// bare repo directly into the remote worker's OS cache mirror over the existing SSH pool.
+// shipBundle sends the worker a git bundle of j's snapshot (and the default
+// branch beside it) from the coordinator's bare repo, into its mirror.
 func (c *Coordinator) shipBundle(ctx context.Context, m model.Machine, j model.Job) error {
 	bareRepo := filepath.Join(c.stateDir, "repos", j.RepoID+".git")
 	refs := []string{j.SnapshotRef}
@@ -40,15 +40,8 @@ func (c *Coordinator) shipBundle(ctx context.Context, m model.Machine, j model.J
 		return fmt.Errorf("create bundle: %w (%s)", err, strings.TrimSpace(errBuf.String()))
 	}
 
-	if err := c.remoteFor(m).ReceiveBundle(ctx, j.RepoID, j.SnapshotRef, bytes.NewReader(bundleBuf.Bytes())); err != nil {
+	if err := c.remoteFor(m).ReceiveBundle(ctx, j.RepoID, &bundleBuf); err != nil {
 		return fmt.Errorf("unbundle on %s: %w", m.Name, err)
-	}
-	// The default branch from the same bundle, in a call of its own so a
-	// worker on an older build still takes it; without it the job runs anyway.
-	if j.BaseRef != "" {
-		if err := c.remoteFor(m).ReceiveBundle(ctx, j.RepoID, j.BaseRef, bytes.NewReader(bundleBuf.Bytes())); err != nil {
-			fmt.Fprintf(os.Stderr, "takt: %s: no origin/%s for job %s: %v\n", m.Name, j.BaseBranch, j.ID, err)
-		}
 	}
 	return nil
 }
@@ -74,7 +67,7 @@ func (c *Coordinator) collectArtifacts(ctx context.Context, m model.Machine, j m
 	if m.SSHHost == "local" {
 		srcRoot := j.WorkDir
 		if j.SnapshotRef != "" && j.RepoID != "" {
-			cand := filepath.Join(gitship.WorkerCacheDir(), "worktrees", j.RepoID, j.ID)
+			cand := filepath.Join(paths.CacheDir(), "worktrees", j.RepoID, j.ID)
 			if st, err := os.Stat(cand); err == nil && st.IsDir() {
 				srcRoot = cand
 			}

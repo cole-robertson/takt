@@ -20,75 +20,6 @@ import (
 	"takt.now/takt/internal/model"
 )
 
-var (
-	cpuSampleMu  sync.Mutex
-	prevCPUTotal uint64
-	prevCPUIdle  uint64
-)
-
-func probeCPUAndLoad() (cpuPct float64, load1 float64) {
-	if runtime.GOOS == "linux" {
-		if data, err := os.ReadFile("/proc/loadavg"); err == nil {
-			fields := strings.Fields(string(data))
-			if len(fields) >= 1 {
-				load1, _ = strconv.ParseFloat(fields[0], 64)
-			}
-		}
-		if data, err := os.ReadFile("/proc/stat"); err == nil {
-			for _, line := range strings.Split(string(data), "\n") {
-				if strings.HasPrefix(line, "cpu ") {
-					fields := strings.Fields(line)[1:]
-					var total, idle uint64
-					for i, f := range fields {
-						v, _ := strconv.ParseUint(f, 10, 64)
-						total += v
-						if i == 3 || i == 4 { // idle + iowait
-							idle += v
-						}
-					}
-					cpuSampleMu.Lock()
-					if prevCPUTotal > 0 && total > prevCPUTotal {
-						dt := float64(total - prevCPUTotal)
-						di := float64(idle - prevCPUIdle)
-						cpuPct = ((dt - di) / dt) * 100.0
-						if cpuPct < 0 {
-							cpuPct = 0
-						} else if cpuPct > 100 {
-							cpuPct = 100
-						}
-					} else if cores := float64(runtime.NumCPU()); cores > 0 && load1 > 0 {
-						cpuPct = (load1 / cores) * 100.0
-						if cpuPct > 100 {
-							cpuPct = 100
-						}
-					}
-					prevCPUTotal = total
-					prevCPUIdle = idle
-					cpuSampleMu.Unlock()
-					break
-				}
-			}
-		}
-		return
-	}
-	if runtime.GOOS == "darwin" {
-		load1, _, _, _ = sysctlLoadAvg()
-		if rows, err := psSnapshot(); err == nil {
-			var sum float64
-			for _, r := range rows {
-				sum += r.CPUPct
-			}
-			if cores := float64(runtime.NumCPU()); cores > 0 {
-				cpuPct = sum / cores
-				if cpuPct > 100 {
-					cpuPct = 100
-				}
-			}
-		}
-	}
-	return
-}
-
 func probeMemory() (totalMB, availMB int, psi float64) {
 	if runtime.GOOS == "linux" {
 		if data, err := os.ReadFile("/proc/meminfo"); err == nil {
@@ -123,7 +54,7 @@ func probeMemory() (totalMB, availMB int, psi float64) {
 		if b, ok := sysctlMemSize(); ok {
 			totalMB = int(b / (1024 * 1024))
 		}
-		if out, err := liveOutput("vm_stat"); err == nil {
+		if out, err := output("vm_stat"); err == nil {
 			var pageSize, free, inactive, spec, purge int64
 			for _, line := range strings.Split(string(out), "\n") {
 				if strings.Contains(line, "page size of") {
@@ -153,7 +84,7 @@ func probeMemory() (totalMB, availMB int, psi float64) {
 		}
 		// macOS memory_pressure accounts for reclaimable file-backed cache like the kernel does.
 		if totalMB > 0 {
-			if out, err := liveOutput("memory_pressure"); err == nil {
+			if out, err := output("memory_pressure"); err == nil {
 				if pct := parseDarwinMemoryPressurePct(string(out)); pct > 0 {
 					mpAvail := totalMB * pct / 100
 					if mpAvail > availMB {
@@ -179,18 +110,6 @@ func parseDarwinMemoryPressurePct(out string) int {
 		}
 	}
 	return 0
-}
-
-func probeFreeDiskGB() int {
-	var st syscall.Statfs_t
-	home, err := os.UserHomeDir()
-	if err != nil {
-		home = "/"
-	}
-	if err := syscall.Statfs(home, &st); err != nil {
-		return 0
-	}
-	return int((uint64(st.Bavail) * uint64(st.Bsize)) / (1024 * 1024 * 1024))
 }
 
 // probeFeatures lists what jobs can ask for here beyond the image: the OS,
@@ -274,7 +193,7 @@ func Exec(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 		defer cancel()
 	}
 
-	unit := fmt.Sprintf("takt-%s-r%d", sanitizeUnit(req.JobID), req.Attempt)
+	unit := "takt-" + AttemptKey(req.JobID, req.Attempt)
 	prepareJobSlices(req.Interactive)
 	cmd := exec.CommandContext(ctx, "systemd-run", scopeArgs(req, unit)...)
 

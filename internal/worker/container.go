@@ -26,8 +26,8 @@ import (
 
 	"takt.now/takt/internal/container"
 	"takt.now/takt/internal/filelock"
-	"takt.now/takt/internal/gitship"
 	"takt.now/takt/internal/model"
+	"takt.now/takt/internal/paths"
 	"takt.now/takt/internal/registry"
 )
 
@@ -140,7 +140,7 @@ func lowerName(s string) string {
 }
 
 func containerName(jobID string, attempt int) string {
-	return lowerName(fmt.Sprintf("takt-%s-r%d", sanitizeUnit(jobID), attempt))
+	return lowerName("takt-" + AttemptKey(jobID, attempt))
 }
 
 // composeService is the part of `docker compose config --format json` Takt reads.
@@ -297,7 +297,7 @@ func ensureImage(ctx context.Context, repoRoot, repoID string, c *model.Containe
 		return c.Image, nil
 	}
 	tag := imageTag(repoRoot, repoID, c)
-	unlock := lockFile(filepath.Join(gitship.WorkerCacheDir(), "locks", lowerName(tag)+".lock"))
+	unlock := lockFile(filepath.Join(paths.CacheDir(), "locks", lowerName(tag)+".lock"))
 	defer unlock()
 	err := builtImage(ctx, dockerImages{}, acc, tag, model.ImageRepo(repoID), func() error {
 		return buildImage(ctx, repoRoot, repoID, c, tag, out)
@@ -1251,12 +1251,6 @@ func jobFromProject(p string) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	i := strings.LastIndex(rest, "-r")
-	if i <= 0 {
-		return "", false
-	}
-	if _, err := strconv.Atoi(rest[i+2:]); err != nil {
-		return "", false
-	}
-	return rest[:i], true
+	job, _, ok := splitAttemptKey(rest)
+	return job, ok
 }
