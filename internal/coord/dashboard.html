@@ -1508,7 +1508,8 @@ function renderJobRow(f) {
   const j = f.j;
   const pc = prioCode[j.priority] || 'P1';
   const phelp = prioHelp[j.priority] || '';
-  const feats = ((j.needs && j.needs.features) || []).filter(x => x !== 'local');
+  // "local" and "darwin" repeat what the row already says (here, macOS VM).
+  const feats = ((j.needs && j.needs.features) || []).filter(x => x !== 'local' && !(x === 'darwin' && f.where === 'macOS VM'));
   const who = whoLine(j);
   const pin = pinExplain(j);
   const proj = projTag(j, f.label, who);
