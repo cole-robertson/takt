@@ -67,7 +67,7 @@ Flags given on the command line win over the job's keys: `--mem`, `--cores`, `--
 | Key | Description |
 | :--- | :--- |
 | `image` | The image Linux jobs run in: an image (`ruby:3.4`, `ghcr.io/owner/ci:latest`), a Dockerfile path (`ci/Dockerfile`), or `.devcontainer`. Leave it out and Takt detects the `.devcontainer`, else a root `Dockerfile`. |
-| `prepare` | A command run before each job, where the job runs: inside its image or its macOS VM, never for `--here`. A failing prepare fails the job. |
+| `prepare` | A command run before each job, where the job runs: inside its image or its macOS VM, never for `--here` or in a Windows VM. A failing prepare fails the job. |
 | `secrets` | Secrets every job gets, as environment variables. See [Secrets](#secrets). |
 | `jobs` | Named jobs. Each is a command (`lint: bin/rubocop`) or a set of the keys below. |
 
@@ -76,7 +76,7 @@ Flags given on the command line win over the job's keys: `--mem`, `--cores`, `--
 | Key | Description |
 | :--- | :--- |
 | `run` | The command, run with `sh -c` in the job's working directory. Required. |
-| `runs-on` | What the job needs, one or a list: `darwin` (a fresh macOS VM), `xcode`, `ios-simulator`, `arm64`, `amd64`, or a GPU capability (`cuda`, `nvenc`, `vaapi`, `vulkan`, `opengl`, `rocm`, `metal`; plain `gpu` still means `cuda`, with a note). Never a machine: `on:<machine>` is refused. Leave it out and the job runs on any Linux machine with room. |
+| `runs-on` | What the job needs, one or a list: `darwin` (a fresh macOS VM), `xcode`, `ios-simulator`, `windows` (a fresh Windows 11 VM, its command run by `cmd.exe`), `arm64`, `amd64`, or a GPU capability (`cuda`, `nvenc`, `vaapi`, `vulkan`, `opengl`, `rocm`, `metal`; plain `gpu` still means `cuda`, with a note). Never a machine: `on:<machine>` is refused. Leave it out and the job runs on any Linux machine with room. |
 | `cores` | CPU cores. Leave it out to size from history. |
 | `mem` | Memory: `512M`, `6G`. Leave it out to size from history. |
 | `gpu-mem` | GPU memory: `8G`, or megabytes. |

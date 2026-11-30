@@ -2,7 +2,6 @@ package coord
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -31,14 +30,17 @@ func RunsInMacVM(features []string) bool {
 	return false
 }
 
-// ErrNoWindowsJobs refuses Windows-native jobs until Takt runs Windows VMs.
-var ErrNoWindowsJobs = errors.New("Takt doesn't run Windows-native jobs yet; cross-compile in a Linux image (cargo-xwin) instead")
+// RunsInWindowsVM reports whether a job's needs send it to a Windows VM.
+func RunsInWindowsVM(features []string) bool {
+	return hasAny(features, "windows", "windows-vm")
+}
 
 // ShipProject snapshots the git repository around j.WorkDir so any worker
 // can run it: in the project's own container (its Dockerfile, devcontainer
-// or takt.yml image), or in a fresh macOS VM for jobs that need macOS. A
-// job with nothing to run in (no git repository, or a project with no
-// image) runs --here instead, and Takt says so on stderr.
+// or takt.yml image), or in a fresh macOS or Windows VM for jobs that need
+// one. A job with nothing to run in (no git repository, or a project with
+// no image) runs --here instead, and Takt says so on stderr; a Windows job
+// can't, so it fails instead.
 // Secrets are sealed to each machine's key; sealed is nil when there are none.
 // The snapshot goes to the coordinator through cl: a push on its own
 // machine, a bundle over HTTPS from any other.
@@ -46,9 +48,7 @@ func ShipProject(ctx context.Context, cl *Client, machines []model.Machine, j *m
 	if j.WorkDir == "" {
 		return nil, nil
 	}
-	if hasAny(j.Needs.Features, "windows") {
-		return nil, ErrNoWindowsJobs
-	}
+	windows := RunsInWindowsVM(j.Needs.Features) && !j.Here
 	repoRoot, rerr := gitship.RepoRoot(j.WorkDir)
 	cfg, cfgRoot, cfgErr := config.FindAndLoad(j.WorkDir)
 	if cfgErr != nil {
@@ -63,13 +63,16 @@ func ShipProject(ctx context.Context, cl *Client, machines []model.Machine, j *m
 	if (rerr != nil || repoRoot == "") && cfgRoot != "" {
 		repoRoot = cfgRoot
 	}
+	if repoRoot == "" && windows {
+		return nil, fmt.Errorf("a Windows job copies its git checkout into the VM, and %s is not in a git repository (git init there)", j.WorkDir)
+	}
 	if repoRoot == "" {
 		runHere(j, j.WorkDir+" is not in a git repository", "Run git init there, and add a Dockerfile with the project's tools, to run it on any machine.")
 		return nil, nil
 	}
 
 	var spec *model.Container
-	if !RunsInMacVM(j.Needs.Features) {
+	if !RunsInMacVM(j.Needs.Features) && !windows {
 		image, dockerfile := "", ""
 		if cfg != nil {
 			image, dockerfile = cfg.Image, cfg.Dockerfile
@@ -84,6 +87,9 @@ func ShipProject(ctx context.Context, cl *Client, machines []model.Machine, j *m
 	}
 
 	snapSHA, err := gitship.SnapshotCommit(repoRoot)
+	if err != nil && windows {
+		return nil, fmt.Errorf("snapshot %s for its Windows VM: %w", filepath.Base(repoRoot), err)
+	}
 	if err != nil {
 		runHere(j, "Takt couldn't snapshot "+filepath.Base(repoRoot)+" ("+err.Error()+")", "")
 		return sealSecrets(cfg, repoRoot, machines, j), nil
@@ -127,8 +133,9 @@ func ShipProject(ctx context.Context, cl *Client, machines []model.Machine, j *m
 		container.MeasureSidecars(repoRoot, spec)
 		j.Container = spec
 	}
-	// [prepare] runs before the job, in its container or macOS VM.
-	if cfg != nil && j.PrepareCmd == "" {
+	// [prepare] runs before the job, in its container or macOS VM. It is
+	// a POSIX shell command, which a Windows VM's cmd.exe wouldn't run.
+	if cfg != nil && j.PrepareCmd == "" && !windows {
 		j.PrepareCmd = cfg.Prepare.Command
 	}
 	return sealSecrets(cfg, repoRoot, machines, j), nil
