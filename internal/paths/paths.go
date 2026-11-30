@@ -85,7 +85,12 @@ func stateDir(e env) string {
 		}
 		dir = filepath.Join(base, "takt")
 	}
-	if legacy := legacyStateDir(e); dir != legacy && !e.exists(dir) && e.exists(legacy) {
+	// A machine set up before Takt used the OS's own state dir keeps its
+	// old one: its worker key, tokens and database live there. Something
+	// may create the new dir early (a cache or probe file), so its mere
+	// existence must not switch an upgraded machine over; only a worker key
+	// or database of its own does.
+	if legacy := legacyStateDir(e); dir != legacy && e.exists(legacy) && !e.exists(filepath.Join(dir, "worker.key")) && !e.exists(filepath.Join(dir, "takt.db")) {
 		return legacy
 	}
 	return dir

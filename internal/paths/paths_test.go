@@ -75,8 +75,13 @@ func TestLegacyStateDirKept(t *testing.T) {
 		if got := stateDir(fakeEnv(tc.goos, tc.vars, legacy)); got != legacy {
 			t.Errorf("%s: with only the old directory, state %q, want %q", tc.goos, got, legacy)
 		}
-		if got := stateDir(fakeEnv(tc.goos, tc.vars, legacy, tc.new)); got != tc.new {
-			t.Errorf("%s: with both, state %q, want %q", tc.goos, got, tc.new)
+		// The new dir appearing (a cache or probe file) doesn't switch an
+		// upgraded machine over: on 2026-11-30 a Mac lost its worker key so.
+		if got := stateDir(fakeEnv(tc.goos, tc.vars, legacy, tc.new)); got != legacy {
+			t.Errorf("%s: with an empty new dir, state %q, want %q", tc.goos, got, legacy)
+		}
+		if got := stateDir(fakeEnv(tc.goos, tc.vars, legacy, tc.new, tc.new+"/worker.key")); got != tc.new {
+			t.Errorf("%s: with a worker key in the new dir, state %q, want %q", tc.goos, got, tc.new)
 		}
 	}
 }
