@@ -209,7 +209,7 @@ func TestInteractiveModeWithoutTheContainerSetup(t *testing.T) {
 // it; the worker applies the remembered mode again when it starts.
 func TestWorkerInteractiveCallAndReapplyOnStart(t *testing.T) {
 	calls, _, _ := fakeInteractive(t, true)
-	interactive := workerCalls("gpubox")["interactive"]
+	interactive := Calls("gpubox")["interactive"]
 	if _, err := interactive(context.Background(), []string{"maybe"}, nil, nil); err == nil {
 		t.Fatal("took a bad argument")
 	}

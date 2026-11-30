@@ -40,7 +40,7 @@ func got(ch chan string) string {
 func TestAnIdleAutoSleepMachineSleepsAndQueuedWorkWakesIt(t *testing.T) {
 	c, slept, woke := powerCoord(t)
 	now := time.Now()
-	gpubox := model.Machine{Name: "gpubox", OS: "linux", Link: true, Online: true, Cores: 12, MemTotalMB: 31000, MemAvailMB: 28000,
+	gpubox := model.Machine{Name: "gpubox", OS: "linux", Online: true, Cores: 12, MemTotalMB: 31000, MemAvailMB: 28000,
 		Features: []string{"linux"}, Power: ready(), AutoSleep: true}
 	c.mu.Lock()
 	c.powerTickLocked([]model.Machine{gpubox}, nil, nil, nil, now) // first sight: idle counts from now
@@ -67,11 +67,11 @@ func TestMachinesThatMustStayAwakeDont(t *testing.T) {
 	c, slept, _ := powerCoord(t)
 	now := time.Now()
 	long := now.Add(-2 * AutoSleepAfter)
-	busy := model.Machine{Name: "busy", Link: true, Online: true, Power: ready(), AutoSleep: true}
-	off := model.Machine{Name: "off", Link: true, Online: true, Power: ready()} // auto-sleep not on
-	unwakeable := model.Machine{Name: "mac", Link: true, Online: true, AutoSleep: true,
+	busy := model.Machine{Name: "busy", Online: true, Power: ready(), AutoSleep: true}
+	off := model.Machine{Name: "off", Online: true, Power: ready()} // auto-sleep not on
+	unwakeable := model.Machine{Name: "mac", Online: true, AutoSleep: true,
 		Power: &power.Info{CanSuspend: true, Reason: "USB adapter", Fix: "built-in port"}}
-	wanted := model.Machine{Name: "wanted", OS: "linux", Link: true, Online: true, Cores: 8, MemTotalMB: 16000, MemAvailMB: 15000,
+	wanted := model.Machine{Name: "wanted", OS: "linux", Online: true, Cores: 8, MemTotalMB: 16000, MemAvailMB: 15000,
 		Features: []string{"linux"}, Power: ready(), AutoSleep: true}
 	c.mu.Lock()
 	c.lastBusy = map[string]time.Time{"busy": long, "off": long, "mac": long, "wanted": long}
@@ -86,14 +86,15 @@ func TestMachinesThatMustStayAwakeDont(t *testing.T) {
 
 func TestSleepRefusesWithTheFix(t *testing.T) {
 	c, _, _ := powerCoord(t)
-	_ = c.store.UpsertMachine(model.Machine{Name: "build-mac", Link: true, Online: true,
+	_ = c.store.UpsertMachine(model.Machine{Name: "build-mac", Online: true,
 		Power: &power.Info{CanSuspend: true, Reason: "it reaches the LAN through USB 10/100/1G/2.5G LAN", Fix: "plug the network cable into the Mac's built-in Ethernet port (en0)"}})
 	if err := c.Sleep("build-mac"); err == nil || !strings.Contains(err.Error(), "isn't connected") {
 		t.Fatalf("not connected: %v", err) // no link in this test
 	}
-	err := c.Sleep("local")
+	_ = c.store.UpsertMachine(model.Machine{Name: "workstation", Coordinator: true, Online: true})
+	err := c.Sleep("workstation")
 	if err == nil || !strings.Contains(err.Error(), "never sleeps") {
-		t.Fatalf("local: %v", err)
+		t.Fatalf("the coordinator's machine: %v", err)
 	}
 	if err := c.SetAutoSleep("build-mac", true, "a test"); err == nil || !strings.Contains(err.Error(), "built-in Ethernet port") {
 		t.Fatalf("auto-sleep on an unwakeable Mac: %v", err)
@@ -108,9 +109,9 @@ func TestAWakePacketIsSentFromTheSleepersNetwork(t *testing.T) {
 	pw := func(bcast string) *power.Info {
 		return &power.Info{Wakeable: true, MAC: "30:c5:99:a8:ed:44", Broadcast: bcast}
 	}
-	home := model.Machine{Name: "gpubox", Link: true, Power: pw("192.168.50.255")}
-	away := model.Machine{Name: "office-pc", Link: true, Power: pw("10.0.0.255")}
-	buddy := model.Machine{Name: "office-mac", Link: true, Online: true, Power: pw("10.0.0.255")}
+	home := model.Machine{Name: "gpubox", Power: pw("192.168.50.255")}
+	away := model.Machine{Name: "office-pc", Power: pw("10.0.0.255")}
+	buddy := model.Machine{Name: "office-mac", Online: true, Power: pw("10.0.0.255")}
 	machines := []model.Machine{home, away, buddy}
 
 	if r, err := wakeSender(home, "192.168.50.255", machines, on); err != nil || r != "" {
@@ -184,7 +185,7 @@ func mustStat(t *testing.T, p string) os.FileInfo {
 func TestAnAutoSleepMachineThatDozedOffIsWokenForWork(t *testing.T) {
 	c, _, woke := powerCoord(t)
 	now := time.Now()
-	mac := model.Machine{Name: "build-mac", OS: "darwin", Link: true, Online: false, Cores: 10, MemTotalMB: 16384,
+	mac := model.Machine{Name: "build-mac", OS: "darwin", Online: false, Cores: 10, MemTotalMB: 16384,
 		Features: []string{"darwin", "macos-vm"}, Power: ready(), AutoSleep: true}
 	job := model.Job{ID: "j", Needs: model.Needs{Cores: 2, MemMB: 4096, Features: []string{"darwin"}}}
 	c.mu.Lock()

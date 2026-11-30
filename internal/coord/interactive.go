@@ -5,11 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"time"
 
 	"takt.now/takt/internal/model"
-	"takt.now/takt/internal/worker"
 )
 
 // SetInteractive turns a machine's Interactive mode on or off and logs who
@@ -87,18 +85,8 @@ func (c *Coordinator) applyInteractive(name string) {
 
 var errNotConnected = errors.New("not connected")
 
-// applyInteractiveOn applies Interactive mode on m: in this process for the
-// coordinator's own machine, over the link for a joined one.
+// applyInteractiveOn applies Interactive mode on m, over its link.
 func (c *Coordinator) applyInteractiveOn(ctx context.Context, m model.Machine, on bool) error {
-	if m.SSHHost == "local" {
-		if !c.ownsThisMachine() {
-			return nil
-		}
-		for _, l := range worker.ApplyInteractive(on) {
-			fmt.Fprintf(os.Stderr, "takt: %s Interactive mode: %s\n", m.Name, l)
-		}
-		return nil
-	}
 	if c.hub == nil || !c.hub.Connected(m.Name) {
 		return errNotConnected
 	}
@@ -114,28 +102,4 @@ func (c *Coordinator) applyInteractiveOn(ctx context.Context, m model.Machine, o
 		fmt.Fprintf(os.Stderr, "takt: %s Interactive mode: %s\n", m.Name, l)
 	}
 	return nil
-}
-
-// ownsThisMachine says whether this coordinator is the one this machine
-// runs, keeping its state where Takt's does (TAKT_STATE_DIR or the OS's
-// default). Another one here, a test's, has a state dir of its own, and
-// must leave the host's shared slices and running jobs alone.
-func (c *Coordinator) ownsThisMachine() bool {
-	return filepath.Clean(c.stateDir) == filepath.Clean(DefaultStateDir())
-}
-
-// applyLocalInteractive applies the Interactive mode of the
-// coordinator's own machine when the coordinator starts (its slice
-// weights are gone after a reboot); joined machines get theirs as they
-// connect.
-func (c *Coordinator) applyLocalInteractive() {
-	ms, err := c.store.ListMachines()
-	if err != nil {
-		return
-	}
-	for _, m := range ms {
-		if m.SSHHost == "local" {
-			c.applyInteractive(m.Name)
-		}
-	}
 }

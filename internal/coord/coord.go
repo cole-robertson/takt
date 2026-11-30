@@ -91,7 +91,6 @@ type Coordinator struct {
 	linkPin         string
 	linkPort        string
 	registry        *registry.Server
-	registryToken   string                  // jobs on the coordinator's own machine use it
 	wokeAt          map[string]time.Time    // when Takt last sent a machine a wake packet
 	lastBusy        map[string]time.Time    // when a machine last ran a job, for auto-sleep
 	sleepFn         func(name string) error // tests replace Sleep and Wake in the power tick
@@ -155,15 +154,6 @@ func New(cfg Config) (*Coordinator, error) {
 		tickCh:          make(chan struct{}, 1),
 		stopCh:          make(chan struct{}),
 	}
-	// Ensure local machine exists on startup.
-	local := worker.Probe("local", "local")
-	c.recordTelemetry(local)
-	local.Telemetry = nil
-	local.History = nil
-	if existing, ok, _ := st.GetMachine("local"); ok {
-		local.PausedSince = existing.PausedSince
-	}
-	_ = st.UpsertMachine(local)
 	c.loadSealed()
 	c.tokens = &tokenStore{path: filepath.Join(cfg.StateDir, "tokens.json")}
 	c.hub = &link.Hub{Auth: c.tokens.auth, OnConnect: c.linkConnected, OnDisconnect: c.linkDisconnected}
@@ -240,74 +230,30 @@ func (c *Coordinator) isStopping() bool {
 	return s
 }
 
-func useLocalDetached() bool {
-	if os.Getenv("TAKT_WORKER_BIN") != "" {
-		return true
-	}
-	exe, err := os.Executable()
+// reattachRunningJobs resumes log streaming and result collection for the
+// jobs left running on machine (every machine when it is "") across a
+// coordinator restart: they kept running on their workers.
+func (c *Coordinator) reattachRunningJobs(machine string) {
+	running, err := c.store.ListJobsByStates(model.StateRunning)
 	if err != nil {
-		return false
+		return
 	}
-	return !strings.HasSuffix(exe, ".test")
-}
-
-// reattachRunningJobs resumes log streaming and result collection for any jobs
-// left in StateRunning across a coordinator restart, and adopts any active local
-// Takt scopes whose DB state was prematurely cleared.
-func (c *Coordinator) reattachRunningJobs() {
-	reattached := map[string]bool{}
-	if running, err := c.store.ListJobsByStates(model.StateRunning); err == nil {
-		for _, j := range running {
-			m, ok, _ := c.store.GetMachine(j.Machine)
-			if !ok {
-				continue
-			}
-			offset := readAttachOffset(j.LogPath)
-			capMem := j.Needs.MemMB
-			if j.ReservedMemMB > capMem {
-				capMem = j.ReservedMemMB
-			}
-			if capMem <= 0 {
-				capMem = sched.DefaultMemMB
-			}
-			reattached[j.ID] = true
-			go c.attachAndFinish(j, m, offset, capMem)
+	for _, j := range running {
+		if machine != "" && j.Machine != machine {
+			continue
 		}
-	}
-
-	// Adopt any still-active local systemd job scopes that were orphaned by an earlier restart.
-	if local, ok, _ := c.store.GetMachine("local"); ok {
-		for _, sc := range worker.ActiveLocalJobScopes() {
-			if reattached[sc.JobID] {
-				continue
-			}
-			j, found, _ := c.store.GetJob(sc.JobID)
-			if !found || j.State == model.StateCancelled || worker.AttemptFinished(sc.JobID, sc.Attempt) || sc.Attempt < j.Attempt() {
-				// A finished attempt's scope only holds what it left behind,
-				// and an earlier attempt was replaced (its machine was
-				// stopped, or it is being retried): the reaper stops both.
-				continue
-			}
-			j.State = model.StateRunning
-			j.Machine = "local"
-			if j.Retries = sc.Attempt - j.Requeues; j.Retries < 0 {
-				j.Requeues, j.Retries = sc.Attempt, 0
-			}
-			j.EndedAt = time.Time{}
-			j.Reason = ""
-			j.WasteCause = ""
-			_ = c.store.SaveJob(j)
-			offset := readAttachOffset(j.LogPath)
-			capMem := j.Needs.MemMB
-			if j.ReservedMemMB > capMem {
-				capMem = j.ReservedMemMB
-			}
-			if capMem <= 0 {
-				capMem = sched.DefaultMemMB
-			}
-			reattached[j.ID] = true
-			go c.attachAndFinish(j, local, offset, capMem)
+		if machine == "" && j.Machine == legacyLocal {
+			continue // reattached once the coordinator's own worker joins (adoptLegacyLocal)
 		}
+		m, ok, _ := c.store.GetMachine(j.Machine)
+		if !ok {
+			continue
+		}
+		capMem := max(j.Needs.MemMB, j.ReservedMemMB)
+		if capMem <= 0 {
+			capMem = sched.DefaultMemMB
+		}
+		go c.attachAndFinish(j, m, readAttachOffset(j.LogPath), capMem)
 	}
 }
 
@@ -394,12 +340,6 @@ func (c *Coordinator) reapAllMachines() {
 			switch {
 			case c.reapFn != nil:
 				reaped, err = c.reapFn(ctx, m, keep[m.Name], ReapGrace)
-			case m.SSHHost == "local":
-				set := map[string]bool{}
-				for _, k := range keep[m.Name] {
-					set[k] = true
-				}
-				reaped = worker.Reap(set, ReapGrace, c.id).Reaped
 			default:
 				var res worker.ReapResult
 				res, err = c.remoteFor(m).ReapJobs(ctx, keep[m.Name], ReapGrace, c.id)
@@ -423,9 +363,7 @@ func (c *Coordinator) triggerTick() {
 // StartLoops runs the background scheduler, reattaches running jobs, and starts the machine prober.
 func (c *Coordinator) StartLoops() {
 	c.migrateCapabilities()
-	c.reattachRunningJobs()
-	go c.applyLocalInteractive()
-	go c.applyLocalCapabilities()
+	c.reattachRunningJobs("")
 	go func() {
 		t := time.NewTicker(2 * time.Second)
 		defer t.Stop()
@@ -490,8 +428,6 @@ func (c *Coordinator) probeAllMachines() {
 	var wg sync.WaitGroup
 	for _, m := range machines {
 		switch {
-		case m.SSHHost == "local":
-			c.storeLocalProbe(m, worker.Probe(m.Name, "local"))
 		case c.hub.Connected(m.Name):
 			c.mu.Lock()
 			busy := c.probing[m.Name]
@@ -508,7 +444,7 @@ func (c *Coordinator) probeAllMachines() {
 				delete(c.probing, m.Name)
 				c.mu.Unlock()
 			}()
-		case m.Link && m.Online && time.Since(c.startedAt) > ReconnectGrace:
+		case m.Online && time.Since(c.startedAt) > ReconnectGrace:
 			// Not back since the coordinator started.
 			c.markOffline(m.Name)
 		}
@@ -574,32 +510,6 @@ func (c *Coordinator) markOffline(name string) {
 	_ = c.store.UpsertMachine(m)
 }
 
-// storeLocalProbe records a probe of the coordinator's own machine.
-func (c *Coordinator) storeLocalProbe(m, updated model.Machine) {
-	c.recordTelemetry(updated)
-	updated.Telemetry = nil
-	updated.History = nil
-	updated.ShutDownAt = m.ShutDownAt
-	if updated.Power != nil && m.Power != nil && !power.PlausibleMAC(updated.Power.MAC) && power.PlausibleMAC(m.Power.MAC) {
-		// A probe taken while the machine went to sleep can report a
-		// placeholder address; keep the one a wake packet reaches.
-		updated.Power.MAC, updated.Power.Iface, updated.Power.Broadcast = m.Power.MAC, m.Power.Iface, m.Power.Broadcast
-	}
-	if cur, ok, _ := c.store.GetMachine(m.Name); ok {
-		keepCoordinatorFields(&updated, cur)
-	}
-	decided := settleCapabilities(&updated)
-	if updated.Version == "" {
-		updated.Version = m.Version
-	}
-	updated.Online = true
-	updated.OfflineSince = time.Time{}
-	_ = c.store.UpsertMachine(updated)
-	if decided {
-		go c.applyCapabilities(m.Name, false) // in this process: decided by this probe
-	}
-}
-
 // CheckAgain probes a machine now, detecting its power settings afresh
 // (someone just installed the polkit rule or turned Wake-on-LAN on), and
 // returns it as status shows it.
@@ -608,15 +518,11 @@ func (c *Coordinator) CheckAgain(name string) (model.MachineStatus, error) {
 	if err != nil {
 		return model.MachineStatus{}, err
 	}
-	if m.SSHHost == "local" {
-		c.storeLocalProbe(m, worker.ProbeWith(m.Name, "local", true))
-	} else {
-		if !m.Online {
-			return model.MachineStatus{}, fmt.Errorf("%s is %s; check again once it is back", m.Name, m.MachineState())
-		}
-		if err := c.probeRemote(m, true); err != nil {
-			return model.MachineStatus{}, fmt.Errorf("checking %s: %w", m.Name, err)
-		}
+	if !m.Online {
+		return model.MachineStatus{}, fmt.Errorf("%s is %s; check again once it is back", m.Name, m.MachineState())
+	}
+	if err := c.probeRemote(m, true); err != nil {
+		return model.MachineStatus{}, fmt.Errorf("checking %s: %w", m.Name, err)
 	}
 	st, err := c.Status()
 	if err != nil {
@@ -644,7 +550,7 @@ func (c *Coordinator) Submit(j model.Job) (model.Job, error) {
 	if !j.Here && j.SnapshotRef == "" && j.WorkDir != "" {
 		j.Here = true
 	}
-	if err := placeByNeeds(&j); err != nil {
+	if err := placeByNeeds(&j, c.selfName()); err != nil {
 		return j, err
 	}
 	// Needs left at 0 mean "size me": sched.EffectiveNeeds learns them from
@@ -964,29 +870,6 @@ func (c *Coordinator) runJob(j model.Job, m model.Machine) {
 		return // ran on a worker of its own in its VM; else the host's SSH runner takes it
 	}
 
-	if m.SSHHost == "local" {
-		req = c.withRegistry(req)
-		if worker.IsJobScopeActive(j.ID, j.Attempt()) {
-			// Scope is already running (never start a second copy); adopt and attach.
-			offset := readAttachOffset(j.LogPath)
-			_ = logFile.Close()
-			c.attachAndFinish(j, m, offset, capMem)
-			return
-		}
-		if useLocalDetached() {
-			if err := worker.StartDetached(req); err != nil {
-				c.handleInfraFailure(j, m, "start detached local: "+err.Error(), 0)
-				return
-			}
-			_ = logFile.Close()
-			c.attachAndFinish(j, m, 0, capMem)
-			return
-		}
-		res := worker.RunExec(ctx, req, logFile)
-		c.completeJobExecution(ctx, j, m, res, capMem, logFile)
-		return
-	}
-
 	if j.SnapshotRef != "" && j.RepoID != "" {
 		shipStart := time.Now()
 		if err := c.shipBundle(ctx, m, j); err != nil {
@@ -995,7 +878,7 @@ func (c *Coordinator) runJob(j model.Job, m model.Machine) {
 		}
 		j.ShipSec = time.Since(shipStart).Seconds()
 		_ = c.store.SaveJob(j)
-		// Remote worker fetches from its local mirror (already populated by shipBundleOverSSH).
+		// The worker checks out from its mirror, which the bundle filled.
 		req.RemoteGitURL = ""
 	}
 	if err := c.remoteFor(m).StartDetachedJob(ctx, req); err != nil {
@@ -1097,54 +980,37 @@ func (c *Coordinator) attachAndFinish(j model.Job, m model.Machine, offset int64
 	defer logFile.Close()
 
 	var res worker.ExecResult
-	if m.SSHHost == "local" {
-		var ok bool
-		res, ok = worker.Attach(ctx, j.ID, j.Attempt(), offset, &countingWriter{w: logFile, base: offset, path: attachOffsetPath(j.LogPath)})
-		if !ok {
-			if ctx.Err() == context.DeadlineExceeded && !c.isStopping() {
-				c.stopOnWorker(m, j.ID)
-				c.finishJob(j.ID, model.StateFailed, 124, 0, 0, 0, fmt.Sprintf("timeout after %ds", j.TimeoutSec), "infra", m)
-			}
-			// Context cancelled (coordinator shutting down for restart or job cancelled externally).
-			return
+	for {
+		cw := &countingWriter{w: logFile, base: offset, path: attachOffsetPath(j.LogPath)}
+		res = c.remoteFor(m).AttachJob(ctx, j.ID, j.Attempt(), offset, cw)
+		offset += cw.n
+		// A dropped link (the worker restarting to update, a network blip)
+		// leaves the job running on the worker: attach again once the
+		// worker is back, rather than run the job a second time elsewhere.
+		if !strings.HasPrefix(res.InfraError, "link:") || ctx.Err() != nil || c.isStopping() {
+			break
 		}
-	} else {
-		for {
-			cw := &countingWriter{w: logFile, base: offset, path: attachOffsetPath(j.LogPath)}
-			res = c.remoteFor(m).AttachJob(ctx, j.ID, j.Attempt(), offset, cw)
-			offset += cw.n
-			// A dropped link (the worker restarting to update, a network blip)
-			// leaves the job running on the worker: attach again once the
-			// worker is back, rather than run the job a second time elsewhere.
-			if !m.Link || !strings.HasPrefix(res.InfraError, "link:") || ctx.Err() != nil || c.isStopping() {
-				break
-			}
-			fmt.Fprintf(logFile, "\ntakt: lost the link to %s; the job keeps running there, waiting for it to reconnect\n", m.Name)
-			if !c.waitLinked(ctx, m.Name, LinkReattachWait) {
-				break
-			}
+		fmt.Fprintf(logFile, "\ntakt: lost the link to %s; the job keeps running there, waiting for it to reconnect\n", m.Name)
+		if !c.waitLinked(ctx, m.Name, LinkReattachWait) {
+			break
 		}
-		if c.isStopping() {
-			// Leave StateRunning in SQLite so the next coordinator reattaches on startup.
-			return
-		}
-		if ctx.Err() == context.DeadlineExceeded {
-			c.stopOnWorker(m, j.ID)
-			c.finishJob(j.ID, model.StateFailed, 124, 0, 0, 0, fmt.Sprintf("timeout after %ds", j.TimeoutSec), "infra", m)
-			return
-		}
+	}
+	if c.isStopping() {
+		// Leave StateRunning in SQLite so the next coordinator reattaches on startup.
+		return
+	}
+	if ctx.Err() == context.DeadlineExceeded {
+		c.stopOnWorker(m, j.ID)
+		c.finishJob(j.ID, model.StateFailed, 124, 0, 0, 0, fmt.Sprintf("timeout after %ds", j.TimeoutSec), "infra", m)
+		return
 	}
 	c.completeJobExecution(ctx, j, m, res, capMem, logFile)
 }
 
 func (c *Coordinator) stopOnWorker(m model.Machine, jobID string) {
-	if m.SSHHost == "local" {
-		_ = worker.Stop(jobID)
-	} else {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		_ = c.remoteFor(m).StopJob(ctx, jobID)
-		cancel()
-	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	_ = c.remoteFor(m).StopJob(ctx, jobID)
+	cancel()
 }
 
 func (c *Coordinator) completeJobExecution(ctx context.Context, j model.Job, m model.Machine, res worker.ExecResult, capMem int, logFile *os.File) {
@@ -1488,17 +1354,16 @@ func (c *Coordinator) Status() (model.StatusSummary, error) {
 		item.State = m.MachineState()
 		item.Runs = m.Capabilities()
 		item.InteractiveOn, item.InteractiveCores, item.InteractiveMemMB = m.InteractiveMode(), sched.InteractiveCores(m), sched.InteractiveMem(m)
-		if m.Name != "local" && m.SSHHost != "local" {
+		if !m.Coordinator {
 			item.SleepWhyNot = m.Power.WhyNot()
 		}
 		u := usageByMachine[m.Name]
 		item.RunningJobs, item.ReservedCores, item.ReservedMemMB = u.Jobs, u.Cores, u.MemMB
 		ms = append(ms, item)
 	}
-	// Always place the local machine first, then the rest alphabetically.
+	// The coordinator's own machine first, then the rest alphabetically.
 	sort.SliceStable(ms, func(i, j int) bool {
-		li := ms[i].SSHHost == "local" || ms[i].Name == "local"
-		lj := ms[j].SSHHost == "local" || ms[j].Name == "local"
+		li, lj := ms[i].Coordinator, ms[j].Coordinator
 		if li != lj {
 			return li
 		}
@@ -1648,6 +1513,10 @@ func (c *Coordinator) addRoutes(mux *http.ServeMux, remote bool) {
 	mux.HandleFunc("POST /join-command", withVersion(admin(func(w http.ResponseWriter, r *http.Request) {
 		lines, err := c.JoinCommand()
 		writeJSON(w, map[string]any{"line": lines.Sh, "windows_line": lines.PowerShell, "hosts": linkHosts()}, err)
+	})))
+	mux.HandleFunc("POST /join-self", withVersion(admin(func(w http.ResponseWriter, r *http.Request) {
+		cfg, err := c.joinSelf(r.URL.Query().Get("name"))
+		writeJSON(w, cfg, err)
 	})))
 	mux.HandleFunc("POST /machines/{name}/sleep", withVersion(func(w http.ResponseWriter, r *http.Request) {
 		err := c.Sleep(r.PathValue("name"))

@@ -11,34 +11,33 @@ import (
 // needs: agents that could pin always did, and the other machines idled.
 var ErrPinnedToMachine = errors.New("Takt places jobs by what they need; ask for a capability like darwin or cuda instead of a machine (or --here for this machine's running services)")
 
+// ErrNoWorkerHere refuses a --here job on a coordinator whose own machine
+// runs no worker to run it.
+var ErrNoWorkerHere = errors.New("this machine runs no Takt worker to run --here jobs; run takt setup")
+
 // placeByNeeds turns a submission into needs Takt can place: it refuses
-// machine pins, makes --here (and its old spelling, the local feature) run on
-// the submitting machine, and turns an operator pin (Takt's own canary) into
-// the internal machine pin.
-func placeByNeeds(j *model.Job) error {
+// machine pins, makes --here run on the submitting machine (self, when it
+// came over the coordinator's own socket), and turns an operator pin
+// (Takt's own canary) into the internal machine pin.
+func placeByNeeds(j *model.Job, self string) error {
 	var feats []string
 	// The old plain gpu means cuda (the client said so on stderr).
 	canon, _ := model.CanonicalFeatures(j.Needs.Features)
 	for _, f := range canon {
-		switch {
-		case strings.HasPrefix(f, "on:"):
+		if strings.HasPrefix(f, "on:") {
 			return ErrPinnedToMachine
-		case f == "local":
-			j.Here = true
-		default:
-			feats = append(feats, f)
 		}
+		feats = append(feats, f)
 	}
 	if j.Here {
-		if j.Submitter != "" {
-			// Submitted from another joined machine over HTTPS: it runs
-			// there, on that machine's own worker, in its checkout.
-			feats = append(feats, "on:"+j.Submitter)
-		} else {
-			// Submitted over the coordinator's own socket: "local" is that
-			// machine's feature.
-			feats = append(feats, "local")
+		on := j.Submitter // another joined machine, over HTTPS
+		if on == "" {
+			on = self
 		}
+		if on == "" {
+			return ErrNoWorkerHere
+		}
+		feats = append(feats, "on:"+on)
 	}
 	if j.PinMachine != "" {
 		feats = append(feats, "on:"+j.PinMachine)
@@ -53,8 +52,6 @@ func describeNeeds(features []string, here bool) string {
 	var parts []string
 	for _, f := range features {
 		switch {
-		case f == "local":
-			parts = append(parts, "runs here")
 		case here && strings.HasPrefix(f, "on:"):
 			parts = append(parts, "runs here on "+strings.TrimPrefix(f, "on:"))
 		case strings.HasPrefix(f, "on:"):

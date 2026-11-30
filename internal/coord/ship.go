@@ -13,7 +13,6 @@ import (
 	"strings"
 
 	"takt.now/takt/internal/model"
-	"takt.now/takt/internal/paths"
 )
 
 // SubmitRequest wraps model.Job with in-memory sealed secrets (never persisted).
@@ -50,50 +49,14 @@ func (c *Coordinator) collectArtifacts(ctx context.Context, m model.Machine, j m
 	if len(j.Artifacts) == 0 || j.WorkDir == "" {
 		return nil, nil
 	}
+	if j.Here {
+		return nil, nil // it ran in WorkDir, so its files are already in place
+	}
 	if j.Submitter != "" {
 		// WorkDir is a path on the submitting machine, not on this one.
-		if j.Here {
-			return nil, nil // it ran there, so its files are already in place
-		}
 		return nil, fmt.Errorf("artifacts aren't copied back to %s yet: it submitted over the network", j.Submitter)
 	}
-	if m.SSHHost == "local" {
-		srcRoot := j.WorkDir
-		if j.SnapshotRef != "" && j.RepoID != "" {
-			cand := filepath.Join(paths.CacheDir(), "worktrees", j.RepoID, j.ID)
-			if st, err := os.Stat(cand); err == nil && st.IsDir() {
-				srcRoot = cand
-			}
-		}
-		var collected []string
-		for _, pat := range j.Artifacts {
-			matches, err := filepath.Glob(filepath.Join(srcRoot, pat))
-			if err != nil {
-				continue
-			}
-			for _, src := range matches {
-				st, err := os.Stat(src)
-				if err != nil || st.IsDir() {
-					continue
-				}
-				rel, err := filepath.Rel(srcRoot, src)
-				if err != nil || strings.HasPrefix(rel, "..") {
-					continue
-				}
-				data, err := os.ReadFile(src)
-				if err != nil {
-					return collected, err
-				}
-				if err := writeArtifact(j.WorkDir, rel, data); err != nil {
-					return collected, err
-				}
-				collected = append(collected, rel)
-			}
-		}
-		return collected, nil
-	}
-
-	// A remote worker sends matching files back as a gzipped tar.
+	// The worker sends matching files back as a gzipped tar.
 	repoID, jobID := "", ""
 	if j.SnapshotRef != "" && j.RepoID != "" {
 		repoID, jobID = j.RepoID, j.ID

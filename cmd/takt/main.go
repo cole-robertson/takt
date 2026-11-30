@@ -236,8 +236,7 @@ func runServe(stateDir string, args []string) {
 		}()
 		fmt.Printf("takt workers dial in on %s\n", *linkAddr)
 	}
-	go c.KeepLocalWindowsImage(ctx) // this machine's Windows image, when it can run Windows VMs
-	go c.KeepDisksTidy(ctx)         // this machine's disks, and the registry's garbage, hourly
+	go c.CollectRegistryGarbage(ctx)
 	fmt.Printf("takt coordinator listening on %s\n", coord.SocketPath(stateDir))
 	if err := c.ServeUnix(ctx); err != nil {
 		fatal(err)
@@ -294,8 +293,29 @@ func runMachineSetup(args []string) {
 	if err := install.Init(exe); err != nil {
 		fatal(err)
 	}
-	if hint := worker.ContainersSetupHint(); hint != "" {
+	if err := joinOwnWorker(coord.DefaultStateDir()); err != nil {
+		fmt.Fprintf(os.Stderr, "takt: this machine's worker didn't join: %v (run takt setup again once the coordinator is up)\n", err)
+	} else if hint := worker.ContainersSetupHint(); hint != "" {
 		fmt.Println(hint)
+	}
+}
+
+// joinOwnWorker joins this machine's worker to the coordinator just set up,
+// over loopback, so this machine runs jobs like every other.
+func joinOwnWorker(stateDir string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	client := coord.NewClient(stateDir)
+	for {
+		cfg, err := client.JoinSelf(ctx, worker.DefaultMachineName())
+		if err == nil {
+			return worker.Join(cfg)
+		}
+		select {
+		case <-ctx.Done():
+			return err // the service is still starting, or isn't running
+		case <-time.After(time.Second):
+		}
 	}
 }
 
@@ -671,12 +691,10 @@ func fatal(err error) {
 	os.Exit(1)
 }
 
+// displayMachineName names a machine, marking the coordinator's own.
 func displayMachineName(m model.Machine) string {
-	if m.SSHHost == "local" || m.Name == "local" {
-		if m.Hostname != "" {
-			return m.Hostname + " (local)"
-		}
-		return "local"
+	if m.Coordinator {
+		return m.Name + " (coordinator)"
 	}
 	return m.Name
 }

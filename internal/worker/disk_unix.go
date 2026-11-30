@@ -1051,10 +1051,6 @@ func keepDisksTidy(ctx context.Context) {
 	}
 }
 
-// KeepDisksTidy is keepDisksTidy for the coordinator's own machine, which
-// runs no worker service.
-func KeepDisksTidy(ctx context.Context) { keepDisksTidy(ctx) }
-
 // tidyBeforeJob runs a pass before a job builds or starts when a disk it
 // writes to has less than keepFreePercent free.
 func tidyBeforeJob(out io.Writer) {

@@ -300,6 +300,14 @@ func (c *Client) JoinCommand(ctx context.Context) (JoinLines, []string, error) {
 	return JoinLines{Sh: out.Line, PowerShell: out.WindowsLine}, out.Hosts, err
 }
 
+// JoinSelf is the worker config that joins the coordinator's own machine,
+// as name, from its socket.
+func (c *Client) JoinSelf(ctx context.Context, name string) (link.WorkerConfig, error) {
+	var cfg link.WorkerConfig
+	err := c.doJSON(ctx, "POST", "/join-self?name="+url.QueryEscape(name), nil, &cfg)
+	return cfg, err
+}
+
 // RemoveMachine forgets a machine and revokes its tokens.
 func (c *Client) RemoveMachine(ctx context.Context, name string) error {
 	return c.doJSON(ctx, "DELETE", "/machines/"+url.PathEscape(name), nil, nil)

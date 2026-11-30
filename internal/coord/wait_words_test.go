@@ -13,17 +13,17 @@ import (
 // Linux VM is full.
 func fullFleet() ([]model.MachineStatus, map[string]sched.Usage) {
 	ms := []model.MachineStatus{
-		{Machine: model.Machine{Name: "local", Hostname: "workstation", SSHHost: "local", OS: "linux", Cores: 24, CPUUsePct: 90, MemTotalMB: 61440, MemAvailMB: 40000, Online: true,
-			Features: []string{"linux", "local"}, Docker: &model.DockerEngine{CPUs: 24, MemMB: 61440}}},
+		{Machine: model.Machine{Name: "workstation", Hostname: "workstation", Coordinator: true, OS: "linux", Cores: 24, CPUUsePct: 90, MemTotalMB: 61440, MemAvailMB: 40000, Online: true,
+			Features: []string{"linux"}, Docker: &model.DockerEngine{CPUs: 24, MemMB: 61440}}},
 		{Machine: model.Machine{Name: "gpubox", Hostname: "gpubox", OS: "linux", Cores: 12, MemTotalMB: 32768, MemAvailMB: 20000, Online: true,
 			Features: []string{"linux"}, Docker: &model.DockerEngine{CPUs: 12, MemMB: 32768}}},
-		{Machine: model.Machine{Name: "build-mac", OS: "darwin", Link: true, Cores: 10, MemTotalMB: 16384, MemAvailMB: 9000, Online: true,
+		{Machine: model.Machine{Name: "build-mac", OS: "darwin", Cores: 10, MemTotalMB: 16384, MemAvailMB: 9000, Online: true,
 			Features: []string{"darwin", "macos-vm"}, Docker: &model.DockerEngine{CPUs: 8, MemMB: 8192}}},
 	}
 	usage := map[string]sched.Usage{
-		"local":     {Cores: 24, MemMB: 20480, Jobs: 3},
-		"gpubox":    {Cores: 12, MemMB: 8192, Jobs: 2},
-		"build-mac": {VMMemMB: 8192, Jobs: 2},
+		"workstation": {Cores: 24, MemMB: 20480, Jobs: 3},
+		"gpubox":      {Cores: 12, MemMB: 8192, Jobs: 2},
+		"build-mac":   {VMMemMB: 8192, Jobs: 2},
 	}
 	return ms, usage
 }
@@ -64,7 +64,7 @@ func TestPinnedWaitReasonNamesTheMachineOnce(t *testing.T) {
 	now := time.Now()
 	ms, usage := fullFleet()
 	canary := model.Job{ID: "c", Kind: "canary", PinMachine: "build-mac", Container: &model.Container{Source: "Dockerfile"}, Needs: model.Needs{Cores: 2, MemMB: 4096}}
-	if err := placeByNeeds(&canary); err != nil {
+	if err := placeByNeeds(&canary, "workstation"); err != nil {
 		t.Fatal(err)
 	}
 	why, room := waitReason(canary, ms, usage, "", nil, false, now)
@@ -76,7 +76,7 @@ func TestPinnedWaitReasonNamesTheMachineOnce(t *testing.T) {
 	}
 	// --here on the coordinator's machine names it by its hostname.
 	here := model.Job{ID: "h", Kind: "check", Here: true, Needs: model.Needs{Cores: 12, MemMB: 4096}}
-	if err := placeByNeeds(&here); err != nil {
+	if err := placeByNeeds(&here, "workstation"); err != nil {
 		t.Fatal(err)
 	}
 	if why, _ := waitReason(here, ms, usage, "", nil, false, now); why != "waits for workstation: 0 of 24 cores free, needs 6" {

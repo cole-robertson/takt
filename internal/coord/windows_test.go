@@ -50,7 +50,7 @@ func leaseCoordinator(t *testing.T) *Coordinator {
 	}
 	t.Cleanup(func() { c.Close() })
 	on := true
-	for _, m := range []model.Machine{{Name: "workstation", SSHHost: "local", Online: true, WindowsVMs: &on}, {Name: "gpubox", Link: true, Online: true, WindowsVMs: &on}, {Name: "laptop", Link: true, Online: true, PausedSince: time.Now(), WindowsVMs: &on}, {Name: "desk", Link: true, Online: true}} {
+	for _, m := range []model.Machine{{Name: "workstation", Coordinator: true, Online: true, WindowsVMs: &on}, {Name: "gpubox", Online: true, WindowsVMs: &on}, {Name: "laptop", Online: true, PausedSince: time.Now(), WindowsVMs: &on}, {Name: "desk", Online: true}} {
 		if err := c.store.UpsertMachine(m); err != nil {
 			t.Fatal(err)
 		}
@@ -128,7 +128,7 @@ func writeTag(dir, repo, tag string) error {
 // retried; status lists it; job VMs never show among the machines.
 func TestEventsAndJobVMsInStatus(t *testing.T) {
 	c := leaseCoordinator(t)
-	if err := c.store.UpsertMachine(model.Machine{Name: "win-ab12cd34-r0", Link: true, Online: true, OS: "windows", EphemeralJob: "20261201-101500-ab12cd34"}); err != nil {
+	if err := c.store.UpsertMachine(model.Machine{Name: "win-ab12cd34-r0", Online: true, OS: "windows", EphemeralJob: "20261201-101500-ab12cd34"}); err != nil {
 		t.Fatal(err)
 	}
 	id, err := c.addEvent("gpubox", WorkerEvent{Kind: "image", Text: "the Windows image build failed: no answer; Takt tries again at 15:04"})
@@ -182,11 +182,6 @@ func TestEventsAndJobVMsInStatus(t *testing.T) {
 	if code := post("/api/events/"+itoa(id2)+"/retry", true); code != http.StatusConflict {
 		t.Fatalf("retry on a disconnected machine: %d", code)
 	}
-	// The coordinator's own machine retries in place.
-	id3, _ := c.addEvent("workstation", WorkerEvent{Kind: "image", Text: "failed on workstation"})
-	if code := post("/api/events/"+itoa(id3)+"/retry", true); code != http.StatusOK {
-		t.Fatalf("retry on workstation: %d", code)
-	}
 	// An image that is ready clears its machine's events.
 	c.windowsImageLease("gpubox", worker.WinLeaseRequest{Op: "ready", Arch: "amd64", Format: 2}, time.Now())
 	if st, _ := c.Status(); len(st.Events) != 0 {
@@ -196,7 +191,7 @@ func TestEventsAndJobVMsInStatus(t *testing.T) {
 
 // The scheduler never places a job on a Windows job's own VM.
 func TestJobVMsTakeNoPlacedJobs(t *testing.T) {
-	vm := model.Machine{Name: "win-ab12cd34-r0", Link: true, Online: true, OS: "windows", Cores: 2, MemTotalMB: 4096, MemAvailMB: 3000,
+	vm := model.Machine{Name: "win-ab12cd34-r0", Online: true, OS: "windows", Cores: 2, MemTotalMB: 4096, MemAvailMB: 3000,
 		Features: []string{"windows", "amd64"}, EphemeralJob: "x"}
 	j := model.Job{Needs: model.Needs{Cores: 1, MemMB: 512, Features: []string{"windows"}}, Here: true}
 	if sched.MachineFitsStatic(vm, j, j.Needs, time.Now()) {

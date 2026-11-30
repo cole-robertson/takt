@@ -9,7 +9,7 @@ import (
 )
 
 func nativeWindows(name string) model.Machine {
-	return model.Machine{Name: name, OS: "windows", Arch: "amd64", Link: true, Online: true, Cores: 24, MemTotalMB: 32768, MemAvailMB: 20000,
+	return model.Machine{Name: name, OS: "windows", Arch: "amd64", Online: true, Cores: 24, MemTotalMB: 32768, MemAvailMB: 20000,
 		Features: []string{"windows", "amd64", "powershell", "git"}}
 }
 

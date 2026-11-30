@@ -56,6 +56,7 @@ func remoteFleet(t *testing.T) (*Coordinator, link.WorkerConfig) {
 
 func TestAnotherMachineSubmitsWaitsReadsLogsAndCancelsOverHTTPS(t *testing.T) {
 	c, cfg := remoteFleet(t)
+	linkWorker(t, c, "workstation", true)
 	cl := NewRemoteClient(cfg)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -157,7 +158,7 @@ func TestHereFromAnotherMachineIsPinnedToIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if j.Submitter != "gpubox" || !slices.Contains(j.Needs.Features, "on:gpubox") || slices.Contains(j.Needs.Features, "local") {
+	if j.Submitter != "gpubox" || !slices.Contains(j.Needs.Features, "on:gpubox") {
 		t.Fatalf("a --here job from gpubox: submitter %q features %v", j.Submitter, j.Needs.Features)
 	}
 	// gpubox has no live worker here, so the job waits for it, never moving
@@ -183,7 +184,7 @@ func TestHereFromAnotherMachineIsPinnedToIt(t *testing.T) {
 
 	// Over the coordinator's own socket, --here is the coordinator's machine.
 	local := model.Job{Here: true}
-	if err := placeByNeeds(&local); err != nil || !slices.Equal(local.Needs.Features, []string{"local"}) {
+	if err := placeByNeeds(&local, "workstation"); err != nil || !slices.Equal(local.Needs.Features, []string{"on:workstation"}) {
 		t.Fatalf("socket --here: %v %v", err, local.Needs.Features)
 	}
 	_ = c

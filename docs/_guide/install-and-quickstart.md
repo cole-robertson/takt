@@ -33,7 +33,8 @@ The installer puts `takt` in `~/.local/bin`. `takt setup`:
 1. installs and starts the coordinator as a user service (`systemd --user` on Linux, `launchd` on macOS); on Linux it turns on lingering (`loginctl enable-linger`), so the coordinator keeps running after you log out and starts at boot,
 2. on Linux, writes and starts the `takt.slice` systemd user slices that keep agent sessions safe from jobs, and says what this machine can't apply (for example systemd-oomd not running) with the command that fixes it (see [protecting agent sessions](/machines/#protecting-agent-sessions)),
 3. installs the Takt skill for your coding agents,
-4. prints the commands that add Takt's MCP server to Claude Code and Codex.
+4. prints the commands that add Takt's MCP server to Claude Code and Codex,
+5. joins this machine's own worker to the coordinator, over loopback, so this machine runs jobs like every other.
 
 The coordinator listens on a Unix socket for the CLI and MCP, on port 7743 for workers, and serves a live dashboard on `http://127.0.0.1:7742`. The CLI and MCP reach it through that socket on the coordinator's machine, and over port 7743 with the worker's token on every machine that has joined.
 

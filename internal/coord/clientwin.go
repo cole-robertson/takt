@@ -37,7 +37,3 @@ func UseForWindowsImages(stateDir string) {
 		return NewClient(stateDir).ReportEvent(ctx, kind, text)
 	}
 }
-
-// KeepLocalWindowsImage gets the coordinator's own machine its Windows
-// image, as a worker service does on the others.
-func (c *Coordinator) KeepLocalWindowsImage(ctx context.Context) { c.keepLocalWindowsImage(ctx) }

@@ -12,7 +12,7 @@ import (
 func miniAndFlow() []model.Machine {
 	return []model.Machine{
 		{Name: "build-mac", OS: "darwin", Cores: 10, MemTotalMB: 16384, MemAvailMB: 6389, Online: true,
-			Features: []string{"darwin"}, Docker: &model.DockerEngine{CPUs: 6, MemMB: 8192}},
+			Features: []string{"darwin", "macos-vm"}, Docker: &model.DockerEngine{CPUs: 6, MemMB: 8192}},
 		{Name: "gpubox", OS: "linux", Cores: 12, MemTotalMB: 31736, MemAvailMB: 27260, Online: true, Features: []string{"linux"}},
 	}
 }

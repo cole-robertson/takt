@@ -62,7 +62,7 @@ func TestDashboardMobileNoHorizontalOverflow(t *testing.T) {
 	windowsOn := true
 	// A GPU machine with telemetry, auto-sleep on and several small jobs.
 	gpuBox := model.Machine{
-		Name: "gpu-box", Hostname: "gpu-box", SSHHost: "gpu-box.local", OS: "linux", Arch: "amd64",
+		Name: "gpu-box", Hostname: "gpu-box", OS: "linux", Arch: "amd64",
 		Cores: 12, CPUUsePct: 90, Load1: 5.4, MemTotalMB: 32768, MemAvailMB: 24000, MemPSI: 0.1, FreeDiskGB: 400, Online: true,
 		Docker: &model.DockerEngine{Platform: "linux/amd64", CPUs: 12, MemMB: 31736, Compose: true},
 		Power:  &power.Info{Wakeable: true, CanSuspend: true, MAC: "30:c5:99:a8:ed:44", Broadcast: "192.168.1.255"}, AutoSleep: true,
@@ -89,7 +89,7 @@ func TestDashboardMobileNoHorizontalOverflow(t *testing.T) {
 	now := time.Now()
 	// An offline Mac whose last figures are an hour old.
 	builder := model.Machine{
-		Name: "mac-builder", Hostname: "mac-builder", SSHHost: "mac-builder.local", OS: "darwin", Arch: "arm64",
+		Name: "mac-builder", Hostname: "mac-builder", OS: "darwin", Arch: "arm64",
 		Cores: 10, CPUUsePct: 50, MemTotalMB: 16384, MemAvailMB: 7500, FreeDiskGB: 120,
 		Online: false, OfflineSince: now.Add(-50 * time.Minute), LastProbeAt: now.Add(-10 * time.Second),
 	}
@@ -99,7 +99,7 @@ func TestDashboardMobileNoHorizontalOverflow(t *testing.T) {
 	// A second Mac still downloading its images: yellow, with progress, and
 	// the Xcode image as a note that holds only its own jobs.
 	studio := model.Machine{
-		Name: "mac-studio", OS: "darwin", Arch: "arm64", Link: true, Cores: 12, MemTotalMB: 32768, MemAvailMB: 28000,
+		Name: "mac-studio", OS: "darwin", Arch: "arm64", Cores: 12, MemTotalMB: 32768, MemAvailMB: 28000,
 		Online: true, LastProbeAt: now,
 		Power: &power.Info{CanSuspend: true, Reason: "it reaches the LAN through a USB adapter", Fix: "plug the cable into the built-in port"},
 		Readiness: []model.ReadyItem{
@@ -111,7 +111,7 @@ func TestDashboardMobileNoHorizontalOverflow(t *testing.T) {
 	// A Linux laptop whose Docker isn't usable yet: yellow, with the fix. It
 	// has a battery, so Interactive mode is on.
 	laptop := model.Machine{
-		Name: "laptop", OS: "linux", Arch: "amd64", Link: true, Cores: 24, MemTotalMB: 31180, MemAvailMB: 26000, Laptop: true,
+		Name: "laptop", OS: "linux", Arch: "amd64", Cores: 24, MemTotalMB: 31180, MemAvailMB: 26000, Laptop: true,
 		Online: true, LastProbeAt: now, Power: &power.Info{Wakeable: true, CanSuspend: true},
 		Readiness: []model.ReadyItem{{What: "Docker", Detail: "not running", Fix: "sudo systemctl enable --now docker", Blocking: true}},
 		// An iGPU: shared memory, no live figures, its capabilities instead.
@@ -120,21 +120,21 @@ func TestDashboardMobileNoHorizontalOverflow(t *testing.T) {
 	_ = c.store.UpsertMachine(laptop)
 	// A machine Takt put to sleep: grey, with Wake in its Sleep box.
 	sleeper := model.Machine{
-		Name: "nuc", OS: "linux", Arch: "amd64", Link: true, Cores: 4, MemTotalMB: 16000, MemAvailMB: 12000,
+		Name: "nuc", OS: "linux", Arch: "amd64", Cores: 4, MemTotalMB: 16000, MemAvailMB: 12000,
 		Online: false, AsleepSince: now.Add(-20 * time.Minute),
 		Power: &power.Info{Wakeable: true, CanSuspend: true}, AutoSleep: true,
 	}
 	_ = c.store.UpsertMachine(sleeper)
 	// A FileVault Mac that shut down: it waits for someone to log in.
 	air := model.Machine{
-		Name: "macbook-air", OS: "darwin", Arch: "arm64", Link: true, Cores: 8, MemTotalMB: 16384, MemAvailMB: 12000,
+		Name: "macbook-air", OS: "darwin", Arch: "arm64", Cores: 8, MemTotalMB: 16384, MemAvailMB: 12000,
 		Online: false, FileVault: true, ShutDownAt: now.Add(-3 * time.Hour), OfflineSince: now.Add(-3 * time.Hour),
 	}
 	_ = c.store.UpsertMachine(air)
 	// A workstation someone stopped using: it runs nothing. It can't
 	// auto-sleep for two reasons, each with its fix.
 	thinkpad := model.Machine{
-		Name: "thinkpad", OS: "linux", Arch: "amd64", Link: true, Cores: 16, MemTotalMB: 32768, MemAvailMB: 20000,
+		Name: "thinkpad", OS: "linux", Arch: "amd64", Cores: 16, MemTotalMB: 32768, MemAvailMB: 20000,
 		Online: true, LastProbeAt: now, PausedSince: now.Add(-25 * time.Minute),
 		Power: &power.Info{Iface: "enp3s0", MAC: "8c:16:45:aa:bb:cc",
 			Reason: "Wake-on-LAN is off on enp3s0", Fix: `sudo nmcli connection modify "Wired connection 1" 802-3-ethernet.wake-on-lan magic && sudo nmcli connection up "Wired connection 1"`,
@@ -146,7 +146,7 @@ func TestDashboardMobileNoHorizontalOverflow(t *testing.T) {
 		ID: "20261129-033000-run1", Project: "webapp", Kind: "Web app: system tests, shard 1/2",
 		Command:     "script/takt-ci shard-system 0 2 --extra-very-long-command-argument-that-must-not-overflow-viewport",
 		RequestedBy: "Claude Code (w1:pBV)", WorkDir: "/home/dev/Work/webapp",
-		Priority: model.PriorityShip, State: model.StateRunning, Machine: "local",
+		Priority: model.PriorityShip, State: model.StateRunning, Machine: "tower",
 		Needs: model.Needs{Cores: 4, MemMB: 8192, Features: []string{"browser"}}, CreatedAt: now.Add(-2 * time.Minute), StartedAt: now.Add(-2 * time.Minute),
 	})
 	// Several small jobs on one machine: under the old card layout these were too narrow to read.
@@ -187,12 +187,9 @@ func TestDashboardMobileNoHorizontalOverflow(t *testing.T) {
 	})
 	// The coordinator's machine is full like gpu-box: container jobs that
 	// fit neither wait for the same room, which the queue says once.
-	if local, ok, _ := c.store.GetMachine("local"); ok {
-		local.Hostname, local.Online, local.Cores, local.CPUUsePct = "tower", true, 4, 90
-		local.MemTotalMB, local.MemAvailMB = 16384, 12000
-		local.Docker = &model.DockerEngine{Platform: "linux/amd64", CPUs: 4, MemMB: 16384}
-		_ = c.store.UpsertMachine(local)
-	}
+	_ = c.store.UpsertMachine(model.Machine{Name: "tower", Hostname: "tower", Coordinator: true, OS: "linux", Arch: "amd64",
+		Online: true, Cores: 4, CPUUsePct: 90, MemTotalMB: 16384, MemAvailMB: 12000, Features: []string{"linux"},
+		Docker: &model.DockerEngine{Platform: "linux/amd64", CPUs: 4, MemMB: 16384}})
 	shared := []struct {
 		id, kind, who, dir, project string
 		cores, mem                  int
@@ -309,7 +306,7 @@ document.getElementById('f').addEventListener('load', () => {
       viewBtn: fd.getElementById('view-btn').textContent,
       compactShown: isCompact, lanesShown: shown(fd.getElementById('lanes')), queueShown: shown(fd.querySelector('.queue-col')),
       ctls: {
-        gpu: ctlOrder(head('gpu-box')), laptop: ctlOrder(head('laptop')), local: ctlOrder(head('local')),
+        gpu: ctlOrder(head('gpu-box')), laptop: ctlOrder(head('laptop')), local: ctlOrder(head('tower')),
         studio: ctlOrder(head('mac-studio')), nuc: ctlOrder(head('nuc')), thinkpad: ctlOrder(head('thinkpad')),
         builder: ctlOrder(head('mac-builder')),
       },
@@ -330,7 +327,7 @@ document.getElementById('f').addEventListener('load', () => {
         && !!scope('macbook-air').querySelector('.dot.warn') && /waiting for login since/.test(scope('macbook-air').textContent),
       gpuRows: scope('gpu-box') ? scope('gpu-box').querySelectorAll('.jrow').length : 0,
       gpuSegs: scope('gpu-box') ? scope('gpu-box').querySelectorAll('.seg').length : 0,
-      localRows: scope('local') ? scope('local').querySelectorAll('.jrow').length : 0,
+      localRows: scope('tower') ? scope('tower').querySelectorAll('.jrow').length : 0,
       runningLists: [...fd.querySelectorAll('.c-head')].filter(shown).length,
       run1: (() => { const r = runRow('run1'); return r ? { who: text(r.querySelector('.jrow-who')), pills: pills(r), meta: [...r.querySelector('.jrow-meta').children].map(e => e.textContent.trim()).join(' ') } : null; })(),
       gpuBPills: pills(runRow('gpu-b')),

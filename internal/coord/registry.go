@@ -2,9 +2,6 @@ package coord
 
 import (
 	"context"
-	"crypto/rand"
-	"crypto/subtle"
-	"encoding/hex"
 	"fmt"
 	"net/http"
 	"os"
@@ -18,8 +15,7 @@ import (
 )
 
 // The coordinator serves its image registry at /v2/ on the workers' TLS
-// port. A worker authenticates with its link token; jobs on the
-// coordinator's own machine, which has no link, use a token of their own.
+// port. A worker authenticates with its link token.
 
 // registryDir is where the registry keeps blobs: in Takt's cache directory
 // (TAKT_CACHE_DIR moves it, with the other things Takt can rebuild) for a
@@ -38,7 +34,6 @@ func (c *Coordinator) setUpRegistry(stateDir string) {
 		fmt.Fprintf(os.Stderr, "takt: no image registry (%v); workers build images themselves\n", err)
 		return
 	}
-	c.registryToken = loadOrCreateSecret(filepath.Join(stateDir, "registry-token"))
 	c.registry = &registry.Server{
 		Dir:  dir,
 		Auth: c.registryAuth,
@@ -56,65 +51,26 @@ func (c *Coordinator) registryAuth(r *http.Request) string {
 	if tok == "" {
 		return ""
 	}
-	if c.registryToken != "" && subtle.ConstantTimeCompare([]byte(tok), []byte(c.registryToken)) == 1 {
-		return "local"
-	}
 	if c.tokens == nil {
 		return ""
 	}
 	return c.tokens.machineFor(tok)
 }
 
-// localRegistryAccess is how a job on the coordinator's own machine reaches
-// the registry, or nil before the link port is up.
-func (c *Coordinator) localRegistryAccess() *registry.Access {
-	c.mu.Lock()
-	port := c.linkPort
-	c.mu.Unlock()
-	if c.registry == nil || port == "" || c.linkPin == "" || c.registryToken == "" {
-		return nil
+// CollectRegistryGarbage collects the registry's garbage hourly, as the
+// workers tidy their disks.
+func (c *Coordinator) CollectRegistryGarbage(ctx context.Context) {
+	if c.registry == nil {
+		return
 	}
-	return &registry.Access{URLs: []string{"https://127.0.0.1:" + port}, Pin: c.linkPin, Token: c.registryToken}
-}
-
-// withRegistry gives a local job's request the coordinator's registry.
-func (c *Coordinator) withRegistry(req worker.ExecRequest) worker.ExecRequest {
-	if req.Registry == nil {
-		req.Registry = c.localRegistryAccess()
+	t := time.NewTicker(worker.DiskTidyEvery)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			c.registry.GC()
+		}
 	}
-	return req
-}
-
-func loadOrCreateSecret(path string) string {
-	if b, err := os.ReadFile(path); err == nil && len(strings.TrimSpace(string(b))) >= 32 {
-		return strings.TrimSpace(string(b))
-	}
-	buf := make([]byte, 32)
-	_, _ = rand.Read(buf)
-	tok := hex.EncodeToString(buf)
-	if err := os.WriteFile(path, []byte(tok+"\n"), 0o600); err != nil {
-		fmt.Fprintf(os.Stderr, "takt: %v\n", err)
-	}
-	return tok
-}
-
-// KeepDisksTidy runs the workers' disk policy on the coordinator's own
-// machine, which runs no worker service, and collects the registry's
-// garbage on the same hourly cadence.
-func (c *Coordinator) KeepDisksTidy(ctx context.Context) {
-	if c.registry != nil {
-		go func() {
-			t := time.NewTicker(worker.DiskTidyEvery)
-			defer t.Stop()
-			for {
-				select {
-				case <-ctx.Done():
-					return
-				case <-t.C:
-					c.registry.GC()
-				}
-			}
-		}()
-	}
-	worker.KeepDisksTidy(ctx)
 }

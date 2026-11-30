@@ -1311,9 +1311,8 @@ document.addEventListener('click', async (e) => {
 // never sleeps, so it has neither.
 function machineCtls(m) {
   const { asleep } = machineState(m);
-  const local = m.ssh_host === 'local' || m.name === 'local';
   let sleep = '';
-  if (!local) {
+  if (!m.coordinator) {
     const auto = !m.sleep_why_not ? autoBtn(m) : '';
     if (asleep) {
       sleep = `<button class="wake-btn" type="button" data-wake="${esc(m.name)}" title="Wake it now with a magic packet">Wake</button>${auto}`;
@@ -1448,12 +1447,7 @@ const dirBase = (p) => {
 };
 // The OS a machine runs, as people call it.
 const osLabel = (m) => ({ linux: 'Linux', darwin: 'macOS', windows: 'Windows' })[m.os] || m.os;
-const machineLabel = (m) => {
-  if (m.ssh_host === 'local' || m.name === 'local') {
-    return (m.hostname ? m.hostname : 'local') + ' (local)';
-  }
-  return m.name;
-};
+const machineLabel = (m) => m.coordinator ? m.name + ' (coordinator)' : m.name;
 
 const expandedJobs = new Set();
 const prevRunning = new Map(); // jobID -> {machine, label}
@@ -1506,12 +1500,12 @@ const whoLine = (j) => {
   if (who && folder) return `${who} · ${folder}`;
   return who || folder || '';
 };
-// The name people know a machine by, without the "(local)" its lane adds.
-const shortMachine = (m, name) => (m && (m.ssh_host === 'local' || m.name === 'local') && m.hostname) ? m.hostname : (name || (m && m.name) || '');
+// The name people know a machine by, without the "(coordinator)" its lane adds.
+const shortMachine = (m, name) => name || (m && m.name) || '';
 // A job's features its machine doesn't already say: not the pin to it, its
-// OS or architecture, or "local".
+// OS or architecture.
 function ownFeatures(j, m) {
-  const implied = new Set(['local', m && m.os, m && m.arch, m && m.os === 'darwin' ? 'macos' : ''].filter(Boolean));
+  const implied = new Set([m && m.os, m && m.arch, m && m.os === 'darwin' ? 'macos' : ''].filter(Boolean));
   return ((j.needs && j.needs.features) || []).filter(x => !implied.has(x) && !x.startsWith('on:'));
 }
 
@@ -1963,7 +1957,7 @@ function jobDetails(j, m) {
   add('Asked by', esc([rq.name, rq.session ? `session ${rq.session}` : ''].filter(Boolean).join(', ')));
   const proj = projectOf(j);
   add('Project', esc(proj) + (j.work_dir ? ` <span class="jd-dim">${esc(j.work_dir)}</span>` : ''));
-  const feats = (needs.features || []).filter(f => f !== 'local' && !f.startsWith('on:'));
+  const feats = (needs.features || []).filter(f => !f.startsWith('on:'));
   if (j.here) feats.unshift('here');
   add('Features', esc(feats.length ? feats.join(', ') : 'none'));
   const where = j.machine ? shortMachine(m, j.machine) : (j.pin_machine ? `only ${j.pin_machine}` : '');
@@ -2360,7 +2354,7 @@ function render(st) {
       });
       lanesEl.appendChild(laneEl);
     } else {
-      lanesEl.appendChild(laneEl); // preserve server order (local always first)
+      lanesEl.appendChild(laneEl); // preserve server order (the coordinator's machine first)
     }
 
     const mRun = running.filter(j => j.machine === m.name);

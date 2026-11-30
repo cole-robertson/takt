@@ -78,7 +78,7 @@ func TestAsksNoMachineWillEverHaveAreRefused(t *testing.T) {
 }
 
 func TestStockMacTakesNoJobsUntilTartVMs(t *testing.T) {
-	mac := model.Machine{Name: "build-mac", OS: "darwin", Link: true, Online: true, Cores: 10, MemTotalMB: 16384, MemAvailMB: 14000, Features: []string{"darwin", "ruby"}}
+	mac := model.Machine{Name: "build-mac", OS: "darwin", Online: true, Cores: 10, MemTotalMB: 16384, MemAvailMB: 14000, Features: []string{"darwin", "ruby"}}
 	job := model.Job{Needs: model.Needs{Cores: 1, MemMB: 512}}
 	if MachineFitsStatic(mac, job, job.Needs, time.Now()) {
 		t.Fatal("a stock Mac took a host job")
@@ -89,7 +89,7 @@ func TestStockMacTakesNoJobsUntilTartVMs(t *testing.T) {
 }
 
 func TestAMacWithVMsTakesOnlyMacJobsTwoAtATime(t *testing.T) {
-	mac := model.Machine{Name: "build-mac", OS: "darwin", Link: true, Online: true, Cores: 10, MemTotalMB: 16384, MemAvailMB: 12000, Features: []string{"darwin", "arm64", "macos-vm", "macos-vm-xcode"}}
+	mac := model.Machine{Name: "build-mac", OS: "darwin", Online: true, Cores: 10, MemTotalMB: 16384, MemAvailMB: 12000, Features: []string{"darwin", "arm64", "macos-vm", "macos-vm-xcode"}}
 	ios := model.Job{Needs: model.Needs{Cores: 4, MemMB: 4096, Features: []string{"darwin", "xcode", "ios-simulator"}}}
 	linux := model.Job{Needs: model.Needs{Cores: 1, MemMB: 512}}
 	if !MachineFitsNow(mac, Usage{}, ios, ios.Needs, time.Now()) {
@@ -113,7 +113,7 @@ func TestAMacWithVMsTakesOnlyMacJobsTwoAtATime(t *testing.T) {
 }
 
 func TestAMacRunsContainerJobsInItsLinuxVM(t *testing.T) {
-	mac := model.Machine{Name: "build-mac", OS: "darwin", Arch: "arm64", Link: true, Online: true, Cores: 10, MemTotalMB: 16384, MemAvailMB: 14000,
+	mac := model.Machine{Name: "build-mac", OS: "darwin", Arch: "arm64", Online: true, Cores: 10, MemTotalMB: 16384, MemAvailMB: 14000,
 		Features: []string{"darwin", "arm64", "linux-vm", "docker"},
 		Docker:   &model.DockerEngine{Platform: "linux/arm64", CPUs: 6, MemMB: 8192, Compose: true}}
 	box := model.Job{Container: &model.Container{Image: "alpine:3.20"}, Needs: model.Needs{Cores: 2, MemMB: 2048}}

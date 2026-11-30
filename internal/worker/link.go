@@ -99,26 +99,36 @@ func runJoin(args []string) int {
 	if len(cfg.URLs) > 0 && !slices.Contains(cfg.URLs, cfg.URL) {
 		cfg.URLs = append([]string{cfg.URL}, cfg.URLs...)
 	}
-	data, _ := json.MarshalIndent(cfg, "", "  ")
-	path := linkConfigPath()
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	if err := Join(cfg); err != nil {
 		fmt.Fprintln(os.Stderr, "takt worker join:", err)
 		return 1
 	}
-	if err := os.WriteFile(path, data, 0o600); err != nil {
-		fmt.Fprintln(os.Stderr, "takt worker join:", err)
-		return 1
-	}
-	if err := installService(); err != nil {
-		fmt.Fprintln(os.Stderr, "takt worker join:", err)
-		return 1
-	}
-	fmt.Printf("takt: %s joined %s; the worker service connects on its own from now on\n", *name, *url)
 	if hint := ContainersSetupHint(); hint != "" {
 		fmt.Println(hint)
 	}
 	return 0
 }
+
+// Join makes this machine a worker of the coordinator cfg names: it keeps
+// cfg and installs the worker service, which dials in from then on.
+func Join(cfg link.WorkerConfig) error {
+	data, _ := json.MarshalIndent(cfg, "", "  ")
+	path := linkConfigPath()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		return err
+	}
+	if err := installService(); err != nil {
+		return err
+	}
+	fmt.Printf("takt: %s joined %s; the worker service connects on its own from now on\n", cfg.Name, cfg.URL)
+	return nil
+}
+
+// DefaultMachineName is the name a machine joins as unless told otherwise.
+func DefaultMachineName() string { return defaultMachineName() }
 
 // workerUnit is the worker's systemd user service. Its PATH covers the
 // usual places a user's tools live (~/.local/bin, mise's shims), since a
@@ -290,7 +300,7 @@ func runServe() int {
 		}
 	}
 	logf("takt worker: %s connecting to %s", cfg.Name, strings.Join(cfg.Addresses(), ", "))
-	err = link.Serve(ctx, cfg, hello, link.Handler(workerCalls(cfg.Name)), logf)
+	err = link.Serve(ctx, cfg, hello, Handler(cfg.Name), logf)
 	if ctx.Err() != nil && systemShuttingDown() {
 		sayGoodbye(cfg)
 	}

@@ -36,8 +36,6 @@ func (r remote) Probe(ctx context.Context, fresh bool) (model.Machine, error) {
 	if err := r.hub.Call(ctx, r.name, args, nil, nil, &m); err != nil {
 		return model.Machine{}, err
 	}
-	m.Link = true
-	m.SSHHost = ""
 	return m, nil
 }
 

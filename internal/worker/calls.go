@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"strconv"
 	"time"
 
@@ -17,15 +18,18 @@ import (
 // coordinator and the worker are the same build, so it is a bug.
 var errArgs = errors.New("wrong arguments")
 
-// workerCalls are what the coordinator asks of the worker named name over
-// its link. They run in the worker's own process; a job's runner is the one
+// Handler serves the coordinator's calls to the worker named name.
+func Handler(name string) http.Handler { return link.Handler(Calls(name)) }
+
+// Calls are what the coordinator asks of the worker named name over its
+// link. They run in the worker's own process; a job's runner is the one
 // thing started apart, so the job outlives a worker restart.
-func workerCalls(name string) map[string]link.Command {
+func Calls(name string) map[string]link.Command {
 	return map[string]link.Command{
 		// probe [fresh]: the machine as it is now; fresh reads its power
 		// settings again instead of reusing a recent reading.
 		"probe": func(_ context.Context, args []string, _ io.Reader, _ io.Writer) (any, error) {
-			return ProbeWith(name, "", len(args) == 1 && args[0] == "fresh"), nil
+			return Probe(name, len(args) == 1 && args[0] == "fresh"), nil
 		},
 		// start: run the ExecRequest on stdin, detached from the worker.
 		"start": func(_ context.Context, _ []string, in io.Reader, _ io.Writer) (any, error) {

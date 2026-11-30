@@ -112,12 +112,12 @@ type DockerEngine struct {
 	Rootless     bool   `json:"rootless,omitempty"`
 }
 
-// Machine is a local or SSH-reachable worker host.
+// Machine is a worker host: every machine, the coordinator's own too,
+// runs a worker that dialed in on its link.
 type Machine struct {
 	Name         string            `json:"name"`
 	Hostname     string            `json:"hostname,omitempty"`
-	SSHHost      string            `json:"ssh_host"`                // "local" for coordinator host
-	Link         bool              `json:"link,omitempty"`          // joined with takt join-command: reached over its own link, not SSH
+	Coordinator  bool              `json:"coordinator,omitempty"`   // the coordinator runs here: its worker dialed in over loopback
 	Version      string            `json:"version,omitempty"`       // the takt build its worker runs
 	FileVault    bool              `json:"filevault,omitempty"`     // macOS disk encryption on: after a reboot, nothing runs until someone logs in
 	Power        *power.Info       `json:"power,omitempty"`         // whether it can sleep and be woken over the network

@@ -17,9 +17,9 @@ func TestAMachineStoredWithDesktopKeepsItsInteractiveSetting(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if _, err := s.db.Exec(`INSERT INTO machines (name, ssh_host, data) VALUES (?, '', ?), (?, '', ?)`,
-		"laptop", `{"name":"laptop","ssh_host":"","os":"linux","laptop":true,"desktop":false}`,
-		"box", `{"name":"box","ssh_host":"","os":"linux","desktop":true}`); err != nil {
+	if _, err := s.db.Exec(`INSERT INTO machines (name, data) VALUES (?, ?), (?, ?)`,
+		"laptop", `{"name":"laptop","os":"linux","laptop":true,"desktop":false}`,
+		"box", `{"name":"box","os":"linux","desktop":true}`); err != nil {
 		t.Fatal(err)
 	}
 	m, _, err := s.GetMachine("laptop")

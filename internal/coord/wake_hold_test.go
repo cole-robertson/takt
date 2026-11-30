@@ -16,19 +16,17 @@ import (
 func holdFleet(t *testing.T, c *Coordinator) model.Job {
 	t.Helper()
 	now := time.Now()
-	local, _, _ := c.store.GetMachine("local")
-	local.Online, local.AsleepSince = true, time.Time{}
-	local.Cores, local.CPUUsePct, local.MemTotalMB, local.MemAvailMB, local.MemPSI = 24, 5, 61440, 50000, 0
-	local.Features = append(local.Features, "linux")
-	if err := c.store.UpsertMachine(local); err != nil {
+	own := model.Machine{Name: "workstation", Coordinator: true, OS: "linux", Online: true,
+		Cores: 24, CPUUsePct: 5, MemTotalMB: 61440, MemAvailMB: 50000, Features: []string{"linux"}}
+	if err := c.store.UpsertMachine(own); err != nil {
 		t.Fatal(err)
 	}
-	gpubox := model.Machine{Name: "gpubox", OS: "linux", Link: true, Cores: 12, MemTotalMB: 32768, MemAvailMB: 30000,
+	gpubox := model.Machine{Name: "gpubox", OS: "linux", Cores: 12, MemTotalMB: 32768, MemAvailMB: 30000,
 		Features: []string{"linux"}, Power: ready(), AutoSleep: true, AsleepSince: now.Add(-time.Hour)}
 	if err := c.store.UpsertMachine(gpubox); err != nil {
 		t.Fatal(err)
 	}
-	busy := model.Job{ID: "busy", Machine: "local", State: model.StateRunning, Detached: true, StartedAt: now,
+	busy := model.Job{ID: "busy", Machine: "workstation", State: model.StateRunning, Detached: true, StartedAt: now,
 		Needs: model.Needs{Cores: 22, MemMB: 4096}, Command: "true"}
 	job := model.Job{ID: "cww", Kind: "cww-ci", State: model.StateQueued, Detached: true, CreatedAt: now, Priority: model.PriorityCheck,
 		Needs: model.Needs{Cores: 6, MemMB: 2048}, Command: "true", LogPath: t.TempDir() + "/cww.log"}
@@ -62,8 +60,7 @@ func TestAJobWaitsForAWakeInsteadOfOvercommittingAndSaysSo(t *testing.T) {
 			reason = q.WaitReason
 		}
 	}
-	local, _, _ := c.store.GetMachine("local")
-	if reason != "waking gpubox (fits without overcommitting "+machineLabelFor(local)+")" {
+	if reason != "waking gpubox (fits without overcommitting workstation)" {
 		t.Fatalf("wait reason %q", reason)
 	}
 }
@@ -81,8 +78,8 @@ func TestAJobOvercommitsOnceTheWakeDeadlinePasses(t *testing.T) {
 	c.mu.Unlock()
 	c.scheduleTick()
 	j, _, _ := c.store.GetJob(job.ID)
-	if j.Machine != "local" && !slices.Contains(j.TriedMachines, "local") {
-		t.Fatalf("the job didn't fall back to overcommitting local: %s on %q", j.State, j.Machine)
+	if j.Machine != "workstation" && !slices.Contains(j.TriedMachines, "workstation") {
+		t.Fatalf("the job didn't fall back to overcommitting workstation: %s on %q", j.State, j.Machine)
 	}
 	c.mu.Lock()
 	_, held := c.held[job.ID]

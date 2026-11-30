@@ -53,13 +53,13 @@ func (c *Coordinator) Sleep(name string) error {
 	if !ok {
 		return fmt.Errorf("no machine named %q", name)
 	}
-	if name == "local" || m.SSHHost == "local" {
+	if m.Coordinator {
 		return errors.New("the coordinator's own machine never sleeps: every other machine needs it")
 	}
 	if m.Asleep() {
 		return fmt.Errorf("%s is already asleep (since %s)", name, m.AsleepSince.Local().Format("15:04"))
 	}
-	if !m.Online || !m.Link || !c.hub.Connected(name) {
+	if !m.Online || !c.hub.Connected(name) {
 		return fmt.Errorf("%s isn't connected, so Takt can't put it to sleep", name)
 	}
 	if !m.Power.Ready() {
@@ -94,7 +94,7 @@ func wakeSender(target model.Machine, coordBroadcast string, machines []model.Ma
 		return "", nil
 	}
 	for _, m := range machines {
-		if m.Name == target.Name || !m.Link || m.Asleep() || m.Power == nil || m.Power.Broadcast != target.Power.Broadcast {
+		if m.Name == target.Name || m.Asleep() || m.Power == nil || m.Power.Broadcast != target.Power.Broadcast {
 			continue
 		}
 		if connected(m.Name) {
@@ -131,7 +131,7 @@ func (c *Coordinator) Wake(ctx context.Context, name string) (time.Duration, err
 	all, _ := c.store.ListMachines()
 	coordBroadcast := ""
 	for _, x := range all {
-		if (x.Name == "local" || x.SSHHost == "local") && x.Power != nil {
+		if x.Coordinator && x.Power != nil {
 			coordBroadcast = x.Power.Broadcast
 		}
 	}
@@ -182,7 +182,7 @@ func (c *Coordinator) SetAutoSleep(name string, on bool, from string) error {
 	if !ok {
 		return fmt.Errorf("no machine named %q", name)
 	}
-	if on && (name == "local" || m.SSHHost == "local") {
+	if on && m.Coordinator {
 		return errors.New("the coordinator's own machine never sleeps")
 	}
 	if on && !m.Power.Ready() {
@@ -280,7 +280,7 @@ func (c *Coordinator) powerTickLocked(machines []model.Machine, running, unplace
 	}
 	// Sleep: auto-sleep machines idle long enough with nothing queued they could run.
 	for _, m := range machines {
-		if !m.AutoSleep || m.Paused() || m.Asleep() || !m.Online || busy[m.Name] || !m.Power.Ready() || m.Name == "local" {
+		if !m.AutoSleep || m.Paused() || m.Asleep() || !m.Online || busy[m.Name] || !m.Power.Ready() || m.Coordinator {
 			continue
 		}
 		if now.Sub(c.lastBusy[m.Name]) < AutoSleepAfter {

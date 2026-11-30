@@ -42,7 +42,6 @@ func (s *Store) migrate() error {
 	const schema = `
 CREATE TABLE IF NOT EXISTS machines (
 	name TEXT PRIMARY KEY,
-	ssh_host TEXT NOT NULL,
 	data TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS jobs (
@@ -100,6 +99,7 @@ CREATE TABLE IF NOT EXISTS images (
 		`ALTER TABLE job_history ADD COLUMN avg_cpu_cores REAL NOT NULL DEFAULT 0`,
 		`ALTER TABLE job_history ADD COLUMN peak_cpu_cores REAL NOT NULL DEFAULT 0`,
 		`ALTER TABLE job_history ADD COLUMN sidecar_peak_mb INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE machines DROP COLUMN ssh_host`, // from when machines were reached over SSH
 	} {
 		_, _ = s.db.Exec(stmt)
 	}
@@ -112,11 +112,59 @@ func (s *Store) UpsertMachine(m model.Machine) error {
 		return err
 	}
 	_, err = s.db.Exec(
-		`INSERT INTO machines(name, ssh_host, data) VALUES(?, ?, ?)
-		 ON CONFLICT(name) DO UPDATE SET ssh_host=excluded.ssh_host, data=excluded.data`,
-		m.Name, m.SSHHost, string(raw),
+		`INSERT INTO machines(name, data) VALUES(?, ?)
+		 ON CONFLICT(name) DO UPDATE SET data=excluded.data`,
+		m.Name, string(raw),
 	)
 	return err
+}
+
+// RenameMachine moves a machine's record to a new name: its settings
+// (merged under the machine already called to, which wins on what it
+// probed), and every job, history row, image and event that names it.
+// It is how the coordinator's own machine, once "local", keeps its
+// history when its worker joins under its real name.
+func (s *Store) RenameMachine(from, to string) error {
+	old, ok, err := s.GetMachine(from)
+	if err != nil || !ok {
+		return err
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, stmt := range []string{
+		`UPDATE jobs SET machine = ?2, data = json_set(data, '$.machine', ?2) WHERE machine = ?1`,
+		`UPDATE job_history SET machine = ?2 WHERE machine = ?1`,
+		// Merge image rows both names hold. "AND true" keeps SQLite from
+		// reading ON CONFLICT as a join's ON.
+		`INSERT INTO images(repo, tag, machine, pushed, used_at) SELECT repo, tag, ?2, pushed, used_at FROM images WHERE machine = ?1 AND true
+			ON CONFLICT(repo, tag, machine) DO UPDATE SET used_at = MAX(used_at, excluded.used_at), pushed = MAX(pushed, excluded.pushed)`,
+		`DELETE FROM images WHERE machine = ?1`,
+		`UPDATE events SET machine = ?2 WHERE machine = ?1`,
+		`DELETE FROM machines WHERE name = ?1`,
+	} {
+		if _, err := tx.Exec(stmt, from, to); err != nil {
+			return fmt.Errorf("rename machine %s to %s: %w", from, to, err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	cur, ok, err := s.GetMachine(to)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		old.Name = to
+		return s.UpsertMachine(old)
+	}
+	// The settings people made are the old record's; what the machine
+	// is like comes from its new probe.
+	cur.AutoSleep, cur.Interactive, cur.PausedSince = old.AutoSleep, old.Interactive, old.PausedSince
+	cur.WindowsVMs, cur.MacOSVMs, cur.LinuxVM = old.WindowsVMs, old.MacOSVMs, old.LinuxVM
+	return s.UpsertMachine(cur)
 }
 
 // DeleteMachine forgets a machine.

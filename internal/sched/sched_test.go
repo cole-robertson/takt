@@ -44,7 +44,7 @@ func TestPlacementSpreadsToTheMachineWithTheMostLeft(t *testing.T) {
 func TestSpreadTiesGoAwayFromTheCoordinatorsMachine(t *testing.T) {
 	now := time.Now()
 	machines := []model.Machine{
-		{Name: "local", SSHHost: "local", OS: "linux", Cores: 12, MemTotalMB: 32768, MemAvailMB: 30000, Online: true},
+		{Name: "local", Coordinator: true, OS: "linux", Cores: 12, MemTotalMB: 32768, MemAvailMB: 30000, Online: true},
 		{Name: "gpubox", OS: "linux", Cores: 12, MemTotalMB: 32768, MemAvailMB: 30000, Online: true},
 	}
 	job := model.Job{ID: "j", Priority: model.PriorityCheck, State: model.StateQueued, Needs: model.Needs{Cores: 2, MemMB: 2048}, CreatedAt: now}
@@ -239,11 +239,11 @@ func TestLearnedSizingAndOverAskHint(t *testing.T) {
 func TestLeastLoadedPrefersIdleRemoteOverBusyLocal(t *testing.T) {
 	now := time.Now()
 	workstation := model.Machine{
-		Name: "local", SSHHost: "local", Cores: 24, CPUUsePct: 75, MemTotalMB: 60000, MemAvailMB: 20000,
+		Name: "local", Coordinator: true, Cores: 24, CPUUsePct: 75, MemTotalMB: 60000, MemAvailMB: 20000,
 		Online: true, Features: []string{"linux", "local"},
 	}
 	gpubox := model.Machine{
-		Name: "gpubox", SSHHost: "gpubox.local", Cores: 12, CPUUsePct: 5, MemTotalMB: 32000, MemAvailMB: 26000,
+		Name: "gpubox", Cores: 12, CPUUsePct: 5, MemTotalMB: 32000, MemAvailMB: 26000,
 		Online: true, Features: []string{"linux"},
 	}
 	j := model.Job{ID: "j-spread", Kind: "unit", Priority: model.PriorityCheck, State: model.StateQueued, Needs: model.Needs{Cores: 4, MemMB: 4096}}

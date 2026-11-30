@@ -32,9 +32,6 @@ func runWindowsImageCLI([]string) int {
 
 func runWindowsRunCLI([]string) int { return runWindowsImageCLI(nil) }
 
-// KeepWindowsImage gets a KVM host its Windows image (Linux only).
-func KeepWindowsImage(context.Context) {}
-
 // StartWindowsVM boots a Windows job's VM (Linux KVM hosts only).
 func StartWindowsVM(context.Context, WinVMStart, io.Writer) error {
 	return fmt.Errorf("Windows VMs run only on Linux KVM hosts")

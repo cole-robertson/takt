@@ -51,13 +51,13 @@ func TestExplainWaitReasonDrainingAndRealChecks(t *testing.T) {
 	ms := []model.MachineStatus{
 		{
 			Machine: model.Machine{
-				Name:       "local",
+				Name:       "workstation",
 				Cores:      24,
 				MemTotalMB: 61440,
 				MemAvailMB: 30000,
 				MemPSI:     0.5,
 				Online:     true,
-				Features:   []string{"linux", "local"},
+				Features:   []string{"linux"},
 			},
 			ReservedCores: 8,
 			ReservedMemMB: 14336,
@@ -66,15 +66,15 @@ func TestExplainWaitReasonDrainingAndRealChecks(t *testing.T) {
 	j := model.Job{
 		ID:       "j1",
 		Priority: model.PriorityCheck,
-		Needs:    model.Needs{Cores: 2, MemMB: 4096, Features: []string{"local"}},
+		Needs:    model.Needs{Cores: 2, MemMB: 4096, Features: []string{"on:workstation"}},
 	}
-	usage := map[string]sched.Usage{"local": {Cores: 8, MemMB: 14336}}
+	usage := map[string]sched.Usage{"workstation": {Cores: 8, MemMB: 14336}}
 
 	if got := explainWaitReason(j, ms, usage, "", nil, true, now); got != "coordinator draining for restart" {
 		t.Fatalf("expected draining reason, got %q", got)
 	}
 	ms[0].MemPSI = 14.0
-	if got := explainWaitReason(j, ms, usage, "", nil, false, now); got != "waits for local: memory pressure 14%" {
+	if got := explainWaitReason(j, ms, usage, "", nil, false, now); got != "waits for workstation: memory pressure 14%" {
 		t.Fatalf("expected memory pressure reason, got %q", got)
 	}
 }
@@ -143,6 +143,7 @@ func TestWaitSurvivesCoordinatorRestart(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New c1: %v", err)
 	}
+	_ = c1.AddMachine(model.Machine{Name: "workstation", Coordinator: true})
 	c1.mu.Lock()
 	c1.draining = true
 	c1.mu.Unlock()
@@ -205,6 +206,7 @@ func TestWaitSurvivesCoordinatorRestart(t *testing.T) {
 		c2.Close()
 	}()
 	go func() { _ = c2.ServeUnix(ctx2) }()
+	linkWorker(t, c2, "workstation", true)
 
 	select {
 	case res := <-waitCh:

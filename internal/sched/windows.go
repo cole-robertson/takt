@@ -28,7 +28,7 @@ func WindowsVMWait(machines []model.Machine, features []string) (string, bool) {
 		return "", false
 	}
 	for _, m := range machines {
-		if m.HasFeature("windows-vm") || (NativeWindows(m) && m.Link) {
+		if m.HasFeature("windows-vm") || NativeWindows(m) {
 			return "", false // the usual reasons say why it waits for them
 		}
 	}

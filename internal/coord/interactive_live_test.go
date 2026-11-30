@@ -40,8 +40,8 @@ func TestInteractiveModeIsAppliedLiveOnTheMachine(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(c.Close)
-	_ = c.store.UpsertMachine(model.Machine{Name: "gpubox", Link: true, Online: true, Cores: 12, MemTotalMB: 32768})
-	_ = c.store.UpsertMachine(model.Machine{Name: "laptop", Link: true, Online: true, Cores: 8, MemTotalMB: 16384})
+	_ = c.store.UpsertMachine(model.Machine{Name: "gpubox", Online: true, Cores: 12, MemTotalMB: 32768})
+	_ = c.store.UpsertMachine(model.Machine{Name: "laptop", Online: true, Cores: 8, MemTotalMB: 16384})
 	appliedOn := func(name string) *bool {
 		m, _, _ := c.store.GetMachine(name)
 		return m.InteractiveApplied
@@ -78,7 +78,7 @@ func TestInteractiveModeIsAppliedLiveOnTheMachine(t *testing.T) {
 	}
 
 	// A fresh probe keeps what was applied.
-	updated := model.Machine{Name: "gpubox", Link: true, Online: true}
+	updated := model.Machine{Name: "gpubox", Online: true}
 	cur, _, _ := c.store.GetMachine("gpubox")
 	keepCoordinatorFields(&updated, cur)
 	if updated.InteractiveApplied == nil || *updated.InteractiveApplied {

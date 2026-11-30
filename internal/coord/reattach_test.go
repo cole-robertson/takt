@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -19,17 +18,11 @@ import (
 
 func TestDetachedJobsSurviveCoordinatorRestart(t *testing.T) {
 	stateDir := t.TempDir()
-	binPath := filepath.Join(t.TempDir(), "takt")
-	build := exec.Command("go", "build", "-o", binPath, "../../cmd/takt")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build takt binary: %v\n%s", err, string(out))
-	}
-	t.Setenv("TAKT_WORKER_BIN", binPath)
-
 	c1, err := New(Config{StateDir: stateDir})
 	if err != nil {
 		t.Fatal(err)
 	}
+	linkWorker(t, c1, "gpubox", false)
 	c1.StartLoops()
 
 	// Job 1: runs ~3s across the coordinator restart (prints before and after, records start count).
@@ -84,6 +77,7 @@ func TestDetachedJobsSurviveCoordinatorRestart(t *testing.T) {
 	}
 	defer c2.Close()
 	c2.StartLoops()
+	linkWorker(t, c2, "gpubox", false) // its worker dials the new coordinator in
 
 	// Verify status immediately shows j1 still running right after restart.
 	if st, serr := c2.Status(); serr == nil {
@@ -150,7 +144,7 @@ func TestRefusesToStartJobWithMissingSecretAfterRestart(t *testing.T) {
 		Kind:        "secret-test",
 		Priority:    model.PriorityShip,
 		State:       model.StateRunning,
-		Machine:     "local",
+		Machine:     "gpubox",
 		SecretNames: []string{"RAILS_MASTER_KEY"},
 		LogPath:     filepath.Join(c.logsDir, "j-secret-lost.log"),
 		Needs:       model.Needs{Cores: 1, MemMB: 256},
@@ -160,8 +154,7 @@ func TestRefusesToStartJobWithMissingSecretAfterRestart(t *testing.T) {
 	if err := c.store.SaveJob(j); err != nil {
 		t.Fatal(err)
 	}
-	local, _, _ := c.store.GetMachine("local")
-	c.runJob(j, local)
+	c.runJob(j, model.Machine{Name: "gpubox"})
 
 	got, _, _ := c.store.GetJob(j.ID)
 	if got.State != model.StateLost || got.WasteCause != "infra" {
@@ -174,12 +167,6 @@ func TestRefusesToStartJobWithMissingSecretAfterRestart(t *testing.T) {
 
 func TestFromFileSecretArrivesByteIdentical(t *testing.T) {
 	stateDir := t.TempDir()
-	binPath := filepath.Join(t.TempDir(), "takt")
-	if out, err := exec.Command("go", "build", "-o", binPath, "../../cmd/takt").CombinedOutput(); err != nil {
-		t.Fatalf("build takt binary: %v\n%s", err, string(out))
-	}
-	t.Setenv("TAKT_WORKER_BIN", binPath)
-
 	// Write a 32-byte hex key with a trailing newline (exact shape of Rails config/master.key).
 	repoDir := t.TempDir()
 	rawKey := "0123456789abcdef0123456789abcdef"
@@ -197,7 +184,7 @@ func TestFromFileSecretArrivesByteIdentical(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	plain, err := cfg.ResolveSecrets(repoDir)
+	plain, err := config.ResolveSecrets(repoDir, cfg.Secrets)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -210,13 +197,14 @@ func TestFromFileSecretArrivesByteIdentical(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer c.Close()
+	linkWorker(t, c, "gpubox", false)
 	c.StartLoops()
 
-	local, ok, _ := c.store.GetMachine("local")
-	if !ok || local.PubKey == "" {
-		t.Fatalf("local worker missing pubkey")
+	gpubox, _, _ := c.store.GetMachine("gpubox")
+	if gpubox.PubKey == "" {
+		t.Fatalf("gpubox's worker has no public key")
 	}
-	ct, err := secrets.Seal(local.PubKey, plain)
+	ct, err := secrets.Seal(gpubox.PubKey, plain)
 	if err != nil {
 		t.Fatalf("seal secret: %v", err)
 	}
@@ -230,7 +218,7 @@ func TestFromFileSecretArrivesByteIdentical(t *testing.T) {
 		Priority:      model.PriorityShip,
 		Detached:      true,
 		SecretNames:   []string{"TEST_MASTER_KEY"},
-		SealedSecrets: map[string]string{"local": ct},
+		SealedSecrets: map[string]string{"gpubox": ct},
 		Needs:         model.Needs{Cores: 1, MemMB: 256},
 	})
 	if err != nil {

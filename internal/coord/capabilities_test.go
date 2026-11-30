@@ -55,9 +55,9 @@ func capFleet(t *testing.T) (*Coordinator, func(name string) worker.Capabilities
 	t.Cleanup(c.Close)
 	on := true
 	for _, m := range []model.Machine{
-		{Name: "box", OS: "linux", Arch: "amd64", Link: true, Online: true, WindowsVMs: &on, Features: []string{"linux", "amd64", "kvm", "docker", "windows", "windows-vm"}},
-		{Name: "pi", OS: "linux", Arch: "arm64", Link: true, Online: true, Features: []string{"linux", "arm64", "docker"}},
-		{Name: "mini", OS: "darwin", Arch: "arm64", Link: true, Online: true, Features: []string{"darwin", "arm64", "macos-vm", "macos-vm-xcode", "linux-vm", "docker"}, Docker: &model.DockerEngine{CPUs: 6, MemMB: 8192}},
+		{Name: "box", OS: "linux", Arch: "amd64", Online: true, WindowsVMs: &on, Features: []string{"linux", "amd64", "kvm", "docker", "windows", "windows-vm"}},
+		{Name: "pi", OS: "linux", Arch: "arm64", Online: true, Features: []string{"linux", "arm64", "docker"}},
+		{Name: "mini", OS: "darwin", Arch: "arm64", Online: true, Features: []string{"darwin", "arm64", "macos-vm", "macos-vm-xcode", "linux-vm", "docker"}, Docker: &model.DockerEngine{CPUs: 6, MemMB: 8192}},
 	} {
 		if err := c.store.UpsertMachine(m); err != nil {
 			t.Fatal(err)
@@ -118,7 +118,7 @@ func TestCapabilitySettingsPersistLogAndMask(t *testing.T) {
 
 	// A fresh probe of an old worker still advertising Windows VMs keeps
 	// the setting, and the feature stays off.
-	probed := model.Machine{Name: "box", OS: "linux", Arch: "amd64", Link: true, Online: true, Features: []string{"linux", "kvm", "windows", "windows-vm"}}
+	probed := model.Machine{Name: "box", OS: "linux", Arch: "amd64", Online: true, Features: []string{"linux", "kvm", "windows", "windows-vm"}}
 	cur, _, _ := c.store.GetMachine("box")
 	keepCoordinatorFields(&probed, cur)
 	settleCapabilities(&probed)
@@ -194,8 +194,9 @@ func TestWindowsVMsMigration(t *testing.T) {
 	var mu sync.Mutex
 	var sent []string
 	probes := map[string][]string{
-		"flowbox": {"linux", "kvm", "windows", "windows-vm"}, // its image is ready
-		"pibox":   {"linux", "kvm"},                          // downloading still, or none
+		"coordbox": {"linux", "kvm", "windows", "windows-vm"},
+		"flowbox":  {"linux", "kvm", "windows", "windows-vm"}, // its image is ready
+		"pibox":    {"linux", "kvm"},                          // downloading still, or none
 	}
 	c, err := New(Config{StateDir: t.TempDir(),
 		CapabilitiesFn: func(_ context.Context, m model.Machine, caps worker.Capabilities) error {
@@ -209,16 +210,16 @@ func TestWindowsVMsMigration(t *testing.T) {
 	}
 	t.Cleanup(c.Close)
 	c.probeFn = func(_ context.Context, m model.Machine) (model.Machine, error) {
-		return model.Machine{Name: m.Name, OS: "linux", Arch: "amd64", Link: true, Features: probes[m.Name]}, nil
+		return model.Machine{Name: m.Name, OS: "linux", Arch: "amd64", Features: probes[m.Name]}, nil
 	}
 	off := false
 	for _, m := range []model.Machine{
 		// The stored probe says no image (another build's, or stale): it
 		// must not decide.
-		{Name: "coordbox", SSHHost: "local", OS: "linux", Arch: "amd64", Online: true, Features: []string{"kvm"}},
-		{Name: "flowbox", OS: "linux", Arch: "amd64", Link: true, Online: true, Features: []string{"kvm"}},
-		{Name: "pibox", OS: "linux", Arch: "amd64", Link: true, Online: true, Features: []string{"kvm", "windows-vm"}},
-		{Name: "set", OS: "linux", Arch: "amd64", Link: true, Online: true, WindowsVMs: &off, Features: []string{"kvm", "windows-vm"}},
+		{Name: "coordbox", Coordinator: true, OS: "linux", Arch: "amd64", Online: true, Features: []string{"kvm"}},
+		{Name: "flowbox", OS: "linux", Arch: "amd64", Online: true, Features: []string{"kvm"}},
+		{Name: "pibox", OS: "linux", Arch: "amd64", Online: true, Features: []string{"kvm", "windows-vm"}},
+		{Name: "set", OS: "linux", Arch: "amd64", Online: true, WindowsVMs: &off, Features: []string{"kvm", "windows-vm"}},
 	} {
 		_ = c.store.UpsertMachine(m)
 	}
@@ -230,7 +231,6 @@ func TestWindowsVMsMigration(t *testing.T) {
 
 	// The coordinator starts: nothing is decided and nothing undecided is told.
 	c.migrateCapabilities()
-	c.applyLocalCapabilities()
 	for _, n := range []string{"coordbox", "flowbox", "pibox"} {
 		c.applyCapabilities(n, false) // as when it connects
 		if m, _, _ := c.store.GetMachine(n); m.WindowsVMs != nil {
@@ -245,9 +245,7 @@ func TestWindowsVMsMigration(t *testing.T) {
 	}
 
 	// Fresh probes decide, and the machine is told what was decided.
-	cb, _, _ := c.store.GetMachine("coordbox")
-	c.storeLocalProbe(cb, model.Machine{Name: "coordbox", SSHHost: "local", OS: "linux", Arch: "amd64", Features: []string{"linux", "kvm", "windows", "windows-vm"}})
-	for _, n := range []string{"flowbox", "pibox"} {
+	for _, n := range []string{"coordbox", "flowbox", "pibox"} {
 		m, _, _ := c.store.GetMachine(n)
 		if err := c.probeRemote(m, true); err != nil {
 			t.Fatal(err)
@@ -288,8 +286,8 @@ func TestWindowsVMsMigration(t *testing.T) {
 // only its own over HTTPS.
 func TestCapabilityFromTheDashboardAndTheMachineItself(t *testing.T) {
 	c, cfg := remoteFleet(t)
-	_ = c.store.UpsertMachine(model.Machine{Name: "gpubox", OS: "linux", Arch: "amd64", Link: true, Online: true, Features: []string{"kvm"}})
-	_ = c.store.UpsertMachine(model.Machine{Name: "laptop", OS: "linux", Arch: "amd64", Link: true, Online: true, Features: []string{"kvm"}})
+	_ = c.store.UpsertMachine(model.Machine{Name: "gpubox", OS: "linux", Arch: "amd64", Online: true, Features: []string{"kvm"}})
+	_ = c.store.UpsertMachine(model.Machine{Name: "laptop", OS: "linux", Arch: "amd64", Online: true, Features: []string{"kvm"}})
 	c.capabilitiesFn = func(context.Context, model.Machine, worker.Capabilities) error { return nil }
 
 	srv := httptest.NewServer(c.WebHandler())

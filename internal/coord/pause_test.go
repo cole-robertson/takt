@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -19,7 +18,8 @@ func TestAPauseOutlastsARestartAndResumeEndsIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = c.store.UpsertMachine(model.Machine{Name: "gpubox", Link: true, Online: true, Cores: 12})
+	_ = c.store.UpsertMachine(model.Machine{Name: "gpubox", Online: true, Cores: 12})
+	_ = c.store.UpsertMachine(model.Machine{Name: "workstation", Coordinator: true, Online: true, Cores: 24})
 	m, err := stopUsing(c, "gpubox", true)
 	if err != nil || !m.Paused() {
 		t.Fatalf("pause: %+v %v", m, err)
@@ -28,13 +28,12 @@ func TestAPauseOutlastsARestartAndResumeEndsIt(t *testing.T) {
 	if again, _ := stopUsing(c, "gpubox", true); !again.PausedSince.Equal(since) {
 		t.Fatalf("pausing again moved its start from %v to %v", since, again.PausedSince)
 	}
-	// The coordinator's own machine pauses by its hostname too.
-	host, _ := os.Hostname()
-	if local, err := stopUsing(c, host, true); err != nil || local.Name != "local" {
-		t.Fatalf("pause %s (the coordinator's machine): %+v %v", host, local, err)
+	// The coordinator's own machine pauses like any other.
+	if own, err := stopUsing(c, "workstation", true); err != nil || !own.Paused() || !own.Coordinator {
+		t.Fatalf("pause the coordinator's machine: %+v %v", own, err)
 	}
 	// A fresh probe of gpubox keeps the pause: only pause and resume change it.
-	probed := model.Machine{Name: "gpubox", Link: true, Online: true, Cores: 12}
+	probed := model.Machine{Name: "gpubox", Online: true, Cores: 12}
 	cur, _, _ := c.store.GetMachine("gpubox")
 	keepCoordinatorFields(&probed, cur)
 	if !probed.Paused() {
@@ -50,7 +49,7 @@ func TestAPauseOutlastsARestartAndResumeEndsIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer c2.Close()
-	for _, name := range []string{"gpubox", "local"} {
+	for _, name := range []string{"gpubox", "workstation"} {
 		if m, _, _ := c2.store.GetMachine(name); !m.Paused() {
 			t.Fatalf("%s isn't paused after a restart", name)
 		}
@@ -69,7 +68,7 @@ func TestAPauseOutlastsARestartAndResumeEndsIt(t *testing.T) {
 func TestAPausedMachineIsNeitherSleptNorWoken(t *testing.T) {
 	c, slept, woke := powerCoord(t)
 	now := time.Now()
-	gpubox := model.Machine{Name: "gpubox", OS: "linux", Link: true, Online: true, Cores: 12, MemTotalMB: 31000, MemAvailMB: 28000,
+	gpubox := model.Machine{Name: "gpubox", OS: "linux", Online: true, Cores: 12, MemTotalMB: 31000, MemAvailMB: 28000,
 		Features: []string{"linux"}, Power: ready(), AutoSleep: true, PausedSince: now.Add(-time.Hour)}
 	c.mu.Lock()
 	c.powerTickLocked([]model.Machine{gpubox}, nil, nil, nil, now)
@@ -92,7 +91,8 @@ func TestAPausedMachineIsNeitherSleptNorWoken(t *testing.T) {
 
 func TestAMachinePausesOnlyItselfOverHTTPS(t *testing.T) {
 	c, cfg := remoteFleet(t)
-	_ = c.store.UpsertMachine(model.Machine{Name: "gpubox", Link: true, Online: true, Cores: 12})
+	_ = c.store.UpsertMachine(model.Machine{Name: "gpubox", Online: true, Cores: 12})
+	_ = c.store.UpsertMachine(model.Machine{Name: "workstation", Coordinator: true, Online: true, Cores: 24})
 	cl := NewRemoteClient(cfg)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -106,11 +106,11 @@ func TestAMachinePausesOnlyItselfOverHTTPS(t *testing.T) {
 		t.Fatalf("gpubox resuming itself by name: %+v %v", res, err)
 	}
 	// Another machine: refused, and left alone.
-	_, err = cl.SetPaused(ctx, "local", true)
+	_, err = cl.SetPaused(ctx, "workstation", true)
 	if err == nil || !strings.Contains(err.Error(), "only its own") {
 		t.Fatalf("gpubox pausing the coordinator's machine: %v", err)
 	}
-	if m, _, _ := c.store.GetMachine("local"); m.Paused() {
+	if m, _, _ := c.store.GetMachine("workstation"); m.Paused() {
 		t.Fatal("gpubox paused the coordinator's machine")
 	}
 	ms, err := cl.Machines(ctx)
@@ -147,7 +147,7 @@ func TestTheDashboardPausesFromThisMachineOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer c.Close()
-	_ = c.store.UpsertMachine(model.Machine{Name: "gpubox", Link: true, Online: true, Cores: 12})
+	_ = c.store.UpsertMachine(model.Machine{Name: "gpubox", Online: true, Cores: 12})
 	srv := httptest.NewServer(c.WebHandler())
 	defer srv.Close()
 	post := func(path string, header bool) int {
@@ -182,7 +182,7 @@ func TestTheDashboardPausesFromThisMachineOnly(t *testing.T) {
 func TestAJobThatFitsOnlyStoppedMachinesSaysSo(t *testing.T) {
 	now := time.Now()
 	ms := []model.MachineStatus{
-		{Machine: model.Machine{Name: "local", Hostname: "workstation", SSHHost: "local", OS: "linux", Cores: 24, MemTotalMB: 61440, MemAvailMB: 50000, Online: true, Features: []string{"linux", "local"}}},
+		{Machine: model.Machine{Name: "workstation", Hostname: "workstation", Coordinator: true, OS: "linux", Cores: 24, MemTotalMB: 61440, MemAvailMB: 50000, Online: true, Features: []string{"linux"}}},
 		{Machine: model.Machine{Name: "build-mac", OS: "darwin", Cores: 10, MemTotalMB: 16384, MemAvailMB: 12000, Online: true,
 			Features: []string{"darwin", "macos-vm"}, PausedSince: now.Add(-time.Hour)}},
 	}
@@ -198,13 +198,13 @@ func TestAJobThatFitsOnlyStoppedMachinesSaysSo(t *testing.T) {
 		t.Fatalf("wait reason %q", got)
 	}
 	// A --here job only the coordinator's machine runs names it by its hostname.
-	here := model.Job{ID: "here", Here: true, Needs: model.Needs{Cores: 1, MemMB: 512, Features: []string{"local"}}}
+	here := model.Job{ID: "here", Here: true, Needs: model.Needs{Cores: 1, MemMB: 512, Features: []string{"on:workstation"}}}
 	if got := explainWaitReason(here, ms, usage, "", nil, false, now); got != "waits for workstation to be used again" {
 		t.Fatalf("wait reason %q", got)
 	}
 	// With one machine free, what holds it says more; the stopped one comes last.
 	ms[0].PausedSince = time.Time{}
-	usage["local"] = sched.Usage{Cores: 48}
+	usage["workstation"] = sched.Usage{Cores: 48}
 	ms[0].CPUUsePct = 99
 	got := explainWaitReason(plain, ms, usage, "", nil, false, now)
 	if !strings.HasPrefix(got, "workstation: ") || !strings.Contains(got, "build-mac: stopped since") {
@@ -214,9 +214,9 @@ func TestAJobThatFitsOnlyStoppedMachinesSaysSo(t *testing.T) {
 
 func TestAutoSleepFromTheDashboardAndFromTheMachineItself(t *testing.T) {
 	c, cfg := remoteFleet(t)
-	_ = c.store.UpsertMachine(model.Machine{Name: "gpubox", Link: true, Online: true, Cores: 12, Power: ready()})
-	_ = c.store.UpsertMachine(model.Machine{Name: "homeserver", Link: true, Online: true, Cores: 4, Power: ready()})
-	_ = c.store.UpsertMachine(model.Machine{Name: "build-mac", Link: true, Online: true, Cores: 10})
+	_ = c.store.UpsertMachine(model.Machine{Name: "gpubox", Online: true, Cores: 12, Power: ready()})
+	_ = c.store.UpsertMachine(model.Machine{Name: "homeserver", Online: true, Cores: 4, Power: ready()})
+	_ = c.store.UpsertMachine(model.Machine{Name: "build-mac", Online: true, Cores: 10})
 
 	// The dashboard, with its header, calls what takt machine set does.
 	srv := httptest.NewServer(c.WebHandler())
@@ -237,7 +237,7 @@ func TestAutoSleepFromTheDashboardAndFromTheMachineItself(t *testing.T) {
 	for _, m := range st.Machines {
 		why[m.Name] = m.SleepWhyNot
 	}
-	if why["homeserver"] != "" || why["local"] != "" || why["build-mac"] == "" {
+	if why["homeserver"] != "" || why["workstation"] != "" || why["build-mac"] == "" {
 		t.Fatalf("sleep_why_not: %q", why)
 	}
 

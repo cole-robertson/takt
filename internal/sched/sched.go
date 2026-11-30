@@ -310,9 +310,7 @@ func overcommits(m model.Machine, u Usage, cores int) bool {
 }
 
 // isLocal says whether m is the coordinator's own machine, where people work.
-func isLocal(m model.Machine) bool {
-	return m.SSHHost == "local" || m.Name == "local"
-}
+func isLocal(m model.Machine) bool { return m.Coordinator }
 
 // WakeableForWork says whether m is asleep (or dozed off after a network
 // wake) and Takt may wake it for work by itself: auto-sleep is on, it can
@@ -449,7 +447,7 @@ func Plan(snap Snapshot) []Action {
 					Kind:    ActionWait,
 					JobID:   j.ID,
 					Machine: w,
-					Reason:  fmt.Sprintf("waking %s (fits without overcommitting %s)", w, displayName(best.m)),
+					Reason:  fmt.Sprintf("waking %s (fits without overcommitting %s)", w, best.m.Name),
 				})
 				continue
 			}
@@ -564,13 +562,4 @@ func FindInFlightDuplicate(incoming model.Job, active []model.Job) (model.Job, b
 		}
 	}
 	return model.Job{}, false
-}
-
-// displayName is the name people know a machine by: the coordinator's own
-// machine is "local" to Takt but its hostname to them.
-func displayName(m model.Machine) string {
-	if m.Name == "local" && m.Hostname != "" {
-		return m.Hostname
-	}
-	return m.Name
 }

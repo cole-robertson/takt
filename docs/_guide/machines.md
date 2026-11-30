@@ -9,7 +9,7 @@ description: Join a machine with one line, reach it over the LAN or Tailscale, r
 
 Every machine in the fleet runs a Takt worker. The worker dials out to the coordinator and keeps one connection open: jobs, code, logs and images all travel over it. Takt uses no SSH, and workers open no ports.
 
-The coordinator's own machine runs jobs too, as `local`: it is in the fleet as soon as the coordinator runs. Takt prefers other machines when they have as much room.
+The coordinator's own machine runs jobs too: `takt setup` joins its worker over loopback, under the machine's name, and `takt machines` marks it `(coordinator)`. Takt prefers other machines when they have as much room, and `--here` jobs submitted on it run there.
 
 ## Join a machine
 
@@ -150,7 +150,7 @@ Turn **Run jobs here** off in the machine's ⋯ menu on the dashboard (or run `t
 
 Takt runs nothing on a stopped machine, and doesn't put it to sleep or wake it, for queued work or anything else. It stays joined and its stats keep showing; `takt machines` and `takt status` say "stopped since 14:05", and the dashboard shows "not used" on its row. Turning Run jobs here back on (or `takt use-again`) lets Takt run jobs there again.
 
-On a joined machine, `takt stop-using` and `takt use-again` with no machine name act on that machine. A joined machine can stop only itself; the coordinator's machine can stop any machine, including itself by its hostname. On the dashboard, each machine's row keeps only the everyday toggles, Auto-sleep and Interactive; its ⋯ button opens its menu under the row, with Run jobs here and [what it runs](#what-a-machine-runs). Escape or a click outside closes it.
+On a joined machine, `takt stop-using` and `takt use-again` with no machine name act on that machine. A joined machine can stop only itself; the coordinator's machine can stop any machine, including itself. On the dashboard, each machine's row keeps only the everyday toggles, Auto-sleep and Interactive; its ⋯ button opens its menu under the row, with Run jobs here and [what it runs](#what-a-machine-runs). Escape or a click outside closes it.
 
 A queued job that only stopped machines could run, such as a `--here` job or one needing a feature only that machine has, says so, for example "waits for build-mac to be used again", and runs once someone uses it again. A stop lasts until someone uses the machine again, through restarts of the coordinator and the machine.
 

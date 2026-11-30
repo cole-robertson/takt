@@ -31,10 +31,10 @@ func TestReaperKeepsEveryAttemptTheCoordinatorRuns(t *testing.T) {
 		t.Fatalf("New: %v", err)
 	}
 	defer c.Close()
-	if err := c.AddMachine(model.Machine{Name: "gpubox", SSHHost: "gpubox.local", OS: "linux", Arch: "amd64", Cores: 12, Online: true}); err != nil {
+	if err := c.AddMachine(model.Machine{Name: "gpubox", OS: "linux", Arch: "amd64", Cores: 12, Online: true}); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.AddMachine(model.Machine{Name: "away", SSHHost: "away.local", OS: "linux", Arch: "amd64", Cores: 4, Online: false}); err != nil {
+	if err := c.AddMachine(model.Machine{Name: "away", OS: "linux", Arch: "amd64", Cores: 4, Online: false}); err != nil {
 		t.Fatal(err)
 	}
 	now := time.Now()
@@ -60,9 +60,6 @@ func TestReaperKeepsEveryAttemptTheCoordinatorRuns(t *testing.T) {
 	}
 	if _, swept := got["away"]; swept {
 		t.Fatalf("swept an offline machine")
-	}
-	if _, swept := got["local"]; !swept {
-		t.Fatalf("local machine was not swept")
 	}
 }
 

@@ -17,7 +17,7 @@ func TestAMachineIsOnlineWhileItsLinkIsUp(t *testing.T) {
 	}
 	defer c.Close()
 	for _, name := range []string{"dropped", "gone"} {
-		if err := c.AddMachine(model.Machine{Name: name, Link: true, OS: "linux", Cores: 4, Online: true}); err != nil {
+		if err := c.AddMachine(model.Machine{Name: name, OS: "linux", Cores: 4, Online: true}); err != nil {
 			t.Fatal(err)
 		}
 	}

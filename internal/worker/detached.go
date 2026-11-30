@@ -29,12 +29,6 @@ func AttemptKey(jobID string, attempt int) string {
 	return fmt.Sprintf("%s-r%d", sanitizeUnit(jobID), attempt)
 }
 
-// AttemptFinished reports whether the attempt's runner wrote its result.
-func AttemptFinished(jobID string, attempt int) bool {
-	_, err := os.Stat(filepath.Join(JobRuntimeDir(jobID, attempt), "result.json"))
-	return err == nil
-}
-
 // StartDetached persists the non-secret ExecRequest into JobRuntimeDir and
 // spawns a detached `takt worker run-detached <dir>` process that survives
 // SSH disconnects and coordinator restarts.

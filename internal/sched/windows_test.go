@@ -10,7 +10,7 @@ import (
 
 func winHost(name string, features ...string) model.Machine {
 	on := true
-	return model.Machine{Name: name, OS: "linux", Arch: "amd64", Link: true, Online: true, WindowsVMs: &on, Cores: 24, MemTotalMB: 61440, MemAvailMB: 50000,
+	return model.Machine{Name: name, OS: "linux", Arch: "amd64", Online: true, WindowsVMs: &on, Cores: 24, MemTotalMB: 61440, MemAvailMB: 50000,
 		Features: append([]string{"linux", "amd64", "kvm", "docker"}, features...), Docker: &model.DockerEngine{CPUs: 24, MemMB: 61440}}
 }
 
@@ -22,7 +22,7 @@ func TestWindowsJobsGoWhereTheImageIsReady(t *testing.T) {
 	job := model.Job{Needs: model.Needs{Cores: 2, MemMB: 4096, Features: []string{"windows"}}, SnapshotRef: "refs/takt/snap-1", WorkDir: "/w"}
 	ready := winHost("workstation", "windows", "windows-vm")
 	building := winHost("gpubox")
-	laptop := model.Machine{Name: "laptop", OS: "windows", Arch: "amd64", Link: true, Online: true, Cores: 8, MemTotalMB: 16384, MemAvailMB: 12000,
+	laptop := model.Machine{Name: "laptop", OS: "windows", Arch: "amd64", Online: true, Cores: 8, MemTotalMB: 16384, MemAvailMB: 12000,
 		Features: []string{"windows", "amd64", "docker"}, Docker: &model.DockerEngine{}}
 
 	if !IsWindowsVMJob(job) {

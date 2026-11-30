@@ -98,7 +98,7 @@ func refusalWords(j model.Job, n model.Needs, machines []model.MachineStatus, us
 		// Pinned (--here, the operator) to a machine that is away: say what
 		// it is doing.
 		for _, f := range n.Features {
-			if f != "local" && !strings.HasPrefix(f, "on:") {
+			if !strings.HasPrefix(f, "on:") {
 				continue
 			}
 			for _, m := range machines {
@@ -215,7 +215,7 @@ func shortState(r sched.Refusal) string {
 func askedFeatures(features []string) []string {
 	var out []string
 	for _, f := range features {
-		if f != "local" && !strings.HasPrefix(f, "on:") {
+		if !strings.HasPrefix(f, "on:") {
 			out = append(out, f)
 		}
 	}

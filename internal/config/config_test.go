@@ -39,7 +39,7 @@ secrets:
 	if cfg.Prepare.Command != "bin/setup --skip-server" || len(cfg.Warnings) != 0 {
 		t.Fatalf("prepare %q, warnings %v", cfg.Prepare.Command, cfg.Warnings)
 	}
-	sec, err := cfg.ResolveSecrets(root)
+	sec, err := ResolveSecrets(root, cfg.Secrets)
 	if err != nil {
 		t.Fatalf("ResolveSecrets: %v", err)
 	}
@@ -79,7 +79,7 @@ func TestResolveSecretsFallsBackToMainWorktree(t *testing.T) {
 	if err != nil {
 		t.Fatalf("FindAndLoad: %v", err)
 	}
-	sec, err := cfg.ResolveSecrets(root)
+	sec, err := ResolveSecrets(root, cfg.Secrets)
 	if err != nil {
 		t.Fatalf("ResolveSecrets from linked worktree: %v", err)
 	}

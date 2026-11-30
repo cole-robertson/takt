@@ -10,9 +10,6 @@ import (
 
 func keepDisksTidy(context.Context) {}
 
-// KeepDisksTidy is keepDisksTidy for the coordinator's own machine.
-func KeepDisksTidy(context.Context) {}
-
 func runTidyDiskCLI() int { return 2 }
 
 func tidyBeforeJob(io.Writer) {}

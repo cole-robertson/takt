@@ -16,11 +16,6 @@ import (
 // password manager fails the lookup instead of hanging the submit.
 var secretCommandTimeout = 60 * time.Second
 
-// ResolveSecrets reads the project's secrets on the submitter machine.
-func (c *Config) ResolveSecrets(repoRoot string) (map[string]string, error) {
-	return ResolveSecrets(repoRoot, c.Secrets)
-}
-
 // ResolveSecrets reads each secret on the submitter machine: from its env
 // var, its file (falling back to the main checkout from a linked worktree),
 // or its value expanded like a double-quoted shell string.

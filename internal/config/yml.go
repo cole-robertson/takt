@@ -285,7 +285,7 @@ func (p *ymlParser) job(name string, n *yaml.Node) (Job, error) {
 				if strings.HasPrefix(l, "on:") {
 					return j, p.errf(v, key, "%s names a machine; say what the job needs (darwin, cuda, vaapi, arm64...) and Takt places it", l)
 				}
-				if l == "local" || l == "here" {
+				if l == "here" {
 					return j, p.errf(v, key, "use here: true to run on the submitting machine")
 				}
 			}

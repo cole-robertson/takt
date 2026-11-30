@@ -57,7 +57,7 @@ func runEphemeral(args []string) int {
 	hello := link.Hello{Machine: j.Machine, Version: model.BuildVersion, OS: runtime.GOOS, Arch: runtime.GOARCH}
 	logf := func(f string, a ...any) { fmt.Fprintf(os.Stderr, f+"\n", a...) }
 	logf("takt worker: %s (one job) connecting to %v", j.Machine, j.URLs)
-	err = link.Serve(ctx, cfg, hello, link.Handler(workerCalls(j.Machine)), logf)
+	err = link.Serve(ctx, cfg, hello, Handler(j.Machine), logf)
 	if errors.Is(err, link.ErrRevoked) {
 		logf("takt worker: the job is over")
 		return 0

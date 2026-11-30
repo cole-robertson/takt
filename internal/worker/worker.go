@@ -82,12 +82,10 @@ func homeDiskGB() (free, total int) {
 	return int(f >> 30), int(s >> 30)
 }
 
-// Probe collects live machine specs, free memory, PSI, GPUs, and features.
-func Probe(name, sshHost string) model.Machine { return ProbeWith(name, sshHost, false) }
-
-// ProbeWith is Probe; freshPower detects the power settings again now
-// instead of reusing a reading up to PowerProbeTTL old ("check again").
-func ProbeWith(name, sshHost string, freshPower bool) model.Machine {
+// Probe collects this machine's specs, live numbers, GPUs and features, as
+// the machine named name; freshPower detects its power settings again
+// instead of reusing a recent reading ("check again").
+func Probe(name string, freshPower bool) model.Machine {
 	hostShort := ""
 	if h, err := os.Hostname(); err == nil {
 		hostShort = strings.Split(h, ".")[0]
@@ -98,7 +96,6 @@ func ProbeWith(name, sshHost string, freshPower bool) model.Machine {
 	m := model.Machine{
 		Name:        name,
 		Hostname:    hostShort,
-		SSHHost:     sshHost,
 		OS:          runtime.GOOS,
 		Arch:        runtime.GOARCH,
 		Cores:       runtime.NumCPU(),
@@ -135,9 +132,6 @@ func ProbeWith(name, sshHost string, freshPower bool) model.Machine {
 		}
 		m.GPUs = publicGPUs(gpus)
 		m.Features = append(m.Features, gpuFeatures(m.GPUs)...)
-	}
-	if sshHost == "local" {
-		m.Features = append(m.Features, "local")
 	}
 	if pub, err := secrets.EnsureWorkerKey(""); err == nil {
 		m.PubKey = pub

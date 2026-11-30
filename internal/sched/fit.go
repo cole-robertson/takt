@@ -326,11 +326,11 @@ func RunsKind(m model.Machine, j model.Job, n model.Needs) bool {
 	return true
 }
 
-// WaitsForVMs says whether m is a Mac joined the v2 way that runs jobs in
-// neither VM yet: it stays stock (no Homebrew, Docker or Xcode), so it
-// takes no jobs until its macOS image or its Linux VM is there.
+// WaitsForVMs says whether m is a Mac that runs jobs in neither VM yet: it
+// stays stock (no Homebrew, Docker or Xcode), so it takes no jobs until its
+// macOS image or its Linux VM is there.
 func WaitsForVMs(m model.Machine) bool {
-	return m.Link && m.OS == "darwin" && !m.HasFeature("macos-vm") && m.Docker == nil
+	return m.OS == "darwin" && !m.HasFeature("macos-vm") && m.Docker == nil
 }
 
 // macVMFeatures are needs a Mac running jobs in Tart VMs meets inside the
@@ -341,7 +341,7 @@ var macVMFeatures = map[string]bool{"darwin": true, "macos": true, "xcode": true
 // macOS jobs each in a fresh macOS VM, container jobs in its Linux VM that
 // starts on demand. Nothing runs on its stock host.
 func takesOnlyMacJobs(m model.Machine) bool {
-	return m.Link && m.OS == "darwin" && (m.HasFeature("macos-vm") || m.Docker != nil)
+	return m.OS == "darwin" && (m.HasFeature("macos-vm") || m.Docker != nil)
 }
 
 // isMacVMJob says whether j would run in a macOS VM on a Mac (not in its

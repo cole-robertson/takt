@@ -49,11 +49,11 @@ func agentSession(t *testing.T) (*mcp.ClientSession, *coord.Coordinator) {
 	t.Cleanup(c.Close)
 	off := false
 	for _, m := range []model.Machine{
-		{Name: "kvmbox", OS: "linux", Arch: "amd64", Link: true, Online: true, Cores: 24, MemTotalMB: 61440, WindowsVMs: &off,
+		{Name: "kvmbox", OS: "linux", Arch: "amd64", Online: true, Cores: 24, MemTotalMB: 61440, WindowsVMs: &off,
 			Docker: &model.DockerEngine{}, Features: []string{"linux", "amd64", "kvm", "docker"}},
-		{Name: "gpubox", OS: "linux", Arch: "amd64", Link: true, Online: true, Cores: 12, MemTotalMB: 32768, Docker: &model.DockerEngine{GPU: true},
+		{Name: "gpubox", OS: "linux", Arch: "amd64", Online: true, Cores: 12, MemTotalMB: 32768, Docker: &model.DockerEngine{GPU: true},
 			GPUs: []model.GPU{{Vendor: "nvidia", Caps: []string{"cuda"}, MemMB: 24576}}, Features: []string{"linux", "amd64", "docker", "cuda"}},
-		{Name: "laptop", OS: "linux", Arch: "amd64", Link: true, Online: true, PausedSince: time.Now(), Cores: 16, MemTotalMB: 32768,
+		{Name: "laptop", OS: "linux", Arch: "amd64", Online: true, PausedSince: time.Now(), Cores: 16, MemTotalMB: 32768,
 			Docker: &model.DockerEngine{}, Features: []string{"linux", "amd64", "docker", "browser"}},
 	} {
 		if err := c.AddMachine(m); err != nil {

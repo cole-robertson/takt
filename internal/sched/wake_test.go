@@ -12,7 +12,7 @@ import (
 // auto-sleep on.
 func wakeFleet(now time.Time) []model.Machine {
 	return []model.Machine{
-		{Name: "workstation", SSHHost: "local", OS: "linux", Cores: 24, CPUUsePct: 5, MemTotalMB: 61440, MemAvailMB: 50000, Online: true, Features: []string{"linux", "local"}},
+		{Name: "workstation", Coordinator: true, OS: "linux", Cores: 24, CPUUsePct: 5, MemTotalMB: 61440, MemAvailMB: 50000, Online: true, Features: []string{"linux", "local"}},
 		{Name: "gpubox", OS: "linux", Cores: 12, MemTotalMB: 32768, MemAvailMB: 30000, Features: []string{"linux", "gpu"},
 			AutoSleep: true, AsleepSince: now.Add(-time.Hour), Power: &power.Info{Wakeable: true, CanSuspend: true}},
 	}
