@@ -35,7 +35,7 @@ The time from an agent asking to the agent knowing is as short as the machines a
 
 ## Shape
 
-- **Coordinator.** One process on one machine, with one SQLite database. The CLI and MCP reach it over a Unix socket; workers over TLS on port 7743; the dashboard is on `127.0.0.1:7742`.
+- **Coordinator.** One process on one machine, with one SQLite database. The CLI and MCP reach it over a Unix socket on its machine and over TLS on port 7743 with the worker's token elsewhere; workers over TLS on port 7743; the dashboard is on `127.0.0.1:7742`.
 - **Workers.** Every machine runs `takt worker`, which dials out to the coordinator, pinned to its key, and keeps one connection open. A machine joins by running the line `takt join-command` prints. No SSH, no ports open on workers.
 - **Code.** `takt run` snapshots the working tree, uncommitted changes included, as a commit on the coordinator. The worker gets it over its connection.
 - **Images.** From `takt.yml`'s `image`, else `.devcontainer/`, else a root `Dockerfile`. One machine builds an image and pushes it to the coordinator's built-in registry; others of the same architecture pull it.

@@ -37,7 +37,7 @@ The coordinator and workers run on Linux and macOS.
 - A machine joins with a one-time token from `takt join-command`. Its installer is downloaded from the coordinator over TLS pinned to the coordinator's key.
 - Workers dial out to the coordinator over that pinned TLS connection and open no ports. Takt uses no SSH and no SSH keys.
 - `takt remove` revokes a machine's token; the worker uninstalls itself when it next connects.
-- The CLI and MCP reach the coordinator through a `0600` Unix socket (`~/.local/state/takt/coord.sock`), never over TCP.
+- On the coordinator's machine the CLI and MCP reach it through a `0600` Unix socket (`~/.local/state/takt/coord.sock`). On other joined machines they use HTTPS on the workers' port, with the worker's token and the pinned key; an unknown or revoked token is refused.
 - Secrets are sealed to the one worker that runs the job. See [Code shipping and secrets](/code-and-secrets/).
 
 ## Why Go and SQLite?

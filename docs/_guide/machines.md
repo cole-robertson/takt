@@ -49,6 +49,10 @@ The worker's connection is TLS, trusted by the coordinator's pinned key rather t
 
 The coordinator listens for workers on port 7743. Open it in the coordinator's firewall for every network its workers use.
 
+## Run jobs from any machine
+
+Once a machine has joined, `takt run`, `takt status`, `takt wait`, `takt logs`, `takt cancel` and the MCP server work there too. They reach the coordinator over the same port, with the worker's token and pinned key, so there is nothing more to set up. `takt run` ships the checkout on that machine, and `--here` runs on that machine's own worker, in its checkout. Adding and removing machines and draining stay on the coordinator.
+
 ## Machine states
 
 `takt machines`, `takt status` and the dashboard show each machine as one of:

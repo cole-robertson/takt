@@ -7,7 +7,7 @@ description: Every Takt command, the flags of takt run and takt submit, and the 
 
 # CLI and MCP reference
 
-The CLI and the MCP server talk to the coordinator over its Unix socket (`~/.local/state/takt/coord.sock`), so they run on the coordinator's machine.
+The CLI and the MCP server work on every machine in the fleet. On the coordinator's machine they talk to it over its Unix socket (`~/.local/state/takt/coord.sock`). On any other joined machine they reach it over HTTPS on port 7743 with that machine's worker token and the coordinator's pinned key, both from the worker config the join line wrote (`~/.config/takt/worker.json`). `takt join-command`, `takt remove`, `takt machine set` and `takt drain` run on the coordinator only. On a machine that hasn't joined, every command says so.
 
 ## Setup and fleet
 
@@ -131,6 +131,7 @@ Start the stdio MCP server with `takt mcp`. Every tool that runs work says: *Tak
 
 - `~/.local/bin/takt`: the one binary, on the coordinator and every worker.
 - `~/.local/state/takt/takt.db`: the coordinator's SQLite database.
-- `~/.local/state/takt/coord.sock`: the socket the CLI and MCP use.
+- `~/.local/state/takt/coord.sock`: the socket the CLI and MCP use on the coordinator's machine.
+- `~/.config/takt/worker.json`: a joined machine's coordinator addresses, pinned key and token, for its worker and its CLI and MCP.
 - `~/.local/state/takt/logs/<job-id>.log`: job logs.
 - `~/.local/state/takt/worker.key`: a worker's key for sealed secrets.

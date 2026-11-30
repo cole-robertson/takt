@@ -23,7 +23,7 @@ The installer puts `takt` in `~/.local/bin`. `takt setup`:
 3. installs the Takt skill for your coding agents,
 4. prints the commands that add Takt's MCP server to Claude Code and Codex.
 
-The coordinator listens on a Unix socket for the CLI and MCP, on port 7743 for workers, and serves a live dashboard on `http://127.0.0.1:7742`. The CLI and MCP reach it through that socket, so agents submit jobs from the coordinator's machine.
+The coordinator listens on a Unix socket for the CLI and MCP, on port 7743 for workers, and serves a live dashboard on `http://127.0.0.1:7742`. The CLI and MCP reach it through that socket on the coordinator's machine, and over port 7743 with the worker's token on every machine that has joined.
 
 Package managers: `brew install crmne/tap/takt` on macOS, `yay -S takt-bin` on Arch, and `.deb`, `.rpm` and `.apk` packages on the [GitHub releases](https://github.com/crmne/takt/releases) page.
 

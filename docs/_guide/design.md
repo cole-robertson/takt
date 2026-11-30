@@ -62,7 +62,7 @@ The submitter resolves each secret, seals the values with the public key of the 
 | Package | What it does |
 | :--- | :--- |
 | `cmd/takt` | CLI flags and dispatch |
-| `internal/coord` | Coordinator: the Unix socket API, the worker links, placement loop, retries, the installer, sleep and wake, the dashboard |
+| `internal/coord` | Coordinator: the client API (Unix socket, and HTTPS for other machines), the worker links, placement loop, retries, the installer, sleep and wake, the dashboard |
 | `internal/sched` | Pure-function scheduler: filter, spread, wake, sizing, fail-fast, supersede, dedupe |
 | `internal/store` | SQLite schema, jobs, machines, history |
 | `internal/worker` | The worker service: probe, containers, Tart VMs, `--here` scopes, telemetry, readiness |
