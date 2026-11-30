@@ -27,14 +27,14 @@ func TestRequestBeyondEveryEligibleMachineRunsClamped(t *testing.T) {
 		t.Fatalf("expected a clamped start on build-mac, got %+v", actions)
 	}
 	a := actions[0]
-	// 6389 free - 512 headroom, rounded down to 256 MB.
-	if a.ClampMemMB != 5632 || !strings.Contains(a.ClampNote, "10240MB asked") || !strings.Contains(a.ClampNote, "build-mac") {
+	// 6389 free less 5% of 16 GB headroom, rounded down to 256 MB.
+	if a.ClampMemMB != 5376 || !strings.Contains(a.ClampNote, "10240MB asked") || !strings.Contains(a.ClampNote, "build-mac") {
 		t.Fatalf("clamp = %d %q", a.ClampMemMB, a.ClampNote)
 	}
 
 	// Once started, the clamp holds for its reservation and cap.
 	job.MemClampMB = a.ClampMemMB
-	if n := EffectiveNeeds(job, nil); n.MemMB != 5632 {
+	if n := EffectiveNeeds(job, nil); n.MemMB != 5376 {
 		t.Fatalf("effective mem = %d, want the clamp", n.MemMB)
 	}
 }

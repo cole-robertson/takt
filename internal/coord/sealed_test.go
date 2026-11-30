@@ -29,7 +29,7 @@ func TestQueuedJobsSealedSecretsSurviveARestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	j, err := c.Submit(model.Job{
-		Command: "true", Kind: "k", Detached: true, NoCache: true,
+		Command: "true", Kind: "k", Detached: true,
 		SecretNames:   []string{"API_KEY"},
 		SealedSecrets: map[string]string{"local": ct, "build-mac": "other-box"},
 		Needs:         model.Needs{Cores: 1, MemMB: 128, Features: []string{"no-such-feature"}},

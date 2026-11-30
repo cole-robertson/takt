@@ -91,7 +91,7 @@ func TestDashboardMobileNoHorizontalOverflow(t *testing.T) {
 	builder := model.Machine{
 		Name: "mac-builder", Hostname: "mac-builder", SSHHost: "mac-builder.local", OS: "darwin", Arch: "arm64",
 		Cores: 10, CPUUsePct: 50, MemTotalMB: 16384, MemAvailMB: 7500, FreeDiskGB: 120,
-		Online: false, OfflineSince: now.Add(-50 * time.Minute), LastSuccessAt: now.Add(-55 * time.Minute), LastProbeAt: now.Add(-10 * time.Second),
+		Online: false, OfflineSince: now.Add(-50 * time.Minute), LastProbeAt: now.Add(-10 * time.Second),
 	}
 	_ = c.store.UpsertMachine(builder)
 	c.recordTelemetry(builder)
@@ -100,7 +100,7 @@ func TestDashboardMobileNoHorizontalOverflow(t *testing.T) {
 	// the Xcode image as a note that holds only its own jobs.
 	studio := model.Machine{
 		Name: "mac-studio", OS: "darwin", Arch: "arm64", Link: true, Cores: 12, MemTotalMB: 32768, MemAvailMB: 28000,
-		Online: true, LastProbeAt: now, LastSuccessAt: now,
+		Online: true, LastProbeAt: now,
 		Power: &power.Info{CanSuspend: true, Reason: "it reaches the LAN through a USB adapter", Fix: "plug the cable into the built-in port"},
 		Readiness: []model.ReadyItem{
 			{What: "macOS image", Detail: "downloading 45% of 27.1 GB", Percent: 45, Blocking: true},
@@ -112,7 +112,7 @@ func TestDashboardMobileNoHorizontalOverflow(t *testing.T) {
 	// has a battery, so Interactive mode is on.
 	laptop := model.Machine{
 		Name: "laptop", OS: "linux", Arch: "amd64", Link: true, Cores: 24, MemTotalMB: 31180, MemAvailMB: 26000, Laptop: true,
-		Online: true, LastProbeAt: now, LastSuccessAt: now, Power: &power.Info{Wakeable: true, CanSuspend: true},
+		Online: true, LastProbeAt: now, Power: &power.Info{Wakeable: true, CanSuspend: true},
 		Readiness: []model.ReadyItem{{What: "Docker", Detail: "not running", Fix: "sudo systemctl enable --now docker", Blocking: true}},
 		// An iGPU: shared memory, no live figures, its capabilities instead.
 		GPUs: []model.GPU{{Vendor: "intel", Driver: "xe", Model: "Intel Arc Graphics", Shared: true, Caps: []string{"vaapi", "vulkan", "opengl"}}},
@@ -121,7 +121,7 @@ func TestDashboardMobileNoHorizontalOverflow(t *testing.T) {
 	// A machine Takt put to sleep: grey, with Wake in its Sleep box.
 	sleeper := model.Machine{
 		Name: "nuc", OS: "linux", Arch: "amd64", Link: true, Cores: 4, MemTotalMB: 16000, MemAvailMB: 12000,
-		Online: false, AsleepSince: now.Add(-20 * time.Minute), LastSuccessAt: now.Add(-21 * time.Minute),
+		Online: false, AsleepSince: now.Add(-20 * time.Minute),
 		Power: &power.Info{Wakeable: true, CanSuspend: true}, AutoSleep: true,
 	}
 	_ = c.store.UpsertMachine(sleeper)
@@ -135,7 +135,7 @@ func TestDashboardMobileNoHorizontalOverflow(t *testing.T) {
 	// auto-sleep for two reasons, each with its fix.
 	thinkpad := model.Machine{
 		Name: "thinkpad", OS: "linux", Arch: "amd64", Link: true, Cores: 16, MemTotalMB: 32768, MemAvailMB: 20000,
-		Online: true, LastProbeAt: now, LastSuccessAt: now, PausedSince: now.Add(-25 * time.Minute),
+		Online: true, LastProbeAt: now, PausedSince: now.Add(-25 * time.Minute),
 		Power: &power.Info{Iface: "enp3s0", MAC: "8c:16:45:aa:bb:cc",
 			Reason: "Wake-on-LAN is off on enp3s0", Fix: `sudo nmcli connection modify "Wired connection 1" 802-3-ethernet.wake-on-lan magic && sudo nmcli connection up "Wired connection 1"`,
 			SuspendFix: power.PolkitSuspendRule("dev")},

@@ -139,9 +139,6 @@ func TestStoppingAMachineSendsItsRunningJobToAnotherOne(t *testing.T) {
 		strings.Index(string(log), want) > strings.Index(string(log), "second run") {
 		t.Fatalf("log:\n%s", log)
 	}
-	if m, _, _ := c.store.GetMachine(stopped); m.ConsecInfra != 0 || !m.CooldownUntil.IsZero() {
-		t.Fatalf("the stop counted against %s: %+v", stopped, m)
-	}
 }
 
 func TestAHereJobWaitsForItsStoppedMachineAndRunsWhenUsedAgain(t *testing.T) {

@@ -276,12 +276,6 @@ func isTransientCoordError(err error) bool {
 		strings.Contains(s, "no such file or directory")
 }
 
-func (c *Client) GetJob(ctx context.Context, jobID string) (model.Job, error) {
-	var out model.Job
-	err := c.doJSON(ctx, "GET", "/jobs/"+jobID, nil, &out)
-	return out, err
-}
-
 func (c *Client) Status(ctx context.Context) (model.StatusSummary, error) {
 	var out model.StatusSummary
 	err := c.doJSON(ctx, "GET", "/status", nil, &out)
@@ -292,10 +286,6 @@ func (c *Client) Machines(ctx context.Context) ([]model.Machine, error) {
 	var out []model.Machine
 	err := c.doJSON(ctx, "GET", "/machines", nil, &out)
 	return out, err
-}
-
-func (c *Client) AddMachine(ctx context.Context, m model.Machine) error {
-	return c.doJSON(ctx, "POST", "/machines", m, nil)
 }
 
 func (c *Client) Cancel(ctx context.Context, jobID string) error {

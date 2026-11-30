@@ -12,14 +12,14 @@ import (
 	"takt.now/takt/internal/worker"
 )
 
-// SetInteractiveFrom turns a machine's Interactive mode on or off and logs who
-// asked ("the dashboard", "the CLI or MCP"), as SetAutoSleepFrom does. In
+// SetInteractive turns a machine's Interactive mode on or off and logs who
+// asked ("the dashboard", "the CLI or MCP"), as SetAutoSleep does. In
 // Interactive mode someone uses the machine: Takt leaves 2 of its cores (1 on a
 // machine with 4 or fewer) and 4 GB unbooked for them, and runs jobs there at the
 // lowest CPU and IO priority. The scheduler books the new headroom from its
 // next tick, and the machine's worker applies the new priority at once, to
 // the jobs already running there too.
-func (c *Coordinator) SetInteractiveFrom(name string, on bool, from string) error {
+func (c *Coordinator) SetInteractive(name string, on bool, from string) error {
 	m, ok, err := c.store.GetMachine(name)
 	if err != nil {
 		return err

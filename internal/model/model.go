@@ -3,8 +3,9 @@ package model
 import (
 	"fmt"
 	"strings"
-	"takt.now/takt/internal/power"
 	"time"
+
+	"takt.now/takt/internal/power"
 )
 
 // Priority is one of four strict classes, highest first.
@@ -52,7 +53,6 @@ type JobState string
 const (
 	StateQueued    JobState = "queued"
 	StateRunning   JobState = "running"
-	StatePaused    JobState = "paused"
 	StateDone      JobState = "done"
 	StateFailed    JobState = "failed"
 	StateCancelled JobState = "cancelled"
@@ -65,11 +65,10 @@ func (s JobState) Terminal() bool {
 
 // Needs declares what a job requires from a machine.
 type Needs struct {
-	Cores     int      `json:"cores"`
-	MemMB     int      `json:"mem_mb"`
-	GPUMemMB  int      `json:"gpu_mem_mb,omitempty"`
-	Features  []string `json:"features,omitempty"`
-	Exclusive bool     `json:"exclusive,omitempty"`
+	Cores    int      `json:"cores"`
+	MemMB    int      `json:"mem_mb"`
+	GPUMemMB int      `json:"gpu_mem_mb,omitempty"`
+	Features []string `json:"features,omitempty"`
 	// Set by sched.EffectiveNeeds only: the part of MemMB the job's compose
 	// sidecars get. MemMB less this is the job container's own cap.
 	SidecarMemMB int `json:"sidecar_mem_mb,omitempty"`
@@ -113,56 +112,45 @@ type DockerEngine struct {
 	Rootless     bool   `json:"rootless,omitempty"`
 }
 
-// Constraints are machine-side policies limiting what a host will accept.
-type Constraints struct {
-	DenyFeatures []string `json:"deny_features,omitempty"`
-	MaxCores     int      `json:"max_cores,omitempty"`
-	MinPriority  Priority `json:"min_priority,omitempty"`
-}
-
 // Machine is a local or SSH-reachable worker host.
 type Machine struct {
-	Name          string            `json:"name"`
-	Hostname      string            `json:"hostname,omitempty"`
-	SSHHost       string            `json:"ssh_host"`                // "local" for coordinator host
-	Link          bool              `json:"link,omitempty"`          // joined with takt join-command: reached over its own link, not SSH
-	Version       string            `json:"version,omitempty"`       // the takt build its worker runs
-	FileVault     bool              `json:"filevault,omitempty"`     // macOS disk encryption on: after a reboot, nothing runs until someone logs in
-	Power         *power.Info       `json:"power,omitempty"`         // whether it can sleep and be woken over the network
-	AsleepSince   time.Time         `json:"asleep_since,omitempty"`  // Takt put it to sleep; a magic packet wakes it
-	Readiness     []ReadyItem       `json:"readiness,omitempty"`     // what it still needs before it takes some or all jobs
-	EphemeralJob  string            `json:"ephemeral_job,omitempty"` // a Windows job's VM: it runs that job only, and goes with it
-	State         string            `json:"state,omitempty"`         // filled in for status: see MachineState
-	AutoSleep     bool              `json:"auto_sleep,omitempty"`    // sleep it when idle, wake it when work needs it
-	Interactive   *bool             `json:"interactive,omitempty"`   // someone uses it: keep it responsive (nil: never set, see InteractiveMode)
-	Laptop        bool              `json:"laptop,omitempty"`        // it has a battery: Interactive mode is on unless someone turned it off
-	WindowsVMs    *bool             `json:"windows_vms,omitempty"`   // it runs Windows jobs in VMs (nil: never set, off)
-	MacOSVMs      *bool             `json:"macos_vms,omitempty"`     // a Mac runs macOS jobs in VMs (nil: never set, on)
-	LinuxVM       *bool             `json:"linux_vm,omitempty"`      // a Mac runs container jobs in its Linux VM (nil: never set, on)
-	PausedSince   time.Time         `json:"paused_since,omitempty"`  // someone stopped using it ("paused" before): it runs nothing, and Takt never sleeps or wakes it
-	ShutDownAt    time.Time         `json:"shut_down_at,omitempty"`  // its worker said the system was shutting down
-	OS            string            `json:"os"`
-	Arch          string            `json:"arch"`
-	Cores         int               `json:"cores"`
-	CPUUsePct     float64           `json:"cpu_use_pct"`
-	Load1         float64           `json:"load_1"`
-	MemTotalMB    int               `json:"mem_total_mb"`
-	MemAvailMB    int               `json:"mem_avail_mb"`
-	MemPSI        float64           `json:"mem_psi"` // Linux cgroup/system memory pressure some avg10
-	GPUs          []GPU             `json:"gpus,omitempty"`
-	FreeDiskGB    int               `json:"free_disk_gb"`
-	Features      []string          `json:"features,omitempty"`
-	Telemetry     *MachineTelemetry `json:"telemetry,omitempty"`
-	History       []TelemetryPoint  `json:"history,omitempty"`
-	PubKey        string            `json:"pub_key,omitempty"` // Base64 NaCl X25519 public key for sealed Takt secrets
-	Constraints   Constraints       `json:"constraints,omitempty"`
-	Online        bool              `json:"online"`
-	OfflineSince  time.Time         `json:"offline_since,omitempty"`
-	LastProbeAt   time.Time         `json:"last_probe_at"`
-	LastSuccessAt time.Time         `json:"last_success_at"`
-	ConsecInfra   int               `json:"consec_infra"`
-	Docker        *DockerEngine     `json:"docker,omitempty"` // Reachable Docker daemon, if any
-	CooldownUntil time.Time         `json:"cooldown_until"`
+	Name         string            `json:"name"`
+	Hostname     string            `json:"hostname,omitempty"`
+	SSHHost      string            `json:"ssh_host"`                // "local" for coordinator host
+	Link         bool              `json:"link,omitempty"`          // joined with takt join-command: reached over its own link, not SSH
+	Version      string            `json:"version,omitempty"`       // the takt build its worker runs
+	FileVault    bool              `json:"filevault,omitempty"`     // macOS disk encryption on: after a reboot, nothing runs until someone logs in
+	Power        *power.Info       `json:"power,omitempty"`         // whether it can sleep and be woken over the network
+	AsleepSince  time.Time         `json:"asleep_since,omitempty"`  // Takt put it to sleep; a magic packet wakes it
+	Readiness    []ReadyItem       `json:"readiness,omitempty"`     // what it still needs before it takes some or all jobs
+	EphemeralJob string            `json:"ephemeral_job,omitempty"` // a Windows job's VM: it runs that job only, and goes with it
+	State        string            `json:"state,omitempty"`         // filled in for status: see MachineState
+	AutoSleep    bool              `json:"auto_sleep,omitempty"`    // sleep it when idle, wake it when work needs it
+	Interactive  *bool             `json:"interactive,omitempty"`   // someone uses it: keep it responsive (nil: never set, see InteractiveMode)
+	Laptop       bool              `json:"laptop,omitempty"`        // it has a battery: Interactive mode is on unless someone turned it off
+	WindowsVMs   *bool             `json:"windows_vms,omitempty"`   // it runs Windows jobs in VMs (nil: never set, off)
+	MacOSVMs     *bool             `json:"macos_vms,omitempty"`     // a Mac runs macOS jobs in VMs (nil: never set, on)
+	LinuxVM      *bool             `json:"linux_vm,omitempty"`      // a Mac runs container jobs in its Linux VM (nil: never set, on)
+	PausedSince  time.Time         `json:"paused_since,omitempty"`  // someone stopped using it ("paused" before): it runs nothing, and Takt never sleeps or wakes it
+	ShutDownAt   time.Time         `json:"shut_down_at,omitempty"`  // its worker said the system was shutting down
+	OS           string            `json:"os"`
+	Arch         string            `json:"arch"`
+	Cores        int               `json:"cores"`
+	CPUUsePct    float64           `json:"cpu_use_pct"`
+	Load1        float64           `json:"load_1"`
+	MemTotalMB   int               `json:"mem_total_mb"`
+	MemAvailMB   int               `json:"mem_avail_mb"`
+	MemPSI       float64           `json:"mem_psi"` // Linux cgroup/system memory pressure some avg10
+	GPUs         []GPU             `json:"gpus,omitempty"`
+	FreeDiskGB   int               `json:"free_disk_gb"`
+	Features     []string          `json:"features,omitempty"`
+	Telemetry    *MachineTelemetry `json:"telemetry,omitempty"`
+	History      []TelemetryPoint  `json:"history,omitempty"`
+	PubKey       string            `json:"pub_key,omitempty"` // Base64 NaCl X25519 public key for sealed Takt secrets
+	Online       bool              `json:"online"`
+	OfflineSince time.Time         `json:"offline_since,omitempty"`
+	LastProbeAt  time.Time         `json:"last_probe_at"`
+	Docker       *DockerEngine     `json:"docker,omitempty"` // Reachable Docker daemon, if any
 
 	// InteractiveApplied is the Interactive mode its worker last applied to the jobs
 	// running there (nil: not yet, or a worker too old to apply it live).
@@ -222,7 +210,6 @@ type MachineTelemetry struct {
 	NetTxBPS     int64           `json:"net_tx_bps"`
 	Sensors      []SensorReading `json:"sensors,omitempty"`
 	TopCPU       []ProcStat      `json:"top_cpu,omitempty"`
-	TopMem       []ProcStat      `json:"top_mem,omitempty"`
 }
 
 // GPU is one graphics card a machine has. Caps are the GPU capabilities
@@ -496,13 +483,6 @@ func (m Machine) CapabilityOn(key string) bool {
 	return false
 }
 
-func (m Machine) EffectiveCores() int {
-	if m.Constraints.MaxCores > 0 && m.Constraints.MaxCores < m.Cores {
-		return m.Constraints.MaxCores
-	}
-	return m.Cores
-}
-
 // TotalGPUMemMB is the GPU memory a job asking for features can use: on the
 // cards with one of the GPU capabilities it asked for, or on every card when
 // it asked for none (a bare --gpu-mem).
@@ -529,7 +509,6 @@ type Job struct {
 	WorkDir       string            `json:"work_dir,omitempty"`
 	WorkSubdir    string            `json:"work_subdir,omitempty"` // Relative subdir inside shipped repo snapshot
 	Env           []string          `json:"env,omitempty"`         // Explicit plain K=V pairs from --env (secrets stay in [secrets])
-	GitRepo       string            `json:"git_repo,omitempty"`
 	GitCommit     string            `json:"git_commit,omitempty"`
 	RepoID        string            `json:"repo_id,omitempty"`
 	SnapshotRef   string            `json:"snapshot_ref,omitempty"`
@@ -556,14 +535,9 @@ type Job struct {
 	Needs         Needs             `json:"needs"`
 	Priority      Priority          `json:"priority"`
 	GroupID       string            `json:"group_id,omitempty"`
-	FailFast      bool              `json:"fail_fast,omitempty"`
 	SupersedeKey  string            `json:"supersede_key,omitempty"`
 	DedupeKey     string            `json:"dedupe_key,omitempty"`
-	NoCache       bool              `json:"no_cache,omitempty"`
-	Preemptible   bool              `json:"preemptible"`
-	Owner         string            `json:"owner,omitempty"`
 	TimeoutSec    int               `json:"timeout_sec,omitempty"`
-	InfraPatterns []string          `json:"infra_patterns,omitempty"`
 	State         JobState          `json:"state"`
 	Machine       string            `json:"machine,omitempty"`
 	ExitCode      int               `json:"exit_code"`

@@ -169,7 +169,6 @@ func TestWaitSurvivesCoordinatorRestart(t *testing.T) {
 		Kind:         "restart-test",
 		Detached:     false,
 		SubmitterPID: os.Getpid(),
-		NoCache:      true,
 		Needs:        model.Needs{Cores: 1, MemMB: 128},
 	})
 	if err != nil {
@@ -274,7 +273,6 @@ func TestHeartbeatOfflineRescheduleAndRecovery(t *testing.T) {
 		State:     model.StateRunning,
 		Machine:   "fake-laptop",
 		Detached:  true,
-		NoCache:   true,
 		Needs:     model.Needs{Cores: 1, MemMB: 128},
 		LogPath:   filepath.Join(stateDir, "logs", "job-on-laptop.log"),
 		CreatedAt: now,

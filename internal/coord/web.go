@@ -98,7 +98,7 @@ func (c *Coordinator) WebHandler() http.Handler {
 			http.Error(w, `{"error":"on or off?"}`, http.StatusBadRequest)
 			return
 		}
-		if err := c.SetAutoSleepFrom(req.Machine, *req.On, "the dashboard ("+r.RemoteAddr+")"); err != nil {
+		if err := c.SetAutoSleep(req.Machine, *req.On, "the dashboard ("+r.RemoteAddr+")"); err != nil {
 			conflict(w, err)
 			return
 		}
@@ -115,7 +115,7 @@ func (c *Coordinator) WebHandler() http.Handler {
 			http.Error(w, `{"error":"on or off?"}`, http.StatusBadRequest)
 			return
 		}
-		if err := c.SetInteractiveFrom(req.Machine, *req.On, "the dashboard ("+r.RemoteAddr+")"); err != nil {
+		if err := c.SetInteractive(req.Machine, *req.On, "the dashboard ("+r.RemoteAddr+")"); err != nil {
 			conflict(w, err)
 			return
 		}

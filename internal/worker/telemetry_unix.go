@@ -87,7 +87,7 @@ func probeTelemetry(memTotalMB, memAvailMB int, gpus []model.GPU) *model.Machine
 	counterMu.Unlock()
 
 	t.DiskTotalGB = probeTotalDiskGB()
-	t.TopCPU, t.TopMem = probeTopProcesses(runtime.NumCPU())
+	t.TopCPU = probeTopProcesses(runtime.NumCPU())
 	return t
 }
 
@@ -435,10 +435,10 @@ func probeDarwinDiskNet(t *model.MachineTelemetry, cur *probeCounters, prev prob
 	}
 }
 
-func probeTopProcesses(cores int) (topCPU, topMem []model.ProcStat) {
+func probeTopProcesses(cores int) (top []model.ProcStat) {
 	rows, err := psSnapshot()
 	if err != nil {
-		return nil, nil
+		return nil
 	}
 	if cores <= 0 {
 		cores = 1
@@ -475,16 +475,10 @@ func probeTopProcesses(cores int) (topCPU, topMem []model.ProcStat) {
 	sort.Slice(all, func(i, j int) bool { return all[i].CPUPct > all[j].CPUPct })
 	for i := 0; i < len(all) && i < 5; i++ {
 		if all[i].CPUPct >= 0.2 {
-			topCPU = append(topCPU, all[i])
+			top = append(top, all[i])
 		}
 	}
-	sort.Slice(all, func(i, j int) bool { return all[i].MemMB > all[j].MemMB })
-	for i := 0; i < len(all) && i < 5; i++ {
-		if all[i].MemMB > 0 {
-			topMem = append(topMem, all[i])
-		}
-	}
-	return topCPU, topMem
+	return top
 }
 
 func clampPct(v float64) float64 {

@@ -72,11 +72,11 @@ takt run --name "myapp: ios" --feature xcode -- xcodebuild test
 takt run --name "film: render" --gpu-mem 8000 -- script/render
 ```
 
-Run a split suite in a fail-fast group, so one half failing stops the other:
+Run a split suite as a group, so one half failing stops the other:
 
 ```sh
-UNIT=$(takt submit --group check-1 --fail-fast -- go test ./... | awk '{print $1}')
-LINT=$(takt submit --group check-1 --fail-fast -- golangci-lint run | awk '{print $1}')
+UNIT=$(takt submit --group check-1 -- go test ./... | awk '{print $1}')
+LINT=$(takt submit --group check-1 -- golangci-lint run | awk '{print $1}')
 takt wait "$UNIT" & takt wait "$LINT" & wait
 ```
 

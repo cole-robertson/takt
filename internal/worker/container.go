@@ -497,12 +497,6 @@ func labelVolumes(ctx context.Context, project string, mounts []string) {
 	}
 }
 
-// sidecarLimitOverride is a compose file (JSON is YAML) giving each named
-// service a memory limit of mb, or "" when there is nothing to limit.
-func sidecarLimitOverride(services []string, mb int) string {
-	return sidecarOverride(nil, services, mb, "")
-}
-
 // sidecarOverride is a compose file (JSON is YAML) putting every sidecar in
 // cgroupParent, when there is one, and giving each of unlimited a memory
 // limit of mb; "" when it would change nothing.
@@ -902,7 +896,9 @@ func runInContainer(ctx context.Context, req ExecRequest, repoRoot string, out i
 	ictx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	state, _ := docker(ictx, "inspect", "--format", "{{.State.ExitCode}} {{.State.OOMKilled}}", id)
 	cancel()
-	fixOwnership(image, repoRoot)
+	if user.Root {
+		fixOwnership(image, repoRoot)
+	}
 	f := strings.Fields(state)
 	if len(f) == 2 {
 		res.ExitCode, _ = strconv.Atoi(f[0])
@@ -967,7 +963,8 @@ func reportSidecarOOM(project string, any bool, out io.Writer) string {
 }
 
 // fixOwnership hands files a root container wrote in the checkout back to
-// the worker's user, so the worktree can be cleaned up.
+// the worker's user, so the worktree can be cleaned up. Only a job whose
+// devcontainer asks for root writes as anyone else.
 func fixOwnership(image, root string) {
 	uid, gid := os.Getuid(), os.Getgid()
 	if uid == 0 || runtime.GOOS != "linux" {
@@ -1135,15 +1132,6 @@ func (s *containerStats) stop(wall time.Duration) (peakMB int, avgCores, peakCor
 		peakCores = avgCores
 	}
 	return s.peakMB, round(avgCores), round(peakCores)
-}
-
-func readIntFile(p string) int64 {
-	data, err := os.ReadFile(p)
-	if err != nil {
-		return 0
-	}
-	v, _ := strconv.ParseInt(strings.TrimSpace(string(data)), 10, 64)
-	return v
 }
 
 func readCPUStatUsec(p string) int64 {

@@ -182,15 +182,10 @@ func (c *Coordinator) Wake(ctx context.Context, name string) (time.Duration, err
 	return 0, fmt.Errorf("%s didn't come back within %s after the wake packet", name, WakeTimeout)
 }
 
-// SetAutoSleep turns auto-sleep on or off for a machine.
-func (c *Coordinator) SetAutoSleep(name string, on bool) error {
-	return c.SetAutoSleepFrom(name, on, "")
-}
-
-// SetAutoSleepFrom is SetAutoSleep that logs who asked ("the dashboard",
-// "the CLI", ...): a machine whose sleep must stay off had it turned back on
-// twice, and nothing said by what.
-func (c *Coordinator) SetAutoSleepFrom(name string, on bool, from string) error {
+// SetAutoSleep turns auto-sleep on or off for a machine and logs who asked
+// ("the dashboard", "the CLI or MCP"): a machine whose sleep must stay off
+// had it turned back on twice, and nothing said by what.
+func (c *Coordinator) SetAutoSleep(name string, on bool, from string) error {
 	m, ok, err := c.store.GetMachine(name)
 	if err != nil {
 		return err

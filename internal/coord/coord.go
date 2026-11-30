@@ -18,10 +18,11 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
+
 	"takt.now/takt/internal/link"
 	"takt.now/takt/internal/power"
 	"takt.now/takt/internal/registry"
-	"time"
 
 	"takt.now/takt/internal/model"
 	"takt.now/takt/internal/paths"
@@ -31,7 +32,6 @@ import (
 )
 
 const (
-	CooldownPeriod      = 2 * time.Minute
 	HeartbeatInterval   = 2 * time.Second
 	OfflineThreshold    = 12 * time.Second
 	OfflineRetryBase    = 3 * time.Second
@@ -39,15 +39,6 @@ const (
 	DefaultTimeout      = 3600
 	TelemetryHistoryCap = 48
 )
-
-var defaultInfraPatterns = []string{
-	"invalid session id",
-	"condition was not met",
-	"SessionNotCreatedError",
-	"Chrome failed to start",
-	"Connection reset by peer",
-	"SSH_AUTH_SOCK",
-}
 
 type Config struct {
 	StateDir          string
@@ -190,8 +181,6 @@ func New(cfg Config) (*Coordinator, error) {
 	local.Telemetry = nil
 	local.History = nil
 	if existing, ok, _ := st.GetMachine("local"); ok {
-		local.Constraints = existing.Constraints
-		local.LastSuccessAt = existing.LastSuccessAt
 		local.PausedSince = existing.PausedSince
 	}
 	_ = st.UpsertMachine(local)
@@ -391,7 +380,7 @@ func (c *Coordinator) reapAllMachines() {
 	if err != nil {
 		return
 	}
-	live, err := c.store.ListJobsByStates(model.StateQueued, model.StateRunning, model.StatePaused)
+	live, err := c.store.ListJobsByStates(model.StateQueued, model.StateRunning)
 	if err != nil {
 		return // never sweep without knowing what runs
 	}
@@ -591,10 +580,6 @@ func (c *Coordinator) probeRemote(m model.Machine, fresh bool) error {
 		c.recordTelemetry(updated)
 		updated.Telemetry = nil
 		updated.History = nil
-		updated.Constraints = m.Constraints
-		updated.LastSuccessAt = m.LastSuccessAt
-		updated.ConsecInfra = m.ConsecInfra
-		updated.CooldownUntil = m.CooldownUntil
 		updated.ShutDownAt = m.ShutDownAt
 		if updated.Power != nil && m.Power != nil && !power.PlausibleMAC(updated.Power.MAC) && power.PlausibleMAC(m.Power.MAC) {
 			// A probe taken while the machine went to sleep can report a
@@ -674,10 +659,6 @@ func (c *Coordinator) storeLocalProbe(m, updated model.Machine) {
 	c.recordTelemetry(updated)
 	updated.Telemetry = nil
 	updated.History = nil
-	updated.Constraints = m.Constraints
-	updated.LastSuccessAt = m.LastSuccessAt
-	updated.ConsecInfra = m.ConsecInfra
-	updated.CooldownUntil = m.CooldownUntil
 	updated.ShutDownAt = m.ShutDownAt
 	if updated.Power != nil && m.Power != nil && !power.PlausibleMAC(updated.Power.MAC) && power.PlausibleMAC(m.Power.MAC) {
 		// A probe taken while the machine went to sleep can report a
@@ -771,9 +752,6 @@ func (c *Coordinator) Submit(j model.Job) (model.Job, error) {
 	if j.TimeoutSec <= 0 {
 		j.TimeoutSec = DefaultTimeout
 	}
-	if j.Priority < model.PriorityShip {
-		j.Preemptible = true
-	}
 	if j.DedupeKey == "" && j.Command != "" && j.GitCommit != "" {
 		feats := strings.Join(j.Needs.Features, ",")
 		envs := strings.Join(j.Env, "\x01")
@@ -864,7 +842,7 @@ func (c *Coordinator) scheduleTick() {
 	}
 	running = activeRunning
 
-	// Filter out attached duplicates, orphaned queued jobs whose submitter died, and --after waiters.
+	// Filter out attached duplicates and orphaned queued jobs whose submitter died.
 	var realQueued []model.Job
 	for _, j := range queued {
 		if j.AttachedTo != "" {
@@ -1272,31 +1250,15 @@ func (c *Coordinator) completeJobExecution(ctx context.Context, j model.Job, m m
 	if c.isStopping() {
 		return
 	}
-	// If cancelled or preempted externally, or sent back to the queue
+	// If cancelled, or sent back to the queue
 	// (its machine was stopped), do not overwrite state.
 	cur, ok, _ := c.store.GetJob(j.ID)
 	if !ok || cur.State != model.StateRunning || cur.Attempt() != j.Attempt() {
 		return
 	}
 
-	// Check configured + default infrastructure crash patterns.
-	infraReason := res.InfraError
-	if infraReason == "" && res.ExitCode != 0 {
-		if logBytes, err := os.ReadFile(j.LogPath); err == nil {
-			logText := string(logBytes)
-			patterns := append([]string(nil), defaultInfraPatterns...)
-			patterns = append(patterns, j.InfraPatterns...)
-			for _, pat := range patterns {
-				if pat != "" && strings.Contains(logText, pat) {
-					infraReason = "matched infra pattern: " + pat
-					break
-				}
-			}
-		}
-	}
-
-	if infraReason != "" {
-		c.handleInfraFailure(cur, m, infraReason, res.PeakMemMB)
+	if res.InfraError != "" {
+		c.handleInfraFailure(cur, m, res.InfraError, res.PeakMemMB)
 		return
 	}
 	if res.PrepareSec > 0 || res.RunSec > 0 || res.SidecarPeakMB > 0 {
@@ -1385,15 +1347,6 @@ func (c *Coordinator) handleInfraFailure(j model.Job, m model.Machine, reason st
 	dur := now.Sub(j.StartedAt).Seconds()
 	_ = c.store.RecordHistory(j.Kind, m.Name, dur, peakMemMB, "infra", now)
 
-	// Update machine consecutive infra failure counter & cooldown.
-	if fresh, ok, _ := c.store.GetMachine(m.Name); ok {
-		fresh.ConsecInfra++
-		if fresh.ConsecInfra >= 2 {
-			fresh.CooldownUntil = now.Add(CooldownPeriod)
-		}
-		_ = c.store.UpsertMachine(fresh)
-	}
-
 	if j.Retries < 1 {
 		j.TriedMachines = append(j.TriedMachines, m.Name)
 		// Only requeue for retry elsewhere if another online machine can statically fit this job.
@@ -1447,12 +1400,6 @@ func (c *Coordinator) finishJob(jobID string, state model.JobState, exitCode, pe
 		_ = c.store.RecordHistoryRun(j.Project, j.Kind, m.Name, dur, peakMemMB, j.SidecarPeakMB, avgCores, peakCores, "done", now)
 		if hist, err := c.store.LoadHistoryStats(); err == nil {
 			j.SizingHint = sched.OverAskHint(j, hist)
-		}
-		if fresh, ok, _ := c.store.GetMachine(m.Name); ok {
-			fresh.LastSuccessAt = now
-			fresh.ConsecInfra = 0
-			fresh.CooldownUntil = time.Time{}
-			_ = c.store.UpsertMachine(fresh)
 		}
 	} else if state == model.StateFailed {
 		_ = c.store.RecordHistoryRun(j.Project, j.Kind, m.Name, dur, peakMemMB, j.SidecarPeakMB, avgCores, peakCores, "failed", now)
@@ -1582,7 +1529,8 @@ func (c *Coordinator) notifyWaitersLocked(j model.Job) {
 	}
 }
 
-// AddMachine registers a new machine (already probed) in the store.
+// AddMachine puts a machine straight into the store, as if it had joined:
+// tests (this package's and others') build fleets with it.
 func (c *Coordinator) AddMachine(m model.Machine) error {
 	if err := c.store.UpsertMachine(m); err != nil {
 		return err
@@ -1662,9 +1610,6 @@ func (c *Coordinator) Status() (model.StatusSummary, error) {
 					u.WinJobs++
 				}
 				u.GPUMemMB += n.GPUMemMB
-				if n.Exclusive {
-					u.Exclusive = true
-				}
 			}
 		}
 		usageByMachine[m.Name] = u
@@ -1820,16 +1765,6 @@ func (c *Coordinator) addRoutes(mux *http.ServeMux, remote bool) {
 		ms, err := c.CheckAgain(r.PathValue("name"))
 		writeJSON(w, ms, err)
 	}))
-	mux.HandleFunc("POST /machines", withVersion(admin(func(w http.ResponseWriter, r *http.Request) {
-		var m model.Machine
-		dec := json.NewDecoder(r.Body)
-		dec.DisallowUnknownFields()
-		if err := dec.Decode(&m); err != nil {
-			http.Error(w, err.Error(), 400)
-			return
-		}
-		writeJSON(w, m, c.AddMachine(m))
-	})))
 	mux.HandleFunc("POST /join-command", withVersion(admin(func(w http.ResponseWriter, r *http.Request) {
 		lines, err := c.JoinCommand()
 		writeJSON(w, map[string]any{"line": lines.Sh, "windows_line": lines.PowerShell, "hosts": linkHosts()}, err)
@@ -1869,10 +1804,10 @@ func (c *Coordinator) addRoutes(mux *http.ServeMux, remote bool) {
 		}
 		var err error
 		if in.AutoSleep != nil {
-			err = c.SetAutoSleepFrom(r.PathValue("name"), *in.AutoSleep, from)
+			err = c.SetAutoSleep(r.PathValue("name"), *in.AutoSleep, from)
 		}
 		if in.Interactive != nil && err == nil {
-			err = c.SetInteractiveFrom(r.PathValue("name"), *in.Interactive, from)
+			err = c.SetInteractive(r.PathValue("name"), *in.Interactive, from)
 		}
 		for key, on := range map[string]*bool{"windows_vms": in.WindowsVMs, "macos_vms": in.MacOSVMs, "linux_vm": in.LinuxVM} {
 			if on != nil && err == nil {
@@ -1922,14 +1857,6 @@ func (c *Coordinator) addRoutes(mux *http.ServeMux, remote bool) {
 			}
 		}
 	})))
-	mux.HandleFunc("GET /jobs/{id}", withVersion(func(w http.ResponseWriter, r *http.Request) {
-		j, ok, err := c.store.GetJob(r.PathValue("id"))
-		if !ok && err == nil {
-			http.Error(w, "not found", 404)
-			return
-		}
-		writeJSON(w, j, err)
-	}))
 	mux.HandleFunc("GET /jobs/{id}/wait", withVersion(func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
 		j, err := c.Wait(r.Context(), id)
@@ -2171,16 +2098,11 @@ func shortRefusals(j model.Job, n model.Needs, machines []model.MachineStatus, u
 	return neededShort(n.Features) + strings.Join(parts, " · ")
 }
 
-// featuresMatch says whether m has every feature asked for and denies none.
+// featuresMatch says whether m has every feature asked for.
 func featuresMatch(m model.Machine, features []string) bool {
 	for _, req := range features {
 		if !m.HasFeature(req) {
 			return false
-		}
-		for _, denied := range m.Constraints.DenyFeatures {
-			if denied == req {
-				return false
-			}
 		}
 	}
 	return true

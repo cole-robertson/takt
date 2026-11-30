@@ -134,7 +134,7 @@ func InteractiveCores(m model.Machine) int {
 	if !m.InteractiveMode() {
 		return 0
 	}
-	c := m.EffectiveCores()
+	c := m.Cores
 	r := 2
 	if c <= 4 {
 		r = 1
@@ -156,7 +156,7 @@ func InteractiveMem(m model.Machine) int {
 // bookableCores are the cores jobs may reserve on m: all of them, less what
 // Interactive mode keeps for the person at it.
 func bookableCores(m model.Machine) int {
-	return m.EffectiveCores() - InteractiveCores(m)
+	return m.Cores - InteractiveCores(m)
 }
 
 // bookableMemMB is the memory jobs may reserve on m, less Interactive mode's.
@@ -168,11 +168,6 @@ func memHeadroomMB(m model.Machine) int {
 	if m.InteractiveMode() {
 		// Interactive mode keeps this much really free, not only unbooked.
 		return InteractiveMemMB
-	}
-	// macOS probeMemory() already reserves 1.5 GB desktop floor + active agent RSS;
-	// keep only a small 512 MB buffer here so we don't double-count the desktop reserve.
-	if m.OS == "darwin" {
-		return 512
 	}
 	if m.MemTotalMB > 0 {
 		prop := m.MemTotalMB / 20 // 5% of total RAM
@@ -188,14 +183,13 @@ func memHeadroomMB(m model.Machine) int {
 }
 
 type usage struct {
-	cores     int
-	memMB     int
-	vmMemMB   int // reserved by container jobs in a Docker VM (macOS)
-	gpuMemMB  int
-	jobs      int
-	macJobs   int // jobs in macOS VMs (Apple allows two)
-	winJobs   int // jobs in Windows VMs
-	exclusive bool
+	cores    int
+	memMB    int
+	vmMemMB  int // reserved by container jobs in a Docker VM (macOS)
+	gpuMemMB int
+	jobs     int
+	macJobs  int // jobs in macOS VMs (Apple allows two)
+	winJobs  int // jobs in Windows VMs
 	// freshCores were placed in this planning round, after the machine's
 	// last CPU reading, so that reading doesn't show them yet.
 	freshCores int
@@ -203,14 +197,13 @@ type usage struct {
 
 // MachineUsage summarizes live reserved resources on a machine for ExplainRefusal.
 type MachineUsage struct {
-	Cores     int
-	MemMB     int
-	VMMemMB   int // reserved by container jobs in the machine's Docker VM
-	GPUMemMB  int
-	Jobs      int
-	MacJobs   int // jobs in macOS VMs on a Mac
-	WinJobs   int // jobs in Windows VMs
-	Exclusive bool
+	Cores    int
+	MemMB    int
+	VMMemMB  int // reserved by container jobs in the machine's Docker VM
+	GPUMemMB int
+	Jobs     int
+	MacJobs  int // jobs in macOS VMs on a Mac
+	WinJobs  int // jobs in Windows VMs
 }
 
 // SinceClock writes when something happened for "since ...": the time
@@ -270,19 +263,6 @@ func Refuse(m model.Machine, u MachineUsage, j model.Job, n model.Needs, now tim
 	if !m.Online {
 		return Refusal{State: "offline"}
 	}
-	if !m.CooldownUntil.IsZero() && now.Before(m.CooldownUntil) {
-		rem := int(m.CooldownUntil.Sub(now).Seconds())
-		if rem < 1 {
-			rem = 1
-		}
-		if m.ConsecInfra >= 2 {
-			return Refusal{State: fmt.Sprintf("resting %ds after %d machine failures in a row", rem, m.ConsecInfra), Busy: true}
-		}
-		return Refusal{State: fmt.Sprintf("resting %ds after a machine failure", rem), Busy: true}
-	}
-	if j.Priority < m.Constraints.MinPriority {
-		return Refusal{State: fmt.Sprintf("priority %s < min %s", j.Priority.String(), m.Constraints.MinPriority.String())}
-	}
 	for _, tried := range j.TriedMachines {
 		if tried == m.Name {
 			return Refusal{State: "already tried after infra failure"}
@@ -297,11 +277,6 @@ func Refuse(m model.Machine, u MachineUsage, j model.Job, n model.Needs, now tim
 				return Refusal{State: "needs " + model.GPUCapability(req) + ": " + why}
 			}
 			return Refusal{State: "missing feature " + req}
-		}
-		for _, denied := range m.Constraints.DenyFeatures {
-			if denied == req {
-				return Refusal{State: "denies feature " + req}
-			}
 		}
 	}
 	if !fitsDocker(m, j, n) {
@@ -343,9 +318,9 @@ func Refuse(m model.Machine, u MachineUsage, j model.Job, n model.Needs, now tim
 	}
 	if bookableCores(m) < minElasticCores {
 		if d := InteractiveCores(m); d > 0 {
-			return Refusal{State: fmt.Sprintf("has %d cores and keeps %d for interactive use", m.EffectiveCores(), d), Need: fmt.Sprintf("%d", n.Cores)}
+			return Refusal{State: fmt.Sprintf("has %d cores and keeps %d for interactive use", m.Cores, d), Need: fmt.Sprintf("%d", n.Cores)}
 		}
-		return Refusal{State: fmt.Sprintf("has %d cores", m.EffectiveCores()), Need: fmt.Sprintf("%d", n.Cores)}
+		return Refusal{State: fmt.Sprintf("has %d cores", m.Cores), Need: fmt.Sprintf("%d", n.Cores)}
 	}
 	if m.MemTotalMB > 0 && bookableMemMB(m) < n.MemMB {
 		if d := InteractiveMem(m); d > 0 {
@@ -355,12 +330,6 @@ func Refuse(m model.Machine, u MachineUsage, j model.Job, n model.Needs, now tim
 	}
 	if n.GPUMemMB > 0 && m.TotalGPUMemMB(n.Features...) < n.GPUMemMB {
 		return Refusal{State: fmt.Sprintf("has %s GPU memory in all", fmtGB(m.TotalGPUMemMB(n.Features...))), Need: fmtGB(n.GPUMemMB)}
-	}
-	if u.Exclusive {
-		return Refusal{State: "exclusive job running", Busy: true}
-	}
-	if n.Exclusive && u.Jobs > 0 {
-		return Refusal{State: "waiting for idle machine (exclusive)", Busy: true}
 	}
 	if elastic := (model.Needs{Cores: minElasticCores}); !coresFit(m, usage{cores: u.Cores}, elastic) {
 		free := max(bookableCores(m)-u.Cores, 0)
@@ -373,7 +342,7 @@ func Refuse(m model.Machine, u MachineUsage, j model.Job, n model.Needs, now tim
 		if d := InteractiveCores(m); d > 0 {
 			busy += fmt.Sprintf(", %d more kept for interactive use", d)
 		}
-		return Refusal{State: fmt.Sprintf("%d of %d cores free%s", free, m.EffectiveCores(), busy), Need: fmt.Sprintf("%d", minElasticCores), Busy: true}
+		return Refusal{State: fmt.Sprintf("%d of %d cores free%s", free, m.Cores, busy), Need: fmt.Sprintf("%d", minElasticCores), Busy: true}
 	}
 	if free := bookableMemMB(m) - u.MemMB; m.MemTotalMB > 0 && free < n.MemMB {
 		have := fmtOf(free, m.MemTotalMB)
@@ -541,12 +510,6 @@ func MachineFitsStatic(m model.Machine, j model.Job, n model.Needs, now time.Tim
 	if !m.Online || m.Asleep() || m.Paused() || m.EphemeralJob != "" {
 		return false // a Windows job's VM runs its own job only, never one placed there
 	}
-	if !m.CooldownUntil.IsZero() && now.Before(m.CooldownUntil) {
-		return false
-	}
-	if j.Priority < m.Constraints.MinPriority {
-		return false
-	}
 	for _, tried := range j.TriedMachines {
 		if tried == m.Name {
 			return false
@@ -643,7 +606,7 @@ func asksForMac(n model.Needs) bool {
 	return false
 }
 
-// featuresFit says whether m has every feature n needs and refuses none of them.
+// featuresFit says whether m has every feature n needs.
 func featuresFit(m model.Machine, n model.Needs) bool {
 	for _, req := range n.Features {
 		if takesOnlyMacJobs(m) && macVMFeatures[req] {
@@ -654,11 +617,6 @@ func featuresFit(m model.Machine, n model.Needs) bool {
 		}
 		if !m.HasFeature(req) {
 			return false
-		}
-		for _, denied := range m.Constraints.DenyFeatures {
-			if denied == req {
-				return false
-			}
 		}
 	}
 	return true
@@ -705,7 +663,7 @@ const (
 // In Interactive mode both leave out the cores kept for the person at it: the
 // reservations stay within the rest, and measured CPU under their share.
 func coresFit(m model.Machine, u usage, n model.Needs) bool {
-	total := m.EffectiveCores()
+	total := m.Cores
 	cores := bookableCores(m)
 	if total <= 0 || cores-u.cores >= n.Cores {
 		return true
@@ -722,7 +680,7 @@ func coresFit(m model.Machine, u usage, n model.Needs) bool {
 // overcommitted jobs: MaxCPUUsePct, or in Interactive mode the bookable share.
 func maxCPUUsePct(m model.Machine) float64 {
 	limit := MaxCPUUsePct
-	if total := m.EffectiveCores(); total > 0 && InteractiveCores(m) > 0 {
+	if total := m.Cores; total > 0 && InteractiveCores(m) > 0 {
 		limit = min(limit, 100*float64(bookableCores(m))/float64(total))
 	}
 	return limit
@@ -731,9 +689,6 @@ func maxCPUUsePct(m model.Machine) float64 {
 // MachineFitsNow checks both static fit and live reserved + MemAvailable/PSI capacity.
 func MachineFitsNow(m model.Machine, u usage, j model.Job, n model.Needs, now time.Time) bool {
 	if !MachineFitsStatic(m, j, n, now) {
-		return false
-	}
-	if u.exclusive || (n.Exclusive && u.jobs > 0) {
 		return false
 	}
 	if !coresFit(m, u, n) {
@@ -771,7 +726,7 @@ func MachineFitsNow(m model.Machine, u usage, j model.Job, n model.Needs, now ti
 // across the fleet instead of piling onto the biggest machine.
 func spreadScore(m model.Machine, u usage, cores, memMB int) float64 {
 	score := 0.0
-	if c := m.EffectiveCores(); c > 0 {
+	if c := m.Cores; c > 0 {
 		busy := float64(u.cores)
 		// Real use counts when it's higher than the reservations, plus what
 		// this round placed after the last reading.
@@ -793,7 +748,7 @@ func spreadScore(m model.Machine, u usage, cores, memMB int) float64 {
 
 // overcommits says whether placing cores on m reserves past its physical cores.
 func overcommits(m model.Machine, u usage, cores int) bool {
-	return m.EffectiveCores() > 0 && u.cores+cores > bookableCores(m)
+	return m.Cores > 0 && u.cores+cores > bookableCores(m)
 }
 
 // isLocal says whether m is the coordinator's own machine, where people work.
@@ -843,9 +798,6 @@ func Plan(snap Snapshot) []Action {
 		if InWindowsVM(m, j) {
 			u.winJobs++
 		}
-		if n.Exclusive {
-			u.exclusive = true
-		}
 		return u
 	}
 	for _, r := range snap.Running {
@@ -875,7 +827,7 @@ func Plan(snap Snapshot) []Action {
 		n := EffectiveNeeds(j, snap.History)
 		usageOf := func(name string) MachineUsage {
 			u := used[name]
-			return MachineUsage{Cores: u.cores, MemMB: u.memMB, VMMemMB: u.vmMemMB, GPUMemMB: u.gpuMemMB, Jobs: u.jobs, MacJobs: u.macJobs, WinJobs: u.winJobs, Exclusive: u.exclusive}
+			return MachineUsage{Cores: u.cores, MemMB: u.memMB, VMMemMB: u.vmMemMB, GPUMemMB: u.gpuMemMB, Jobs: u.jobs, MacJobs: u.macJobs, WinJobs: u.winJobs}
 		}
 		n, clampNote := ClampNeeds(snap.Machines, usageOf, j, n, now)
 
@@ -1013,9 +965,11 @@ func wakeFor(snap Snapshot, j model.Job, n model.Needs, waking map[string]usage,
 	return pick
 }
 
-// GroupFailFast returns Cancel actions for active siblings when a fail-fast job fails.
+// GroupFailFast returns Cancel actions for the active siblings of a failed
+// job: a group fails as one, so nothing keeps running for a result that
+// can no longer pass.
 func GroupFailFast(failed model.Job, active []model.Job) []Action {
-	if failed.GroupID == "" || !failed.FailFast {
+	if failed.GroupID == "" {
 		return nil
 	}
 	var actions []Action
@@ -1053,9 +1007,10 @@ func SupersedeTargets(incoming model.Job, active []model.Job) []Action {
 	return actions
 }
 
-// FindInFlightDuplicate returns an active queued/running job with the same dedupe key.
+// FindInFlightDuplicate returns an active queued/running job with the same
+// dedupe key. A canary job never attaches: it exists to run the staged build.
 func FindInFlightDuplicate(incoming model.Job, active []model.Job) (model.Job, bool) {
-	if incoming.DedupeKey == "" || incoming.NoCache {
+	if incoming.DedupeKey == "" || incoming.Canary != "" {
 		return model.Job{}, false
 	}
 	for _, j := range active {

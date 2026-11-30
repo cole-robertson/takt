@@ -19,7 +19,6 @@ func holdFleet(t *testing.T, c *Coordinator) model.Job {
 	local, _, _ := c.store.GetMachine("local")
 	local.Online, local.AsleepSince = true, time.Time{}
 	local.Cores, local.CPUUsePct, local.MemTotalMB, local.MemAvailMB, local.MemPSI = 24, 5, 61440, 50000, 0
-	local.Constraints = model.Constraints{}
 	local.Features = append(local.Features, "linux")
 	if err := c.store.UpsertMachine(local); err != nil {
 		t.Fatal(err)

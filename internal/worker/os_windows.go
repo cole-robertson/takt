@@ -82,18 +82,9 @@ func probeFreeDiskGB() int {
 }
 
 func probeFeatures() []string {
-	feats := []string{runtime.GOOS, runtime.GOARCH, "powershell"}
-	bins := map[string]string{
-		"git":    "git", // jobs are checked out with it (nativeWindowsRefusal)
-		"docker": "docker",
-		"go":     "go",
-		"node":   "node",
-		"ruby":   "ruby",
-	}
-	for name, bin := range bins {
-		if _, err := exec.LookPath(bin); err == nil {
-			feats = append(feats, name)
-		}
+	feats := []string{runtime.GOOS, runtime.GOARCH}
+	if _, err := exec.LookPath("git"); err == nil {
+		feats = append(feats, "git") // jobs are checked out with it (nativeWindowsRefusal)
 	}
 	return feats
 }

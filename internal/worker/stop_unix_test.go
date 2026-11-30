@@ -18,9 +18,8 @@ import (
 
 func TestSplitAttemptKey(t *testing.T) {
 	for key, want := range map[string]string{
-		"20261129-022028-83022ff1-r0":      "20261129-022028-83022ff1/0",
-		"20261129-022028-83022ff1-prep-r1": "20261129-022028-83022ff1/1",
-		"20261129-022028-83022ff1-mise-r0": "20261129-022028-83022ff1/0",
+		"20261129-022028-83022ff1-r0": "20261129-022028-83022ff1/0",
+		"20261129-022028-83022ff1-r1": "20261129-022028-83022ff1/1",
 	} {
 		job, att, ok := splitAttemptKey(key)
 		if !ok || job+"/"+strconv.Itoa(att) != want {
@@ -37,7 +36,7 @@ func TestSplitAttemptKey(t *testing.T) {
 
 func TestJobUnitsNameEveryUnitOfAnAttempt(t *testing.T) {
 	got := strings.Join(jobUnits("20261129-022028-83022ff1", 0), " ")
-	for _, want := range []string{"takt-20261129-022028-83022ff1-r0.scope", "takt-20261129-022028-83022ff1-prep-r0.scope", "takt-runner-20261129-022028-83022ff1-r0.service"} {
+	for _, want := range []string{"takt-20261129-022028-83022ff1-r0.scope", "takt-runner-20261129-022028-83022ff1-r0.service"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("missing %s in %s", want, got)
 		}

@@ -95,7 +95,7 @@ func TestSleepRefusesWithTheFix(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "never sleeps") {
 		t.Fatalf("local: %v", err)
 	}
-	if err := c.SetAutoSleep("build-mac", true); err == nil || !strings.Contains(err.Error(), "built-in Ethernet port") {
+	if err := c.SetAutoSleep("build-mac", true, "a test"); err == nil || !strings.Contains(err.Error(), "built-in Ethernet port") {
 		t.Fatalf("auto-sleep on an unwakeable Mac: %v", err)
 	}
 	if _, err := c.Wake(context.Background(), "build-mac"); err == nil || !strings.Contains(err.Error(), "USB") {

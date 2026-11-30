@@ -7,8 +7,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"takt.now/takt/internal/power"
 	"time"
+
+	"takt.now/takt/internal/power"
 
 	"takt.now/takt/internal/model"
 	"takt.now/takt/internal/paths"
@@ -64,7 +65,6 @@ func computeStaticProbe() staticProbe {
 	if docker != nil {
 		features = append(features, "docker")
 	}
-	features = appendServiceFeatures(features)
 	return staticProbe{
 		Docker:   docker,
 		Key:      staticProbeKey(),

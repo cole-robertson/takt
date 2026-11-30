@@ -39,13 +39,6 @@ func (c *Coordinator) resolveMachine(name string) (model.Machine, error) {
 	return model.Machine{}, fmt.Errorf("no machine named %q", name)
 }
 
-// SetPaused stops using a machine (on) or uses it again, and returns it as
-// it now is.
-func (c *Coordinator) SetPaused(name string, on bool) (model.Machine, error) {
-	res, err := c.StopUsing(name, on)
-	return res.Machine, err
-}
-
 // StopUsing stops using a machine (on), or uses it again. Stopping sends
 // every job running there back to the queue; stopping a stopped machine
 // keeps the time it was first stopped.

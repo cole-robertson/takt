@@ -6,8 +6,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"takt.now/takt/internal/gitship"
 	"testing"
+
+	"takt.now/takt/internal/gitship"
 
 	"takt.now/takt/internal/model"
 )

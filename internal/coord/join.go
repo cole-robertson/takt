@@ -25,9 +25,10 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"takt.now/takt/internal/worker"
 	"text/template"
 	"time"
+
+	"takt.now/takt/internal/worker"
 
 	"takt.now/takt/internal/link"
 	"takt.now/takt/internal/model"

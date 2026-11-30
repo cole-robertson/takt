@@ -14,8 +14,9 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
-	"takt.now/takt/internal/power"
 	"time"
+
+	"takt.now/takt/internal/power"
 
 	"takt.now/takt/internal/gitship"
 	"takt.now/takt/internal/model"
@@ -103,18 +104,17 @@ func ProbeWith(name, sshHost string, freshPower bool) model.Machine {
 	if runtime.GOOS == "darwin" {
 		m.FileVault = exec.Command("fdesetup", "isactive").Run() == nil
 	}
-	prof := newProbeProfiler()
 	if runtime.GOOS == "darwin" {
 		prefetchLive([][]string{append([]string{"ps"}, psSnapshotArgs...), {"vm_stat"}, {"memory_pressure"}, {"netstat", "-ibn"}})
 	} else if runtime.GOOS == "linux" {
 		prefetchLive([][]string{append([]string{"ps"}, psSnapshotArgs...)})
 	}
-	prof.step("cpu_load", func() { m.CPUUsePct, m.Load1 = probeCPUAndLoad() })
-	prof.step("memory", func() { m.MemTotalMB, m.MemAvailMB, m.MemPSI = probeMemory() })
-	prof.step("disk", func() { m.FreeDiskGB = probeFreeDiskGB() })
-	var gpus []hostGPU
-	prof.step("gpus", func() { gpus = probeHostGPUs(); m.GPUs = publicGPUs(gpus) })
-	prof.step("telemetry", func() { m.Telemetry = probeTelemetry(m.MemTotalMB, m.MemAvailMB, m.GPUs) })
+	m.CPUUsePct, m.Load1 = probeCPUAndLoad()
+	m.MemTotalMB, m.MemAvailMB, m.MemPSI = probeMemory()
+	m.FreeDiskGB = probeFreeDiskGB()
+	gpus := probeHostGPUs()
+	m.GPUs = publicGPUs(gpus)
+	m.Telemetry = probeTelemetry(m.MemTotalMB, m.MemAvailMB, m.GPUs)
 	if m.Telemetry != nil {
 		if m.Telemetry.CPUUserPct+m.Telemetry.CPUSysPct > 0 {
 			m.CPUUsePct = m.Telemetry.CPUUserPct + m.Telemetry.CPUSysPct
@@ -123,14 +123,12 @@ func ProbeWith(name, sshHost string, freshPower bool) model.Machine {
 			m.Load1 = m.Telemetry.Load1
 		}
 	}
-	prof.step("static", func() {
-		sp := loadStaticProbe()
-		m.Features = append([]string(nil), sp.Features...)
-		m.Docker = sp.Docker
-	})
-	prof.step("power", func() { m.Power = loadPower(freshPower) })
+	sp := loadStaticProbe()
+	m.Features = append([]string(nil), sp.Features...)
+	m.Docker = sp.Docker
+	m.Power = loadPower(freshPower)
 	m.Laptop = isLaptop()
-	prof.step("readiness", func() { m.Readiness = readiness(m) })
+	m.Readiness = readiness(m)
 	// Offer each GPU capability only where jobs can use it: CUDA on Linux
 	// only through Docker's NVIDIA runtime (a card can move to a machine
 	// without one), Metal only inside the Mac's macOS VMs.
@@ -151,79 +149,7 @@ func ProbeWith(name, sshHost string, freshPower bool) model.Machine {
 	if pub, err := secrets.EnsureWorkerKey(""); err == nil {
 		m.PubKey = pub
 	}
-	prof.done()
 	return m
-}
-
-// probeProfiler prints per-step probe durations to stderr when
-// TAKT_PROBE_PROFILE=1, so a slow heartbeat can be traced on the worker.
-type probeProfiler struct {
-	on    bool
-	start time.Time
-	steps []string
-}
-
-func newProbeProfiler() *probeProfiler {
-	return &probeProfiler{on: os.Getenv("TAKT_PROBE_PROFILE") == "1", start: time.Now()}
-}
-
-func (p *probeProfiler) step(name string, fn func()) {
-	if !p.on {
-		fn()
-		return
-	}
-	t0 := time.Now()
-	fn()
-	p.steps = append(p.steps, fmt.Sprintf("%s=%dms", name, time.Since(t0).Milliseconds()))
-}
-
-func (p *probeProfiler) done() {
-	if p.on {
-		fmt.Fprintf(os.Stderr, "probe profile: total=%dms %s\n", time.Since(p.start).Milliseconds(), strings.Join(p.steps, " "))
-	}
-}
-
-func appendServiceFeatures(features []string) []string {
-	has := map[string]bool{}
-	for _, f := range features {
-		has[f] = true
-	}
-	add := func(f string) {
-		if !has[f] {
-			has[f] = true
-			features = append(features, f)
-		}
-	}
-	if _, err := exec.LookPath("pg_ctl"); err == nil {
-		add("postgres")
-	} else if _, err := exec.LookPath("postgres"); err == nil {
-		add("postgres")
-	} else if matches, _ := filepath.Glob("/opt/homebrew/opt/postgresql*/bin/pg_ctl"); len(matches) > 0 {
-		add("postgres")
-	} else if _, err := os.Stat("/opt/homebrew/bin/pg_ctl"); err == nil {
-		add("postgres")
-	} else if has["docker"] {
-		add("postgres")
-	}
-	for _, bin := range []string{"chromium", "google-chrome", "chrome-headless-shell", "chromium-browser"} {
-		if _, err := exec.LookPath(bin); err == nil {
-			add("chrome")
-			add("browser")
-			break
-		}
-	}
-	if !has["chrome"] {
-		// A browser Playwright downloaded into its usual cache counts too.
-		home, _ := os.UserHomeDir()
-		for _, dir := range []string{filepath.Join(home, ".cache", "ms-playwright"), filepath.Join(home, "Library", "Caches", "ms-playwright")} {
-			if matches, _ := filepath.Glob(filepath.Join(dir, "chromium*")); len(matches) > 0 {
-				add("chrome")
-				add("browser")
-				break
-			}
-		}
-	}
-	return features
 }
 
 type redactingWriter struct {

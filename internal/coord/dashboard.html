@@ -231,7 +231,7 @@ header {
 .dot.warn { background: var(--amber); }
 .dot.asleep { background: var(--muted); }
 .dot.paused { background: var(--paused); }
-.warn-tag, .asleep-tag, .paused-tag {
+.warn-tag, .asleep-tag {
   font: 500 11px/1.15 "JetBrains Mono", monospace;
   padding: 2px 6px;
   border-radius: 4px;
@@ -239,7 +239,6 @@ header {
 }
 .warn-tag { color: var(--amber); background: var(--amber-soft); }
 .asleep-tag { color: var(--muted); background: color-mix(in srgb, var(--muted) 14%, transparent); }
-.paused-tag { color: var(--paused); background: var(--paused-soft); }
 .wake-btn {
   font: 600 10.5px/1 "JetBrains Mono", monospace;
   padding: 3px 7px;
@@ -344,10 +343,6 @@ header {
 .ready-item .ri-bar { height: 4px; border-radius: 2px; background: var(--line); overflow: hidden; }
 .ready-item .ri-bar > i { display: block; height: 100%; background: var(--amber); }
 .lane-name { font: 700 16px/1.15 "Space Grotesk", sans-serif; }
-.os-tag {
-  font: 500 11.5px/1.15 "JetBrains Mono", monospace;
-  color: var(--muted);
-}
 .offline-tag {
   font: 500 11px/1.15 "JetBrains Mono", monospace;
   color: var(--red);
@@ -499,9 +494,6 @@ header {
 .oma-kv .k { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
 .oma-kv .cnt { color: var(--muted); font-size: 10px; margin-left: 4px; }
 .oma-kv .v { color: var(--text); font-variant-numeric: tabular-nums; flex-shrink: 0; }
-.stat-pill strong { color: var(--text); font-weight: 600; }
-.stat-pill.warn strong { color: var(--amber); }
-.stat-pill.hot strong { color: var(--red); }
 .tl-empty {
   color: var(--muted);
   font-size: 12px;
@@ -603,7 +595,6 @@ header {
 }
 .jrow-meta span { white-space: nowrap; }
 .jrow-meta strong { color: var(--text); font-weight: 600; }
-.lane-stats.stale > .oma-mod, .lane-stats.stale > .oma-sep { opacity: 0.4; filter: grayscale(1); }
 .stale-tag {
   font: 500 10.5px/1.2 "JetBrains Mono", monospace;
   color: var(--muted);
@@ -705,14 +696,6 @@ header {
 .q-line-main .q-why { flex: 0 1 auto; min-width: 4em; max-width: 38%; margin-left: auto; }
 /* Room for the reason on a compact queue line. */
 @media (min-width: 981px) { [data-view="compact"] .board { grid-template-columns: minmax(0, 1fr) 400px; } }
-#chain-svg {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  overflow: hidden;
-  max-width: 100%;
-  z-index: 5;
-}
 .log-panel {
   margin-top: 26px;
   border: 1px solid var(--line);
@@ -866,7 +849,6 @@ header {
   .log-body { padding: 10px 12px 12px; }
   .log-search { min-width: 0; width: 100%; }
   .log-filters { flex-wrap: wrap; }
-  #chain-svg { display: none; }
 }
 .st-badge {
   display: inline-block;
@@ -985,7 +967,6 @@ header {
   </div>
 
   <div class="board" id="board">
-    <svg id="chain-svg"></svg>
     <div class="lanes" id="lanes"></div>
     <div class="compact" id="compact"></div>
     <aside class="queue-col">
@@ -1044,7 +1025,7 @@ document.getElementById('view-btn').addEventListener('click', () => {
 const prioCode = {3:'P0', 2:'P1', 1:'P2', 0:'P3'};
 const prioCls  = {3:'p0', 2:'p1', 1:'p2', 0:'p3'};
 const prioHelp = {
-  3: 'P0: Urgent / landing (preempts lower priorities)',
+  3: 'P0: Urgent / landing (runs before every lower class)',
   2: 'P1: Standard check / tests (default)',
   1: 'P2: Exploratory / background',
   0: 'P3: Idle / best-effort'
@@ -1743,7 +1724,7 @@ function renderOmaStrip(m) {
   const loadStr = (m.load_1 || 0).toFixed(1);
   const isOpen = expandedStats.has(m.name);
   // An offline machine's figures are from its last good probe: say when, and grey them out.
-  const asOf = !m.online ? (fmtHHMM(m.last_success_at) || fmtHHMM(m.last_probe_at)) : '';
+  const asOf = !m.online ? fmtHHMM(m.last_probe_at) : '';
   const staleTag = !m.online ? `<span class="stale-tag">${asOf ? `as of ${esc(asOf)}` : 'last known'}</span>` : '';
 
   let html = staleTag + `
@@ -1982,7 +1963,7 @@ function jobDetails(j, m) {
   const rows = [];
   const add = (k, v, cls) => { if (v) rows.push(`<dt>${esc(k)}</dt><dd${cls ? ` class="${cls}"` : ''}>${v}</dd>`); };
   add('Command', `<code>${esc(j.command)}</code>`, 'jd-cmd');
-  if (j.state === 'queued') add('Waits', esc(j.wait_reason || (j.after_job_id ? 'after ' + j.after_job_id : 'waiting')), 'jd-why');
+  if (j.state === 'queued') add('Waits', esc(j.wait_reason || 'waiting'), 'jd-why');
   add('Asked by', esc([rq.name, rq.session ? `session ${rq.session}` : ''].filter(Boolean).join(', ')));
   const proj = projectOf(j);
   add('Project', esc(proj) + (j.work_dir ? ` <span class="jd-dim">${esc(j.work_dir)}</span>` : ''));
@@ -2025,8 +2006,7 @@ function jobRow(j, o) {
   const pcls = prioCls[j.priority] || 'p1';
   const exp = expandedJobs.has(j.id);
   const who = whoLine(j);
-  const after = o.after ? ` data-after="${esc(j.after_job_id || '')}"` : '';
-  return `<div class="jrow ${pcls}${o.cls ? ' ' + o.cls : ''}${exp ? ' expanded' : ''}" data-job-id="${esc(j.id)}"${after} tabindex="0" role="button" aria-expanded="${exp}">
+  return `<div class="jrow ${pcls}${o.cls ? ' ' + o.cls : ''}${exp ? ' expanded' : ''}" data-job-id="${esc(j.id)}" tabindex="0" role="button" aria-expanded="${exp}">
     <div class="jrow-main">
       <span class="prio ${pcls}" title="${esc(prioHelp[j.priority] || '')}">${prioCode[j.priority] || 'P1'}</span>
       <span class="jrow-name">${esc(cleanName(j))}</span>
@@ -2040,7 +2020,7 @@ function jobRow(j, o) {
 
 function renderJobRow(f) {
   return jobRow(f.j, {
-    m: f.m, here: f.here, after: true,
+    m: f.m, here: f.here,
     meta: `${sizeHTML(f.cores, f.mem)}<span>${fmtDur(f.elapsed)}</span>`,
   });
 }
@@ -2186,7 +2166,6 @@ function applyHighlight() {
     pinnedJob = pinnedJob === id ? '' : id;
     if (!pinnedJob) hoverJob = ''; // a second tap clears it on touch screens, where hover sticks
     applyHighlight();
-    requestAnimationFrame(drawChains);
   });
 });
 
@@ -2275,12 +2254,12 @@ function renderQueue(queued, nowMs) {
     const cores = (j.needs && j.needs.cores) || 1;
     const mem = (j.needs && j.needs.mem_mb) || 512;
     const waited = j.created_at ? Math.max(0, (nowMs - Date.parse(j.created_at)) / 1000) : 0;
-    const why = j.wait_short || j.wait_reason || (j.after_job_id ? ('after ' + j.after_job_id.slice(-8)) : 'waiting');
+    const why = j.wait_short || j.wait_reason || 'waiting';
     const own = shared && j.wait_room === shared ? '' : why;
     const whyHTML = own ? `<span class="q-why" title="${esc(j.wait_reason || own)}">${esc(own)}</span>` : '';
     if (compact) {
       const exp = expandedJobs.has(j.id);
-      return `<div class="q-item q-line ${pcls}${exp ? ' expanded' : ''}" data-job-id="${esc(j.id)}" data-after="${esc(j.after_job_id||'')}" tabindex="0" role="button" aria-expanded="${exp}">
+      return `<div class="q-item q-line ${pcls}${exp ? ' expanded' : ''}" data-job-id="${esc(j.id)}" tabindex="0" role="button" aria-expanded="${exp}">
       <div class="q-line-main">
         <span class="prio ${pcls}" title="${esc(prioHelp[j.priority] || '')}">${prioCode[j.priority] || 'P1'}</span>
         <span class="q-line-name">${esc(cleanName(j))}</span>
@@ -2293,7 +2272,7 @@ function renderQueue(queued, nowMs) {
     </div>`;
     }
     return jobRow(j, {
-      m: null, here: !!j.here, after: true, cls: 'q-item',
+      m: null, here: !!j.here, cls: 'q-item',
       meta: `${sizeHTML(cores, mem)}<span>wait ${fmtDur(waited)}</span>${whyHTML}`,
     });
   }).join('');
@@ -2309,7 +2288,6 @@ function toggleJob(el) {
     r.classList.toggle('expanded', on);
     r.setAttribute('aria-expanded', String(on));
   });
-  requestAnimationFrame(drawChains);
 }
 const jobRowOf = (t) => (t && t.closest) ? t.closest('.jrow[data-job-id], .q-line[data-job-id]') : null;
 document.addEventListener('click', (e) => {
@@ -2459,28 +2437,6 @@ function render(st) {
   if (pinnedJob && !curRunSet.has(pinnedJob)) pinnedJob = '';
   if (hoverJob && !curRunSet.has(hoverJob)) hoverJob = '';
   applyHighlight();
-  requestAnimationFrame(drawChains);
-}
-
-function drawChains() {
-  const svg = document.getElementById('chain-svg');
-  const board = document.getElementById('board').getBoundingClientRect();
-  const els = document.querySelectorAll('[data-after]:not([data-after=""])');
-  let paths = `<defs><marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,1 L10,5 L0,9 z" fill="#ff5a1f"/></marker></defs>`;
-  const visible = (el) => el.getClientRects().length > 0; // the other view's rows are hidden
-  els.forEach(dst => {
-    const afterID = dst.getAttribute('data-after');
-    if (!afterID || !visible(dst)) return;
-    const src = [...document.querySelectorAll(`.jrow[data-job-id="${CSS.escape(afterID)}"], .q-item[data-job-id="${CSS.escape(afterID)}"]`)].find(visible);
-    if (!src) return;
-    const a = src.getBoundingClientRect();
-    const b = dst.getBoundingClientRect();
-    const x1 = a.right - board.left, y1 = a.top + a.height/2 - board.top;
-    const x2 = b.left - board.left, y2 = b.top + b.height/2 - board.top;
-    const cx = (x1 + x2) / 2;
-    paths += `<path d="M ${x1} ${y1} C ${cx} ${y1}, ${cx} ${y2}, ${x2} ${y2}" stroke="#ff5a1f" stroke-width="2" fill="none" stroke-dasharray="4 3" marker-end="url(#arr)"/>`;
-  });
-  svg.innerHTML = paths;
 }
 
 fetch('/api/status').then(r => r.json()).then(render).catch(() => {});
@@ -2496,7 +2452,6 @@ if (!new URLSearchParams(location.search).has('nosse')) {
     document.getElementById('live-txt').textContent = 'reconnecting';
   };
 }
-window.addEventListener('resize', drawChains);
 </script>
 </body>
 </html>

@@ -39,7 +39,6 @@ func TestDetachedJobsSurviveCoordinatorRestart(t *testing.T) {
 		Kind:     "reattach-long",
 		Priority: model.PriorityShip,
 		Detached: true,
-		NoCache:  true,
 		Needs:    model.Needs{Cores: 1, MemMB: 256},
 	})
 	if err != nil {
@@ -52,7 +51,6 @@ func TestDetachedJobsSurviveCoordinatorRestart(t *testing.T) {
 		Kind:     "reattach-short",
 		Priority: model.PriorityShip,
 		Detached: true,
-		NoCache:  true,
 		Needs:    model.Needs{Cores: 1, MemMB: 256},
 	})
 	if err != nil {
@@ -231,7 +229,6 @@ func TestFromFileSecretArrivesByteIdentical(t *testing.T) {
 		Kind:          "secret-roundtrip",
 		Priority:      model.PriorityShip,
 		Detached:      true,
-		NoCache:       true,
 		SecretNames:   []string{"TEST_MASTER_KEY"},
 		SealedSecrets: map[string]string{"local": ct},
 		Needs:         model.Needs{Cores: 1, MemMB: 256},

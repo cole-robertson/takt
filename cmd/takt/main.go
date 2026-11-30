@@ -44,8 +44,6 @@ func main() {
 		runProjectInit(args)
 	case "setup":
 		runMachineSetup(args)
-	case "add":
-		fatal(fmt.Errorf("takt add is gone: run takt join-command and run the line it prints on the machine (ssh <host> '<line>' works)"))
 	case "machines":
 		runMachines(stateDir)
 	case "capabilities":
@@ -129,10 +127,6 @@ func main() {
 		runLogs(stateDir, args)
 	case "cancel":
 		runCancel(stateDir, args)
-	case "unpin":
-		fatal(fmt.Errorf("takt unpin is gone: a --here job stays on this machine; cancel it and submit it again without --here"))
-	case "pull":
-		fatal(fmt.Errorf("takt pull is gone: jobs bring files back with --artifact"))
 	case "skill":
 		runSkill(args)
 	case "drain":
@@ -142,8 +136,6 @@ func main() {
 		fmt.Println("takt coordinator drained (0 running jobs; safe to restart)")
 	case "status":
 		runStatus(stateDir, args)
-	case "doctor":
-		fmt.Println("takt doctor is gone: jobs run in their project's image, which brings its own tools")
 	case "protect":
 		runProtect(args)
 	case "agent":
@@ -327,7 +319,7 @@ func runMachines(stateDir string) {
 			desk = "  interactive"
 		}
 		fmt.Printf("%-18s %-20s %s/%-6s %2d cores  %5d/%5d MB avail%s  features=%s\n",
-			label, state, m.OS, m.Arch, m.EffectiveCores(), m.MemAvailMB, m.MemTotalMB, desk, strings.Join(m.Features, ","))
+			label, state, m.OS, m.Arch, m.Cores, m.MemAvailMB, m.MemTotalMB, desk, strings.Join(m.Features, ","))
 		for _, r := range m.Readiness {
 			line := "    · " + r.What + ": " + r.Detail
 			if r.Fix != "" {
@@ -346,30 +338,20 @@ func runSubmit(stateDir string, args []string, block bool) {
 	gpuMem := fs.Int("gpu-mem", 0, "GPU VRAM needed in MB")
 	features := fs.String("feature", "", "What the job needs, comma-separated, never a machine: darwin (macOS VM), windows (a Windows machine or VM), xcode, ios-simulator, arm64, amd64, or a GPU capability: cuda, nvenc, vaapi, vulkan, opengl, rocm, metal. Leave it out by default")
 	here := fs.Bool("here", false, "Run on this machine, in the working directory as it is: only for this machine's running services (a dev server you look at, the local database, a browser against the local app) or attached devices")
-	exclusive := fs.Bool("exclusive", false, "Require machine to be idle")
-	kind := fs.String("kind", "", "Job kind/name for history and dashboard")
-	jobName := fs.String("name", "", "Job name (alias of --kind)")
+	jobName := fs.String("name", "", "Job name, for history, sizing and the dashboard")
 	cwd := fs.String("cwd", "", "Working directory (defaults to current dir)")
 	groupID := fs.String("group", "", "Group ID")
-	failFast := fs.Bool("fail-fast", false, "Cancel group siblings on failure")
 	supersede := fs.String("supersede", "", "Supersede key")
-	noCache := fs.Bool("no-cache", false, "Never attach to an identical job already running")
-	canary := fs.String("canary", "", "Run with this staged takt build (deploy canary; implies --no-cache)")
+	canary := fs.String("canary", "", "Run with this staged takt build (deploy canary; never attaches to an identical job)")
 	timeoutSec := fs.Int("timeout", 3600, "Timeout in seconds")
-	forceLocal := fs.Bool("local", false, "Old spelling of --here")
 	// Takt's own tools (the deploy canary) run a job on one machine on
 	// purpose; agents never see this, and place by needs instead.
 	var pinMachine *string
 	if os.Getenv("TAKT_OPERATOR") == "1" {
 		pinMachine = fs.String("machine", "", "Operator only: run on this machine (Takt's own canary)")
 	}
-	// Old flags: --host is accepted so scripts that pass it keep working;
-	// --after and --input stop with a note.
-	hostMode := fs.Bool("host", false, "Gone: jobs run in the project's container (or use --here)")
-	afterJob := fs.String("after", "", "Gone: result commits are gone; submit the next job when this one is done")
-	var inputs, artifacts, envSpecs stringListFlag
+	var artifacts, envSpecs stringListFlag
 	fs.Var(&envSpecs, "env", "Forward plain env var NAME or NAME=VALUE to the job (repeatable; secrets stay in [secrets])")
-	fs.Var(&inputs, "input", "Gone: put the file in your checkout (untracked files ship), or use --here")
 	fs.Var(&artifacts, "artifact", "Output artifact path or glob to copy back (repeatable)")
 	_ = fs.Parse(args)
 	setFlags := map[string]bool{}
@@ -398,21 +380,6 @@ func runSubmit(stateDir string, args []string, block bool) {
 		fatal(err)
 	}
 	var featList []string
-	hasLocalFeature := *here || *forceLocal
-	if *forceLocal {
-		fmt.Fprintln(os.Stderr, "takt: --local is now --here")
-	}
-	if *hostMode {
-		fmt.Fprintln(os.Stderr, "takt: --host is gone and ignored: jobs run in the project's container (use --here for this machine's own services)")
-	}
-	// --after and --input are gone, and nothing calls them; ignoring them
-	// would run a chained job too early or without its file, so say why.
-	if *afterJob != "" {
-		fatal(fmt.Errorf("--after is gone with result commits: wait for the earlier job (takt wait), then submit this one"))
-	}
-	if len(inputs) > 0 {
-		fatal(fmt.Errorf("--input is gone: put the file in your checkout (untracked files ship, gitignored ones do not), or use --here"))
-	}
 	if *features != "" {
 		for _, f := range strings.Split(*features, ",") {
 			f = strings.TrimSpace(f)
@@ -420,9 +387,6 @@ func runSubmit(stateDir string, args []string, block bool) {
 			case f == "":
 			case strings.HasPrefix(f, "on:"):
 				fatal(coord.ErrPinnedToMachine)
-			case f == "local":
-				fmt.Fprintln(os.Stderr, "takt: --feature local is now --here")
-				hasLocalFeature = true
 			default:
 				featList = append(featList, f)
 			}
@@ -435,10 +399,6 @@ func runSubmit(stateDir string, args []string, block bool) {
 
 	commandStr := joinCommandArgs(cmdParts)
 	resolvedEnv := resolveEnvFlags(envSpecs)
-	effectiveKind := *kind
-	if effectiveKind == "" {
-		effectiveKind = *jobName
-	}
 	project := filepath.Base(*cwd)
 	if root, rerr := gitship.RepoRoot(*cwd); rerr == nil && root != "" {
 		project = filepath.Base(root)
@@ -447,27 +407,24 @@ func runSubmit(stateDir string, args []string, block bool) {
 		Command:      commandStr,
 		WorkDir:      *cwd,
 		Env:          resolvedEnv,
-		Kind:         effectiveKind,
-		Here:         hasLocalFeature,
+		Kind:         *jobName,
+		Here:         *here,
 		PinMachine:   operatorPin,
 		Project:      project,
 		RequestedBy:  detectRequester(),
 		Priority:     prio,
 		GroupID:      *groupID,
-		FailFast:     *failFast,
 		SupersedeKey: *supersede,
-		NoCache:      *noCache || *canary != "",
 		Canary:       *canary,
 		TimeoutSec:   *timeoutSec,
 		Artifacts:    artifacts,
 		Detached:     !block,
 		SubmitterPID: os.Getpid(),
 		Needs: model.Needs{
-			Cores:     *cores,
-			MemMB:     parseMemMB(*mem),
-			GPUMemMB:  *gpuMem,
-			Features:  featList,
-			Exclusive: *exclusive,
+			Cores:    *cores,
+			MemMB:    parseMemMB(*mem),
+			GPUMemMB: *gpuMem,
+			Features: featList,
 		},
 	}
 	if named != nil {
@@ -638,7 +595,7 @@ func runStatus(stateDir string, args []string) {
 		label := displayMachineName(m.Machine)
 		state := machineStateLine(m.Machine)
 		fmt.Printf("  %-18s %-20s cores=%d/%d  mem_res=%dMB  mem_avail=%dMB  running=%d\n",
-			label, state, m.ReservedCores, m.EffectiveCores(), m.ReservedMemMB, m.MemAvailMB, m.RunningJobs)
+			label, state, m.ReservedCores, m.Cores, m.ReservedMemMB, m.MemAvailMB, m.RunningJobs)
 		for _, r := range m.Readiness {
 			line := "      · " + r.What + ": " + r.Detail
 			if r.Fix != "" {
@@ -1053,8 +1010,6 @@ func machineStateLine(m model.Machine) string {
 		}
 	} else if m.Paused() {
 		state = "stopped since " + sinceClock(m.PausedSince)
-	} else if time.Now().Before(m.CooldownUntil) {
-		state = "cooldown"
 	} else if st := m.MachineState(); st != model.StateReady {
 		state = st
 	}

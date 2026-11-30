@@ -61,11 +61,3 @@ func lastLines(s string, n int) string {
 	}
 	return strings.Join(lines, "\n")
 }
-
-func shellQuoteAll(items []string) string {
-	var q []string
-	for _, s := range items {
-		q = append(q, "'"+strings.ReplaceAll(s, "'", `'\''`)+"'")
-	}
-	return strings.Join(q, " ")
-}

@@ -22,19 +22,15 @@ type SubmitInput struct {
 	Command      string   `json:"command,omitempty" jsonschema:"Shell command to execute (or give job instead)"`
 	Job          string   `json:"job,omitempty" jsonschema:"A job named in the project's takt.yml (e.g. test), instead of command: runs its command with its needs, size, env and secrets; other arguments given here win"`
 	WorkDir      string   `json:"work_dir,omitempty" jsonschema:"Working directory on the target machine"`
-	Kind         string   `json:"kind,omitempty" jsonschema:"Job kind/name for speed/RAM history and dashboard (e.g. rails-unit, rails-system)"`
-	Name         string   `json:"name,omitempty" jsonschema:"Job name (alias of kind)"`
+	Name         string   `json:"name,omitempty" jsonschema:"Job name for speed/RAM history and the dashboard (e.g. rails-unit, rails-system)"`
 	Cores        int      `json:"cores,omitempty" jsonschema:"CPU cores needed; omit to size from history (1 for a new kind)"`
 	MemMB        int      `json:"mem_mb,omitempty" jsonschema:"RAM needed in MB; omit to size from history (2048 for a new kind)"`
 	GPUMemMB     int      `json:"gpu_mem_mb,omitempty" jsonschema:"GPU VRAM needed in MB"`
 	Features     []string `json:"features,omitempty" jsonschema:"What the job needs, never a machine: e.g. darwin (macOS VM), xcode or ios-simulator, arm64 or amd64, or the GPU capability the job uses: cuda, nvenc, vaapi, vulkan, opengl, rocm or metal (plain gpu means cuda). Leave empty by default: jobs go wherever there is room"`
 	Here         bool     `json:"here,omitempty" jsonschema:"Run on this machine in the working directory as it is. Only for this machine's running services (a dev server you look at, the local database, a browser against the local app) or attached devices; never for tests or builds"`
-	Exclusive    bool     `json:"exclusive,omitempty" jsonschema:"Run alone on the machine (for benchmarks)"`
 	Priority     string   `json:"priority,omitempty" jsonschema:"Priority class: P0 (urgent/ship), P1 (check, default), P2 (explore), or P3 (idle)"`
-	GroupID      string   `json:"group_id,omitempty" jsonschema:"Shared group ID for related jobs"`
-	FailFast     bool     `json:"fail_fast,omitempty" jsonschema:"Cancel sibling jobs in group_id if this job fails"`
+	GroupID      string   `json:"group_id,omitempty" jsonschema:"Shared group ID for related jobs: when one fails, the others are cancelled"`
 	SupersedeKey string   `json:"supersede_key,omitempty" jsonschema:"Cancel older queued/running jobs with the same key"`
-	NoCache      bool     `json:"no_cache,omitempty" jsonschema:"Never attach to an identical job already running"`
 	TimeoutSec   int      `json:"timeout_sec,omitempty" jsonschema:"Hard timeout in seconds"`
 	Env          []string `json:"env,omitempty" jsonschema:"Plain environment variables (NAME or NAME=VALUE) to forward; secrets stay in [secrets]"`
 	Artifacts    []string `json:"artifacts,omitempty" jsonschema:"Output artifact paths or globs to copy back to work_dir after completion"`
@@ -93,7 +89,7 @@ func sessionLabel(req *mcp.CallToolRequest) string {
 func newServer(client *coord.Client) *mcp.Server {
 	srv := mcp.NewServer(&mcp.Implementation{
 		Name:    "takt",
-		Version: "0.1.0",
+		Version: model.BuildVersion,
 	}, nil)
 
 	mcp.AddTool(srv, &mcp.Tool{
@@ -108,11 +104,6 @@ func newServer(client *coord.Client) *mcp.Server {
 		if err != nil {
 			return nil, nil, err
 		}
-		effectiveKind := in.Kind
-		if effectiveKind == "" {
-			effectiveKind = in.Name
-		}
-		here := in.Here || hasFeature(in.Features, "local")
 		requester := "MCP"
 		if req != nil && req.Session != nil {
 			if params := req.Session.InitializeParams(); params != nil && params.ClientInfo != nil && params.ClientInfo.Name != "" {
@@ -128,25 +119,22 @@ func newServer(client *coord.Client) *mcp.Server {
 			WorkDir:      in.WorkDir,
 			Env:          in.Env,
 			Artifacts:    in.Artifacts,
-			Kind:         effectiveKind,
+			Kind:         in.Name,
 			Project:      project,
 			RequestedBy:  requester,
 			Priority:     prio,
 			GroupID:      in.GroupID,
-			FailFast:     in.FailFast,
 			SupersedeKey: in.SupersedeKey,
-			NoCache:      in.NoCache,
 			TimeoutSec:   in.TimeoutSec,
-			Here:         here,
+			Here:         in.Here,
 			// It returns while the job may still be queued, and the agent
 			// waits later: a job without a waiter mustn't count as abandoned.
 			Detached: true,
 			Needs: model.Needs{
-				Cores:     in.Cores,
-				MemMB:     in.MemMB,
-				GPUMemMB:  in.GPUMemMB,
-				Features:  in.Features,
-				Exclusive: in.Exclusive,
+				Cores:    in.Cores,
+				MemMB:    in.MemMB,
+				GPUMemMB: in.GPUMemMB,
+				Features: in.Features,
 			},
 		}
 		if named != nil {
@@ -380,13 +368,4 @@ func tailLines(s string, n int) string {
 		return s
 	}
 	return fmt.Sprintf("... (%d lines omitted)\n%s", len(lines)-n, strings.Join(lines[len(lines)-n:], "\n"))
-}
-
-func hasFeature(list []string, f string) bool {
-	for _, x := range list {
-		if x == f {
-			return true
-		}
-	}
-	return false
 }

@@ -53,45 +53,29 @@ var ReapContainers func(reapable func(job string) bool)
 // containers and VMs are seen by every Takt on the machine; the runtime
 // directory is the worker's own, under its HOME.
 func OwnsJob(job, owner string) bool {
-	for _, base := range runtimeBases() {
-		dirs, _ := filepath.Glob(filepath.Join(base, sanitizeUnit(job)+"-r*"))
-		for _, dir := range dirs {
-			if _, _, ok := splitAttemptKey(filepath.Base(dir)); !ok {
-				continue
-			}
-			raw, err := os.ReadFile(filepath.Join(dir, "req.json"))
-			if err != nil {
-				continue
-			}
-			var req struct {
-				Owner string `json:"owner"`
-			}
-			if json.Unmarshal(raw, &req) != nil {
-				continue
-			}
-			if req.Owner == "" || owner == "" || req.Owner == owner {
-				return true
-			}
+	dirs, _ := filepath.Glob(filepath.Join(paths.DefaultCacheDir(), "jobs", sanitizeUnit(job)+"-r*"))
+	for _, dir := range dirs {
+		if _, _, ok := splitAttemptKey(filepath.Base(dir)); !ok {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(dir, "req.json"))
+		if err != nil {
+			continue
+		}
+		var req struct {
+			Owner string `json:"owner"`
+		}
+		if json.Unmarshal(raw, &req) != nil {
+			continue
+		}
+		if req.Owner == "" || owner == "" || req.Owner == owner {
+			return true
 		}
 	}
 	return false
 }
 
-// runtimeBases are the directories holding attempts' runtime directories
-// (JobRuntimeDir), the current one first.
-func runtimeBases() []string {
-	cur := filepath.Join(paths.DefaultCacheDir(), "jobs")
-	bases := []string{cur}
-	if home, err := os.UserHomeDir(); err == nil {
-		if old := filepath.Join(home, ".cache", "takt", "jobs"); old != cur {
-			bases = append(bases, old)
-		}
-	}
-	return bases
-}
-
-// splitAttemptKey parses "<job>-r<attempt>", dropping the -prep and -mise
-// suffixes of the setup scopes so they count as their job's attempt.
+// splitAttemptKey parses "<job>-r<attempt>".
 func splitAttemptKey(key string) (job string, attempt int, ok bool) {
 	idx := strings.LastIndex(key, "-r")
 	if idx <= 0 {
@@ -101,6 +85,6 @@ func splitAttemptKey(key string) (job string, attempt int, ok bool) {
 	if err != nil || n < 0 {
 		return "", 0, false
 	}
-	job = strings.TrimSuffix(strings.TrimSuffix(key[:idx], "-prep"), "-mise")
+	job = key[:idx]
 	return job, n, job != ""
 }

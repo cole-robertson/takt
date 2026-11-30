@@ -284,26 +284,6 @@ func WorkerClone(cacheBase, repoID, remoteURL, refName, jobID string) (workDir, 
 	return workDir, objectsDir, nil
 }
 
-// PutBlob stores a file in the content-addressed blob cache and returns its SHA-256 hex.
-func PutBlob(blobDir, srcPath string) (string, error) {
-	data, err := os.ReadFile(srcPath)
-	if err != nil {
-		return "", err
-	}
-	sum := sha256.Sum256(data)
-	hexSum := hex.EncodeToString(sum[:])
-	if err := os.MkdirAll(blobDir, 0o755); err != nil {
-		return "", err
-	}
-	dst := filepath.Join(blobDir, hexSum)
-	if _, err := os.Stat(dst); os.IsNotExist(err) {
-		if err := os.WriteFile(dst, data, 0o644); err != nil {
-			return "", err
-		}
-	}
-	return hexSum, nil
-}
-
 func runGitEnv(dir string, env []string, args ...string) error {
 	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
 	cmd.Env = env

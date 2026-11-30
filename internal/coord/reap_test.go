@@ -40,7 +40,6 @@ func TestReaperKeepsEveryAttemptTheCoordinatorRuns(t *testing.T) {
 	now := time.Now()
 	for _, j := range []model.Job{
 		{ID: "20261129-020022-aaaaaaaa", State: model.StateRunning, Machine: "gpubox", Retries: 1},
-		{ID: "20261129-020022-bbbbbbbb", State: model.StatePaused, Machine: "gpubox"},
 		{ID: "20261129-020022-cccccccc", State: model.StateCancelled, Machine: "gpubox"},
 		{ID: "20261129-020022-dddddddd", State: model.StateQueued, Machine: "", Retries: 1}, // failed over, waiting
 		{ID: "20261129-020022-eeeeeeee", State: model.StateFailed, Machine: "gpubox"},
@@ -56,7 +55,7 @@ func TestReaperKeepsEveryAttemptTheCoordinatorRuns(t *testing.T) {
 
 	keep := got["gpubox"]
 	sort.Strings(keep)
-	if strings.Join(keep, ",") != "20261129-020022-aaaaaaaa-r1,20261129-020022-bbbbbbbb-r0" {
+	if strings.Join(keep, ",") != "20261129-020022-aaaaaaaa-r1" {
 		t.Fatalf("gpubox keep list: %v", keep)
 	}
 	if _, swept := got["away"]; swept {

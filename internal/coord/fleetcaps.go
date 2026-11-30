@@ -358,7 +358,7 @@ func fleetCapability(machines []model.Machine, j model.Job) FleetCapability {
 
 // sizeFor raises fc's most to what m gives one job like j.
 func sizeFor(fc *FleetCapability, m model.Machine, j model.Job) {
-	cores := m.EffectiveCores()
+	cores := m.Cores
 	mem := m.MemTotalMB - sched.SystemReserveMB(m)
 	if sched.InDockerVM(m, j) {
 		if m.Docker.CPUs > 0 {

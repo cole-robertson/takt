@@ -20,16 +20,7 @@ import (
 // big cache, so a running job is found again after the move; one started
 // when every OS used ~/.cache/takt is found there.
 func JobRuntimeDir(jobID string, attempt int) string {
-	name := fmt.Sprintf("%s-r%d", sanitizeUnit(jobID), attempt)
-	dir := filepath.Join(paths.DefaultCacheDir(), "jobs", name)
-	if home, err := os.UserHomeDir(); err == nil {
-		if old := filepath.Join(home, ".cache", "takt", "jobs", name); old != dir {
-			if _, err := os.Stat(old); err == nil {
-				return old
-			}
-		}
-	}
-	return dir
+	return filepath.Join(paths.DefaultCacheDir(), "jobs", AttemptKey(jobID, attempt))
 }
 
 // AttemptKey names a job attempt the way its units and runtime directory do: "<job>-r<attempt>".
@@ -139,10 +130,6 @@ func Attach(ctx context.Context, jobID string, attempt int, offset int64, out io
 	}
 
 	var deadSince time.Time
-	hadReqFile := false
-	if _, err := os.Stat(filepath.Join(dir, "req.json")); err == nil {
-		hadReqFile = true
-	}
 	t := time.NewTicker(150 * time.Millisecond)
 	defer t.Stop()
 	for {
@@ -165,10 +152,6 @@ func Attach(ctx context.Context, jobID string, attempt int, offset int64, out io
 					if json.Unmarshal(raw, &res) == nil {
 						return res, true
 					}
-				}
-				if !hadReqFile {
-					// Adopted legacy scope (started before detached runner existed): finished cleanly.
-					return ExecResult{ExitCode: 0}, true
 				}
 				return ExecResult{ExitCode: 1, InfraError: "detached worker exited without result"}, true
 			}

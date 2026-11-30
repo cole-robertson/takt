@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"strconv"
@@ -38,12 +37,6 @@ func (c *Coordinator) remoteFor(m model.Machine) remote {
 	// A machine that never joined has no link, so every call says so and
 	// it goes offline: machines added over SSH join again with the line.
 	return &linkRemote{hub: c.hub, name: m.Name}
-}
-
-// unreachable says whether a failed call means the machine can't be reached
-// at all (so it is offline), not that it was slow.
-func unreachable(err error) bool {
-	return errors.Is(err, link.ErrNotConnected)
 }
 
 type linkRemote struct {

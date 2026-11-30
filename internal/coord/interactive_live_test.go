@@ -47,7 +47,7 @@ func TestInteractiveModeIsAppliedLiveOnTheMachine(t *testing.T) {
 		return m.InteractiveApplied
 	}
 
-	if err := c.SetInteractiveFrom("gpubox", true, "a test"); err != nil {
+	if err := c.SetInteractive("gpubox", true, "a test"); err != nil {
 		t.Fatal(err)
 	}
 	if a := appliedOn("gpubox"); a == nil || !*a {
@@ -87,7 +87,7 @@ func TestInteractiveModeIsAppliedLiveOnTheMachine(t *testing.T) {
 
 	// The laptop's worker isn't connected: the setting sticks, nothing is
 	// applied, and status says so (interactive_on without interactive_applied).
-	if err := c.SetInteractiveFrom("laptop", true, "a test"); err != nil {
+	if err := c.SetInteractive("laptop", true, "a test"); err != nil {
 		t.Fatal(err)
 	}
 	if a := appliedOn("laptop"); a != nil {

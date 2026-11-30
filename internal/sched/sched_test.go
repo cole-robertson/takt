@@ -54,31 +54,6 @@ func TestSpreadTiesGoAwayFromTheCoordinatorsMachine(t *testing.T) {
 	}
 }
 
-func TestMachineSideConstraintsAndCooldown(t *testing.T) {
-	now := time.Now()
-	machines := []model.Machine{
-		{
-			Name: "mba", OS: "darwin", Cores: 8, MemTotalMB: 16384, MemAvailMB: 10000, Online: true,
-			Features:    []string{"browser", "ruby"},
-			Constraints: model.Constraints{DenyFeatures: []string{"browser"}},
-		},
-		{
-			Name: "cooled", OS: "linux", Cores: 16, MemTotalMB: 32768, MemAvailMB: 20000, Online: true,
-			Features:      []string{"browser", "ruby"},
-			CooldownUntil: now.Add(time.Minute),
-		},
-	}
-	job := model.Job{
-		ID: "j1", Kind: "browser-test", Priority: model.PriorityCheck, State: model.StateQueued,
-		Needs: model.Needs{Cores: 2, MemMB: 2048, Features: []string{"browser"}}, CreatedAt: now,
-	}
-
-	actions := Plan(Snapshot{Now: now, Machines: machines, Queued: []model.Job{job}})
-	if len(actions) != 0 {
-		t.Fatalf("expected no placement (denied + cooldown), got %+v", actions)
-	}
-}
-
 func TestMemAvailableFloorAndLearnedPeakRAM(t *testing.T) {
 	now := time.Now()
 	machines := []model.Machine{
@@ -106,8 +81,8 @@ func TestShipWaitsForCapacityWithoutFreezingRunningJobs(t *testing.T) {
 		{Name: "workstation", OS: "linux", Cores: 8, MemTotalMB: 32768, MemAvailMB: 16000, Online: true},
 	}
 	running := []model.Job{
-		{ID: "old-check", Machine: "workstation", Priority: model.PriorityCheck, State: model.StateRunning, Preemptible: true, Needs: model.Needs{Cores: 4, MemMB: 4096}, StartedAt: now.Add(-8 * time.Minute)},
-		{ID: "new-check", Machine: "workstation", Priority: model.PriorityCheck, State: model.StateRunning, Preemptible: true, Needs: model.Needs{Cores: 4, MemMB: 4096}, StartedAt: now.Add(-30 * time.Second)},
+		{ID: "old-check", Machine: "workstation", Priority: model.PriorityCheck, State: model.StateRunning, Needs: model.Needs{Cores: 4, MemMB: 4096}, StartedAt: now.Add(-8 * time.Minute)},
+		{ID: "new-check", Machine: "workstation", Priority: model.PriorityCheck, State: model.StateRunning, Needs: model.Needs{Cores: 4, MemMB: 4096}, StartedAt: now.Add(-30 * time.Second)},
 	}
 	ship := model.Job{ID: "ship-1", Priority: model.PriorityShip, State: model.StateQueued, Needs: model.Needs{Cores: 6, MemMB: 30000}, CreatedAt: now}
 	actions := Plan(Snapshot{Now: now, Machines: machines, Running: running, Queued: []model.Job{ship}})
@@ -118,8 +93,8 @@ func TestShipWaitsForCapacityWithoutFreezingRunningJobs(t *testing.T) {
 
 func TestGroupFailFastSupersedeAndDedupe(t *testing.T) {
 	active := []model.Job{
-		{ID: "g1-a", GroupID: "g1", FailFast: true, State: model.StateFailed},
-		{ID: "g1-b", GroupID: "g1", FailFast: true, State: model.StateRunning, Machine: "mba"},
+		{ID: "g1-a", GroupID: "g1", State: model.StateFailed},
+		{ID: "g1-b", GroupID: "g1", State: model.StateRunning, Machine: "mba"},
 		{ID: "sup-old", SupersedeKey: "branch:foo", State: model.StateRunning, Machine: "workstation"},
 		{ID: "dup-1", DedupeKey: "abc123", State: model.StateRunning, Machine: "workstation"},
 	}
@@ -138,8 +113,8 @@ func TestGroupFailFastSupersedeAndDedupe(t *testing.T) {
 	if !ok || dup.ID != "dup-1" {
 		t.Fatalf("expected in-flight dedupe hit on dup-1, got %v %+v", ok, dup)
 	}
-	if _, ok := FindInFlightDuplicate(model.Job{ID: "dup-3", DedupeKey: "abc123", NoCache: true}, active); ok {
-		t.Fatalf("expected NoCache to skip in-flight dedupe")
+	if _, ok := FindInFlightDuplicate(model.Job{ID: "dup-3", DedupeKey: "abc123", Canary: "v2"}, active); ok {
+		t.Fatalf("a canary job must never attach to another")
 	}
 }
 

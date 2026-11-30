@@ -20,17 +20,17 @@ func TestAPauseOutlastsARestartAndResumeEndsIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = c.store.UpsertMachine(model.Machine{Name: "gpubox", Link: true, Online: true, Cores: 12})
-	m, err := c.SetPaused("gpubox", true)
+	m, err := stopUsing(c, "gpubox", true)
 	if err != nil || !m.Paused() {
 		t.Fatalf("pause: %+v %v", m, err)
 	}
 	since := m.PausedSince
-	if again, _ := c.SetPaused("gpubox", true); !again.PausedSince.Equal(since) {
+	if again, _ := stopUsing(c, "gpubox", true); !again.PausedSince.Equal(since) {
 		t.Fatalf("pausing again moved its start from %v to %v", since, again.PausedSince)
 	}
 	// The coordinator's own machine pauses by its hostname too.
 	host, _ := os.Hostname()
-	if local, err := c.SetPaused(host, true); err != nil || local.Name != "local" {
+	if local, err := stopUsing(c, host, true); err != nil || local.Name != "local" {
 		t.Fatalf("pause %s (the coordinator's machine): %+v %v", host, local, err)
 	}
 	// A fresh probe of gpubox keeps the pause: only pause and resume change it.
@@ -40,7 +40,7 @@ func TestAPauseOutlastsARestartAndResumeEndsIt(t *testing.T) {
 	if !probed.Paused() {
 		t.Fatal("a probe dropped the pause")
 	}
-	if _, err := c.SetPaused("nope", true); err == nil {
+	if _, err := stopUsing(c, "nope", true); err == nil {
 		t.Fatal("paused a machine that doesn't exist")
 	}
 	c.Close()
@@ -61,7 +61,7 @@ func TestAPauseOutlastsARestartAndResumeEndsIt(t *testing.T) {
 			t.Fatalf("status calls paused gpubox %q", m.State)
 		}
 	}
-	if m, err := c2.SetPaused("gpubox", false); err != nil || m.Paused() {
+	if m, err := stopUsing(c2, "gpubox", false); err != nil || m.Paused() {
 		t.Fatalf("resume: %+v %v", m, err)
 	}
 }

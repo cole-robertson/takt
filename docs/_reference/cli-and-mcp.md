@@ -133,18 +133,15 @@ If the coordinator can't be reached, `takt run` runs the command on this machine
 | `--mem` | from history, else 2G | Memory to reserve and cap the job at (`512M`, `8G`) |
 | `--gpu-mem` | `0` | GPU memory in MB |
 | `--feature` | none | What the job needs, comma-separated, never a machine: `darwin` (a fresh macOS VM), `xcode`, `ios-simulator`, `windows` (a Windows machine, or a fresh Windows 11 VM; the command goes to `cmd.exe` as it is), `arm64`, `amd64`, or a GPU capability (`cuda`, `nvenc`, `vaapi`, `vulkan`, `opengl`, `rocm`, `metal`; plain `gpu` still means `cuda`, with a note). A machine name is refused |
-| `--here` | off | Run on this machine, in the working directory as it is, capped at `--mem`. Only for this machine's running services (a dev server, the local database, a browser against the local app) or attached devices. `--local` and `--feature local` are old spellings |
+| `--here` | off | Run on this machine, in the working directory as it is, capped at `--mem`. Only for this machine's running services (a dev server, the local database, a browser against the local app) or attached devices |
 | `--cwd` | current directory | The directory to run from |
 | `--env` | none | A plain environment variable, `NAME` or `NAME=VALUE` (repeatable). Secrets go in `takt.yml` |
 | `--artifact` | none | A path or glob to copy back to the working directory after the job (repeatable) |
-| `--group` | none | A group ID shared by related jobs |
-| `--fail-fast` | off | When this job fails, cancel the other active jobs in its `--group` |
+| `--group` | none | A group ID shared by related jobs: when one fails, Takt cancels the others |
 | `--supersede` | none | Cancel older queued or running jobs with the same key |
-| `--no-cache` | off | Never join an identical job that is already running |
-| `--exclusive` | off | Run alone on the machine (for benchmarks) |
 | `--timeout` | `3600` | Timeout in seconds |
 
-`--host` is gone: Takt accepts it, ignores it and says so. `--after` and `--input` are gone with result commits: Takt stops and says what to do instead (wait for the earlier job; put the file in your checkout). `takt pull` is gone too: jobs bring files back with `--artifact`.
+An identical job already queued or running (same command, commit, needs and environment) is joined rather than run twice.
 
 ```sh
 takt wait <job-id>
@@ -172,7 +169,7 @@ Start the stdio MCP server with `takt mcp`. Every tool that runs work says: *Tak
 
 | Tool | What it does |
 | :--- | :--- |
-| `submit` | Queue a job: `command`, or `job` (a job named in `takt.yml`), with `work_dir`, `name`, `cores`, `mem_mb`, `gpu_mem_mb`, `features`, `here`, `priority`, `env`, `artifacts`, `group_id`, `fail_fast`, `supersede_key`, `no_cache`, `exclusive`, `timeout_sec`. Returns the result inline if the job ends within 10 seconds, otherwise `job_id` and `state`. |
+| `submit` | Queue a job: `command`, or `job` (a job named in `takt.yml`), with `work_dir`, `name`, `cores`, `mem_mb`, `gpu_mem_mb`, `features`, `here`, `priority`, `env`, `artifacts`, `group_id`, `supersede_key`, `timeout_sec`. Returns the result inline if the job ends within 10 seconds, otherwise `job_id` and `state`. |
 | `wait` | Block until `job_id` ends; returns exit code, machine, duration, peak memory and the last 60 lines of its log. |
 | `status` | Fleet snapshot: machines, running and queued jobs, latency, and wasted machine-hours. |
 | `logs` | The last `lines` (default 100) of a job's log. |

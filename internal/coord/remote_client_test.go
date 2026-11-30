@@ -55,7 +55,7 @@ func remoteFleet(t *testing.T) (*Coordinator, link.WorkerConfig) {
 }
 
 func TestAnotherMachineSubmitsWaitsReadsLogsAndCancelsOverHTTPS(t *testing.T) {
-	_, cfg := remoteFleet(t)
+	c, cfg := remoteFleet(t)
 	cl := NewRemoteClient(cfg)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -83,9 +83,6 @@ func TestAnotherMachineSubmitsWaitsReadsLogsAndCancelsOverHTTPS(t *testing.T) {
 	if err != nil || done.State != model.StateDone {
 		t.Fatalf("wait: %v %+v", err, done)
 	}
-	if got, _ := cl.GetJob(ctx, j.ID); got.ID != j.ID {
-		t.Fatalf("get job: %+v", got)
-	}
 	var logs strings.Builder
 	if err := cl.StreamLogs(ctx, j.ID, &logs); err != nil {
 		t.Fatalf("logs: %v", err)
@@ -99,7 +96,7 @@ func TestAnotherMachineSubmitsWaitsReadsLogsAndCancelsOverHTTPS(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i := 0; i < 200; i++ {
-		if cur, _ := cl.GetJob(ctx, long.ID); cur.State == model.StateRunning {
+		if cur, _, _ := c.store.GetJob(long.ID); cur.State == model.StateRunning {
 			break
 		}
 		time.Sleep(25 * time.Millisecond)
@@ -180,7 +177,7 @@ func TestHereFromAnotherMachineIsPinnedToIt(t *testing.T) {
 		}
 	}
 	if !found {
-		got, _ := cl.GetJob(ctx, j.ID)
+		got, _, _ := c.store.GetJob(j.ID)
 		t.Fatalf("the --here job left the queue: %+v", got)
 	}
 
@@ -268,7 +265,7 @@ func TestADroppedWaitFromAnotherMachineDoesntCancelItsQueuedJob(t *testing.T) {
 	_, _ = cl.Wait(wctx, j.ID)
 	wcancel()
 	time.Sleep(300 * time.Millisecond)
-	if got, _ := cl.GetJob(ctx, j.ID); got.State != model.StateQueued {
+	if got, _, _ := c.store.GetJob(j.ID); got.State != model.StateQueued {
 		t.Fatalf("a network blip cancelled the job: %+v", got)
 	}
 	c.mu.Lock()

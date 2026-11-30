@@ -86,7 +86,6 @@ func ActiveLocalJobScopes() []struct {
 	uid := os.Getuid()
 	dirs := []string{
 		fmt.Sprintf("/sys/fs/cgroup/user.slice/user-%d.slice/user@%d.service/takt.slice/takt-jobs.slice", uid, uid),
-		fmt.Sprintf("/sys/fs/cgroup/user.slice/user-%d.slice/user@%d.service/takt-jobs.slice", uid, uid),
 	}
 	seen := map[string]bool{}
 	var out []struct {

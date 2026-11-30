@@ -233,11 +233,6 @@ func probeHostGPUs() []hostGPU {
 	}
 }
 
-// probeGPUs is probeHostGPUs as the machine reports them, without capabilities.
-func probeGPUs() []model.GPU {
-	return publicGPUs(probeHostGPUs())
-}
-
 func publicGPUs(h []hostGPU) []model.GPU {
 	var out []model.GPU
 	for _, g := range h {

@@ -103,8 +103,6 @@ func TestEndToEndTwoMachinesDedupeFailFastAndInfraRetry(t *testing.T) {
 		Command:  "sleep 20",
 		Kind:     "slow-half",
 		GroupID:  "grp-1",
-		FailFast: true,
-		NoCache:  true,
 		Priority: model.PriorityCheck,
 		Needs:    model.Needs{Cores: 1, MemMB: 128},
 	})
@@ -115,8 +113,6 @@ func TestEndToEndTwoMachinesDedupeFailFastAndInfraRetry(t *testing.T) {
 		Command:  "sleep 0.2 && exit 1",
 		Kind:     "fast-half",
 		GroupID:  "grp-1",
-		FailFast: true,
-		NoCache:  true,
 		Priority: model.PriorityCheck,
 		Needs:    model.Needs{Cores: 1, MemMB: 128},
 	})
@@ -131,12 +127,12 @@ func TestEndToEndTwoMachinesDedupeFailFastAndInfraRetry(t *testing.T) {
 		t.Fatalf("expected slow sibling cancelled by fail-fast, got err=%v state=%s", err, slowDone.State)
 	}
 
-	// 4. Infrastructure failure retries automatically on a different machine.
+	// 4. Infrastructure failure (exit 137, killed by a signal) retries
+	// automatically on a different machine.
 	marker := filepath.Join(t.TempDir(), "once")
 	retryJob, err := client.Submit(ctx, model.Job{
-		Command:  "if [ ! -f " + marker + " ]; then touch " + marker + "; echo 'invalid session id'; exit 1; fi; echo ok",
+		Command:  "if [ ! -f " + marker + " ]; then touch " + marker + "; exit 137; fi; echo ok",
 		Kind:     "infra-retry-test",
-		NoCache:  true,
 		Priority: model.PriorityCheck,
 		Needs:    model.Needs{Cores: 1, MemMB: 128},
 	})
@@ -182,7 +178,6 @@ func TestSealedSecretsNeverInDBLogsOrStatus(t *testing.T) {
 	j, err := client.Submit(ctx, model.Job{
 		Command:       `test -n "$RAILS_MASTER_KEY" && echo "GOT_LEN=$(printf %s "$RAILS_MASTER_KEY" | wc -c | tr -d ' ') LEAK=$RAILS_MASTER_KEY"`,
 		Kind:          "secret-check",
-		NoCache:       true,
 		Priority:      model.PriorityCheck,
 		SecretNames:   []string{"RAILS_MASTER_KEY"},
 		SealedSecrets: map[string]string{machines[0].Name: ct},
@@ -233,7 +228,6 @@ func TestSealedSecretsNeverInDBLogsOrStatus(t *testing.T) {
 	jNoSec, err := client.Submit(ctx, model.Job{
 		Command:  `test -z "$RAILS_MASTER_KEY" && echo NO_SECRET_OK`,
 		Kind:     "no-secret-check",
-		NoCache:  true,
 		Priority: model.PriorityCheck,
 		Needs:    model.Needs{Cores: 1, MemMB: 128, Features: []string{"local"}},
 	})
@@ -397,7 +391,7 @@ func TestOrphanQueuedJobDroppedAndWaitReasonShown(t *testing.T) {
 	_, _ = client.Wait(wctx, j.ID)
 	time.Sleep(150 * time.Millisecond)
 
-	after, err := client.GetJob(ctx, j.ID)
+	after, err := client.Wait(ctx, j.ID)
 	if err != nil || after.State != model.StateCancelled {
 		t.Fatalf("expected orphan queued job to be cancelled on waiter disconnect, got state=%s err=%v", after.State, err)
 	}
@@ -422,7 +416,6 @@ func TestArtifactCollectionCopiesFilesBack(t *testing.T) {
 		Command:   `mkdir -p renders && printf 'fake-mp4-bytes' > renders/demo.mp4`,
 		WorkDir:   submitDir,
 		Kind:      "render-test",
-		NoCache:   true,
 		Artifacts: []string{"renders/*.mp4"},
 		Priority:  model.PriorityCheck,
 		Needs:     model.Needs{Cores: 1, MemMB: 128, Features: []string{"local"}},
