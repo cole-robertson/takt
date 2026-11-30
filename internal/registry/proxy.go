@@ -1,0 +1,119 @@
+package registry
+
+import (
+	"context"
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httputil"
+	"net/url"
+	"strings"
+	"time"
+
+	"takt.now/takt/internal/link"
+)
+
+// Access is how a worker reaches the registry: the coordinator's addresses,
+// its key pin and the worker's own link token.
+type Access struct {
+	URLs  []string `json:"urls"`
+	Pin   string   `json:"pin"`
+	Token string   `json:"token"`
+}
+
+// Proxy is a plain-HTTP registry on 127.0.0.1 that forwards to the
+// coordinator over TLS trusted by its pinned key, adding the worker's token.
+// Docker trusts loopback registries without TLS, so a worker needs no
+// insecure-registries entry, no CA and no docker login.
+type Proxy struct {
+	// Addr is host:port for image references ("127.0.0.1:41234").
+	Addr string
+	srv  *http.Server
+}
+
+// ProbeTimeout bounds how long OpenProxy waits for each coordinator address.
+var ProbeTimeout = 5 * time.Second
+
+func transport(pin string) *http.Transport {
+	return &http.Transport{
+		TLSClientConfig: link.TLSConfigPinned(pin),
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			return (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 15 * time.Second}).DialContext(ctx, link.Network(addr), link.ResolveLocal(ctx, addr))
+		},
+		MaxIdleConnsPerHost: 8,
+		IdleConnTimeout:     90 * time.Second,
+	}
+}
+
+// OpenProxy finds a coordinator address whose registry answers and listens
+// on a free loopback port until Close or ctx ends.
+func OpenProxy(ctx context.Context, acc Access) (*Proxy, error) {
+	tr := transport(acc.Pin)
+	var base *url.URL
+	var lastErr error
+	for _, u := range acc.URLs {
+		pu, err := url.Parse(strings.TrimRight(u, "/"))
+		if err != nil {
+			continue
+		}
+		pctx, cancel := context.WithTimeout(ctx, ProbeTimeout)
+		req, _ := http.NewRequestWithContext(pctx, http.MethodGet, pu.String()+"/v2/", nil)
+		req.Header.Set("Authorization", "Bearer "+acc.Token)
+		resp, err := tr.RoundTrip(req)
+		cancel()
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			lastErr = fmt.Errorf("%s answered %s", pu.Host, resp.Status)
+			continue
+		}
+		base = pu
+		break
+	}
+	if base == nil {
+		if lastErr == nil {
+			lastErr = fmt.Errorf("no address to try")
+		}
+		tr.CloseIdleConnections()
+		return nil, fmt.Errorf("%w: %v", ErrUnreachable, lastErr)
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return nil, err
+	}
+	rp := &httputil.ReverseProxy{
+		Transport: tr,
+		Rewrite: func(r *httputil.ProxyRequest) {
+			r.SetURL(base)
+			r.Out.Host = base.Host
+			r.Out.Header.Set("Authorization", "Bearer "+acc.Token)
+		},
+	}
+	p := &Proxy{Addr: ln.Addr().String()}
+	p.srv = &http.Server{
+		ReadHeaderTimeout: 30 * time.Second,
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if !strings.HasPrefix(r.URL.Path, "/v2/") && r.URL.Path != "/v2" {
+				http.NotFound(w, r)
+				return
+			}
+			rp.ServeHTTP(w, r)
+		}),
+	}
+	go func() { _ = p.srv.Serve(ln) }()
+	go func() {
+		<-ctx.Done()
+		p.Close()
+	}()
+	return p, nil
+}
+
+// Close stops the proxy.
+func (p *Proxy) Close() {
+	if p != nil && p.srv != nil {
+		_ = p.srv.Close()
+	}
+}
