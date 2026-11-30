@@ -1,0 +1,82 @@
+package paths
+
+import (
+	"path/filepath"
+	"testing"
+)
+
+func fakeEnv(goos string, vars map[string]string, dirs ...string) env {
+	have := map[string]bool{}
+	for _, d := range dirs {
+		have[d] = true
+	}
+	return env{
+		goos:   goos,
+		getenv: func(k string) string { return vars[k] },
+		home:   "/home/u",
+		exists: func(p string) bool { return have[p] },
+	}
+}
+
+func TestDefaultDirsPerOS(t *testing.T) {
+	for _, tc := range []struct {
+		goos         string
+		vars         map[string]string
+		state, cache string
+	}{
+		{"linux", nil, "/home/u/.local/state/takt", "/home/u/.cache/takt"},
+		{"linux", map[string]string{"XDG_STATE_HOME": "/x/state", "XDG_CACHE_HOME": "/x/cache"}, "/x/state/takt", "/x/cache/takt"},
+		// Relative XDG paths are invalid per the spec and ignored.
+		{"linux", map[string]string{"XDG_STATE_HOME": "rel", "XDG_CACHE_HOME": "rel"}, "/home/u/.local/state/takt", "/home/u/.cache/takt"},
+		{"freebsd", nil, "/home/u/.local/state/takt", "/home/u/.cache/takt"},
+		{"darwin", nil, "/home/u/Library/Application Support/takt", "/home/u/Library/Caches/takt"},
+		{"windows", map[string]string{"LOCALAPPDATA": "/c/Users/u/AppData/Local"}, "/c/Users/u/AppData/Local/takt/state", "/c/Users/u/AppData/Local/takt/cache"},
+		{"windows", nil, "/home/u/AppData/Local/takt/state", "/home/u/AppData/Local/takt/cache"},
+	} {
+		e := fakeEnv(tc.goos, tc.vars)
+		if got := stateDir(e); got != filepath.FromSlash(tc.state) {
+			t.Errorf("%s %v: state %q, want %q", tc.goos, tc.vars, got, tc.state)
+		}
+		if got := cacheDir(e); got != filepath.FromSlash(tc.cache) {
+			t.Errorf("%s %v: cache %q, want %q", tc.goos, tc.vars, got, tc.cache)
+		}
+	}
+}
+
+// One variable each moves the state and the cache, on every OS.
+func TestOverrides(t *testing.T) {
+	for _, goos := range []string{"linux", "darwin", "windows"} {
+		e := fakeEnv(goos, map[string]string{"TAKT_STATE_DIR": "/s", "TAKT_CACHE_DIR": "/big/takt"}, "/home/u/.local/state/takt")
+		if got := stateDir(e); got != "/s" {
+			t.Errorf("%s: state %q", goos, got)
+		}
+		if got := cacheDir(e); got != "/big/takt" {
+			t.Errorf("%s: cache %q", goos, got)
+		}
+		if got := defaultCacheDir(e); got == "/big/takt" {
+			t.Errorf("%s: the default cache dir follows TAKT_CACHE_DIR", goos)
+		}
+	}
+}
+
+// A machine that kept its state in ~/.local/state/takt keeps it there, so an
+// upgrade loses no database, tokens or worker key.
+func TestLegacyStateDirKept(t *testing.T) {
+	legacy := "/home/u/.local/state/takt"
+	for _, tc := range []struct {
+		goos string
+		vars map[string]string
+		new  string
+	}{
+		{"darwin", nil, "/home/u/Library/Application Support/takt"},
+		{"windows", map[string]string{"LOCALAPPDATA": "/l"}, "/l/takt/state"},
+		{"linux", map[string]string{"XDG_STATE_HOME": "/x"}, "/x/takt"},
+	} {
+		if got := stateDir(fakeEnv(tc.goos, tc.vars, legacy)); got != legacy {
+			t.Errorf("%s: with only the old directory, state %q, want %q", tc.goos, got, legacy)
+		}
+		if got := stateDir(fakeEnv(tc.goos, tc.vars, legacy, tc.new)); got != tc.new {
+			t.Errorf("%s: with both, state %q, want %q", tc.goos, got, tc.new)
+		}
+	}
+}

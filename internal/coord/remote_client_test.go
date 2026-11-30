@@ -17,8 +17,8 @@ import (
 )
 
 // remoteFleet starts a coordinator with its link port on a real TLS
-// listener and returns a client that reaches it the way the CLI on flow
-// does: over HTTPS, pinned to the coordinator's key, with flow's token.
+// listener and returns a client that reaches it the way the CLI on gpubox
+// does: over HTTPS, pinned to the coordinator's key, with gpubox's token.
 func remoteFleet(t *testing.T) (*Coordinator, link.WorkerConfig) {
 	t.Helper()
 	c, err := New(Config{StateDir: t.TempDir()})
@@ -41,7 +41,7 @@ func remoteFleet(t *testing.T) (*Coordinator, link.WorkerConfig) {
 	}
 	c.StartLoops()
 	tok, _ := c.tokens.mint()
-	if _, err := c.tokens.auth(tok, link.Hello{Machine: "flow"}); err != nil {
+	if _, err := c.tokens.auth(tok, link.Hello{Machine: "gpubox"}); err != nil {
 		t.Fatal(err)
 	}
 	// The first address is dead: the client goes on to the next, as a
@@ -49,7 +49,7 @@ func remoteFleet(t *testing.T) (*Coordinator, link.WorkerConfig) {
 	cfg := link.WorkerConfig{
 		URL:   "https://127.0.0.1:1",
 		URLs:  []string{"https://127.0.0.1:1", "https://127.0.0.1:" + port},
-		Token: tok, Pin: c.linkPin, Name: "flow",
+		Token: tok, Pin: c.linkPin, Name: "gpubox",
 	}
 	return c, cfg
 }
@@ -72,11 +72,11 @@ func TestAnotherMachineSubmitsWaitsReadsLogsAndCancelsOverHTTPS(t *testing.T) {
 		t.Fatalf("machines: %v %v", ms, err)
 	}
 
-	j, err := cl.Submit(ctx, model.Job{Command: "echo from-flow; echo line-two", Kind: "remote-echo", Needs: model.Needs{Cores: 1, MemMB: 128}, SubmitterPID: os.Getpid()})
+	j, err := cl.Submit(ctx, model.Job{Command: "echo from-gpubox; echo line-two", Kind: "remote-echo", Needs: model.Needs{Cores: 1, MemMB: 128}, SubmitterPID: os.Getpid()})
 	if err != nil {
 		t.Fatalf("submit: %v", err)
 	}
-	if j.Submitter != "flow" || j.SubmitterPID != 0 {
+	if j.Submitter != "gpubox" || j.SubmitterPID != 0 {
 		t.Fatalf("submitter %q pid %d: the coordinator must name the token's machine and drop the pid", j.Submitter, j.SubmitterPID)
 	}
 	done, err := cl.Wait(ctx, j.ID)
@@ -90,7 +90,7 @@ func TestAnotherMachineSubmitsWaitsReadsLogsAndCancelsOverHTTPS(t *testing.T) {
 	if err := cl.StreamLogs(ctx, j.ID, &logs); err != nil {
 		t.Fatalf("logs: %v", err)
 	}
-	if !strings.Contains(logs.String(), "from-flow") || !strings.Contains(logs.String(), "line-two") {
+	if !strings.Contains(logs.String(), "from-gpubox") || !strings.Contains(logs.String(), "line-two") {
 		t.Fatalf("logs: %q", logs.String())
 	}
 
@@ -116,7 +116,7 @@ func TestAnotherMachineSubmitsWaitsReadsLogsAndCancelsOverHTTPS(t *testing.T) {
 	if _, _, err := cl.JoinCommand(ctx); err == nil || !strings.Contains(err.Error(), "coordinator's machine only") {
 		t.Fatalf("join-command from another machine: %v", err)
 	}
-	if err := cl.RemoveMachine(ctx, "flow"); err == nil {
+	if err := cl.RemoveMachine(ctx, "gpubox"); err == nil {
 		t.Fatal("another machine removed one")
 	}
 }
@@ -143,7 +143,7 @@ func TestTheClientAPIRefusesUnknownAndRevokedTokens(t *testing.T) {
 	if _, err := NewRemoteClient(bad).Status(ctx); err == nil || !Unreachable(err) {
 		t.Fatalf("wrong pin: %v", err)
 	}
-	c.tokens.revoke("flow")
+	c.tokens.revoke("gpubox")
 	if _, err := NewRemoteClient(cfg).Status(ctx); err == nil || !strings.Contains(err.Error(), "refused") {
 		t.Fatalf("revoked token: %v", err)
 	}
@@ -156,14 +156,14 @@ func TestHereFromAnotherMachineIsPinnedToIt(t *testing.T) {
 	defer cancel()
 
 	// The request can't say who it is: the token does.
-	j, err := cl.Submit(ctx, model.Job{Command: "true", Here: true, Submitter: "mac-mini", WorkDir: "/home/carmine/Code/app", Detached: true})
+	j, err := cl.Submit(ctx, model.Job{Command: "true", Here: true, Submitter: "build-mac", WorkDir: "/home/dev/Code/app", Detached: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if j.Submitter != "flow" || !slices.Contains(j.Needs.Features, "on:flow") || slices.Contains(j.Needs.Features, "local") {
-		t.Fatalf("a --here job from flow: submitter %q features %v", j.Submitter, j.Needs.Features)
+	if j.Submitter != "gpubox" || !slices.Contains(j.Needs.Features, "on:gpubox") || slices.Contains(j.Needs.Features, "local") {
+		t.Fatalf("a --here job from gpubox: submitter %q features %v", j.Submitter, j.Needs.Features)
 	}
-	// flow has no live worker here, so the job waits for it, never moving
+	// gpubox has no live worker here, so the job waits for it, never moving
 	// to the coordinator's machine.
 	time.Sleep(300 * time.Millisecond)
 	st, err := cl.Status(ctx)
@@ -174,7 +174,7 @@ func TestHereFromAnotherMachineIsPinnedToIt(t *testing.T) {
 	for _, q := range st.Queued {
 		if q.ID == j.ID {
 			found = true
-			if !strings.Contains(q.WaitReason, "runs here on flow") {
+			if !strings.Contains(q.WaitReason, "runs here on gpubox") {
 				t.Fatalf("wait reason %q", q.WaitReason)
 			}
 		}
@@ -259,7 +259,7 @@ func TestADroppedWaitFromAnotherMachineDoesntCancelItsQueuedJob(t *testing.T) {
 	cl := NewRemoteClient(cfg)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	// A --here job for flow, whose worker isn't connected: it stays queued.
+	// A --here job for gpubox, whose worker isn't connected: it stays queued.
 	j, err := cl.Submit(ctx, model.Job{Command: "true", Here: true, WorkDir: "/srv/app"})
 	if err != nil {
 		t.Fatal(err)
@@ -283,6 +283,8 @@ func TestAMachineThatNeverJoinedSaysSo(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Setenv("XDG_STATE_HOME", "")
+	t.Setenv("TAKT_STATE_DIR", "")
 	cl := NewClient("")
 	if _, err := cl.Status(context.Background()); !errors.Is(err, ErrNotJoined) {
 		t.Fatalf("got %v", err)
@@ -292,7 +294,7 @@ func TestAMachineThatNeverJoinedSaysSo(t *testing.T) {
 	}
 	// Joined: the worker's config makes it a remote client.
 	_ = os.MkdirAll(filepath.Join(home, ".config", "takt"), 0o700)
-	_ = os.WriteFile(filepath.Join(home, ".config", "takt", "worker.json"), []byte(`{"url":"https://chalk.local:7743","token":"tkj_x","pin":"sha256//x","name":"flow"}`), 0o600)
+	_ = os.WriteFile(filepath.Join(home, ".config", "takt", "worker.json"), []byte(`{"url":"https://workstation.local:7743","token":"tkj_x","pin":"sha256//x","name":"gpubox"}`), 0o600)
 	if !NewClient("").Remote() {
 		t.Fatal("a joined machine didn't use HTTPS")
 	}

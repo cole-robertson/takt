@@ -342,20 +342,26 @@ func lockFile(path string) func() {
 	return unlock
 }
 
+// buildCacheDir is where a project's build and package caches live on a
+// Linux worker: in Takt's cache directory, which TAKT_CACHE_DIR can put on a
+// bigger disk, and which the worker evicts least recently used first.
+func buildCacheDir(project string) string {
+	return filepath.Join(gitship.WorkerCacheDir(), "cache", project)
+}
+
 // cacheMounts gives every project warm package and build caches that live
-// beside the image, never inside the checkout: named volumes, or directories
-// on /mnt/scratch-disk where it exists (so builds never fill a root disk).
-func cacheMounts(ctx context.Context, repoRoot, repoID, image, home string, mbx bool, env map[string]string) []string {
+// beside the image, never inside the checkout: directories in Takt's cache
+// directory on Linux, named volumes where Docker runs in a VM of its own
+// (macOS and Windows), whose disk is the VM's.
+func cacheMounts(ctx context.Context, repoRoot, repoID, image, home string, env map[string]string) []string {
 	base := lowerName(repoID)
-	scratch := ""
+	cacheDir := ""
 	if runtime.GOOS == "linux" {
-		if st, err := os.Stat("/mnt/scratch-disk"); err == nil && st.IsDir() {
-			scratch = filepath.Join("/mnt/scratch-disk", "takt", "cache", base)
-		}
+		cacheDir = buildCacheDir(base)
 	}
 	mount := func(name, dst string) string {
-		if scratch != "" {
-			src := filepath.Join(scratch, name)
+		if cacheDir != "" {
+			src := filepath.Join(cacheDir, name)
 			_ = os.MkdirAll(src, 0o755)
 			touchCache(src)
 			return "type=bind,src=" + src + ",dst=" + dst
@@ -381,20 +387,18 @@ func cacheMounts(ctx context.Context, repoRoot, repoID, image, home string, mbx 
 	set("GOCACHE", "/takt-cache/go/build")
 	set("BUNDLE_USER_CACHE", "/takt-cache/bundler")
 	// Anything else a build caches under ~/.cache (downloaded libraries,
-	// toolchains) persists per project too: a fresh HOME lost it every job,
-	// and Rust builds cached by mbx kept symlinks into the lost copy.
+	// toolchains) persists per project too: a fresh HOME lost it every job.
 	set("XDG_CACHE_HOME", "/takt-cache/xdg")
 	if _, err := os.Stat(filepath.Join(repoRoot, "Cargo.toml")); err == nil {
 		// Build output belongs to one image: a new toolchain or system library
 		// with an old target dir keeps stale build-script results (a failed
 		// CMake configure survived an image change), so each image gets its own.
-		// mbx keys its cache by toolchain and inputs itself, so it needs none.
-		if _, ok := env["CARGO_TARGET_DIR"]; !ok && !mbx {
+		if _, ok := env["CARGO_TARGET_DIR"]; !ok {
 			id := imageID(ctx, image)
 			name := "cargo-target-" + id
 			mounts = append(mounts, mount(name, "/takt-target"))
 			env["CARGO_TARGET_DIR"] = "/takt-target"
-			pruneTargetCaches(scratch, base, name)
+			pruneTargetCaches(cacheDir, base, name)
 		}
 		cargoHome := imageEnv(ctx, image, "CARGO_HOME")
 		if cargoHome == "" {
@@ -495,15 +499,15 @@ func imageID(ctx context.Context, image string) string {
 
 // pruneTargetCaches keeps the three newest per-image cargo target caches of a
 // project (the current one always), so older images' build output goes.
-func pruneTargetCaches(scratch, base, current string) {
+func pruneTargetCaches(cacheDir, base, current string) {
 	type entry struct {
 		name string
 		at   time.Time
 	}
 	var all []entry
 	prefix := "cargo-target-"
-	if scratch != "" {
-		dirs, _ := os.ReadDir(scratch)
+	if cacheDir != "" {
+		dirs, _ := os.ReadDir(cacheDir)
 		for _, d := range dirs {
 			if info, err := d.Info(); err == nil && d.IsDir() && strings.HasPrefix(d.Name(), prefix) {
 				all = append(all, entry{d.Name(), info.ModTime()})
@@ -528,8 +532,8 @@ func pruneTargetCaches(scratch, base, current string) {
 		if kept++; kept < 3 {
 			continue
 		}
-		if scratch != "" {
-			_ = os.RemoveAll(filepath.Join(scratch, e.name))
+		if cacheDir != "" {
+			_ = os.RemoveAll(filepath.Join(cacheDir, e.name))
 		} else {
 			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 			_, _ = docker(ctx, "volume", "rm", "takt-"+base+"-"+e.name) // refused while in use
@@ -661,7 +665,7 @@ func runInContainer(ctx context.Context, req ExecRequest, repoRoot string, out i
 			}
 		}
 	}
-	evictScratch(out)
+	evictCaches(out)
 	user := resolveJobUser(ctx, image, c.User, out)
 	if user.Root {
 		fmt.Fprintf(out, "takt: running in %s as root\n", image)
@@ -674,16 +678,11 @@ func runInContainer(ctx context.Context, req ExecRequest, repoRoot string, out i
 	if user.Home != "" {
 		env["HOME"] = user.Home
 	}
-	var mbxMounts []string
-	if _, err := os.Stat(filepath.Join(repoRoot, "Cargo.toml")); err == nil && !user.Root {
-		mbxMounts = mbxContainer(ctx, image, env, out)
-	}
-	mounts := cacheMounts(ctx, repoRoot, project, image, user.Home, len(mbxMounts) > 0, env)
+	mounts := cacheMounts(ctx, repoRoot, project, image, user.Home, env)
 	mounts = append(mounts, imageVolumeMounts(lowerName(project), imageVolumes(ctx, image), mounts, repoRoot, req.WorkDir)...)
 	if !user.Root {
 		ownCaches(ctx, image, mounts, user.UID, user.GID, out)
 	}
-	mounts = append(mounts, mbxMounts...) // mbx's own cache: never chowned or evicted by Takt
 	image = user.Image
 	for _, kv := range req.Env {
 		if k, v, ok := strings.Cut(kv, "="); ok {

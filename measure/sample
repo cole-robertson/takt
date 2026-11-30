@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # Lightweight once-a-minute sampler of load average and free/available memory
-# for chalk (local) and remote build machines over SSH.
+# for this machine and remote build machines over SSH.
 # Appends CSV rows to ~/.local/state/takt-measure/<host>.csv.
 # Skips unreachable machines without failing.
+#
+#   measure/sample [NAME=USER@HOST ...]   (or MEASURE_HOSTS="NAME=USER@HOST ...")
 set -uo pipefail
 
 STATE_DIR="${HOME}/.local/state/takt-measure"
-SSH_KEY="${HOME}/.ssh/chatwithwork-landing"
 mkdir -p "$STATE_DIR"
 
 TS="$(date '+%Y-%m-%dT%H:%M:%S%z')"
@@ -68,11 +69,12 @@ sample_remote() {
 }
 
 # Local host
-append_row "chalk" "$(sample_local_linux)"
+append_row "$(hostname -s | tr '[:upper:]' '[:lower:]')" "$(sample_local_linux)"
 
 # Remote hosts in parallel so a sleeping machine never delays the others
-sample_remote "mac-mini" "carmine@carmines-mac-mini.local" &
-sample_remote "mba" "carmine@carmines-mba.local" &
-sample_remote "zenbook" "carmine@zenbook.local" &
+# shellcheck disable=SC2086
+for spec in ${MEASURE_HOSTS:-} "$@"; do
+  sample_remote "${spec%%=*}" "${spec#*=}" &
+done
 wait
 exit 0

@@ -17,11 +17,11 @@ import (
 func TestJoinTokensBindRejoinAndRevoke(t *testing.T) {
 	ts := &tokenStore{path: filepath.Join(t.TempDir(), "tokens.json")}
 	first, _ := ts.mint()
-	if name, err := ts.auth(first, link.Hello{Machine: "Mac-Mini.local"}); err != nil || name != "mac-mini" {
+	if name, err := ts.auth(first, link.Hello{Machine: "Build-Mac.local"}); err != nil || name != "build-mac" {
 		t.Fatalf("first join: %q %v", name, err)
 	}
 	// Bound: the same token keeps its name whatever the worker says later.
-	if name, _ := ts.auth(first, link.Hello{Machine: "other"}); name != "mac-mini" {
+	if name, _ := ts.auth(first, link.Hello{Machine: "other"}); name != "build-mac" {
 		t.Fatalf("token moved to %q", name)
 	}
 	if _, err := ts.auth("tkj_nope", link.Hello{Machine: "x"}); err == nil || !strings.Contains(err.Error(), "unknown token") {
@@ -29,16 +29,16 @@ func TestJoinTokensBindRejoinAndRevoke(t *testing.T) {
 	}
 	// The wiped Mac joins again: the new token takes the name, the old one stops.
 	second, _ := ts.mint()
-	if name, err := ts.auth(second, link.Hello{Machine: "mac-mini"}); err != nil || name != "mac-mini" {
+	if name, err := ts.auth(second, link.Hello{Machine: "build-mac"}); err != nil || name != "build-mac" {
 		t.Fatalf("rejoin: %q %v", name, err)
 	}
-	if _, err := ts.auth(first, link.Hello{Machine: "mac-mini"}); !errors.Is(err, link.ErrRevoked) {
+	if _, err := ts.auth(first, link.Hello{Machine: "build-mac"}); !errors.Is(err, link.ErrRevoked) {
 		t.Fatalf("old token after rejoin: %v", err)
 	}
-	if !ts.revoke("mac-mini") {
+	if !ts.revoke("build-mac") {
 		t.Fatal("nothing revoked")
 	}
-	if _, err := ts.auth(second, link.Hello{Machine: "mac-mini"}); !errors.Is(err, link.ErrRevoked) {
+	if _, err := ts.auth(second, link.Hello{Machine: "build-mac"}); !errors.Is(err, link.ErrRevoked) {
 		t.Fatalf("after takt remove: %v", err)
 	}
 	if _, err := ts.auth(func() string { s, _ := ts.mint(); return s }(), link.Hello{Machine: "local"}); err == nil {
@@ -69,8 +69,8 @@ func TestOnlyAJoinedTokenCanSayGoodbye(t *testing.T) {
 		t.Fatal("an unused token named a machine")
 	}
 	joined, _ := ts.mint()
-	_, _ = ts.auth(joined, link.Hello{Machine: "mac-mini"})
-	if ts.machineFor(joined) != "mac-mini" {
+	_, _ = ts.auth(joined, link.Hello{Machine: "build-mac"})
+	if ts.machineFor(joined) != "build-mac" {
 		t.Fatal("a joined token didn't name its machine")
 	}
 	if _, err := ts.auth(unused, link.Hello{Machine: "x"}); err != nil {

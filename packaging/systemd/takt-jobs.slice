@@ -1,6 +1,15 @@
 [Unit]
-Description=Slice for Takt worker jobs
+Description=Takt worker jobs (builds, tests, browsers, renders)
 
+# Jobs are always reclaimed and OOM-killed before agent sessions. `takt setup`
+# and `takt worker join` write this slice (with takt.slice and
+# takt-agents.slice, sized to the machine) to the user's own unit directory,
+# which takes precedence over this packaged copy.
 [Slice]
-MemoryAccounting=true
 CPUAccounting=true
+MemoryAccounting=true
+CPUWeight=50
+IOWeight=50
+ManagedOOMMemoryPressure=kill
+ManagedOOMMemoryPressureLimit=60%
+ManagedOOMMemoryPressureDurationSec=20s

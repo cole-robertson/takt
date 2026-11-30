@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
-# Single atomic deploy path for Takt on this fleet:
-# runs tests, builds versioned binaries, runs them on real jobs on every
-# machine type first (script/canary), then restarts takt.service,
+# Deploys a build of this checkout to the fleet whose coordinator runs on
+# this machine as takt.service (Linux): runs the checks, builds versioned
+# binaries, runs them on real jobs on every machine type first
+# (script/canary, with the operator's own canary jobs), then restarts takt.service,
 # publishes worker binaries that joined machines update themselves to, and verifies Coordinator == Client version.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 # One deploy at a time: two at once each passed their canary, then one
 # restarted the coordinator under the other, whose version check failed.
-LOCK="$HOME/.local/state/takt/deploy.lock"
+STATE=${TAKT_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/takt}
+[ -d "$STATE" ] || STATE=$HOME/.local/state/takt
+LOCK="$STATE/deploy.lock"
 mkdir -p "$(dirname "$LOCK")"
 exec 9>"$LOCK"
 if ! flock -n 9; then
@@ -66,7 +69,7 @@ mv ~/.local/bin/takt.new ~/.local/bin/takt
 echo "Restarting takt.service (no drain; running jobs reattach automatically)..."
 systemctl --user restart takt.service
 for _ in 1 2 3 4 5 6 7 8 9 10; do
-  [ -S ~/.local/state/takt/coord.sock ] && break
+  [ -S "$STATE/coord.sock" ] && break
   sleep 0.5
 done
 

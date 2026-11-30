@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 
 	"takt.now/takt/internal/protect"
 )
@@ -31,7 +32,7 @@ func Init(binPath string) error {
 			fmt.Fprintf(os.Stderr, "warning: launchd setup: %v\n", err)
 		}
 	default:
-		fmt.Printf("Service auto-install not yet supported on %s; run `takt serve` manually.\n", runtime.GOOS)
+		fmt.Printf("Takt can't install the coordinator as a service on %s yet; run `takt serve` (for example from a scheduled task that starts at logon).\n", runtime.GOOS)
 	}
 
 	// 2. Install embedded agent skill for all coding agents.
@@ -114,5 +115,14 @@ func installLaunchd(home, binPath string) error {
 		return err
 	}
 	fmt.Printf("Wrote launchd plist: %s\n", plistPath)
+	domain := fmt.Sprintf("gui/%d", os.Getuid())
+	_ = exec.Command("launchctl", "bootout", domain+"/now.takt.coordinator").Run()
+	if out, err := exec.Command("launchctl", "bootstrap", domain, plistPath).CombinedOutput(); err != nil {
+		// Without a GUI session (over ssh before anyone logged in) it starts
+		// at the next login.
+		fmt.Fprintf(os.Stderr, "takt: the coordinator starts at the next login on this Mac (%s)\n", strings.TrimSpace(string(out)))
+	} else {
+		fmt.Println("Started the coordinator (launchd: now.takt.coordinator)")
+	}
 	return nil
 }

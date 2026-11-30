@@ -10,17 +10,20 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"takt.now/takt/internal/gitship"
+	"takt.now/takt/internal/paths"
 )
 
-// The scratch disk holds every project's build and package caches. Nothing
-// evicted them, so it filled (311 GB of Takt caches in a day). Before a job
-// uses it, the worker frees space least recently used first until
-// ScratchKeepFreeGB is free, never touching a cache a running job mounts or
-// one used in the last few hours (a host job's cache isn't a mount).
+// Takt's cache directory holds every project's build and package caches,
+// and nothing else would ever evict them, so they would fill its disk.
+// Before a job uses them, the worker frees space least recently used first
+// until keepFreePercent of that disk is free, never touching a cache a
+// running job mounts or one used in the last few hours.
 
 var (
-	scratchRoot       = "/mnt/scratch-disk"
-	ScratchKeepFreeGB = 150
+	cacheRoot       = gitship.WorkerCacheDir
+	keepFreePercent = uint64(paths.KeepFreePercent)
 )
 
 const recentlyUsed = 3 * time.Hour
@@ -32,12 +35,13 @@ func touchCache(dir string) {
 	_ = os.Chtimes(dir, now, now)
 }
 
-func scratchFreeBytes() (uint64, bool) {
+// cacheDiskSpace is the free and total bytes of the disk holding dir.
+func cacheDiskSpace(dir string) (free, size uint64, ok bool) {
 	var st syscall.Statfs_t
-	if err := syscall.Statfs(scratchRoot, &st); err != nil {
-		return 0, false
+	if err := syscall.Statfs(dir, &st); err != nil {
+		return 0, 0, false
 	}
-	return st.Bavail * uint64(st.Bsize), true
+	return st.Bavail * uint64(st.Bsize), st.Blocks * uint64(st.Bsize), true
 }
 
 type cacheEntry struct {
@@ -45,11 +49,15 @@ type cacheEntry struct {
 	used time.Time
 }
 
-// scratchCaches lists the evictable caches: each cache of each project, and
-// each host-mode Rust target.
-func scratchCaches() []cacheEntry {
+// buildCaches lists the evictable caches: each cache of each project.
+func buildCaches(root string) []cacheEntry {
 	var out []cacheEntry
-	add := func(dir string) {
+	projects, _ := os.ReadDir(filepath.Join(root, "cache"))
+	for _, p := range projects {
+		if !p.IsDir() {
+			continue
+		}
+		dir := filepath.Join(root, "cache", p.Name())
 		entries, _ := os.ReadDir(dir)
 		for _, e := range entries {
 			if info, err := e.Info(); err == nil && e.IsDir() {
@@ -57,13 +65,6 @@ func scratchCaches() []cacheEntry {
 			}
 		}
 	}
-	projects, _ := os.ReadDir(filepath.Join(scratchRoot, "takt", "cache"))
-	for _, p := range projects {
-		if p.IsDir() {
-			add(filepath.Join(scratchRoot, "takt", "cache", p.Name()))
-		}
-	}
-	add(filepath.Join(scratchRoot, "takt-cargo"))
 	sort.Slice(out, func(i, j int) bool { return out[i].used.Before(out[j].used) })
 	return out
 }
@@ -106,20 +107,27 @@ func removeCache(ctx context.Context, path string) error {
 	return os.RemoveAll(path)
 }
 
-// evictScratch frees the scratch disk down to ScratchKeepFreeGB free.
-func evictScratch(out io.Writer) {
-	want := uint64(ScratchKeepFreeGB) << 30
-	if free, ok := scratchFreeBytes(); !ok || free >= want {
+// evictCaches frees the cache directory's disk until keepFreePercent of it
+// is free.
+func evictCaches(out io.Writer) {
+	root := cacheRoot()
+	if err := os.MkdirAll(root, 0o755); err != nil {
 		return
 	}
-	_ = os.MkdirAll(filepath.Join(scratchRoot, "takt"), 0o755)
-	unlock := lockFile(filepath.Join(scratchRoot, "takt", ".evict.lock"))
+	enough := func() bool {
+		free, size, ok := cacheDiskSpace(root)
+		return !ok || free*100 >= size*keepFreePercent
+	}
+	if enough() {
+		return
+	}
+	unlock := lockFile(filepath.Join(root, ".evict.lock"))
 	defer unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 	mounted := mountedByJobs(ctx)
-	for _, c := range scratchCaches() {
-		if free, _ := scratchFreeBytes(); free >= want {
+	for _, c := range buildCaches(root) {
+		if enough() {
 			return
 		}
 		if time.Since(c.used) < recentlyUsed || inUse(c.path, mounted) {
@@ -129,6 +137,6 @@ func evictScratch(out io.Writer) {
 			fmt.Fprintf(out, "takt: could not evict %s: %v\n", c.path, err)
 			continue
 		}
-		fmt.Fprintf(out, "takt: evicted %s (last used %s) to keep %d GB free on %s\n", c.path, c.used.Format("Jan 2 15:04"), ScratchKeepFreeGB, scratchRoot)
+		fmt.Fprintf(out, "takt: evicted %s (last used %s) to keep %d%% of %s's disk free\n", c.path, c.used.Format("Jan 2 15:04"), keepFreePercent, root)
 	}
 }

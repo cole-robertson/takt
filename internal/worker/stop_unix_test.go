@@ -62,6 +62,8 @@ func TestParseProcListAndDescendants(t *testing.T) {
 func TestReapStopsOnlyForgottenAttempts(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("XDG_CACHE_HOME", "")
+	t.Setenv("TAKT_CACHE_DIR", "")
 	oldBases := cgroupBases
 	cgroupBases = func() []string { return nil } // never look at this machine's real scopes
 	defer func() { cgroupBases = oldBases }()

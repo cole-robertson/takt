@@ -94,7 +94,7 @@ jobs:
 func TestLoadYAMLImageForms(t *testing.T) {
 	for _, tc := range []struct{ value, image, dockerfile string }{
 		{"ruby:3.4", "ruby:3.4", ""},
-		{"ghcr.io/crmne/ci:latest", "ghcr.io/crmne/ci:latest", ""},
+		{"ghcr.io/example/ci:latest", "ghcr.io/example/ci:latest", ""},
 		{".devcontainer", "", ""},
 		{"Dockerfile.ci", "", "Dockerfile.ci"},
 	} {
@@ -145,7 +145,7 @@ func TestLoadYAMLErrorsNameFileLineAndKey(t *testing.T) {
 		"jobs:\n  test:\n    run: x\n    mem: 6Q\n":              `takt.yml:4: jobs.test.mem: "6Q" is not a size (use 512M or 6G)`,
 		"jobs:\n  test:\n    run: x\n    cores: many\n":          `takt.yml:4: jobs.test.cores: "many" is not a whole number`,
 		"jobs:\n  test:\n    run: x\n    timeout: soon\n":        `takt.yml:4: jobs.test.timeout: "soon" is not a timeout`,
-		"jobs:\n  test:\n    run: x\n    runs-on: on:flow\n":     "takt.yml:4: jobs.test.runs-on: on:flow names a machine",
+		"jobs:\n  test:\n    run: x\n    runs-on: on:gpubox\n":   "takt.yml:4: jobs.test.runs-on: on:gpubox names a machine",
 		"jobs:\n  test:\n    run: x\n    priority: urgent\n":     `takt.yml:4: jobs.test.priority: unknown priority "urgent"`,
 		"jobs:\n  'run tests':\n    run: x\n":                    `takt.yml:2: jobs: "run tests" is not a job name`,
 		"jobs: [test]\n":                                         "takt.yml:1: jobs: expected job names",

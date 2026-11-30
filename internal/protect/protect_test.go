@@ -21,7 +21,7 @@ func TestDefaultMemorySizing(t *testing.T) {
 }
 
 func TestIsKnownAgent(t *testing.T) {
-	for _, name := range []string{"claude", "codex", "agy", "herdr", "cursor-agent", "gemini"} {
+	for _, name := range []string{"claude", "codex", "agy", "cursor-agent", "gemini"} {
 		if !isKnownAgent(name) {
 			t.Fatalf("expected %q to be recognized as an agent", name)
 		}

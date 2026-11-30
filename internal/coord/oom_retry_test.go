@@ -16,8 +16,8 @@ func TestHandleMemoryCapOOMAutoRetryAndRaiseLearnedSize(t *testing.T) {
 	defer c.Close()
 
 	m := model.Machine{
-		Name:       "flow",
-		SSHHost:    "flow.local",
+		Name:       "gpubox",
+		SSHHost:    "gpubox.local",
 		OS:         "linux",
 		Arch:       "amd64",
 		Cores:      12,
@@ -35,7 +35,7 @@ func TestHandleMemoryCapOOMAutoRetryAndRaiseLearnedSize(t *testing.T) {
 		Kind:      "cww-rest",
 		Command:   "script/takt-ci rest",
 		State:     model.StateRunning,
-		Machine:   "flow",
+		Machine:   "gpubox",
 		Needs:     model.Needs{Cores: 6, MemMB: 6144},
 		StartedAt: time.Now().Add(-2 * time.Minute),
 	}

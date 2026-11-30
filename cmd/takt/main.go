@@ -769,11 +769,9 @@ func detectRequester() string {
 			agent = "cli"
 		}
 	}
-	pane := os.Getenv("HERDR_PANE_TITLE")
-	if pane == "" {
-		pane = os.Getenv("HERDR_PANE_ID")
-	}
-	if pane != "" {
+	// TAKT_SESSION names the session among several of the same agent (a
+	// terminal pane or tab, a worktree); set it in whatever starts them.
+	if pane := os.Getenv("TAKT_SESSION"); pane != "" {
 		return fmt.Sprintf("%s (%s)", agent, pane)
 	}
 	return agent

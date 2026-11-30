@@ -1026,7 +1026,7 @@ func FindInFlightDuplicate(incoming model.Job, active []model.Job) (model.Job, b
 }
 
 // displayName is the name people know a machine by: the coordinator's own
-// machine is "local" to Takt but its hostname (chalk) to them.
+// machine is "local" to Takt but its hostname to them.
 func displayName(m model.Machine) string {
 	if m.Name == "local" && m.Hostname != "" {
 		return m.Hostname

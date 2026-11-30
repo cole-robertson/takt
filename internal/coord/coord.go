@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"takt.now/takt/internal/model"
+	"takt.now/takt/internal/paths"
 	"takt.now/takt/internal/sched"
 	"takt.now/takt/internal/store"
 	"takt.now/takt/internal/worker"
@@ -70,10 +71,9 @@ const (
 	ReapGrace = 2 * time.Minute
 )
 
-func DefaultStateDir() string {
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".local", "state", "takt")
-}
+// DefaultStateDir is Takt's state directory on this OS (TAKT_STATE_DIR
+// moves it); see internal/paths.
+func DefaultStateDir() string { return paths.StateDir() }
 
 func SocketPath(stateDir string) string {
 	if stateDir == "" {
@@ -1698,7 +1698,7 @@ func (c *Coordinator) addRoutes(mux *http.ServeMux, remote bool) {
 	}))
 	// Stop using, use again, auto-sleep and check again: from the
 	// coordinator's machine for any machine; from another joined machine
-	// only for itself (a person at the zenbook stops using the zenbook).
+	// only for itself (a person at a laptop stops using that laptop).
 	onlyItself := func(w http.ResponseWriter, r *http.Request, name string) bool {
 		from := clientMachine(r)
 		if from == "" {
@@ -1925,7 +1925,7 @@ func explainWaitReason(
 
 // waitReason is explainWaitReason plus room: when the job waits only for
 // room on machines any job could use, what those machines are short of,
-// without the job's own needs ("chalk: 0 of 24 cores free · flow: ..."). Jobs
+// without the job's own needs ("workstation: 0 of 24 cores free · gpubox: ..."). Jobs
 // waiting for the same room say so once on the dashboard.
 func waitReason(
 	j model.Job,
@@ -2169,7 +2169,7 @@ func explainRefusalsWhy(j model.Job, n model.Needs, machines []model.MachineStat
 	}
 	// Several could: each one's state, the ones only short of room first,
 	// and what the job needs the first time it differs. The ones that can't
-	// take it as things are come last, in short ("thinkpad: stopped since
+	// take it as things are come last, in short ("laptop: stopped since
 	// 18:01", without what to do about it).
 	var parts, roomParts []string
 	saidNeed := map[string]bool{}

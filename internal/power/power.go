@@ -100,6 +100,9 @@ func Wake(mac string, addrs ...string) error {
 	return nil
 }
 
+// EthtoolInstall installs ethtool on each distribution family.
+const EthtoolInstall = "Arch: sudo pacman -S --needed ethtool; Fedora: sudo dnf install ethtool; Debian/Ubuntu: sudo apt install ethtool"
+
 var ethtoolWakeOn = regexp.MustCompile(`(?m)^\s*Wake-on:\s*(\S+)`)
 
 // EthtoolMagic reads `ethtool <iface>`: whether Wake-on includes magic packets

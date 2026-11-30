@@ -11,11 +11,12 @@ import (
 	"time"
 
 	"takt.now/takt/internal/model"
+	"takt.now/takt/internal/paths"
 )
 
 // Detecting features, tools, and the package manager runs dozens of
 // subprocesses (docker info, xcrun simctl, PATH lookups) and took most of a
-// heartbeat on the Mac mini (over two seconds). None of it changes from one
+// heartbeat on a Mac mini (over two seconds). None of it changes from one
 // heartbeat to the next, so the worker keeps it in a cache file and the
 // regular probe only measures live numbers.
 
@@ -36,11 +37,7 @@ type staticProbe struct {
 }
 
 func staticProbeCachePath() string {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		home = os.TempDir()
-	}
-	return filepath.Join(home, ".cache", "takt", "probe-static.json")
+	return filepath.Join(paths.DefaultCacheDir(), "probe-static.json")
 }
 
 // staticProbeKey changes whenever the takt binary changes, so a new release

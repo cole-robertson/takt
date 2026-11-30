@@ -11,10 +11,13 @@ Takt is one static Go binary. One machine runs the coordinator; every other mach
 
 ## 1. Install the coordinator
 
-On Linux, every machine that runs jobs needs Docker with Compose and buildx that your user can use, and the coordinator's machine runs jobs too. Install it first, so Takt's services start with the `docker` group. On Debian or Ubuntu:
+On Linux, every machine that runs jobs needs Docker with Compose and buildx that your user can use, and the coordinator's machine runs jobs too. Install it first, so Takt's services start with the `docker` group:
 
 ```sh
-sudo apt install docker.io docker-compose-v2 docker-buildx
+sudo pacman -S --needed docker docker-compose docker-buildx   # Arch
+sudo dnf install moby-engine docker-compose docker-buildx      # Fedora
+sudo apt install docker.io docker-compose-v2 docker-buildx     # Debian, Ubuntu
+sudo systemctl enable --now docker
 sudo usermod -aG docker $USER   # then log out and back in
 ```
 
@@ -28,7 +31,7 @@ takt setup
 The installer puts `takt` in `~/.local/bin`. `takt setup`:
 
 1. installs and starts the coordinator as a user service (`systemd --user` on Linux, `launchd` on macOS); on Linux it turns on lingering (`loginctl enable-linger`), so the coordinator keeps running after you log out and starts at boot,
-2. on Linux, sets up the `takt.slice` slices that keep agent sessions safe from jobs (see `takt protect`),
+2. on Linux, writes and starts the `takt.slice` systemd user slices that keep agent sessions safe from jobs, and says what this machine can't apply (for example systemd-oomd not running) with the command that fixes it (see [protecting agent sessions](/machines/#protecting-agent-sessions)),
 3. installs the Takt skill for your coding agents,
 4. prints the commands that add Takt's MCP server to Claude Code and Codex.
 
@@ -44,7 +47,7 @@ On the coordinator:
 takt join-command
 ```
 
-Run the line it prints on each machine you want to add, in a terminal there or over ssh (`ssh flow.local '<line>'`). The machine installs `takt`, starts its worker and dials in. Then check the fleet:
+Run the line it prints on each machine you want to add, in a terminal there or over ssh (`ssh gpubox.local '<line>'`). The machine installs `takt`, starts its worker and dials in. Then check the fleet:
 
 ```sh
 takt machines

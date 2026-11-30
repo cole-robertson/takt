@@ -58,7 +58,7 @@ func kfdNode(t *testing.T, root, n, props string) {
 	must(t, os.WriteFile(filepath.Join(dir, "properties"), []byte(props), 0o644))
 }
 
-// fakeFleet is a tree with chalk's RTX 3090, flow's RX 570 (Polaris, with
+// fakeFleet is a tree with workstation's RTX 3090, gpubox's RX 570 (Polaris, with
 // /dev/kfd but gfx803), a Navi 31 ROCm supports, an Intel iGPU, a simple
 // framebuffer and a virtio card, and a card passed to a VM.
 func fakeFleet(t *testing.T) (gpuHost, string) {
@@ -137,11 +137,11 @@ func TestGPUCapabilitiesPerCard(t *testing.T) {
 		return out
 	}
 	got := caps(false)
-	// chalk today: the card is here, Docker can't pass it on.
+	// workstation today: the card is here, Docker can't pass it on.
 	if c := got["NVIDIA GeForce RTX 3090"]; len(c) != 0 {
 		t.Errorf("NVIDIA without Docker's runtime offered %v", c)
 	}
-	// flow's Polaris: VA-API, Vulkan and OpenGL through Mesa, but no ROCm.
+	// gpubox's Polaris: VA-API, Vulkan and OpenGL through Mesa, but no ROCm.
 	if c := got["AMD Radeon RX 570"]; !slices.Equal(c, []string{"vaapi", "vulkan", "opengl"}) {
 		t.Errorf("RX 570: %v", c)
 	}

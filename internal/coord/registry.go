@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"takt.now/takt/internal/paths"
 	"takt.now/takt/internal/registry"
 	"takt.now/takt/internal/worker"
 )
@@ -19,17 +20,13 @@ import (
 // port. A worker authenticates with its link token; jobs on the
 // coordinator's own machine, which has no link, use a token of their own.
 
-// registryDir is where the registry keeps blobs: the scratch disk when the
-// coordinator runs with its usual state (never the root disk there), else
-// under the state directory. TAKT_REGISTRY_DIR overrides both.
+// registryDir is where the registry keeps blobs: in Takt's cache directory
+// (TAKT_CACHE_DIR moves it, with the other things Takt can rebuild) for a
+// coordinator with the usual state, beside the state for one given its own
+// (a test, or a second coordinator on the machine).
 func registryDir(stateDir string) string {
-	if d := os.Getenv("TAKT_REGISTRY_DIR"); d != "" {
-		return d
-	}
 	if stateDir == DefaultStateDir() {
-		if st, err := os.Stat("/mnt/scratch-disk"); err == nil && st.IsDir() {
-			return "/mnt/scratch-disk/takt/registry"
-		}
+		return filepath.Join(paths.CacheDir(), "registry")
 	}
 	return filepath.Join(stateDir, "registry")
 }

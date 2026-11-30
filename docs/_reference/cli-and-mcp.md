@@ -7,7 +7,7 @@ description: Every Takt command, the flags of takt run and takt submit, and the 
 
 # CLI and MCP reference
 
-The CLI and the MCP server work on every machine in the fleet. On the coordinator's machine they talk to it over its Unix socket (`~/.local/state/takt/coord.sock`). On any other joined machine they reach it over HTTPS on port 7743 with that machine's worker token and the coordinator's pinned key, both from the worker config the join line wrote (`~/.config/takt/worker.json`). `takt join-command`, `takt remove`, `takt machine set` and `takt drain` run on the coordinator only. On a machine that hasn't joined, every command says so.
+The CLI and the MCP server work on every machine in the fleet. On the coordinator's machine they talk to it over its Unix socket (`coord.sock` in [Takt's state directory](#files)). On any other joined machine they reach it over HTTPS on port 7743 with that machine's worker token and the coordinator's pinned key, both from the worker config the join line wrote (`~/.config/takt/worker.json`). `takt join-command`, `takt remove`, `takt machine set` and `takt drain` run on the coordinator only. On a machine that hasn't joined, every command says so.
 
 ## Setup and fleet
 
@@ -27,7 +27,7 @@ Inside a git repository: says how its jobs run (its devcontainer or Dockerfile, 
 takt serve [--web 127.0.0.1:7742] [--link :7743]
 ```
 
-Runs the coordinator in the foreground: the Unix socket for the CLI and MCP, the dashboard on `--web`, and the port workers dial in on (`--link`). `TAKT_STATE_DIR` moves its state.
+Runs the coordinator in the foreground: the Unix socket for the CLI and MCP, the dashboard on `--web`, and the port workers dial in on (`--link`). `TAKT_STATE_DIR` moves its state and `TAKT_CACHE_DIR` its registry (see [Files](#files)).
 
 ```sh
 takt join-command
@@ -130,7 +130,7 @@ takt skill install [--agents claude,codex,cursor]
 takt skill print
 ```
 
-`takt protect --self` moves the calling agent session into its own scope in `takt-agents.slice` on Linux, so a runaway job is stopped before the session is. `takt agent` starts a command that way. `takt skill install` writes the version-matched skill for your agents.
+`takt protect --self` moves the calling agent session into its own scope in `takt-agents.slice` on Linux, so a runaway job is stopped before the session is. `takt agent` starts a command that way. Both write the slices first if the machine doesn't have them, and say what it can't apply. `TAKT_SESSION`, when set, names the session in job listings (for example a terminal pane, when one agent runs in several). `takt skill install` writes the version-matched skill for your agents.
 
 ## MCP tools
 
@@ -149,9 +149,30 @@ Start the stdio MCP server with `takt mcp`. Every tool that runs work says: *Tak
 
 ## Files
 
+Takt keeps its files in two directories, each where the OS expects it:
+
+| | State: what Takt can't rebuild | Cache: what it can |
+| :--- | :--- | :--- |
+| Linux | `$XDG_STATE_HOME/takt` (`~/.local/state/takt`) | `$XDG_CACHE_HOME/takt` (`~/.cache/takt`) |
+| macOS | `~/Library/Application Support/takt` | `~/Library/Caches/takt` |
+| Windows | `%LOCALAPPDATA%\takt\state` | `%LOCALAPPDATA%\takt\cache` |
+
+A machine that already keeps its state in `~/.local/state/takt` goes on using it.
+
+In the state directory:
+
+- `takt.db`: the coordinator's SQLite database.
+- `coord.sock`: the socket the CLI and MCP use on the coordinator's machine.
+- `logs/<job-id>.log`: job logs.
+- `worker.key`: a worker's key for sealed secrets.
+
+In the cache directory: the coordinator's image registry (`registry`), each project's build and package caches (`cache/<project>`), clones and job checkouts (`mirrors`, `worktrees`), and VM images (`images`). Before a job uses the build caches, a Linux worker removes the least recently used ones (never one a running job uses, or one used in the last 3 hours) until 15% of the cache directory's disk is free. On macOS and Windows, build caches are Docker volumes in Docker's own VM.
+
+**`TAKT_CACHE_DIR` moves the cache directory**, for example to a bigger disk, and `TAKT_STATE_DIR` moves the state. Set them where every Takt process sees them: on Linux in `~/.config/environment.d/takt.conf` (`TAKT_CACHE_DIR=/data/takt`), which systemd gives its user services and the jobs they start, then restart `takt.service` or `takt-worker.service`. Nothing moves the old files: move them yourself while Takt is stopped, or let Takt build them again.
+
+Other files:
+
 - `~/.local/bin/takt`: the one binary, on the coordinator and every worker.
-- `~/.local/state/takt/takt.db`: the coordinator's SQLite database.
-- `~/.local/state/takt/coord.sock`: the socket the CLI and MCP use on the coordinator's machine.
 - `~/.config/takt/worker.json`: a joined machine's coordinator addresses, pinned key and token, for its worker and its CLI and MCP.
-- `~/.local/state/takt/logs/<job-id>.log`: job logs.
-- `~/.local/state/takt/worker.key`: a worker's key for sealed secrets.
+- `~/.config/takt/canary.jobs`: an operator's canary jobs for `script/canary` (see `script/canary.jobs.example`).
+- `~/.config/systemd/user/takt*.slice`: the slices jobs and agent sessions run in, on Linux.

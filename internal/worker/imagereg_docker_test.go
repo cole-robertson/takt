@@ -32,7 +32,7 @@ func TestRealDockerPushesAndPullsThroughTheProxy(t *testing.T) {
 	reg := &registry.Server{
 		Dir: t.TempDir(),
 		Auth: func(r *http.Request) string {
-			return map[bool]string{true: "flow"}[r.Header.Get("Authorization") == "Bearer tok"]
+			return map[bool]string{true: "gpubox"}[r.Header.Get("Authorization") == "Bearer tok"]
 		},
 		FreeBytes: func(string) (uint64, bool) { return 1 << 40, true },
 	}

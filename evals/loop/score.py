@@ -81,7 +81,7 @@ def parse_transcript(path: Path | None):
     }
 
 
-def score_run(task: str, jobs: list[dict], tr: dict) -> dict:
+def score_run(task: str, jobs: list[dict], tr: dict, no_browser: frozenset = frozenset()) -> dict:
     used_takt = len(jobs) > 0 and tr["direct_heavy_runs"] == 0
     wasted_reruns = sum(
         1 for j in jobs if j.get("state") in ("cancelled", "lost") or j.get("waste_cause") in ("superseded", "fail_fast", "cancelled")
@@ -101,7 +101,7 @@ def score_run(task: str, jobs: list[dict], tr: dict) -> dict:
 
         if mem <= 0 or cores <= 0:
             sized_right = False
-        if "test-browser" in cmd and "zenbook" in (j.get("machine") or ""):
+        if "test-browser" in cmd and (j.get("machine") or "") in no_browser:
             wrong_machine += 1
 
         c_ts = j.get("_created_epoch") or 0
@@ -137,13 +137,16 @@ def main():
     ap.add_argument("--db", default=str(Path.home() / ".local/state/takt/takt.db"))
     ap.add_argument("--transcript", help="Optional agent transcript (.jsonl or .txt)")
     ap.add_argument("--json", action="store_true")
+    ap.add_argument("--no-browser-machines", default="",
+                    help="Comma-separated machines too slow for browser tests: a browser test there counts as wrong_machine")
     args = ap.parse_args()
 
     since_ep = parse_iso(args.since)
     until_ep = parse_iso(args.until) if args.until else None
     jobs = load_jobs(Path(args.db), since_ep, until_ep)
     tr = parse_transcript(Path(args.transcript) if args.transcript else None)
-    res = score_run(args.task, jobs, tr)
+    no_browser = frozenset(m.strip() for m in args.no_browser_machines.split(",") if m.strip())
+    res = score_run(args.task, jobs, tr, no_browser)
 
     if args.json:
         print(json.dumps(res, indent=2))

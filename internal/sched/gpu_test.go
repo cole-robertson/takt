@@ -8,16 +8,16 @@ import (
 	"takt.now/takt/internal/model"
 )
 
-// gpuFleet is chalk with its RTX 3090 before Docker got the NVIDIA runtime,
-// and flow with an RX 570: Mesa's capabilities, no ROCm (Polaris), and a
+// gpuFleet is workstation with its RTX 3090 before Docker got the NVIDIA runtime,
+// and gpubox with an RX 570: Mesa's capabilities, no ROCm (Polaris), and a
 // stale NVIDIA runtime from the card that moved away.
 func gpuFleet() []model.Machine {
 	return []model.Machine{
-		{Name: "chalk", OS: "linux", Cores: 24, MemTotalMB: 65536, MemAvailMB: 40000, Online: true,
+		{Name: "workstation", OS: "linux", Cores: 24, MemTotalMB: 65536, MemAvailMB: 40000, Online: true,
 			Features: []string{"linux", "docker"},
 			Docker:   &model.DockerEngine{CPUs: 24, MemMB: 60000},
 			GPUs:     []model.GPU{{Vendor: "nvidia", Driver: "nvidia", Model: "NVIDIA GeForce RTX 3090", MemMB: 24576}}},
-		{Name: "flow", OS: "linux", Cores: 12, MemTotalMB: 32768, MemAvailMB: 30000, Online: true,
+		{Name: "gpubox", OS: "linux", Cores: 12, MemTotalMB: 32768, MemAvailMB: 30000, Online: true,
 			Features: []string{"linux", "docker", "vaapi", "vulkan", "opengl"},
 			Docker:   &model.DockerEngine{CPUs: 12, MemMB: 31000, GPU: true},
 			GPUs: []model.GPU{{Vendor: "amd", Driver: "amdgpu", Model: "AMD Radeon RX 570", Target: "gfx803", MemMB: 4096,
@@ -31,8 +31,8 @@ func TestGPUWaitReasonsNameTheCapability(t *testing.T) {
 		feats []string
 		want  string
 	}{
-		{[]string{"cuda"}, "needs cuda: chalk's Docker can't use its GPU yet (see the note on chalk)"},
-		{[]string{"gpu"}, "needs cuda: chalk's Docker can't use its GPU yet (see the note on chalk)"},
+		{[]string{"cuda"}, "needs cuda: workstation's Docker can't use its GPU yet (see the note on workstation)"},
+		{[]string{"gpu"}, "needs cuda: workstation's Docker can't use its GPU yet (see the note on workstation)"},
 		{[]string{"rocm"}, "needs rocm: no machine has it"},
 		{[]string{"linux", "metal"}, "needs metal: no machine has it"},
 	} {
@@ -42,22 +42,22 @@ func TestGPUWaitReasonsNameTheCapability(t *testing.T) {
 		}
 	}
 	if got, ok := GPUCapWait(fleet, []string{"vaapi"}); ok {
-		t.Errorf("flow has vaapi, yet %q", got)
+		t.Errorf("gpubox has vaapi, yet %q", got)
 	}
 
-	// Per machine, chalk says what it needs.
+	// Per machine, workstation says what it needs.
 	now := time.Now()
 	j := model.Job{ID: "j", Needs: model.Needs{Cores: 1, MemMB: 1024, Features: []string{"cuda"}}}
-	if got := ExplainRefusal(fleet[0], MachineUsage{}, j, j.Needs, now); !strings.Contains(got, "needs cuda: chalk's Docker can't use its GPU yet") {
-		t.Errorf("chalk: %q", got)
+	if got := ExplainRefusal(fleet[0], MachineUsage{}, j, j.Needs, now); !strings.Contains(got, "needs cuda: workstation's Docker can't use its GPU yet") {
+		t.Errorf("workstation: %q", got)
 	}
 	if got := ExplainRefusal(fleet[1], MachineUsage{}, j, j.Needs, now); got != "missing feature cuda" {
-		t.Errorf("flow: %q", got)
+		t.Errorf("gpubox: %q", got)
 	}
 }
 
 func TestDevcontainerGPUMeansCudaNotJustTheRuntime(t *testing.T) {
-	// flow's Docker still has the NVIDIA runtime, but no NVIDIA card: a
+	// gpubox's Docker still has the NVIDIA runtime, but no NVIDIA card: a
 	// hostRequirements.gpu job must not go there.
 	fleet := gpuFleet()
 	now := time.Now()
@@ -67,14 +67,14 @@ func TestDevcontainerGPUMeansCudaNotJustTheRuntime(t *testing.T) {
 		t.Fatalf("placed without cuda anywhere: %+v", acts)
 	}
 	if got := ExplainRefusal(fleet[1], MachineUsage{}, j, j.Needs, now); got != "needs cuda: no NVIDIA GPU here" {
-		t.Errorf("flow: %q", got)
+		t.Errorf("gpubox: %q", got)
 	}
-	// Once chalk's Docker has the runtime, chalk advertises cuda and takes it.
+	// Once workstation's Docker has the runtime, workstation advertises cuda and takes it.
 	fleet[0].Docker.GPU = true
 	fleet[0].Features = append(fleet[0].Features, "cuda", "nvenc")
 	acts := Plan(Snapshot{Now: now, Machines: fleet, Queued: []model.Job{j}})
-	if len(acts) != 1 || acts[0].Machine != "chalk" {
-		t.Fatalf("want chalk, got %+v", acts)
+	if len(acts) != 1 || acts[0].Machine != "workstation" {
+		t.Fatalf("want workstation, got %+v", acts)
 	}
 }
 

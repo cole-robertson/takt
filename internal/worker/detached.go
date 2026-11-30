@@ -10,16 +10,26 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"takt.now/takt/internal/paths"
 )
 
 // JobRuntimeDir returns the per-job runtime directory on the worker where
 // detached jobs store req.json (without secrets), output.log, pid, and result.json.
+// It stays in the OS's own cache directory when TAKT_CACHE_DIR moves the
+// big cache, so a running job is found again after the move; one started
+// when every OS used ~/.cache/takt is found there.
 func JobRuntimeDir(jobID string, attempt int) string {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		home = os.TempDir()
+	name := fmt.Sprintf("%s-r%d", sanitizeUnit(jobID), attempt)
+	dir := filepath.Join(paths.DefaultCacheDir(), "jobs", name)
+	if home, err := os.UserHomeDir(); err == nil {
+		if old := filepath.Join(home, ".cache", "takt", "jobs", name); old != dir {
+			if _, err := os.Stat(old); err == nil {
+				return old
+			}
+		}
 	}
-	return filepath.Join(home, ".cache", "takt", "jobs", fmt.Sprintf("%s-r%d", sanitizeUnit(jobID), attempt))
+	return dir
 }
 
 // AttemptKey names a job attempt the way its units and runtime directory do: "<job>-r<attempt>".

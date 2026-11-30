@@ -31,7 +31,7 @@ func TestReaperKeepsEveryAttemptTheCoordinatorRuns(t *testing.T) {
 		t.Fatalf("New: %v", err)
 	}
 	defer c.Close()
-	if err := c.AddMachine(model.Machine{Name: "flow", SSHHost: "flow.local", OS: "linux", Arch: "amd64", Cores: 12, Online: true}); err != nil {
+	if err := c.AddMachine(model.Machine{Name: "gpubox", SSHHost: "gpubox.local", OS: "linux", Arch: "amd64", Cores: 12, Online: true}); err != nil {
 		t.Fatal(err)
 	}
 	if err := c.AddMachine(model.Machine{Name: "away", SSHHost: "away.local", OS: "linux", Arch: "amd64", Cores: 4, Online: false}); err != nil {
@@ -39,11 +39,11 @@ func TestReaperKeepsEveryAttemptTheCoordinatorRuns(t *testing.T) {
 	}
 	now := time.Now()
 	for _, j := range []model.Job{
-		{ID: "20261129-020022-aaaaaaaa", State: model.StateRunning, Machine: "flow", Retries: 1},
-		{ID: "20261129-020022-bbbbbbbb", State: model.StatePaused, Machine: "flow"},
-		{ID: "20261129-020022-cccccccc", State: model.StateCancelled, Machine: "flow"},
+		{ID: "20261129-020022-aaaaaaaa", State: model.StateRunning, Machine: "gpubox", Retries: 1},
+		{ID: "20261129-020022-bbbbbbbb", State: model.StatePaused, Machine: "gpubox"},
+		{ID: "20261129-020022-cccccccc", State: model.StateCancelled, Machine: "gpubox"},
 		{ID: "20261129-020022-dddddddd", State: model.StateQueued, Machine: "", Retries: 1}, // failed over, waiting
-		{ID: "20261129-020022-eeeeeeee", State: model.StateFailed, Machine: "flow"},
+		{ID: "20261129-020022-eeeeeeee", State: model.StateFailed, Machine: "gpubox"},
 	} {
 		j.Command = "true"
 		j.Priority = model.PriorityCheck
@@ -54,10 +54,10 @@ func TestReaperKeepsEveryAttemptTheCoordinatorRuns(t *testing.T) {
 	}
 	c.reapAllMachines()
 
-	keep := got["flow"]
+	keep := got["gpubox"]
 	sort.Strings(keep)
 	if strings.Join(keep, ",") != "20261129-020022-aaaaaaaa-r1,20261129-020022-bbbbbbbb-r0" {
-		t.Fatalf("flow keep list: %v", keep)
+		t.Fatalf("gpubox keep list: %v", keep)
 	}
 	if _, swept := got["away"]; swept {
 		t.Fatalf("swept an offline machine")

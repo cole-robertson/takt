@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"takt.now/takt/internal/gitship"
 	"takt.now/takt/internal/model"
 )
 
@@ -73,11 +74,9 @@ func (c *Coordinator) collectArtifacts(ctx context.Context, m model.Machine, j m
 	if m.SSHHost == "local" {
 		srcRoot := j.WorkDir
 		if j.SnapshotRef != "" && j.RepoID != "" {
-			if base, err := os.UserCacheDir(); err == nil && base != "" {
-				cand := filepath.Join(base, "takt", "worktrees", j.RepoID, j.ID)
-				if st, err := os.Stat(cand); err == nil && st.IsDir() {
-					srcRoot = cand
-				}
+			cand := filepath.Join(gitship.WorkerCacheDir(), "worktrees", j.RepoID, j.ID)
+			if st, err := os.Stat(cand); err == nil && st.IsDir() {
+				srcRoot = cand
 			}
 		}
 		var collected []string

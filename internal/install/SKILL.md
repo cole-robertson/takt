@@ -35,7 +35,7 @@ When the project has a `takt.yml` with `jobs:`, run them by name: `takt run test
 - **Describe needs, not machines:** `--feature darwin` for macOS (a fresh macOS VM per job), `--feature xcode` or `ios-simulator` when it needs Xcode, `--feature windows` for Windows (a fresh Windows 11 VM per job; the command goes to `cmd.exe` as it is, so quote one with `&&` as a single string), for a GPU the capability the job uses: `--feature cuda`, `nvenc`, `vaapi`, `vulkan`, `opengl`, `rocm` or `metal` (macOS VM jobs), never plain `gpu` (it means `cuda`), plus `--gpu-mem 8000` for its memory, `arm64`/`amd64` for an architecture. Takt refuses a machine name.
 - **`--here` only for this machine's running services or devices:** a job that talks to the dev server you started, the local development database, a browser against the app running here, or a device plugged in. It runs in your checkout as it is, on this machine only, while the others idle, so never use it for tests or builds, or because the code is here (Takt ships the code).
 - A request bigger than any fitting machine runs with the most that machine can give, and the result says so.
-- A wait reason like "waits for mac-mini to be used again" means a person stopped using that machine: wait, or tell them; never `takt use-again` (or `takt resume`) it yourself unless asked. When someone stops a machine, the jobs running there go back to the queue and run elsewhere under the same id: keep waiting on it.
+- A wait reason like "waits for mac to be used again" means a person stopped using that machine: wait, or tell them; never `takt use-again` (or `takt resume`) it yourself unless asked. When someone stops a machine, the jobs running there go back to the queue and run elsewhere under the same id: keep waiting on it.
 
 When the project has no Dockerfile or devcontainer, its jobs run `--here` and `takt run` says so: add one (the tools only, the checkout is mounted at run time) rather than install things on machines. When detection is ambiguous, `takt.yml` takes one line: `image: ci/Dockerfile` or `image: ruby:3.4`.
 
@@ -45,7 +45,7 @@ Each job runs a clean snapshot of your checkout, uncommitted changes and untrack
 
 ## Secrets and environment
 
-Secrets go in `takt.yml`'s `secrets:` (`RAILS_MASTER_KEY: { from_file: config/master.key }`, or `API_KEY: $(op-cache read "op://...")`), or an existing `takt.toml`'s `[secrets]`: read when you submit, sealed to the worker, never on disk or in logs. Never write a secret's value into either file. Plain values go on `--env NAME=VALUE`. Every job gets `TAKT_JOB_ID`, `TAKT_CORES` and `TAKT_MEM_MB`; size test parallelism from them.
+Secrets go in `takt.yml`'s `secrets:` (`RAILS_MASTER_KEY: { from_file: config/master.key }`, or `API_KEY: $(pass show api/key)`, any command that prints it), or an existing `takt.toml`'s `[secrets]`: read when you submit, sealed to the worker, never on disk or in logs. Never write a secret's value into either file. Plain values go on `--env NAME=VALUE`. Every job gets `TAKT_JOB_ID`, `TAKT_CORES` and `TAKT_MEM_MB`; size test parallelism from them.
 
 ## Never poll
 

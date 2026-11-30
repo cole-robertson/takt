@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"takt.now/takt/internal/model"
+	"takt.now/takt/internal/protect"
 )
 
 var (
@@ -190,7 +191,7 @@ func probeAgentSessionRSSMB() int {
 	var kb int64
 	for _, r := range rows {
 		name := strings.ToLower(filepath.Base(r.Comm))
-		for _, k := range []string{"claude", "codex", "agy", "antigravity", "herdr", "cursor-agent", "gemini", "copilot", "opencode", "grok"} {
+		for _, k := range protect.KnownAgentNames {
 			if name == k || strings.HasPrefix(name, k+"-") {
 				kb += r.RSSKB
 				break

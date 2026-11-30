@@ -48,6 +48,8 @@ func detectLinuxWake(info *Info, ifname string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	magic, known := false, false
+	_, lookErr := exec.LookPath("ethtool")
+	haveEthtool := lookErr == nil
 	if out, err := exec.CommandContext(ctx, "ethtool", ifname).Output(); err == nil {
 		magic, known = EthtoolMagic(string(out))
 	}
@@ -70,6 +72,9 @@ func detectLinuxWake(info *Info, ifname string) {
 		if conn != "" {
 			fixes = append(fixes, fmt.Sprintf("sudo nmcli connection modify %q 802-3-ethernet.wake-on-lan magic && sudo nmcli connection up %q", conn, conn))
 		} else {
+			if !haveEthtool {
+				fixes = append(fixes, "install ethtool ("+EthtoolInstall+")")
+			}
 			fixes = append(fixes, fmt.Sprintf("sudo ethtool -s %s wol g", ifname))
 		}
 	}

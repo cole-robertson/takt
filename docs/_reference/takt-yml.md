@@ -15,7 +15,7 @@ prepare: bin/setup --skip-server
 
 secrets:
   RAILS_MASTER_KEY: { from_file: config/master.key }
-  OPENAI_API_KEY: $(op-cache read "op://RubyLLM/OpenAI/credential")
+  OPENAI_API_KEY: $(pass show openai/api-key)
   GITHUB_TOKEN:                # bare: the submitter's GITHUB_TOKEN
 
 jobs:
@@ -40,7 +40,7 @@ jobs:
     run: script/transcode
     runs-on: vaapi      # AMD or Intel video engine, through /dev/dri
     secrets:
-      HEYGEN_API_KEY: $(op-cache read "op://Plenty/HeyGen/credential")
+      VIDEO_API_KEY: $(pass show video/api-key)
 ```
 
 ```sh
@@ -98,7 +98,7 @@ Each secret is an environment variable in the job, read on the submitting machin
 | `NAME:` (bare) | The submitter's environment variable `NAME`. |
 | `NAME: { from_env: OTHER }` | The submitter's environment variable `OTHER`. |
 | `NAME: { from_file: config/master.key }` | A file inside the repository (trimmed). From a linked worktree, the main checkout's copy is used when the worktree has none, for gitignored keys. |
-| `NAME: <value>` | The value, expanded the way a double-quoted value in a `.env` file is: `$VAR`, `${VAR}` and `$(command)` expand, in the repository root. `$(op-cache read "op://Vault/Item/field")` reads 1Password. Write `\$` for a literal dollar sign. |
+| `NAME: <value>` | The value, expanded the way a double-quoted value in a `.env` file is: `$VAR`, `${VAR}` and `$(command)` expand, in the repository root. `$(pass show api/key)` reads a password manager; any command that prints the secret works. Write `\$` for a literal dollar sign. |
 | `secrets: [A, B]` | Shorthand for `A:` and `B:`, from the submitter's environment. |
 
 A secret that can't be read (an unset variable, a failing command, a lookup over 60 seconds) is named in one line at submit, and the job runs without its secrets. Commit only references: a secret's value never belongs in `takt.yml`.
@@ -109,7 +109,7 @@ A key Takt doesn't read is named in one line when a job is submitted and otherwi
 
 ```text
 takt: takt.yml:7: jobs.test.mem: "6Q" is not a size (use 512M or 6G)
-takt: takt.yml:4: jobs.ios.runs-on: on:mac-mini names a machine; say what the job needs (darwin, cuda, vaapi, arm64...) and Takt places it
+takt: takt.yml:4: jobs.ios.runs-on: on:build-mac names a machine; say what the job needs (darwin, cuda, vaapi, arm64...) and Takt places it
 ```
 
 ## `takt.toml`

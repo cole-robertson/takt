@@ -24,7 +24,7 @@ func TestSidecarsCountInTheReservation(t *testing.T) {
 	}
 	// Measured at 1.6 GB: peak + 25%, rounded up to 256 MB.
 	hist := map[string]model.HistoryStats{
-		store.HistoryKey("rails test", "flow"): {Project: "chatwithwork", Kind: "rails test", Machine: "flow", SidecarPeakMB: 1600},
+		store.HistoryKey("rails test", "gpubox"): {Project: "chatwithwork", Kind: "rails test", Machine: "gpubox", SidecarPeakMB: 1600},
 	}
 	if n := EffectiveNeeds(composeJob(container.DefaultSidecarMemMB, false), hist); n.SidecarMemMB != 2048 || n.MemMB != 4096+2048 {
 		t.Fatalf("learned: got %d/%d", n.MemMB, n.SidecarMemMB)

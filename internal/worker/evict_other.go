@@ -4,5 +4,5 @@ package worker
 
 import "io"
 
-func touchCache(string)      {}
-func evictScratch(io.Writer) {}
+func touchCache(string)     {}
+func evictCaches(io.Writer) {}

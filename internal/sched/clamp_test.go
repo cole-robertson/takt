@@ -8,12 +8,12 @@ import (
 	"takt.now/takt/internal/model"
 )
 
-// The Mac mini case: 16 GB, but colima holds 8 GB, so about 6 GB is ever free.
+// A Mac mini case: 16 GB, but colima holds 8 GB, so about 6 GB is ever free.
 func miniAndFlow() []model.Machine {
 	return []model.Machine{
-		{Name: "mac-mini", OS: "darwin", Cores: 10, MemTotalMB: 16384, MemAvailMB: 6389, Online: true,
+		{Name: "build-mac", OS: "darwin", Cores: 10, MemTotalMB: 16384, MemAvailMB: 6389, Online: true,
 			Features: []string{"darwin"}, Docker: &model.DockerEngine{CPUs: 6, MemMB: 8192}},
-		{Name: "flow", OS: "linux", Cores: 12, MemTotalMB: 31736, MemAvailMB: 27260, Online: true, Features: []string{"linux"}},
+		{Name: "gpubox", OS: "linux", Cores: 12, MemTotalMB: 31736, MemAvailMB: 27260, Online: true, Features: []string{"linux"}},
 	}
 }
 
@@ -23,12 +23,12 @@ func TestRequestBeyondEveryEligibleMachineRunsClamped(t *testing.T) {
 		Needs: model.Needs{Cores: 8, MemMB: 10240, Features: []string{"darwin"}}, CreatedAt: now.Add(-5 * time.Hour)}
 
 	actions := Plan(Snapshot{Now: now, Machines: miniAndFlow(), Queued: []model.Job{job}})
-	if len(actions) != 1 || actions[0].Kind != ActionStart || actions[0].Machine != "mac-mini" {
-		t.Fatalf("expected a clamped start on mac-mini, got %+v", actions)
+	if len(actions) != 1 || actions[0].Kind != ActionStart || actions[0].Machine != "build-mac" {
+		t.Fatalf("expected a clamped start on build-mac, got %+v", actions)
 	}
 	a := actions[0]
 	// 6389 free - 512 headroom, rounded down to 256 MB.
-	if a.ClampMemMB != 5632 || !strings.Contains(a.ClampNote, "10240MB asked") || !strings.Contains(a.ClampNote, "mac-mini") {
+	if a.ClampMemMB != 5632 || !strings.Contains(a.ClampNote, "10240MB asked") || !strings.Contains(a.ClampNote, "build-mac") {
 		t.Fatalf("clamp = %d %q", a.ClampMemMB, a.ClampNote)
 	}
 
@@ -42,16 +42,16 @@ func TestRequestBeyondEveryEligibleMachineRunsClamped(t *testing.T) {
 func TestRequestThatFitsAMachinesSizeWaitsBeforeClamping(t *testing.T) {
 	now := time.Now()
 	machines := miniAndFlow()
-	machines[1].MemAvailMB = 9000 // flow busy with other programs for now
+	machines[1].MemAvailMB = 9000 // gpubox busy with other programs for now
 	job := model.Job{ID: "j", Kind: "k", Priority: model.PriorityCheck, State: model.StateQueued,
 		Needs: model.Needs{Cores: 2, MemMB: 20480, Features: []string{"linux"}}, CreatedAt: now}
 	if actions := Plan(Snapshot{Now: now, Machines: machines, Queued: []model.Job{job}}); len(actions) != 0 {
-		t.Fatalf("a fresh job that fits flow's size should wait, got %+v", actions)
+		t.Fatalf("a fresh job that fits gpubox's size should wait, got %+v", actions)
 	}
 	job.CreatedAt = now.Add(-ClampAfter)
 	actions := Plan(Snapshot{Now: now, Machines: machines, Queued: []model.Job{job}})
-	if len(actions) != 1 || actions[0].ClampMemMB == 0 || actions[0].Machine != "flow" {
-		t.Fatalf("after waiting it should run clamped on flow, got %+v", actions)
+	if len(actions) != 1 || actions[0].ClampMemMB == 0 || actions[0].Machine != "gpubox" {
+		t.Fatalf("after waiting it should run clamped on gpubox, got %+v", actions)
 	}
 }
 
@@ -59,7 +59,7 @@ func TestClampCountsTaktJobsAsMemoryThatComesBack(t *testing.T) {
 	now := time.Now()
 	machines := miniAndFlow()[1:]
 	machines[0].MemAvailMB = 15000 // 12 GB of it held by a Takt job
-	running := model.Job{ID: "r", Kind: "other", State: model.StateRunning, Machine: "flow", Needs: model.Needs{Cores: 2, MemMB: 12288}, StartedAt: now}
+	running := model.Job{ID: "r", Kind: "other", State: model.StateRunning, Machine: "gpubox", Needs: model.Needs{Cores: 2, MemMB: 12288}, StartedAt: now}
 	job := model.Job{ID: "j", Kind: "k", Priority: model.PriorityCheck, State: model.StateQueued,
 		Needs: model.Needs{Cores: 2, MemMB: 20480}, CreatedAt: now.Add(-time.Hour)}
 	// 15000 + 12288 - 1586 headroom covers 20 GB: it waits for the Takt job, unclamped.
