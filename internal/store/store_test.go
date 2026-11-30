@@ -2,9 +2,41 @@ package store
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
+
+// Interactive mode was called Desktop mode and stored as "desktop": a
+// machine saved then keeps its setting, and one saved now uses the new key.
+func TestAMachineStoredWithDesktopKeepsItsInteractiveSetting(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "takt.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if _, err := s.db.Exec(`INSERT INTO machines (name, ssh_host, data) VALUES (?, '', ?), (?, '', ?)`,
+		"laptop", `{"name":"laptop","ssh_host":"","os":"linux","laptop":true,"desktop":false}`,
+		"box", `{"name":"box","ssh_host":"","os":"linux","desktop":true}`); err != nil {
+		t.Fatal(err)
+	}
+	m, _, err := s.GetMachine("laptop")
+	if err != nil || m.Interactive == nil || *m.Interactive || m.InteractiveMode() {
+		t.Fatalf("laptop: %+v %v", m.Interactive, err)
+	}
+	ms, err := s.ListMachines()
+	if err != nil || len(ms) != 2 || ms[0].Name != "box" || !ms[0].InteractiveMode() {
+		t.Fatalf("list: %+v %v", ms, err)
+	}
+	if err := s.UpsertMachine(ms[0]); err != nil {
+		t.Fatal(err)
+	}
+	var raw string
+	_ = s.db.QueryRow(`SELECT data FROM machines WHERE name = 'box'`).Scan(&raw)
+	if !strings.Contains(raw, `"interactive":true`) || strings.Contains(raw, `"desktop"`) {
+		t.Fatalf("saved as %s", raw)
+	}
+}
 
 func TestEarlyFailuresDontTeachSizing(t *testing.T) {
 	s, err := Open(filepath.Join(t.TempDir(), "takt.db"))

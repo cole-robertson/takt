@@ -513,6 +513,8 @@ func (c *Coordinator) linkConnected(name string, hello link.Hello) {
 	c.mu.Unlock()
 	fmt.Fprintf(os.Stderr, "takt: %s connected (takt %s, %s/%s)\n", name, hello.Version, hello.OS, hello.Arch)
 	go c.probeRemoteMachine(m)
+	// Its worker may have restarted or rebooted: send its Interactive mode again.
+	go c.applyInteractive(name)
 	c.mu.Lock()
 	wokenByTakt := !c.wokeAt[name].IsZero() && time.Since(c.wokeAt[name]) < 5*time.Minute
 	c.mu.Unlock()

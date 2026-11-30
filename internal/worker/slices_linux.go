@@ -32,49 +32,49 @@ func ensureJobSlices() {
 }
 
 // takt-jobs.slice's weights as protect.EnsureSlices writes them, and in
-// Desktop mode, when jobs yield to the agent sessions beside them and,
+// Interactive mode, when jobs yield to the agent sessions beside them and,
 // through takt.slice, to the person's own programs.
 const (
-	jobsSliceWeight        = "50"
-	jobsSliceDesktopWeight = "1"
+	jobsSliceWeight            = "50"
+	jobsSliceInteractiveWeight = "1"
 )
 
 var (
-	desktopSliceMu  sync.Mutex
-	desktopSliceSet *bool
+	interactiveSliceMu  sync.Mutex
+	interactiveSliceSet *bool
 )
 
-// setDesktopSlice gives takt-jobs.slice the lowest CPU and IO weights while
-// the machine is in Desktop mode, and Takt's usual ones otherwise. A scope's
+// setInteractiveSlice gives takt-jobs.slice the lowest CPU and IO weights while
+// the machine is in Interactive mode, and Takt's usual ones otherwise. A scope's
 // own weight counts only against the other jobs; what the desktop competes
 // with is the slice. It is a runtime property, best effort: a cgroup
 // controller systemd doesn't delegate is skipped.
-func setDesktopSlice(desktop bool) {
+func setInteractiveSlice(on bool) {
 	if !hasSystemdUser() || testing.Testing() {
 		return
 	}
-	desktopSliceMu.Lock()
-	defer desktopSliceMu.Unlock()
-	if desktopSliceSet != nil && *desktopSliceSet == desktop {
+	interactiveSliceMu.Lock()
+	defer interactiveSliceMu.Unlock()
+	if interactiveSliceSet != nil && *interactiveSliceSet == on {
 		return
 	}
 	w := jobsSliceWeight
-	if desktop {
-		w = jobsSliceDesktopWeight
+	if on {
+		w = jobsSliceInteractiveWeight
 	}
-	if out, err := exec.Command("systemctl", desktopSliceArgs(w)...).CombinedOutput(); err != nil {
+	if out, err := exec.Command("systemctl", interactiveSliceArgs(w)...).CombinedOutput(); err != nil {
 		fmt.Fprintf(os.Stderr, "takt: takt-jobs.slice weights: %v: %s\n", err, out)
 		return
 	}
-	desktopSliceSet = &desktop
+	interactiveSliceSet = &on
 }
 
-func desktopSliceArgs(weight string) []string {
+func interactiveSliceArgs(weight string) []string {
 	return []string{"--user", "set-property", "--runtime", "takt-jobs.slice", "CPUWeight=" + weight, "IOWeight=" + weight}
 }
 
 // prepareJobSlices readies the slices a job in place or a VM runs in.
-func prepareJobSlices(desktop bool) {
+func prepareJobSlices(on bool) {
 	ensureJobSlices()
-	setDesktopSlice(desktop)
+	setInteractiveSlice(on)
 }

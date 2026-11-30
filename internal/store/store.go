@@ -127,8 +127,8 @@ func (s *Store) ListMachines() ([]model.Machine, error) {
 		if err := rows.Scan(&raw); err != nil {
 			return nil, err
 		}
-		var m model.Machine
-		if err := json.Unmarshal([]byte(raw), &m); err != nil {
+		m, err := decodeMachine(raw)
+		if err != nil {
 			return nil, err
 		}
 		out = append(out, m)
@@ -145,11 +145,29 @@ func (s *Store) GetMachine(name string) (model.Machine, bool, error) {
 	if err != nil {
 		return model.Machine{}, false, err
 	}
-	var m model.Machine
-	if err := json.Unmarshal([]byte(raw), &m); err != nil {
+	m, err := decodeMachine(raw)
+	if err != nil {
 		return model.Machine{}, false, err
 	}
 	return m, true, nil
+}
+
+// decodeMachine reads a stored machine. Interactive mode was called Desktop
+// mode, stored as "desktop": a machine saved then keeps its setting.
+func decodeMachine(raw string) (model.Machine, error) {
+	var m model.Machine
+	if err := json.Unmarshal([]byte(raw), &m); err != nil {
+		return m, err
+	}
+	if m.Interactive == nil {
+		var old struct {
+			Desktop *bool `json:"desktop"`
+		}
+		if json.Unmarshal([]byte(raw), &old) == nil {
+			m.Interactive = old.Desktop
+		}
+	}
+	return m, nil
 }
 
 func (s *Store) SaveJob(j model.Job) error {

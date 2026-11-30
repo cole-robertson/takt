@@ -110,15 +110,34 @@ Takt reads a machine's power settings and never changes them. It reads them agai
 
 Wake-on-LAN packets don't cross routers or Tailscale. Another awake machine on the sleeping machine's network sends the packet for the coordinator.
 
-## Desktop mode
+## Interactive mode
 
 ```sh
-takt machine set laptop --desktop on
+takt machine set laptop --interactive on
 ```
 
-Desktop mode is for a machine someone works at: Takt still uses it, but keeps it responsive. It keeps 2 of the machine's cores (1 on a machine with 4 cores or fewer) and 4 GB of memory unbooked for the person, and keeps 4 GB really free; it overcommits the cores only while measured CPU stays under the share it may book (75% on an 8-core machine, at most 85% as on any machine). Jobs there run at the lowest CPU and IO priority: on Linux, `takt-jobs.slice` and each job's scope get a CPU and IO weight of 1 and a job in place runs at nice 19, a Windows VM's scope gets the same weights, and a container gets Docker's lowest weights. Jobs already running keep their priority; the next ones get the new one.
+Interactive: someone is using this machine; Takt keeps 2 cores and 4 GB free and runs jobs at the lowest priority. Takt still uses the machine, but keeps it responsive. Turn it on before you play a game or edit a video on the machine, and off again when you leave, so jobs have all of it. In detail, it keeps 2 of the machine's cores (1 on a machine with 4 cores or fewer) and 4 GB of memory unbooked for the person, and keeps 4 GB really free; it overcommits the cores only while measured CPU stays under the share it may book (75% on an 8-core machine, at most 85% as on any machine). Jobs there run at the lowest CPU and IO priority.
 
-It is on by default for laptops (a machine with a battery, or a MacBook) and off for the rest, until someone sets it. The dashboard has a Desktop toggle on each machine, and `takt machines` marks the machines in Desktop mode. A joined machine can change its own; the coordinator's machine can change any machine's.
+It takes effect at once, for the jobs already running too. The scheduler books the new headroom from its next placement, and the coordinator tells the machine's worker, which on Linux sets the CPU and IO weights of the slices every job there runs in:
+
+- `takt-jobs.slice` (jobs in place and Windows VMs) goes to a weight of 1 in Interactive mode and back to 50 out of it;
+- `takt-containers.slice` (container jobs and their sidecars, once the one-time setup below made it) goes to 1 and back to 100, systemd's default, level with the desktop session as Docker's own containers are.
+
+Each job keeps its own weight by its cores and priority inside its slice, so turning Interactive mode off gives jobs that started in it their full share back. A job in place started in Interactive mode also runs at nice 19, and turning Interactive mode on renices the processes of the jobs already running to 19. Turning it off can't renice them back: lowering nice needs a privilege most users don't have, and inside its own scope nice only weighs a job's processes against each other. The worker remembers the mode it last applied and applies it again when it starts, as the runtime weights are gone after a reboot; the coordinator sends it again whenever the worker connects. A worker that isn't connected gets it when it is back; until then the dashboard shows the toggle dashed.
+
+It is on by default for laptops (a machine with a battery, or a MacBook) and off for the rest, until someone sets it. The dashboard has an Interactive toggle on each machine, and `takt machines` marks the machines in Interactive mode with `interactive`. It was called Desktop mode before: `--desktop` and `takt machine setup-desktop` still work, and machines keep the setting they had. A joined machine can change its own; the coordinator's machine can change any machine's. On macOS, Interactive mode keeps its cores and memory free, and jobs there run in VMs.
+
+### Containers in Interactive mode
+
+Docker starts containers under `system.slice`, outside your user's slices and level with your desktop session, so a container job's own weight only ranks it against other containers. To make container jobs yield too, run this once on each Linux machine, as root (`takt machines`, the dashboard and the worker's log print it with the path of your `takt`):
+
+```sh
+sudo takt machine setup-interactive --user $USER
+```
+
+It writes `/etc/systemd/system/takt-containers.slice`, a system slice Takt starts its job containers and their sidecars in (`docker --cgroup-parent`), and `/etc/polkit-1/rules.d/50-takt-containers.rules`, a polkit rule that lets that user change the slice's properties (`systemctl set-property takt-containers.slice`, the `set-property` verb of `org.freedesktop.systemd1.manage-units`, for that one unit and nothing else) without a password. It needs only systemd and polkit, so it is the same on Arch, Fedora, Debian and Ubuntu. Containers started before it ran stay where they are; the next ones start in the slice.
+
+It works with Docker's systemd cgroup driver, the default on current distributions. With the cgroupfs driver, or rootless Docker, containers stay in Docker's own cgroup: `takt machines` notes it, and jobs in place and VMs still yield. Until the setup runs, a container job in Interactive mode still gets Docker's lowest weights, against other containers only. Docker's image builds run inside the Docker daemon itself, so they don't yield either way.
 
 ## Stop using and use again
 

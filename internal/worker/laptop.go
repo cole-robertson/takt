@@ -14,7 +14,7 @@ var (
 )
 
 // isLaptop says whether this machine runs on a battery: a laptop, which
-// someone most likely sits at, so its Desktop mode defaults to on. Linux
+// someone most likely sits at, so its Interactive mode defaults to on. Linux
 // shows a laptop's battery as /sys/class/power_supply/BAT*; macOS lists an
 // InternalBattery in pmset (Apple Silicon model names like Mac14,2 don't say
 // MacBook). The answer doesn't change while the worker runs.

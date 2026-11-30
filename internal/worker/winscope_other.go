@@ -2,4 +2,4 @@
 
 package worker
 
-func adoptVMScope(string, int, bool) error { return nil }
+func adoptVMScope(string, int) error { return nil }

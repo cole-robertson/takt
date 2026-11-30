@@ -74,10 +74,14 @@ func linuxReadiness(m model.Machine) []model.ReadyItem {
 	} else if !buildxPresent() {
 		return []model.ReadyItem{BuildxMissing()}
 	}
+	var items []model.ReadyItem
 	if item, ok := gpuRuntimeReadiness(m); ok {
-		return []model.ReadyItem{item}
+		items = append(items, item)
 	}
-	return nil
+	if item, ok := containersInteractiveNote(m.Docker, hasSystemdUser(), containersSliceInstalled(), setupInteractiveFix()); ok {
+		items = append(items, item)
+	}
+	return items
 }
 
 // gpuRuntimeReadiness notes a GPU that containers can't use: an NVIDIA card

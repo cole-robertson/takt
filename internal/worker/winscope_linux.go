@@ -19,17 +19,15 @@ import (
 // the daemon lives.
 
 // vmScopeArgs are busctl's arguments to make scope adopt pid in
-// takt-jobs.slice with memMB as its memory cap. desktop (the machine's
-// Desktop mode) gives the scope the lowest CPU and IO weights.
-func vmScopeArgs(scope string, pid, memMB int, desktop bool) []string {
+// takt-jobs.slice with memMB as its memory cap. The scope keeps systemd's
+// default weights: Interactive mode lowers takt-jobs.slice, which reaches a VM
+// already running as soon as someone turns it on or off.
+func vmScopeArgs(scope string, pid, memMB int) []string {
 	props := [][]string{
 		{"PIDs", "au", "1", strconv.Itoa(pid)},
 		{"Slice", "s", "takt-jobs.slice"},
 		{"MemoryMax", "t", strconv.FormatUint(uint64(memMB)<<20, 10)},
 		{"Description", "s", "Takt Windows VM " + strings.TrimSuffix(scope, ".scope")},
-	}
-	if desktop {
-		props = append(props, []string{"CPUWeight", "t", "1"}, []string{"IOWeight", "t", "1"})
 	}
 	args := []string{"--user", "call", "org.freedesktop.systemd1", "/org/freedesktop/systemd1",
 		"org.freedesktop.systemd1.Manager", "StartTransientUnit", "ssa(sv)a(sa(sv))",
@@ -46,7 +44,7 @@ const vmOverheadMB = 1024
 // adoptVMScope moves the QEMU process of libvirt session domain name into
 // takt-vm-<name>.scope. It is best effort: without systemd the VM stays
 // with its daemon.
-func adoptVMScope(name string, guestMB int, desktop bool) error {
+func adoptVMScope(name string, guestMB int) error {
 	if !hasSystemdUser() {
 		return nil
 	}
@@ -62,7 +60,7 @@ func adoptVMScope(name string, guestMB int, desktop bool) error {
 	if err != nil {
 		return err
 	}
-	out, err := exec.Command("busctl", vmScopeArgs("takt-vm-"+name+".scope", pid, guestMB+vmOverheadMB, desktop)...).CombinedOutput()
+	out, err := exec.Command("busctl", vmScopeArgs("takt-vm-"+name+".scope", pid, guestMB+vmOverheadMB)...).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("busctl: %v: %s", err, strings.TrimSpace(string(out)))
 	}
