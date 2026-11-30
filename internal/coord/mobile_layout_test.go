@@ -18,22 +18,24 @@ import (
 )
 
 // TestDashboardMobileNoHorizontalOverflow renders the dashboard in headless
-// Chromium at phone and desktop widths, with several small jobs on one machine
-// and an offline machine, and checks that nothing overflows sideways, no job
-// row's text is clipped, every job has a memory and a cores segment, hovering
-// a segment highlights its row, and the offline machine's figures say how old
-// they are. It does the same for the compact view (?view=compact): one row per
-// online machine, the asleep, offline and waiting-for-login machines on one
-// line, and every running job in one list that expands on a click. A
-// stopped machine shows its dot, "stopped since", Use for jobs and no jobs, in
-// both views; an online one shows Stop using, right of Auto-sleep.
-// Auto-sleep is a toggle on machines Takt can sleep: pressed and filled for
-// flow, an outline for the zenbook, labelled just "Auto-sleep". A machine
-// that can't shows "Can't auto-sleep", which opens a card under its header
-// with the reason, each fix with a Copy button (the thinkpad has both a wake
-// and a suspend problem) and Check again, which closes the card once the fix
-// took; the coordinator's machine shows none of it. Set
-// TAKT_DASHBOARD_SHOTS to a directory to also save screenshots of both views.
+// Chromium at phone and desktop widths, in both themes and both views, and
+// checks that nothing overflows sideways and that the dashboard shows:
+//   - each machine's controls in one order: the Sleep and Auto box (Wake in
+//     Sleep's place while asleep), Desktop, then Stop using; "Can't
+//     auto-sleep" as a small label that opens a card with each fix, Copy and
+//     Check again; none of the sleep controls on the coordinator's machine;
+//     a stopped machine only Use for jobs, never "stopped since"
+//   - the stats strip's CPU as usage and "load", memory as "% · free" and
+//     "pressure", without reservations, and a Stats toggle without a glyph
+//   - one way to show a job in running rows, the queue and the event log:
+//     priority, name, the harness's short name and project, its size, time
+//     and its features as pills; a click (or Enter) opens its details with
+//     the command, the session, the full wait reason or the exit
+//   - in the compact view a row per online machine with its jobs right under
+//     it, the asleep and offline machines one line each
+//   - machine events in the event log, with an X that dismisses them
+//
+// Set TAKT_DASHBOARD_SHOTS to a directory to also save screenshots.
 func TestDashboardMobileNoHorizontalOverflow(t *testing.T) {
 	chromeBin := ""
 	for _, b := range []string{"chromium", "google-chrome", "chromium-browser"} {
@@ -52,12 +54,12 @@ func TestDashboardMobileNoHorizontalOverflow(t *testing.T) {
 	}
 	defer c.Close()
 
-	// Seed realistic fleet + telemetry + running/queued/recent jobs so mobile layout is fully exercised.
-	flow := model.Machine{
-		Name: "flow", Hostname: "flow", SSHHost: "flow.local", OS: "linux", Arch: "amd64",
-		Cores: 12, CPUUsePct: 90, Load1: 5.4, MemTotalMB: 32768, MemAvailMB: 24000, FreeDiskGB: 400, Online: true,
+	// A GPU machine with telemetry, auto-sleep on and several small jobs.
+	gpuBox := model.Machine{
+		Name: "gpu-box", Hostname: "gpu-box", SSHHost: "gpu-box.local", OS: "linux", Arch: "amd64",
+		Cores: 12, CPUUsePct: 90, Load1: 5.4, MemTotalMB: 32768, MemAvailMB: 24000, MemPSI: 0.1, FreeDiskGB: 400, Online: true,
 		Docker: &model.DockerEngine{Platform: "linux/amd64", CPUs: 12, MemMB: 31736, Compose: true},
-		Power:  &power.Info{Wakeable: true, CanSuspend: true, MAC: "30:c5:99:a8:ed:44", Broadcast: "192.168.8.255"}, AutoSleep: true,
+		Power:  &power.Info{Wakeable: true, CanSuspend: true, MAC: "30:c5:99:a8:ed:44", Broadcast: "192.168.1.255"}, AutoSleep: true,
 		// Two cards: the NVIDIA module as before, and an AMD one with its
 		// capabilities as tags (Polaris: no rocm).
 		GPUs: []model.GPU{
@@ -74,22 +76,22 @@ func TestDashboardMobileNoHorizontalOverflow(t *testing.T) {
 			TopCPU:  []model.ProcStat{{Name: "ruby", Count: 12, CPUPct: 28.4, MemMB: 4200}},
 		},
 	}
-	_ = c.store.UpsertMachine(flow)
-	c.recordTelemetry(flow)
+	_ = c.store.UpsertMachine(gpuBox)
+	c.recordTelemetry(gpuBox)
 
 	now := time.Now()
 	// An offline Mac whose last figures are an hour old.
-	mini := model.Machine{
-		Name: "mac-mini", Hostname: "carmines-mac-mini", SSHHost: "carmines-mac-mini.local", OS: "darwin", Arch: "arm64",
+	builder := model.Machine{
+		Name: "mac-builder", Hostname: "mac-builder", SSHHost: "mac-builder.local", OS: "darwin", Arch: "arm64",
 		Cores: 10, CPUUsePct: 50, MemTotalMB: 16384, MemAvailMB: 7500, FreeDiskGB: 120,
 		Online: false, OfflineSince: now.Add(-50 * time.Minute), LastSuccessAt: now.Add(-55 * time.Minute), LastProbeAt: now.Add(-10 * time.Second),
 	}
-	_ = c.store.UpsertMachine(mini)
-	c.recordTelemetry(mini)
+	_ = c.store.UpsertMachine(builder)
+	c.recordTelemetry(builder)
 
 	// A second Mac still downloading its images: yellow, with progress, and
 	// the Xcode image as a note that holds only its own jobs.
-	mini2 := model.Machine{
+	studio := model.Machine{
 		Name: "mac-studio", OS: "darwin", Arch: "arm64", Link: true, Cores: 12, MemTotalMB: 32768, MemAvailMB: 28000,
 		Online: true, LastProbeAt: now, LastSuccessAt: now,
 		Power: &power.Info{CanSuspend: true, Reason: "it reaches the LAN through a USB adapter", Fix: "plug the cable into the built-in port"},
@@ -98,20 +100,22 @@ func TestDashboardMobileNoHorizontalOverflow(t *testing.T) {
 			{What: "macOS Xcode image", Detail: "waiting to download"},
 		},
 	}
-	_ = c.store.UpsertMachine(mini2)
-	// A Linux laptop whose Docker isn't usable yet: yellow, with the fix.
+	_ = c.store.UpsertMachine(studio)
+	// A Linux laptop whose Docker isn't usable yet: yellow, with the fix. It
+	// has a battery, so Desktop mode is on.
 	laptop := model.Machine{
-		Name: "zenbook", OS: "linux", Arch: "amd64", Link: true, Cores: 24, MemTotalMB: 31180, MemAvailMB: 26000,
+		Name: "laptop", OS: "linux", Arch: "amd64", Link: true, Cores: 24, MemTotalMB: 31180, MemAvailMB: 26000, Laptop: true,
 		Online: true, LastProbeAt: now, LastSuccessAt: now, Power: &power.Info{Wakeable: true, CanSuspend: true},
 		Readiness: []model.ReadyItem{{What: "Docker", Detail: "not running", Fix: "sudo systemctl enable --now docker", Blocking: true}},
 		// An iGPU: shared memory, no live figures, its capabilities instead.
 		GPUs: []model.GPU{{Vendor: "intel", Driver: "xe", Model: "Intel Arc Graphics", Shared: true, Caps: []string{"vaapi", "vulkan", "opengl"}}},
 	}
 	_ = c.store.UpsertMachine(laptop)
-	// A machine Takt put to sleep: grey, with a Wake button.
+	// A machine Takt put to sleep: grey, with Wake in its Sleep box.
 	sleeper := model.Machine{
 		Name: "nuc", OS: "linux", Arch: "amd64", Link: true, Cores: 4, MemTotalMB: 16000, MemAvailMB: 12000,
 		Online: false, AsleepSince: now.Add(-20 * time.Minute), LastSuccessAt: now.Add(-21 * time.Minute),
+		Power: &power.Info{Wakeable: true, CanSuspend: true}, AutoSleep: true,
 	}
 	_ = c.store.UpsertMachine(sleeper)
 	// A FileVault Mac that shut down: it waits for someone to log in.
@@ -120,21 +124,21 @@ func TestDashboardMobileNoHorizontalOverflow(t *testing.T) {
 		Online: false, FileVault: true, ShutDownAt: now.Add(-3 * time.Hour), OfflineSince: now.Add(-3 * time.Hour),
 	}
 	_ = c.store.UpsertMachine(air)
-	// A laptop someone stopped using: it runs nothing. It can't auto-sleep
-	// for two reasons, each with its fix.
+	// A workstation someone stopped using: it runs nothing. It can't
+	// auto-sleep for two reasons, each with its fix.
 	thinkpad := model.Machine{
 		Name: "thinkpad", OS: "linux", Arch: "amd64", Link: true, Cores: 16, MemTotalMB: 32768, MemAvailMB: 20000,
 		Online: true, LastProbeAt: now, LastSuccessAt: now, PausedSince: now.Add(-25 * time.Minute),
 		Power: &power.Info{Iface: "enp3s0", MAC: "8c:16:45:aa:bb:cc",
 			Reason: "Wake-on-LAN is off on enp3s0", Fix: `sudo nmcli connection modify "Wired connection 1" 802-3-ethernet.wake-on-lan magic && sudo nmcli connection up "Wired connection 1"`,
-			SuspendFix: power.PolkitSuspendRule("carmine")},
+			SuspendFix: power.PolkitSuspendRule("dev")},
 	}
 	_ = c.store.UpsertMachine(thinkpad)
 
 	_ = c.store.SaveJob(model.Job{
-		ID: "20261129-033000-run1", Project: "chatwithwork", Kind: "Chat with Work: system tests, shard 1/2",
+		ID: "20261129-033000-run1", Project: "webapp", Kind: "Web app: system tests, shard 1/2",
 		Command:     "script/takt-ci shard-system 0 2 --extra-very-long-command-argument-that-must-not-overflow-viewport",
-		RequestedBy: "Claude Code (w1:pBV)", WorkDir: "/home/carmine/Work/chatwithwork",
+		RequestedBy: "Claude Code (w1:pBV)", WorkDir: "/home/dev/Work/webapp",
 		Priority: model.PriorityShip, State: model.StateRunning, Machine: "local",
 		Needs: model.Needs{Cores: 4, MemMB: 8192, Features: []string{"browser"}}, CreatedAt: now.Add(-2 * time.Minute), StartedAt: now.Add(-2 * time.Minute),
 	})
@@ -145,39 +149,39 @@ func TestDashboardMobileNoHorizontalOverflow(t *testing.T) {
 		cores, mem             int
 		container              bool
 	}{
-		{"flow-a", "chatwithwork", "Chat with Work: system tests, shard 2/2", "Claude Code (w1:pBV)", model.PriorityCheck, 4, 9216, true},
-		{"flow-b", "takt", "takt: dashboard go test ./internal/coord", "Claude Code (w3:xQ2)", model.PriorityCheck, 2, 2048, false},
-		{"flow-c", "rubyllm", "RubyLLM: record gpustack cassettes", "Codex", model.PriorityExplore, 1, 1024, false},
-		{"flow-d", "films", "omacal launch: hf-flicker check", "Antigravity", model.PriorityIdle, 1, 768, false},
-		{"flow-e", "solco", "Solco: rubocop", "Claude Code (w2:aZ9)", model.PriorityShip, 2, 1536, true},
+		{"gpu-a", "webapp", "Web app: system tests, shard 2/2", "Claude Code (w1:pBV)", model.PriorityCheck, 4, 9216, true},
+		{"gpu-b", "takt", "takt: dashboard go test ./internal/coord", "Claude Code (w3:xQ2)", model.PriorityCheck, 2, 2048, false},
+		{"gpu-c", "llmlib", "llmlib: record cassettes", "Codex", model.PriorityExplore, 1, 1024, false},
+		{"gpu-d", "films", "launch film: flicker check", "Antigravity", model.PriorityIdle, 1, 768, false},
+		{"gpu-e", "shop", "Shop: rubocop", "Claude Code (w2:aZ9)", model.PriorityShip, 2, 1536, true},
 	}
 	for i, s := range small {
 		j := model.Job{
 			ID: "20261129-033000-" + s.id, Project: s.project, Kind: s.kind, RequestedBy: s.who,
 			Command: "script/takt-ci " + s.id,
-			WorkDir: "/home/carmine/Code/" + s.project, SnapshotRef: "refs/takt/snap-" + s.id,
-			Priority: s.prio, State: model.StateRunning, Machine: "flow",
+			WorkDir: "/home/dev/Code/" + s.project, SnapshotRef: "refs/takt/snap-" + s.id,
+			Priority: s.prio, State: model.StateRunning, Machine: "gpu-box",
 			Needs:     model.Needs{Cores: s.cores, MemMB: s.mem},
 			CreatedAt: now.Add(-time.Duration(i+1) * time.Minute), StartedAt: now.Add(-time.Duration(i+1) * 47 * time.Second),
 		}
 		if s.container {
 			j.Container = &model.Container{Source: "Dockerfile"}
 		}
-		if s.id == "flow-b" {
-			// What flow's lane already says: the machine, its OS and arch.
-			j.Needs.Features = []string{"on:flow", "amd64", "linux"}
+		if s.id == "gpu-b" {
+			// What the machine's lane already says: the machine, its OS and arch.
+			j.Needs.Features = []string{"on:gpu-box", "amd64", "linux"}
 		}
 		_ = c.store.SaveJob(j)
 	}
 	_ = c.store.SaveJob(model.Job{
-		ID: "20261129-033000-q1", Project: "chatwithwork", Kind: "Chat with Work: unit tests, shard 2/2",
+		ID: "20261129-033000-q1", Project: "webapp", Kind: "Web app: unit tests, shard 2/2",
 		Command: "script/takt-ci shard-unit 1 2", RequestedBy: "Antigravity", Priority: model.PriorityCheck,
-		State: model.StateQueued, Needs: model.Needs{Cores: 4, MemMB: 4096}, CreatedAt: now.Add(-30 * time.Second),
+		State: model.StateQueued, Needs: model.Needs{Cores: 4, MemMB: 4096, Features: []string{"vaapi"}}, CreatedAt: now.Add(-30 * time.Second),
 	})
-	// The coordinator's machine is chalk, full like flow: container jobs
-	// that fit neither wait for the same room, which the queue says once.
+	// The coordinator's machine is full like gpu-box: container jobs that
+	// fit neither wait for the same room, which the queue says once.
 	if local, ok, _ := c.store.GetMachine("local"); ok {
-		local.Hostname, local.Online, local.Cores, local.CPUUsePct = "chalk", true, 4, 90
+		local.Hostname, local.Online, local.Cores, local.CPUUsePct = "tower", true, 4, 90
 		local.MemTotalMB, local.MemAvailMB = 16384, 12000
 		local.Docker = &model.DockerEngine{Platform: "linux/amd64", CPUs: 4, MemMB: 16384}
 		_ = c.store.UpsertMachine(local)
@@ -186,9 +190,9 @@ func TestDashboardMobileNoHorizontalOverflow(t *testing.T) {
 		id, kind, who, dir, project string
 		cores, mem                  int
 	}{
-		{"q-s1", "takt: queue cleanup check", "Claude Code (w1:pBZ)", "/home/carmine/Code/takt/.claude/worktrees/agent-ad884088a6a325bee", "agent-ad884088a6a325bee", 8, 12288},
-		{"q-s2", "Chat with Work: system tests, shard 1/4", "Codex", "/home/carmine/Work/chatwithwork", "chatwithwork", 6, 8192},
-		{"q-s3", "RubyLLM: full suite", "Claude Code (w2:aZ9)", "/home/carmine/Code/ruby_llm", "ruby_llm", 8, 6144},
+		{"q-s1", "takt: queue cleanup check", "Claude Code (w1:pBZ)", "/home/dev/Code/takt/.claude/worktrees/agent-ad884088a6a325bee", "agent-ad884088a6a325bee", 8, 12288},
+		{"q-s2", "Web app: system tests, shard 1/4", "Codex", "/home/dev/Work/webapp", "webapp", 6, 8192},
+		{"q-s3", "llmlib: full suite", "Claude Code (w2:aZ9)", "/home/dev/Code/llmlib", "llmlib", 8, 6144},
 	}
 	for i, s := range shared {
 		_ = c.store.SaveJob(model.Job{
@@ -198,23 +202,38 @@ func TestDashboardMobileNoHorizontalOverflow(t *testing.T) {
 			CreatedAt: now.Add(-time.Duration(7+i) * time.Minute),
 		})
 	}
-	// Takt's canary, pinned to flow by the operator.
+	// Takt's canary, pinned to gpu-box by the operator.
 	_ = c.store.SaveJob(model.Job{
 		ID: "20261129-033000-q-canary", Project: "takt", Kind: "takt: deploy canary", RequestedBy: "takt deploy",
 		Command: "takt canary-job", SnapshotRef: "refs/takt/snap-canary", Container: &model.Container{Source: "Dockerfile"},
-		Priority: model.PriorityShip, State: model.StateQueued, PinMachine: "flow",
-		Needs: model.Needs{Cores: 6, MemMB: 4096, Features: []string{"on:flow"}}, CreatedAt: now.Add(-3 * time.Minute),
+		Priority: model.PriorityShip, State: model.StateQueued, PinMachine: "gpu-box",
+		Needs: model.Needs{Cores: 6, MemMB: 4096, Features: []string{"on:gpu-box"}}, CreatedAt: now.Add(-3 * time.Minute),
 	})
 	_ = c.store.SaveJob(model.Job{
-		ID: "20261129-033000-done1", Project: "chatwithwork", Kind: "Chat with Work: lint & security",
+		ID: "20261129-033000-done1", Project: "webapp", Kind: "Web app: lint & security",
 		Command: "script/takt-ci lint --very-long-flag-value-to-test-truncation", RequestedBy: "Codex",
-		Priority: model.PriorityCheck, State: model.StateDone, Machine: "flow", PeakMemMB: 2800, AvgCPUCores: 3.4,
-		Needs: model.Needs{Cores: 4, MemMB: 4096}, CreatedAt: now.Add(-5 * time.Minute), StartedAt: now.Add(-5 * time.Minute), EndedAt: now.Add(-1 * time.Minute),
+		Priority: model.PriorityCheck, State: model.StateFailed, ExitCode: 1, Reason: "exit 1", Machine: "gpu-box", PeakMemMB: 2800, AvgCPUCores: 3.4,
+		Needs: model.Needs{Cores: 4, MemMB: 4096, Features: []string{"cuda"}}, CreatedAt: now.Add(-5 * time.Minute), StartedAt: now.Add(-5 * time.Minute), EndedAt: now.Add(-1 * time.Minute),
 	})
 
+	mux := http.NewServeMux()
+	// Status as the coordinator says it, plus a machine event (a background
+	// failure), which the event log shows with an X.
+	mux.HandleFunc("/api/status", func(w http.ResponseWriter, r *http.Request) {
+		st, err := c.Status()
+		if err != nil {
+			http.Error(w, err.Error(), 500)
+			return
+		}
+		raw, _ := json.Marshal(st)
+		var out map[string]any
+		_ = json.Unmarshal(raw, &out)
+		out["events"] = []map[string]any{{"id": "ev1", "machine": "gpu-box", "text": "Windows image download failed: connection reset; it tries again at 14:20", "at": now.Add(-30 * time.Second)}}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(out)
+	})
 	// Serve the dashboard inside an iframe of the asked width, with a script that
 	// measures it once it has rendered and writes the result into the DOM.
-	mux := http.NewServeMux()
 	mux.HandleFunc("/measure", func(w http.ResponseWriter, r *http.Request) {
 		width := r.URL.Query().Get("w")
 		if width == "" {
@@ -222,61 +241,48 @@ func TestDashboardMobileNoHorizontalOverflow(t *testing.T) {
 		}
 		theme := r.URL.Query().Get("theme")
 		view := r.URL.Query().Get("view")
-		src := fmt.Sprintf("/?theme=%s&view=%s&expand=local,flow&log=open&nosse=1&power=thinkpad", theme, view)
+		src := fmt.Sprintf("/?theme=%s&view=%s&expand=local,gpu-box&log=open&nosse=1&power=thinkpad", theme, view)
 		html := fmt.Sprintf(`<!doctype html><html><body style="margin:0"><iframe id="f" src="%s" style="width:%spx;height:900px;border:0"></iframe><script>
 document.getElementById('f').addEventListener('load', () => {
   setTimeout(async () => {
     const fw = document.getElementById('f').contentWindow;
     const fd = fw.document;
-    const clipped = [];
-    fd.querySelectorAll('.jrow-name, .jrow-who, .jrow-meta span, .proj-tag').forEach(el => {
-      if (el.scrollWidth > el.clientWidth + 1) clipped.push(el.textContent.trim());
-    });
-    const flowLane = fd.querySelector('.lane[data-machine="flow"]');
-    const rows = flowLane ? flowLane.querySelectorAll('.jrow').length : 0;
-    const segs = flowLane ? flowLane.querySelectorAll('.seg').length : 0;
-    let hoverOK = false;
-    const seg = flowLane && flowLane.querySelector('.strip .seg');
-    if (seg) {
-      seg.dispatchEvent(new fw.MouseEvent('mouseover', { bubbles: true }));
-      const id = seg.getAttribute('data-job-id');
-      const row = flowLane.querySelector('.jrow[data-job-id="' + id + '"]');
-      hoverOK = !!row && row.classList.contains('hl') && flowLane.querySelectorAll('.jrow.hl').length === 1;
-    }
-    const mini = fd.querySelector('.lane[data-machine="mac-mini"] .lane-stats');
-    const compact = fd.getElementById('compact');
-    const cRow = (name) => compact.querySelector('.c-mrow[data-machine="' + name + '"]');
-    const cAway = (name) => compact.querySelector('.c-away-item[data-machine="' + name + '"]');
     const shown = (el) => !!el && el.getClientRects().length > 0;
-    // Nothing in the compact view may reach past the viewport's right edge.
-    const outside = [];
-    compact.querySelectorAll('*').forEach(el => {
-      const r = el.getBoundingClientRect();
-      if (r.width && r.right > fw.innerWidth + 1) outside.push(el.className + ': ' + el.textContent.trim().slice(0, 40));
+    const text = (el) => el ? el.textContent.replace(/\s+/g, ' ').trim() : 'missing';
+    const clipped = [];
+    fd.querySelectorAll('.jrow-name, .jrow-who, .jsize, .pill').forEach(el => {
+      if (shown(el) && !el.closest('.q-line') && el.scrollWidth > el.clientWidth + 1) clipped.push(el.textContent.trim());
     });
-    const cJobs = [...compact.querySelectorAll('.c-jrow')];
-    // The Auto-sleep toggle: one label, pressed and filled when on, an
-    // outline when off.
-    const toggleOK = (root, name, on) => {
-      const t = root.querySelector('[data-autosleep="' + name + '"]');
-      if (!shown(t) || t.textContent !== 'Auto-sleep' || t.getAttribute('aria-pressed') !== String(on)) return false;
-      const bg = fw.getComputedStyle(t).backgroundColor;
-      const clear = bg === 'transparent' || bg === 'rgba(0, 0, 0, 0)';
-      return on ? !clear : clear;
+    const compact = fd.getElementById('compact');
+    const isCompact = shown(compact);
+    // Where a machine's head is in this view.
+    const head = (n) => isCompact
+      ? (compact.querySelector('.c-mrow[data-machine="' + n + '"] .c-id') || compact.querySelector('.c-away-item[data-machine="' + n + '"]'))
+      : fd.querySelector('.lane[data-machine="' + n + '"] .lane-head');
+    const scope = (n) => isCompact
+      ? (compact.querySelector('.c-mrow[data-machine="' + n + '"]') || compact.querySelector('.c-away-item[data-machine="' + n + '"]'))
+      : fd.querySelector('.lane[data-machine="' + n + '"]');
+    const filled = (b) => { const bg = fw.getComputedStyle(b).backgroundColor; return !(bg === 'transparent' || bg === 'rgba(0, 0, 0, 0)'); };
+    const toggle = (h, attr, name, label, on) => {
+      const t = h && h.querySelector('[' + attr + '="' + name + '"]');
+      return shown(t) && t.textContent === label && t.getAttribute('aria-pressed') === String(on) && filled(t) === on;
     };
-    // Stop using sits right of Auto-sleep, or after it on the next line
-    // where the buttons wrap.
-    const stopRightOfToggle = (root, name) => {
-      const t = root.querySelector('[data-autosleep="' + name + '"]');
-      const s = root.querySelector('.wake-btn[data-pause="' + name + '"]');
-      return shown(t) && shown(s) && s.textContent === 'Stop using' && !!(t.compareDocumentPosition(s) & fw.Node.DOCUMENT_POSITION_FOLLOWING)
-        && (s.getBoundingClientRect().left >= t.getBoundingClientRect().right - 1 || s.getBoundingClientRect().top >= t.getBoundingClientRect().bottom - 1);
+    // The controls in their order: the Sleep and Auto box, Desktop, Stop using.
+    const ctlOrder = (h) => {
+      const ctls = h && h.querySelector('.ctls');
+      return ctls ? [...ctls.children].map(el => el.classList.contains('sleep-box') ? 'box(' + [...el.children].map(b => b.textContent).join('|') + ')' : el.textContent).join(',') : 'missing';
     };
-    // The open Can't auto-sleep card: under the header, both problems in
+    // Nothing may reach past the viewport's right edge.
+    const outside = [];
+    fd.querySelectorAll('.wrap *').forEach(el => {
+      const r = el.getBoundingClientRect();
+      if (shown(el) && r.width && r.right > fw.innerWidth + 1) outside.push(el.className + ': ' + el.textContent.trim().slice(0, 40));
+    });
+    // The open Can't auto-sleep card: under the head, both problems in
     // plain words, each fix in a code block with Copy, and Check again.
-    const cardOK = (root, head) => {
+    const cardOK = (root, h) => {
       const card = root && root.querySelector('.power-card');
-      if (!shown(card) || !(head.compareDocumentPosition(card) & fw.Node.DOCUMENT_POSITION_FOLLOWING)) return false;
+      if (!shown(card) || !(h.compareDocumentPosition(card) & fw.Node.DOCUMENT_POSITION_FOLLOWING)) return false;
       const items = [...card.querySelectorAll('.pc-item')];
       const pres = items.map(i => i.querySelector('pre'));
       const btn = root.querySelector('.cant-sleep[data-power="thinkpad"]');
@@ -288,149 +294,139 @@ document.getElementById('f').addEventListener('load', () => {
         && shown(card.querySelector('[data-check-again="thinkpad"]')) && card.querySelector('[data-check-again="thinkpad"]').textContent === 'Check again'
         && !!btn && btn.getAttribute('aria-expanded') === 'true';
     };
-    const tagsOf = (id) => {
-      const row = compact.querySelector('.c-jrow[data-job-id="' + id + '"]');
-      return row ? [...row.querySelectorAll('.c-tag')].map(t => t.textContent).join(',') : 'missing';
-    };
-    let expandOK = false;
-    const first = cJobs[0];
-    if (first && shown(compact)) {
-      const who = first.querySelector('.c-who');
-      const hiddenBefore = !shown(who) && !shown(first.querySelector('.cmd-full'));
-      first.dispatchEvent(new fw.MouseEvent('click', { bubbles: true }));
-      const again = compact.querySelector('.c-jrow[data-job-id="' + first.getAttribute('data-job-id') + '"]');
-      expandOK = hiddenBefore && again.classList.contains('expanded') && shown(again.querySelector('.cmd-full')) && shown(again.querySelector('.c-who'));
-      first.dispatchEvent(new fw.MouseEvent('click', { bubbles: true }));
-    }
+    const runRow = (id) => (isCompact ? compact : fd.getElementById('lanes')).querySelector('.jrow[data-job-id="20261129-033000-' + id + '"]');
+    const pills = (row) => row ? [...row.querySelectorAll('.jrow-main .pill, .q-line-main .pill')].map(p => p.textContent).join(',') : 'missing';
+    const gpuStats = fd.querySelector('.lane[data-machine="gpu-box"] .lane-stats');
     const res = {
-      innerWidth: fw.innerWidth, scrollWidth: fd.documentElement.scrollWidth,
-      clipped, rows, segs, hoverOK,
-      staleOK: !!mini && mini.style.display === 'none' && mini.textContent.trim() === '',
-      statesOK: !!fd.querySelector('.lane[data-machine="mac-studio"] .dot.warn')
-        && /downloading 45%% of 27.1 GB/.test(fd.querySelector('.lane[data-machine="mac-studio"] .ready-list').textContent)
-        && !!fd.querySelector('.lane[data-machine="zenbook"] .ri-fix')
-        && !!fd.querySelector('.lane[data-machine="nuc"] .dot.asleep')
-        && !!fd.querySelector('.lane[data-machine="nuc"] .wake-btn'),
-      pausedOK: (() => {
-        const lane = fd.querySelector('.lane[data-machine="thinkpad"]');
-        const flow = fd.querySelector('.lane[data-machine="flow"]');
-        const use = lane && lane.querySelector('.wake-btn[data-resume="thinkpad"]');
-        return !!lane && !!lane.querySelector('.dot.paused') && /stopped since/.test(lane.querySelector('.lane-head').textContent)
-          && shown(use) && use.textContent === 'Use for jobs' && !lane.querySelector('[data-pause]')
-          && lane.querySelectorAll('.jrow').length === 0 && /^Stopped/.test(lane.querySelector('.jobrows').textContent.trim())
-          && !!flow && stopRightOfToggle(flow.querySelector('.lane-head'), 'flow')
-          && !fd.querySelector('.lane[data-machine="mac-mini"] [data-pause]');
-      })(),
-      sleepOK: (() => {
-        const head = (n) => fd.querySelector('.lane[data-machine="' + n + '"] .lane-head');
-        const cant = head('mac-studio') && head('mac-studio').querySelector('.cant-sleep');
-        return toggleOK(head('flow'), 'flow', true) && toggleOK(head('zenbook'), 'zenbook', false)
-          && shown(cant) && cant.textContent === "Can't auto-sleep" && cant.getAttribute('aria-expanded') === 'false'
-          && !head('mac-studio').querySelector('[data-autosleep]')
-          && !fd.querySelector('.lane[data-machine="mac-studio"] .power-card')
-          && !head('local').querySelector('[data-autosleep], .cant-sleep');
-      })(),
-      powerOK: cardOK(fd.querySelector('.lane[data-machine="thinkpad"]'), fd.querySelector('.lane[data-machine="thinkpad"] .lane-head')),
+      innerWidth: fw.innerWidth, scrollWidth: fd.documentElement.scrollWidth, clipped, outside,
       viewBtn: fd.getElementById('view-btn').textContent,
-      compactShown: shown(compact), lanesShown: shown(fd.getElementById('lanes')),
-      queueShown: shown(fd.querySelector('.queue-col')),
-      cRows: [...compact.querySelectorAll('.c-mrow')].map(r => r.getAttribute('data-machine')),
-      cFlowSegs: cRow('flow') ? cRow('flow').querySelectorAll('.seg').length : 0,
-      cFlowCount: cRow('flow') ? cRow('flow').querySelector('.c-count').textContent.trim() : '',
-      cJobs: cJobs.length, outside, expandOK,
-      cStatesOK: !!cRow('mac-studio') && !!cRow('mac-studio').querySelector('.dot.warn') && /getting ready 45%%/.test(cRow('mac-studio').textContent)
-        && !!cRow('zenbook') && /needs setup/.test(cRow('zenbook').textContent)
-        && !!cAway('nuc') && !!cAway('nuc').querySelector('.dot.asleep') && shown(cAway('nuc').querySelector('.wake-btn[data-wake="nuc"]'))
-        && !!cAway('mac-mini') && !!cAway('mac-mini').querySelector('.dot.offline') && /offline since/.test(cAway('mac-mini').textContent)
-        && !!cAway('macbook-air') && !!cAway('macbook-air').querySelector('.dot.warn') && /waiting for login since/.test(cAway('macbook-air').textContent),
-      cPausedOK: !!cRow('thinkpad') && !!cRow('thinkpad').querySelector('.dot.paused') && /stopped since/.test(cRow('thinkpad').textContent)
-        && shown(cRow('thinkpad').querySelector('.wake-btn[data-resume="thinkpad"]')) && cRow('thinkpad').querySelector('.c-count').textContent.trim() === 'Stopped'
-        && !!cRow('flow') && stopRightOfToggle(cRow('flow').querySelector('.c-id'), 'flow'),
-      cSleepOK: !!cRow('flow') && toggleOK(cRow('flow'), 'flow', true) && !!cRow('zenbook') && toggleOK(cRow('zenbook'), 'zenbook', false)
-        && shown(cRow('mac-studio') && cRow('mac-studio').querySelector('.cant-sleep'))
-        && !compact.querySelector('.c-mrow[data-machine="local"] [data-autosleep]'),
-      cPowerOK: !!cRow('thinkpad') && cardOK(cRow('thinkpad'), cRow('thinkpad').querySelector('.c-id')),
-      gpuOK: (() => {
-        const lane = fd.querySelector('.lane[data-machine="flow"]');
-        if (!lane) return false;
-        const mods = [...lane.querySelectorAll('.lane-stats .oma-mod')].filter(m => /^GPU: /.test(m.title));
-        const caps = [...lane.querySelectorAll('.oma-drawer .gpu-cap')].map(c => c.textContent).join(',');
-        const hdrs = [...lane.querySelectorAll('.oma-drawer .oma-card-hdr .right')].map(h => h.textContent).join('|');
-        return mods.length === 2 && /AMD Radeon RX 570/.test(mods[1].title) && /vaapi/.test(mods[1].title)
-          && caps === 'cuda,nvenc,vulkan,opengl,vaapi,vulkan,opengl'
-          && /NVIDIA GeForce RTX 3090/.test(hdrs) && /AMD Radeon RX 570 · gfx803/.test(hdrs);
+      compactShown: isCompact, lanesShown: shown(fd.getElementById('lanes')), queueShown: shown(fd.querySelector('.queue-col')),
+      ctls: {
+        gpu: ctlOrder(head('gpu-box')), laptop: ctlOrder(head('laptop')), local: ctlOrder(head('local')),
+        studio: ctlOrder(head('mac-studio')), nuc: ctlOrder(head('nuc')), thinkpad: ctlOrder(head('thinkpad')),
+        builder: ctlOrder(head('mac-builder')),
+      },
+      togglesOK: toggle(head('gpu-box'), 'data-autosleep', 'gpu-box', 'Auto', true) && toggle(head('laptop'), 'data-autosleep', 'laptop', 'Auto', false)
+        && toggle(head('laptop'), 'data-desktop', 'laptop', 'Desktop', true) && toggle(head('gpu-box'), 'data-desktop', 'gpu-box', 'Desktop', false),
+      cantOK: (() => { const b = head('mac-studio') && head('mac-studio').querySelector('.cant-sleep'); return shown(b) && b.getAttribute('aria-expanded') === 'false' && !scope('mac-studio').querySelector('.power-card'); })(),
+      pausedOK: (() => {
+        const s = scope('thinkpad');
+        return !!s && !!s.querySelector('.dot.paused') && !/stopped since/.test(s.textContent) && s.querySelectorAll('.jrow').length === 0;
       })(),
-      cTags: tagsOf('20261129-033000-run1') + '|' + tagsOf('20261129-033000-flow-b'),
-      fullMeta: (() => {
-        const r = fd.querySelector('.lane[data-machine="flow"] .jrow[data-job-id="20261129-033000-flow-b"] .jrow-meta');
-        return r ? r.textContent.replace(/\s+/g, ' ').trim() : 'missing';
-      })(),
-      cRunMachine: (() => {
-        const r = compact.querySelector('.c-jrow[data-job-id="20261129-033000-run1"] .jrow-meta strong');
-        return r ? r.textContent : 'missing';
-      })(),
-      queue: (() => {
-        const q = fd.getElementById('q-list');
-        const card = (id) => q.querySelector('.q-item[data-job-id="20261129-033000-' + id + '"]');
-        const sharedIds = ['q-s1', 'q-s2', 'q-s3'];
-        const rooms = [...q.querySelectorAll('.q-room')];
-        const lines = [...q.querySelectorAll('.q-line')];
-        return {
-          rooms: rooms.length, roomText: rooms[0] ? rooms[0].textContent.replace(/\s+/g, ' ').trim() : '',
-          sharedCards: sharedIds.filter(id => card(id)).length,
-          sharedOwnWhy: sharedIds.filter(id => card(id) && shown(card(id).querySelector('.chain-tag, .q-line-why'))).length,
-          canary: card('q-canary') ? card('q-canary').innerText : 'missing',
-          more: /more\)/.test(q.textContent),
-          worktree: card('q-s1') ? card('q-s1').textContent.replace(/\s+/g, ' ') : 'missing',
-          items: q.querySelectorAll('.q-item').length, lines: lines.length,
-          tallLines: lines.filter(l => l.getBoundingClientRect().height > 30).map(l => l.textContent.replace(/\s+/g, ' ').trim()),
-        };
-      })(),
+      keepOK: !!scope('laptop') && !!scope('laptop').querySelector('.strip .keep') && !scope('gpu-box').querySelector('.strip .keep'),
+      powerOK: cardOK(scope('thinkpad'), head('thinkpad')),
+      stats: gpuStats ? text(gpuStats) : 'missing',
+      statesOK: !!scope('mac-studio').querySelector('.dot.warn') && /45%%/.test(scope('mac-studio').textContent)
+        && /needs setup|Docker/.test(scope('laptop').textContent)
+        && !!scope('nuc').querySelector('.dot.asleep')
+        && !!scope('mac-builder').querySelector('.dot.offline') && /offline since/.test(scope('mac-builder').textContent)
+        && !!scope('macbook-air').querySelector('.dot.warn') && /waiting for login since/.test(scope('macbook-air').textContent),
+      gpuRows: scope('gpu-box') ? scope('gpu-box').querySelectorAll('.jrow').length : 0,
+      gpuSegs: scope('gpu-box') ? scope('gpu-box').querySelectorAll('.seg').length : 0,
+      localRows: scope('local') ? scope('local').querySelectorAll('.jrow').length : 0,
+      runningLists: [...fd.querySelectorAll('.c-head')].filter(shown).length,
+      run1: (() => { const r = runRow('run1'); return r ? { who: text(r.querySelector('.jrow-who')), pills: pills(r), meta: [...r.querySelector('.jrow-meta').children].map(e => e.textContent.trim()).join(' ') } : null; })(),
+      gpuBPills: pills(runRow('gpu-b')),
+      staleOK: !fd.querySelector('.lane[data-machine="mac-builder"] .lane-stats') || fd.querySelector('.lane[data-machine="mac-builder"] .lane-stats').textContent.trim() === '',
     };
-    // A compact queue line expands to its requester, full reason and command.
-    let qExpandOK = false;
-    const qLine = fd.querySelector('#q-list .q-line[data-job-id="20261129-033000-q-s1"]');
-    if (qLine) {
-      const hidden = !shown(qLine.querySelector('.q-detail')) && !shown(qLine.querySelector('.cmd-full'));
-      qLine.click();
-      qExpandOK = hidden && qLine.classList.contains('expanded') && shown(qLine.querySelector('.q-detail-who'))
-        && /Claude Code \(w1:pBZ\) · takt/.test(qLine.querySelector('.q-detail-who').textContent)
-        && shown(qLine.querySelector('.q-detail-why')) && shown(qLine.querySelector('.cmd-full'));
-      qLine.click();
+    // Hovering a segment highlights its row only.
+    const seg = scope('gpu-box') && scope('gpu-box').querySelector('.strip .seg');
+    if (seg) {
+      seg.dispatchEvent(new fw.MouseEvent('mouseover', { bubbles: true }));
+      const id = seg.getAttribute('data-job-id');
+      res.hoverOK = !!scope('gpu-box').querySelector('.jrow.hl[data-job-id="' + id + '"]') && scope('gpu-box').querySelectorAll('.jrow.hl').length === 1;
+      seg.dispatchEvent(new fw.MouseEvent('mouseleave', { bubbles: true }));
     }
-    res.qExpandOK = qExpandOK;
-    // Clicks change what is shown, so they come after the checks above.
+    // The queue: the room every machine lacks said once, each job only
+    // what is its own, in a few words.
+    const q = fd.getElementById('q-list');
+    const qRow = (id) => q.querySelector('[data-job-id="20261129-033000-' + id + '"]');
+    const rooms = [...q.querySelectorAll('.q-room')];
+    const lines = [...q.querySelectorAll('.q-line')];
+    res.queue = {
+      rooms: rooms.length, roomText: text(rooms[0]),
+      sharedOwnWhy: ['q-s1', 'q-s2', 'q-s3'].filter(id => qRow(id) && shown(qRow(id).querySelector('.q-why'))).length,
+      canary: qRow('q-canary') ? qRow('q-canary').innerText.replace(/\s+/g, ' ') : 'missing',
+      worktree: qRow('q-s1') ? qRow('q-s1').innerText.replace(/\s+/g, ' ') : 'missing',
+      q1Pills: pills(qRow('q1')),
+      items: q.querySelectorAll('.q-item').length, lines: lines.length,
+      tallLines: lines.filter(l => l.getBoundingClientRect().height > 30).map(l => text(l)),
+    };
+    // The event log: the failed job with its pill, and the machine event.
+    const log = fd.getElementById('log-list');
+    const logJob = log.querySelector('.log-row[data-job-id="20261129-033000-done1"]');
+    const ev = log.querySelector('.ev-row[data-event-id="ev1"]');
+    res.log = {
+      jobPills: pills(logJob), event: ev ? text(ev) : 'missing',
+      order: [...log.children].map(el => el.getAttribute('data-event-id') || el.getAttribute('data-job-id')).join(','),
+    };
+    // Details: a click on a running row, Enter on a queue row, a click on a
+    // log row. Clicks change what is shown, so they come after the checks above.
+    const opened = (row) => row && row.classList.contains('expanded') && row.getAttribute('aria-expanded') === 'true' && shown(row.querySelector('.jdetails'));
+    const r1 = runRow('run1');
+    let d = { run: false, queue: false, log: false, closed: false };
+    if (r1) {
+      const hiddenBefore = !shown(r1.querySelector('.jdetails'));
+      r1.dispatchEvent(new fw.MouseEvent('click', { bubbles: true }));
+      const again = runRow('run1');
+      const dt = again.querySelector('.jdetails');
+      d.run = hiddenBefore && opened(again) && /extra-very-long-command-argument/.test(dt.textContent) && /Claude Code, session w1:pBV/.test(dt.textContent)
+        && /browser/.test(dt.textContent) && /measured when it ends/.test(dt.textContent) && /tower/.test(dt.textContent);
+      again.dispatchEvent(new fw.MouseEvent('click', { bubbles: true }));
+      d.closed = !runRow('run1').classList.contains('expanded');
+    }
+    const qs1 = qRow('q-s1');
+    if (qs1) {
+      qs1.focus();
+      qs1.dispatchEvent(new fw.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      const dt = qs1.querySelector('.jdetails');
+      d.queue = opened(qs1) && /cores free/.test(dt.textContent) && /Claude Code, session w1:pBZ/.test(dt.textContent) && /script\/check/.test(dt.textContent);
+      qs1.dispatchEvent(new fw.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    }
+    if (logJob) {
+      logJob.dispatchEvent(new fw.MouseEvent('click', { bubbles: true }));
+      d.log = opened(logJob) && /failed · exit 1/.test(logJob.querySelector('.jdetails').textContent) && /peak 2\.7G/.test(logJob.querySelector('.jdetails').textContent);
+      logJob.dispatchEvent(new fw.MouseEvent('click', { bubbles: true }));
+    }
+    res.details = d;
     // Open mac-studio's card, then check again after its fix took: the
-    // card closes and the Auto-sleep toggle takes its place.
-    const scope = shown(compact) ? () => cRow('mac-studio') : () => fd.querySelector('.lane[data-machine="mac-studio"]');
+    // card closes and the Auto toggle takes its place.
     let checkOK = false;
-    if (scope()) {
-      scope().querySelector('.cant-sleep').dispatchEvent(new fw.MouseEvent('click', { bubbles: true }));
-      const opened = scope().querySelector('.power-card');
-      const said = !!opened && /USB adapter/.test(opened.textContent) && scope().querySelector('.cant-sleep').getAttribute('aria-expanded') === 'true';
+    if (scope('mac-studio')) {
+      scope('mac-studio').querySelector('.cant-sleep').dispatchEvent(new fw.MouseEvent('click', { bubbles: true }));
+      const card = scope('mac-studio').querySelector('.power-card');
+      const said = !!card && /USB adapter/.test(card.textContent) && scope('mac-studio').querySelector('.cant-sleep').getAttribute('aria-expanded') === 'true';
       let asked = '';
       fw.fetch = async (url, opts) => {
         asked = url + ' ' + opts.headers['X-Takt'] + ' ' + opts.body;
         return { ok: true, json: async () => ({ name: 'mac-studio', online: true, power: { wakeable: true, can_suspend: true }, sleep_why_not: '' }) };
       };
-      opened.querySelector('[data-check-again="mac-studio"]').dispatchEvent(new fw.MouseEvent('click', { bubbles: true }));
+      card.querySelector('[data-check-again="mac-studio"]').dispatchEvent(new fw.MouseEvent('click', { bubbles: true }));
       await new Promise(r => setTimeout(r, 60));
-      const toggle = scope().querySelector('[data-autosleep="mac-studio"]');
-      checkOK = said && asked === '/api/check-again 1 {"machine":"mac-studio"}' && !scope().querySelector('.power-card')
-        && shown(toggle) && toggle.getAttribute('aria-pressed') === 'false';
+      const t = scope('mac-studio').querySelector('.sleep-box [data-autosleep="mac-studio"]');
+      checkOK = said && asked === '/api/check-again 1 {"machine":"mac-studio"}' && !scope('mac-studio').querySelector('.power-card')
+        && shown(t) && t.getAttribute('aria-pressed') === 'false';
     }
     // Copy puts the fix on the clipboard.
     let copyOK = false;
-    const copyScope = shown(compact) ? cRow('thinkpad') : fd.querySelector('.lane[data-machine="thinkpad"]');
-    if (copyScope && copyScope.querySelector('.pc-copy')) {
+    if (scope('thinkpad') && scope('thinkpad').querySelector('.pc-copy')) {
       let clip = '';
       Object.defineProperty(fw.navigator, 'clipboard', { configurable: true, value: { writeText: async (t) => { clip = t; } } });
-      copyScope.querySelectorAll('.pc-copy')[1].dispatchEvent(new fw.MouseEvent('click', { bubbles: true }));
+      scope('thinkpad').querySelectorAll('.pc-copy')[1].dispatchEvent(new fw.MouseEvent('click', { bubbles: true }));
       await new Promise(r => setTimeout(r, 30));
-      const again = (shown(compact) ? cRow('thinkpad') : fd.querySelector('.lane[data-machine="thinkpad"]')).querySelectorAll('.pc-copy')[1];
-      copyOK = /polkit\.addRule/.test(clip) && clip.startsWith('sudo tee') && again.textContent === 'Copied';
+      copyOK = /polkit\.addRule/.test(clip) && clip.startsWith('sudo tee') && scope('thinkpad').querySelectorAll('.pc-copy')[1].textContent === 'Copied';
     }
-    Object.assign(res, { checkOK, copyOK });
+    // The X dismisses the machine event.
+    let dismissOK = false;
+    const x = log.querySelector('.ev-x[data-dismiss="ev1"]');
+    if (x) {
+      let asked = '';
+      fw.fetch = async (url, opts) => { asked = url + ' ' + opts.headers['X-Takt']; return { ok: true, json: async () => ({}) }; };
+      x.dispatchEvent(new fw.MouseEvent('click', { bubbles: true }));
+      await new Promise(r => setTimeout(r, 30));
+      dismissOK = asked === '/api/events/ev1/dismiss 1' && !log.querySelector('.ev-row[data-event-id="ev1"]');
+    }
+    Object.assign(res, { checkOK, copyOK, dismissOK });
     const el = document.createElement('pre');
     el.id = 'overflow-result';
     el.textContent = JSON.stringify(res);
@@ -458,12 +454,12 @@ document.getElementById('f').addEventListener('load', () => {
 			for _, shot := range []struct {
 				name, theme string
 				w, h        int
-			}{{"desktop-light", "light", 1280, 1500}, {"desktop-dark", "dark", 1280, 1500}, {"phone-light", "light", 390, 2600}, {"phone-dark", "dark", 390, 2600}} {
+			}{{"desktop-light", "light", 1280, 1700}, {"desktop-dark", "dark", 1280, 1700}, {"phone-light", "light", 390, 3200}, {"phone-dark", "dark", 390, 3200}} {
 				path := filepath.Join(dir, "dashboard-"+view+"-"+shot.name+".png")
 				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 				err := exec.CommandContext(ctx, chromeBin, "--headless=new", "--disable-gpu", "--hide-scrollbars",
 					fmt.Sprintf("--window-size=%d,%d", shot.w, shot.h), "--virtual-time-budget=1500",
-					"--screenshot="+path, fmt.Sprintf("%s/?theme=%s&view=%s&nosse=1&power=thinkpad", mts.URL, shot.theme, view)).Run()
+					"--screenshot="+path, fmt.Sprintf("%s/?theme=%s&view=%s&nosse=1&power=thinkpad&log=open", mts.URL, shot.theme, view)).Run()
 				cancel()
 				if err != nil {
 					t.Fatalf("screenshot %s %s: %v", view, shot.name, err)
@@ -472,6 +468,60 @@ document.getElementById('f').addEventListener('load', () => {
 			}
 		}
 	}
+}
+
+// layoutResult is what the /measure page writes once it has checked a view.
+type layoutResult struct {
+	InnerWidth   int      `json:"innerWidth"`
+	ScrollWidth  int      `json:"scrollWidth"`
+	Clipped      []string `json:"clipped"`
+	Outside      []string `json:"outside"`
+	ViewBtn      string   `json:"viewBtn"`
+	CompactShown bool     `json:"compactShown"`
+	LanesShown   bool     `json:"lanesShown"`
+	QueueShown   bool     `json:"queueShown"`
+	Ctls         struct {
+		GPU, Laptop, Local, Studio, Nuc, Thinkpad, Builder string
+	} `json:"ctls"`
+	TogglesOK    bool   `json:"togglesOK"`
+	CantOK       bool   `json:"cantOK"`
+	PausedOK     bool   `json:"pausedOK"`
+	KeepOK       bool   `json:"keepOK"`
+	PowerOK      bool   `json:"powerOK"`
+	Stats        string `json:"stats"`
+	StatesOK     bool   `json:"statesOK"`
+	GPURows      int    `json:"gpuRows"`
+	GPUSegs      int    `json:"gpuSegs"`
+	LocalRows    int    `json:"localRows"`
+	RunningLists int    `json:"runningLists"`
+	Run1         *struct {
+		Who, Pills, Meta string
+	} `json:"run1"`
+	GPUBPills string `json:"gpuBPills"`
+	StaleOK   bool   `json:"staleOK"`
+	HoverOK   bool   `json:"hoverOK"`
+	Queue     struct {
+		Rooms        int      `json:"rooms"`
+		RoomText     string   `json:"roomText"`
+		SharedOwnWhy int      `json:"sharedOwnWhy"`
+		Canary       string   `json:"canary"`
+		Worktree     string   `json:"worktree"`
+		Q1Pills      string   `json:"q1Pills"`
+		Items        int      `json:"items"`
+		Lines        int      `json:"lines"`
+		TallLines    []string `json:"tallLines"`
+	} `json:"queue"`
+	Log struct {
+		JobPills string `json:"jobPills"`
+		Event    string `json:"event"`
+		Order    string `json:"order"`
+	} `json:"log"`
+	Details struct {
+		Run, Queue, Log, Closed bool
+	} `json:"details"`
+	CheckOK   bool `json:"checkOK"`
+	CopyOK    bool `json:"copyOK"`
+	DismissOK bool `json:"dismissOK"`
 }
 
 // measure loads the dashboard in one view at one width and theme inside the
@@ -500,182 +550,98 @@ func measure(t *testing.T, chromeBin, base, view string, width int, theme string
 	if end < 0 {
 		t.Fatalf("unterminated overflow-result in %s view at %dpx %s", view, width, theme)
 	}
-	var m struct {
-		InnerWidth   int      `json:"innerWidth"`
-		ScrollWidth  int      `json:"scrollWidth"`
-		Clipped      []string `json:"clipped"`
-		Rows         int      `json:"rows"`
-		Segs         int      `json:"segs"`
-		HoverOK      bool     `json:"hoverOK"`
-		StaleOK      bool     `json:"staleOK"`
-		StatesOK     bool     `json:"statesOK"`
-		PausedOK     bool     `json:"pausedOK"`
-		PowerOK      bool     `json:"powerOK"`
-		CPowerOK     bool     `json:"cPowerOK"`
-		CheckOK      bool     `json:"checkOK"`
-		CopyOK       bool     `json:"copyOK"`
-		CPausedOK    bool     `json:"cPausedOK"`
-		SleepOK      bool     `json:"sleepOK"`
-		CSleepOK     bool     `json:"cSleepOK"`
-		ViewBtn      string   `json:"viewBtn"`
-		CompactShown bool     `json:"compactShown"`
-		LanesShown   bool     `json:"lanesShown"`
-		QueueShown   bool     `json:"queueShown"`
-		CRows        []string `json:"cRows"`
-		CFlowSegs    int      `json:"cFlowSegs"`
-		CFlowCount   string   `json:"cFlowCount"`
-		CJobs        int      `json:"cJobs"`
-		Outside      []string `json:"outside"`
-		ExpandOK     bool     `json:"expandOK"`
-		CStatesOK    bool     `json:"cStatesOK"`
-		CTags        string   `json:"cTags"`
-		GPUOK        bool     `json:"gpuOK"`
-		FullMeta     string   `json:"fullMeta"`
-		CRunMachine  string   `json:"cRunMachine"`
-		QExpandOK    bool     `json:"qExpandOK"`
-		Queue        struct {
-			Rooms        int      `json:"rooms"`
-			RoomText     string   `json:"roomText"`
-			SharedCards  int      `json:"sharedCards"`
-			SharedOwnWhy int      `json:"sharedOwnWhy"`
-			Canary       string   `json:"canary"`
-			More         bool     `json:"more"`
-			Worktree     string   `json:"worktree"`
-			Items        int      `json:"items"`
-			Lines        int      `json:"lines"`
-			TallLines    []string `json:"tallLines"`
-		} `json:"queue"`
-	}
-	if err := json.Unmarshal([]byte(strings.ReplaceAll(rest[:end], "&amp;", "&")), &m); err != nil {
+	var m layoutResult
+	if err := json.Unmarshal([]byte(strings.ReplaceAll(strings.ReplaceAll(rest[:end], "&amp;", "&"), "&lt;", "<")), &m); err != nil {
 		t.Fatalf("parse overflow-result %q: %v", rest[:end], err)
 	}
 	at := fmt.Sprintf("%s view at %dpx (%s)", view, width, theme)
 	failed := t.Failed()
+	check := func(ok bool, format string, args ...any) {
+		t.Helper()
+		if !ok {
+			t.Errorf("%s: "+format, append([]any{at}, args...)...)
+		}
+	}
 	if m.InnerWidth != width {
 		t.Fatalf("expected iframe innerWidth=%d, got %d", width, m.InnerWidth)
 	}
-	if m.ScrollWidth > m.InnerWidth {
-		t.Errorf("horizontal overflow in %s: scrollWidth=%d > innerWidth=%d", at, m.ScrollWidth, m.InnerWidth)
-	}
-	if len(m.Clipped) > 0 {
-		t.Errorf("job row text clipped in %s: %q", at, m.Clipped)
-	}
-	if !m.QueueShown {
-		t.Errorf("queue with a queued job is hidden in %s", at)
+	check(m.ScrollWidth <= m.InnerWidth, "horizontal overflow: scrollWidth=%d > innerWidth=%d", m.ScrollWidth, m.InnerWidth)
+	check(len(m.Outside) == 0, "reaches past the right edge: %q", m.Outside)
+	check(len(m.Clipped) == 0, "job text clipped: %q", m.Clipped)
+	check(m.QueueShown, "queue with queued jobs is hidden")
+	if view == "full" {
+		check(m.ViewBtn == "Compact" && m.LanesShown && !m.CompactShown, "button %q, lanes shown %v, compact shown %v", m.ViewBtn, m.LanesShown, m.CompactShown)
+	} else {
+		check(m.ViewBtn == "Full" && !m.LanesShown && m.CompactShown, "button %q, lanes shown %v, compact shown %v", m.ViewBtn, m.LanesShown, m.CompactShown)
 	}
 
+	// The controls, in order. Sleep is disabled while gpu-box runs jobs, but there.
+	c := m.Ctls
+	check(c.GPU == "box(Sleep|Auto),Desktop,Stop using", "gpu-box controls %q", c.GPU)
+	check(c.Laptop == "box(Sleep|Auto),Desktop,Stop using", "laptop controls %q", c.Laptop)
+	check(c.Local == "Desktop,Stop using", "the coordinator's controls %q", c.Local)
+	check(c.Studio == "Can't auto-sleep,Desktop,Stop using", "mac-studio controls %q", c.Studio)
+	check(c.Nuc == "box(Wake|Auto),Desktop", "asleep nuc controls %q", c.Nuc)
+	check(c.Thinkpad == "Can't auto-sleep,Desktop,Use for jobs", "stopped thinkpad controls %q", c.Thinkpad)
+	check(c.Builder == "Desktop", "offline mac-builder controls %q", c.Builder)
+	check(m.TogglesOK, "Auto isn't pressed and filled on gpu-box and an outline on the laptop, or Desktop isn't on for the laptop and off for gpu-box")
+	check(m.CantOK, "mac-studio's Can't auto-sleep label isn't shown closed")
+	check(m.PausedOK, "stopped thinkpad has no paused dot, says \"stopped since\", or shows jobs")
+	check(m.KeepOK, "the laptop's strips don't hatch what Desktop mode keeps, or gpu-box's do")
+	check(m.PowerOK, "thinkpad's Can't auto-sleep card isn't under its head with both problems, their fixes, Copy and Check again")
+	check(m.StatesOK, "getting ready, needs setup, asleep, offline since or waiting for login isn't shown")
+	check(m.HoverOK, "hovering a segment didn't highlight just its row")
+
 	if view == "full" {
-		if m.ViewBtn != "Compact" || !m.LanesShown || m.CompactShown {
-			t.Errorf("full view in %s: button %q, lanes shown %v, compact shown %v", at, m.ViewBtn, m.LanesShown, m.CompactShown)
+		s := m.Stats
+		check(strings.Contains(s, "load 5.4") && strings.Contains(s, "pressure 0.1%") && strings.Contains(s, "· 23.4G free"),
+			"gpu-box's stats strip %q doesn't say load, pressure and free memory", s)
+		for _, gone := range []string{" ld ", "PSI", " res", "/12c", "▴", "▾"} {
+			check(!strings.Contains(s, gone), "gpu-box's stats strip %q still says %q", s, gone)
 		}
-		if m.Rows != small || m.Segs != 2*small {
-			t.Errorf("flow in %s: %d rows and %d segments, want %d and %d", at, m.Rows, m.Segs, small, 2*small)
-		}
-		if !m.HoverOK {
-			t.Errorf("hovering a segment did not highlight just its row in %s", at)
-		}
-		if !m.StaleOK {
-			t.Errorf("offline mac-mini still shows its last-known figures in %s", at)
-		}
-		if !m.StatesOK {
-			t.Errorf("getting ready, needs setup or asleep isn't shown with its dot, progress, fix and Wake button in %s", at)
-		}
-		if !m.SleepOK {
-			t.Errorf("auto-sleep isn't on for flow, off for the zenbook, \"can't sleep\" with its reason on mac-studio and absent on local, in %s", at)
-		}
-		if !m.PausedOK {
-			t.Errorf("stopped thinkpad isn't shown with its dot, stopped since, Use for jobs and no jobs, or flow has no Stop using right of Auto-sleep, in %s", at)
-		}
-		if !m.GPUOK {
-			t.Errorf("flow's stats strip and drawer in %s don't show both its GPUs, the AMD one's model and target, and each card's capabilities as tags", at)
-		}
-		if !m.PowerOK {
-			t.Errorf("thinkpad's Can't auto-sleep card isn't under its header with both problems, their fixes, Copy and Check again, in %s", at)
-		}
+		check(strings.HasSuffix(s, "Hide"), "the open stats strip's toggle: %q", s)
+		check(m.StaleOK, "offline mac-builder still shows its last-known figures")
 	} else {
-		if m.ViewBtn != "Full" || m.LanesShown || !m.CompactShown {
-			t.Errorf("compact view in %s: button %q, lanes shown %v, compact shown %v", at, m.ViewBtn, m.LanesShown, m.CompactShown)
-		}
-		rows := strings.Join(m.CRows, ",")
-		for _, want := range []string{"flow", "mac-studio", "zenbook", "thinkpad"} {
-			if !strings.Contains(","+rows+",", ","+want+",") {
-				t.Errorf("compact view in %s: no row for %s in %q", at, want, rows)
-			}
-		}
-		for _, away := range []string{"mac-mini", "nuc", "macbook-air"} {
-			if strings.Contains(","+rows+",", ","+away+",") {
-				t.Errorf("compact view in %s: %s has a row, want it on the away line", at, away)
-			}
-		}
-		if m.CFlowSegs != 2*small || m.CFlowCount != fmt.Sprintf("%d jobs", small) {
-			t.Errorf("compact flow row in %s: %d segments and %q, want %d and \"%d jobs\"", at, m.CFlowSegs, m.CFlowCount, 2*small, small)
-		}
-		if m.CJobs != small+1 {
-			t.Errorf("compact job list in %s: %d jobs, want %d", at, m.CJobs, small+1)
-		}
-		if len(m.Outside) > 0 {
-			t.Errorf("compact view reaches past the right edge in %s: %q", at, m.Outside)
-		}
-		if !m.ExpandOK {
-			t.Errorf("clicking a compact job row did not show its command and requester in %s", at)
-		}
-		if !m.CStatesOK {
-			t.Errorf("compact view in %s doesn't show getting ready with progress, needs setup, asleep with Wake, offline since, or waiting for login", at)
-		}
-		if !m.CSleepOK {
-			t.Errorf("compact view in %s doesn't show auto-sleep on for flow, off for the zenbook, can't sleep for mac-studio, and nothing for local", at)
-		}
-		if !m.CPausedOK {
-			t.Errorf("compact view in %s doesn't show stopped thinkpad with its dot, stopped since, Use for jobs and Stopped, or Stop using right of Auto-sleep on flow", at)
-		}
-		if !m.CPowerOK {
-			t.Errorf("compact view in %s doesn't show thinkpad's Can't auto-sleep card with both problems, their fixes, Copy and Check again", at)
-		}
-		if m.CTags != "here,browser|" {
-			t.Errorf("compact job tags in %s: %q, want \"here,browser|\" (exceptions only)", at, m.CTags)
-		}
+		check(m.RunningLists == 0, "compact view still has a separate Running list")
 	}
-	// The queue: the room every machine lacks said once, each job only
-	// what is its own, the canary's machine named once, and the worktree's
-	// project instead of the worktree.
+	// Jobs: under their machine in both views, drawn alike.
+	check(m.GPURows == small && m.GPUSegs == 2*small, "gpu-box: %d rows and %d segments, want %d and %d", m.GPURows, m.GPUSegs, small, 2*small)
+	check(m.LocalRows == 1, "the coordinator's machine has %d job rows, want 1", m.LocalRows)
+	if m.Run1 == nil {
+		t.Errorf("%s: the running job on the coordinator's machine is missing", at)
+	} else {
+		check(m.Run1.Who == "Claude · webapp", "running job's who %q, want the harness's short name and project, no pane", m.Run1.Who)
+		check(m.Run1.Pills == "here,browser", "running job's pills %q", m.Run1.Pills)
+		check(strings.HasPrefix(m.Run1.Meta, "4 cores 8G "), "running job's meta %q", m.Run1.Meta)
+	}
+	check(m.GPUBPills == "", "a job on gpu-box repeats what its lane says: %q", m.GPUBPills)
+
 	q := m.Queue
-	if q.Rooms != 1 || !strings.HasPrefix(q.RoomText, "Waiting for room: chalk: 0 of 4 cores free") || !strings.Contains(q.RoomText, "flow: 2 of 12 cores free") {
-		t.Errorf("queue in %s: %d shared lines, %q, want one naming chalk and flow", at, q.Rooms, q.RoomText)
-	}
-	if q.SharedCards != 3 || q.SharedOwnWhy != 0 {
-		t.Errorf("queue in %s: %d of 3 jobs waiting for the shared room, %d repeat it", at, q.SharedCards, q.SharedOwnWhy)
-	}
-	if n := strings.Count(q.Canary, "flow"); n != 1 || !strings.Contains(q.Canary, "waits for flow") || strings.Contains(q.Canary, "operator") {
-		t.Errorf("canary in %s names flow %d times: %q", at, n, q.Canary)
-	}
-	if q.More {
-		t.Errorf("queue in %s still says \"+N more\"", at)
-	}
-	if !strings.Contains(q.Worktree, "· takt") || strings.Contains(q.Worktree, "agent-ad88") {
-		t.Errorf("worktree job in %s: %q, want the project takt, not the worktree", at, q.Worktree)
-	}
-	if strings.Contains(m.FullMeta, "amd64") || strings.Contains(m.FullMeta, "on:flow") || strings.Contains(m.FullMeta, "linux") {
-		t.Errorf("flow's job row in %s repeats what the lane says: %q", at, m.FullMeta)
-	}
+	check(q.Rooms == 1 && strings.HasPrefix(q.RoomText, "Waiting for room: tower: 0 of 4 cores free") && strings.Contains(q.RoomText, "gpu-box: 2 of 12 cores free"),
+		"%d shared lines, %q, want one naming tower and gpu-box", q.Rooms, q.RoomText)
+	check(q.SharedOwnWhy == 0, "%d jobs waiting for the shared room repeat it", q.SharedOwnWhy)
+	check(strings.Count(q.Canary, "gpu-box") == 1 && strings.Contains(q.Canary, "waits for gpu-box") && !strings.Contains(q.Canary, "cores free"),
+		"canary's row %q, want only \"waits for gpu-box\"", q.Canary)
+	// The compact queue line leaves who asked to the details.
+	check((view == "compact" || strings.Contains(q.Worktree, "Claude · takt")) && !strings.Contains(q.Worktree, "agent-ad88") && !strings.Contains(q.Worktree, "pBZ"),
+		"worktree job %q, want Claude and the project takt, not the worktree or the pane", q.Worktree)
+	check(q.Q1Pills == "vaapi", "queued job's pills %q", q.Q1Pills)
 	if view == "compact" {
-		if q.Lines != 5 || q.Items != 5 || len(q.TallLines) > 0 {
-			t.Errorf("compact queue in %s: %d lines of %d jobs, taller than one line: %q", at, q.Lines, q.Items, q.TallLines)
-		}
-		if !m.QExpandOK {
-			t.Errorf("clicking a compact queue line in %s didn't show its requester, full reason and command", at)
-		}
-		if m.CRunMachine != "chalk" {
-			t.Errorf("compact running job on the coordinator's machine in %s says %q, want chalk", at, m.CRunMachine)
-		}
-	} else if q.Lines != 0 || q.Items != 5 {
-		t.Errorf("full queue in %s: %d cards, %d compact lines", at, q.Items, q.Lines)
+		check(q.Lines == 5 && q.Items == 5 && len(q.TallLines) == 0, "compact queue: %d lines of %d jobs, taller than one line: %q", q.Lines, q.Items, q.TallLines)
+	} else {
+		check(q.Lines == 0 && q.Items == 5, "full queue: %d rows, %d compact lines", q.Items, q.Lines)
 	}
-	if !m.CheckOK {
-		t.Errorf("in %s, opening mac-studio's card and checking again after the fix didn't close it and show the Auto-sleep toggle", at)
-	}
-	if !m.CopyOK {
-		t.Errorf("in %s, Copy didn't put thinkpad's suspend fix on the clipboard and say Copied", at)
-	}
+	check(m.Log.JobPills == "cuda", "the failed job's pills in the log %q", m.Log.JobPills)
+	check(strings.Contains(m.Log.Event, "Windows image download failed") && strings.Contains(m.Log.Event, "gpu-box"), "machine event %q", m.Log.Event)
+	check(m.Log.Order == "ev1,20261129-033000-done1", "log order %q, want the newest first", m.Log.Order)
+
+	d := m.Details
+	check(d.Run && d.Closed, "clicking a running job didn't open its details (command, session, features, use, machine) and close them again")
+	check(d.Queue, "Enter on a queued job didn't open its details with the full wait reason, session and command")
+	check(d.Log, "clicking a log row didn't open its details with the exit and peak memory")
+	check(m.CheckOK, "opening mac-studio's card and checking again after the fix didn't close it and show Auto")
+	check(m.CopyOK, "Copy didn't put thinkpad's suspend fix on the clipboard and say Copied")
+	check(m.DismissOK, "the X didn't dismiss the machine event")
 	if !failed && !t.Failed() {
 		t.Logf("%s: OK (scrollWidth=%d <= innerWidth=%d)", at, m.ScrollWidth, m.InnerWidth)
 	}

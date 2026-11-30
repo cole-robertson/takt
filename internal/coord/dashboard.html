@@ -241,9 +241,9 @@ header {
 .asleep-tag { color: var(--muted); background: color-mix(in srgb, var(--muted) 14%, transparent); }
 .paused-tag { color: var(--paused); background: var(--paused-soft); }
 .wake-btn {
-  font: 600 11px/1 "JetBrains Mono", monospace;
-  padding: 4px 9px;
-  border-radius: 5px;
+  font: 600 10.5px/1 "JetBrains Mono", monospace;
+  padding: 3px 7px;
+  border-radius: 4px;
   border: 1px solid var(--line);
   background: transparent;
   color: var(--text);
@@ -251,11 +251,11 @@ header {
 }
 .wake-btn:hover { border-color: var(--muted); }
 .wake-btn:disabled { opacity: 0.6; cursor: default; }
-/* Auto-sleep is a toggle: filled when on, an outline when off. */
-/* A setting that's on: a quiet, darker fill, not a status colour. */
+/* Auto and Desktop are toggles: a quiet, darker fill when on (not a status
+   colour), an outline when off. */
 .wake-btn[aria-pressed="true"] { background: color-mix(in srgb, var(--text) 16%, var(--surface)); border-color: color-mix(in srgb, var(--text) 30%, var(--surface)); color: var(--text); }
 .wake-btn[aria-pressed="true"]:hover { border-color: color-mix(in srgb, var(--text) 45%, var(--surface)); }
-.wake-btn.cant-sleep { color: var(--muted); border-style: dashed; }
+.wake-btn.cant-sleep { color: var(--muted); border-style: dashed; font-weight: 500; }
 .wake-btn.cant-sleep[aria-expanded="true"] { color: var(--text); border-style: solid; border-color: var(--amber); }
 /* Why a machine can't auto-sleep, under its header: the reason in plain
    words, the fix to copy, and Check again once it is in. */
@@ -569,7 +569,6 @@ header {
 }
 .jrow-meta span { white-space: nowrap; }
 .jrow-meta strong { color: var(--text); font-weight: 600; }
-.jrow .cmd-full { flex: 1 1 100%; }
 .lane-stats.stale > .oma-mod, .lane-stats.stale > .oma-sep { opacity: 0.4; filter: grayscale(1); }
 .stale-tag {
   font: 500 10.5px/1.2 "JetBrains Mono", monospace;
@@ -598,35 +597,6 @@ header {
 }
 .exit-chip.failed { background: var(--red-soft); color: var(--red); }
 .exit-chip.cancelled { background: var(--amber-soft); color: var(--amber); }
-.block-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  min-width: 0;
-}
-.block-title-wrap {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 3px 6px;
-  min-width: 0;
-}
-.block-kind {
-  font: 600 13px/1.25 "Space Grotesk", sans-serif;
-  overflow-wrap: break-word;
-  min-width: 0;
-}
-.proj-tag {
-  font: 500 10px/1 "JetBrains Mono", monospace;
-  color: var(--muted);
-  background: var(--surface);
-  border: 1px solid var(--line);
-  padding: 2px 5px;
-  border-radius: 4px;
-  white-space: nowrap;
-  flex-shrink: 0;
-}
 .prio {
   font: 600 10px/1 "JetBrains Mono", monospace;
   padding: 2.5px 5.5px;
@@ -640,22 +610,6 @@ header {
 .prio.p1 { background: var(--prio-1); color: var(--prio-on); }
 .prio.p2 { background: var(--prio-2); color: var(--prio-on); }
 .prio.p3 { background: var(--prio-3); color: var(--prio-on); }
-.block-sub {
-  font: 500 10.5px/1.25 "JetBrains Mono", monospace;
-  color: var(--muted);
-  overflow-wrap: break-word;
-  margin-top: 3px;
-}
-.block-meta {
-  font: 500 11px/1.2 "JetBrains Mono", monospace;
-  color: var(--muted);
-  margin-top: 5px;
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 2px 8px;
-  white-space: nowrap;
-}
 .queue-col {
   border-left: 1px solid var(--line);
   padding-left: 22px;
@@ -671,21 +625,12 @@ header {
   justify-content: space-between;
   margin: 0 0 12px;
 }
-.q-list { display: flex; flex-direction: column; gap: 8px; }
-.q-item {
-  border-radius: 8px;
-  padding: 9px 11px;
+.q-list { display: flex; flex-direction: column; gap: 4px; }
+.q-item.q-line {
+  border-radius: 7px;
   border: 1px solid var(--line);
   background: var(--surface);
   cursor: pointer;
-}
-.q-item.p0 { border-color: var(--ship-border); background: var(--ship-bg); }
-.chain-tag {
-  display: block;
-  margin-top: 4px;
-  font: 500 10.5px/1.3 "JetBrains Mono", monospace;
-  color: var(--accent-text);
-  overflow-wrap: anywhere;
 }
 /* What every machine lacks, said once for the jobs that all wait for it. */
 .q-room {
@@ -698,11 +643,7 @@ header {
 }
 .q-room-lbl { font-weight: 700; color: var(--text); }
 .q-room-part { white-space: normal; }
-.q-detail { display: none; margin-top: 4px; font: 500 10.5px/1.35 "JetBrains Mono", monospace; color: var(--muted); overflow-wrap: anywhere; }
-.expanded .q-detail { display: block; }
-.q-detail-why { color: var(--accent-text); }
 /* Compact queue: one line per job. */
-.q-list:has(.q-line) { gap: 4px; }
 .q-item.q-line { padding: 5px 9px 5px 8px; border-left: 4px solid var(--prio-c); border-radius: 7px; }
 .q-line.p0 { --prio-c: var(--prio-0); }
 .q-line.p1 { --prio-c: var(--prio-1); }
@@ -726,22 +667,10 @@ header {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.q-line-size, .q-line-wait { flex: none; }
-.q-line-why { flex: 0 1 auto; min-width: 4em; max-width: 50%; margin-left: auto; overflow: hidden; text-overflow: ellipsis; color: var(--accent-text); }
+.q-line-wait, .q-line-main .jsize { flex: none; }
+.q-line-main .q-why { flex: 0 1 auto; min-width: 4em; max-width: 38%; margin-left: auto; }
 /* Room for the reason on a compact queue line. */
 @media (min-width: 981px) { [data-view="compact"] .board { grid-template-columns: minmax(0, 1fr) 400px; } }
-.cmd-full {
-  display: none;
-  margin-top: 6px;
-  padding: 6px 8px;
-  border-radius: 6px;
-  background: var(--track);
-  font: 500 10.5px/1.35 "JetBrains Mono", monospace;
-  color: var(--text);
-  word-break: break-all;
-  white-space: pre-wrap;
-}
-.expanded .cmd-full { display: block; }
 #chain-svg {
   position: absolute;
   inset: 0;
@@ -806,11 +735,6 @@ header {
   cursor: pointer;
 }
 .f-btn.active { border-color: var(--accent); color: var(--accent-text); background: var(--ship-bg); }
-.log-table {
-  width: 100%;
-  border-collapse: collapse;
-  font: 500 11.5px/1.35 "JetBrains Mono", monospace;
-}
 .oma-card, .queue-col, .log-panel, .log-body { min-width: 0; max-width: 100%; }
 /* Compact view: one row per machine, then one list of every running job. */
 .compact { display: none; min-width: 0; }
@@ -821,7 +745,7 @@ header {
 .c-machines { display: flex; flex-direction: column; min-width: 0; }
 .c-mrow {
   display: grid;
-  grid-template-columns: minmax(120px, 200px) minmax(0, 1fr) minmax(0, 1fr) minmax(64px, auto);
+  grid-template-columns: minmax(0, 1fr) minmax(90px, 170px) minmax(90px, 170px) minmax(52px, auto);
   align-items: center;
   gap: 6px 18px;
   padding: 9px 0;
@@ -830,7 +754,8 @@ header {
 }
 .c-id { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; min-width: 0; }
 .c-name { font: 700 14px/1.2 "Space Grotesk", sans-serif; overflow-wrap: anywhere; min-width: 0; }
-.c-bar { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; align-items: center; gap: 6px; min-width: 0; }
+.c-bar { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; align-items: center; gap: 5px; min-width: 0; }
+.c-bar .strip { height: 8px; }
 .c-count {
   font: 500 11.5px/1.2 "JetBrains Mono", monospace;
   color: var(--muted);
@@ -850,27 +775,6 @@ header {
 .c-away-item { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; }
 .c-away-item + .c-away-item::before { content: "·"; margin: 0 6px 0 4px; }
 .c-away-item strong { color: var(--text); font-weight: 600; }
-.c-head {
-  font: 700 13px/1.15 "Space Grotesk", sans-serif;
-  text-transform: uppercase;
-  letter-spacing: .05em;
-  color: var(--muted);
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  margin: 0 0 8px;
-}
-.c-tag {
-  font: 500 10px/1 "JetBrains Mono", monospace;
-  color: var(--amber);
-  background: var(--amber-soft);
-  padding: 2px 5px;
-  border-radius: 4px;
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-.c-jrow .c-who { display: none; flex: 1 1 100%; }
-.c-jrow.expanded .c-who { display: block; }
 #compact.has-hl .seg:not(.hl) { opacity: 0.3; }
 .oma-graph { max-width: 100%; }
 @media (max-width: 640px) {
@@ -910,56 +814,12 @@ header {
   .alloc { grid-template-columns: 28px minmax(0, 1fr) auto; gap: 4px 6px; }
   .jrow { gap: 3px 10px; padding: 7px 9px 7px 10px; }
   .jrow-main { flex-basis: 100%; }
-  .block-top { align-items: flex-start; }
-  .block-title-wrap { flex-direction: column; align-items: flex-start; gap: 3px; flex: 1 1 auto; }
-  .block-kind { line-height: 1.25; }
-  .block-sub { display: none; }
   .log-panel > summary { padding: 10px 12px; gap: 8px; flex-wrap: wrap; }
   .log-body { padding: 10px 12px 12px; }
   .log-search { min-width: 0; width: 100%; }
   .log-filters { flex-wrap: wrap; }
-  .log-table thead { display: none; }
-  .log-table, .log-table tbody { display: block; width: 100%; }
-  .log-table tr {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    gap: 3px 8px;
-    padding: 8px 0;
-    border-bottom: 1px solid var(--line);
-  }
-  .log-table td {
-    display: block;
-    padding: 0;
-    border: none;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .log-table td:nth-child(1) { grid-column: 3; grid-row: 1; color: var(--muted); font-size: 10.5px; text-align: right; }
-  .log-table td:nth-child(2) { grid-column: 1; grid-row: 1; }
-  .log-table td:nth-child(3) { grid-column: 2; grid-row: 1; font-weight: 600; }
-  .log-table td:nth-child(4) { display: none; }
-  .log-table td:nth-child(5) { grid-column: 1; grid-row: 2; color: var(--muted); font-size: 10.5px; }
-  .log-table td:nth-child(6) { grid-column: 3; grid-row: 2; color: var(--muted); font-size: 10.5px; text-align: right; }
-  .log-table td:nth-child(7) { grid-column: 2; grid-row: 2; color: var(--muted); font-size: 10.5px; }
-  .log-table td:nth-child(8) { grid-column: 1 / -1; grid-row: 3; color: var(--muted); font-size: 10.5px; white-space: normal; overflow-wrap: break-word; }
-  .log-table td:nth-child(3) { white-space: normal; overflow-wrap: break-word; }
   #chain-svg { display: none; }
 }
-.log-table th {
-  text-align: left;
-  color: var(--muted);
-  font-weight: 500;
-  padding: 5px 8px;
-  border-bottom: 1px solid var(--line);
-}
-.log-table td {
-  padding: 6px 8px;
-  border-bottom: 1px solid var(--line);
-  vertical-align: top;
-}
-.log-table tr:last-child td { border-bottom: none; }
 .st-badge {
   display: inline-block;
   padding: 2px 6px;
@@ -970,6 +830,80 @@ header {
 .st-badge.failed, .st-badge.lost { background: var(--red-soft); color: var(--red); }
 .st-badge.cancelled { background: var(--amber-soft); color: var(--amber); }
 .st-badge.running, .st-badge.queued { background: var(--track); color: var(--muted); }
+/* Machine controls: small, in one order. Sleep and Auto share a box. */
+.ctls { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+/* A stopped machine: only Use for jobs, in the paused colour. */
+.wake-btn.use-btn { color: var(--paused); background: var(--paused-soft); border-color: color-mix(in srgb, var(--paused) 40%, transparent); }
+.sleep-box {
+  display: inline-flex;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  overflow: hidden;
+}
+.sleep-box .wake-btn { border: none; border-radius: 0; }
+.sleep-box .wake-btn + .wake-btn { border-left: 1px solid var(--line); }
+/* Feature pills: the same small tag in running rows, the queue and the log. */
+.pill {
+  font: 500 10px/1 "JetBrains Mono", monospace;
+  color: var(--muted);
+  border: 1px solid var(--line);
+  background: var(--bg);
+  padding: 2px 5px;
+  border-radius: 4px;
+  white-space: nowrap;
+  align-self: center;
+}
+.jsize { white-space: nowrap; }
+.jrow:focus-visible, .q-line:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.jrow-why, .q-why { color: var(--accent-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.jrow-meta .jrow-why, .jrow-meta .q-why { flex: 0 1 auto; max-width: 100%; }
+/* A job's details, under its row once clicked. */
+.jdetails {
+  display: none;
+  flex: 1 1 100%;
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--track);
+  font: 500 11px/1.4 "JetBrains Mono", monospace;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 3px 12px;
+  cursor: text;
+  min-width: 0;
+}
+.expanded > .jdetails { display: grid; }
+.jdetails dt { color: var(--muted); }
+.jdetails dd { margin: 0; color: var(--text); overflow-wrap: anywhere; min-width: 0; }
+.jdetails .jd-cmd code { font: inherit; white-space: pre-wrap; word-break: break-all; }
+.jdetails .jd-why { color: var(--accent-text); }
+.jdetails .jd-dim { color: var(--muted); }
+/* What Desktop mode keeps for the person, hatched at the end of a strip. */
+.keep {
+  flex: 0 0 auto;
+  margin-left: auto;
+  height: 100%;
+  background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--muted) 45%, transparent) 0 2px, transparent 2px 5px);
+}
+/* The queue in the full view: job rows like the running ones. */
+.q-list .jrow.q-item { padding: 7px 10px 7px 12px; }
+.log-list { display: flex; flex-direction: column; gap: 4px; }
+.c-jobs { grid-column: 1 / -1; margin: 2px 0 2px; }
+@media (max-width: 640px) {
+  .jdetails { grid-template-columns: minmax(0, 1fr); gap: 1px; }
+  .jdetails dd { margin-bottom: 4px; }
+}
+.ev-row { border-left-color: var(--amber); cursor: default; }
+.ev-text { font: 500 12px/1.35 "Inter", sans-serif; overflow-wrap: anywhere; min-width: 0; }
+.ev-x {
+  font: 600 13px/1 "Inter", sans-serif;
+  width: 22px; height: 22px;
+  border-radius: 4px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.ev-x:hover { color: var(--text); border-color: var(--muted); }
 </style>
 </head>
 <body>
@@ -1024,23 +958,7 @@ header {
           <button type="button" class="f-btn" data-state="cancelled">Cancelled</button>
         </div>
       </div>
-      <div style="overflow-x:auto">
-        <table class="log-table">
-          <thead>
-            <tr>
-              <th>Time</th>
-              <th>State</th>
-              <th>Job</th>
-              <th>Who / Project</th>
-              <th>Machine</th>
-              <th>Duration</th>
-              <th>Peak RAM</th>
-              <th>Reason</th>
-            </tr>
-          </thead>
-          <tbody id="log-tbody"></tbody>
-        </table>
-      </div>
+      <div class="log-list" id="log-list"></div>
     </div>
   </details>
 </div>
@@ -1185,6 +1103,47 @@ document.addEventListener('click', async (e) => {
   btn.setAttribute('aria-pressed', String(!on));
   btn.disabled = false;
 }, true);
+// The Desktop toggle, as takt machine set --desktop on|off.
+document.addEventListener('click', async (e) => {
+  const btn = e.target.closest('.wake-btn[data-desktop]');
+  if (!btn) return;
+  const on = btn.getAttribute('aria-pressed') !== 'true';
+  const name = btn.dataset.desktop;
+  btn.disabled = true;
+  btn.setAttribute('aria-pressed', String(on));
+  try {
+    const { ok, out } = await postJSON('/api/desktop', { machine: name, on });
+    if (ok) {
+      patchMachine(name, { desktop_on: on });
+      return;
+    }
+    btn.title = out.error || 'Desktop failed';
+  } catch (err) {
+    btn.title = 'Desktop failed';
+  }
+  btn.setAttribute('aria-pressed', String(!on));
+  btn.disabled = false;
+}, true);
+// Sleep now, as takt sleep <machine>.
+document.addEventListener('click', async (e) => {
+  const btn = e.target.closest('.wake-btn[data-sleep]');
+  if (!btn) return;
+  const name = btn.dataset.sleep;
+  btn.disabled = true;
+  btn.textContent = 'Sleeping…';
+  try {
+    const { ok, out } = await postJSON('/api/sleep', { machine: name });
+    if (ok) {
+      patchMachine(name, { asleep_since: new Date().toISOString(), state: 'asleep' });
+      return;
+    }
+    btn.title = out.error || 'Sleep failed';
+  } catch (err) {
+    btn.title = 'Sleep failed';
+  }
+  btn.textContent = 'Sleep';
+  btn.disabled = false;
+}, true);
 // Open or close a machine's Can't auto-sleep card.
 const powerOpen = new Set((params.get('power') || '').split(',').filter(Boolean));
 const powerUi = new Map(); // machine -> { busy, msg, copied, copiedAt }: survives redraws
@@ -1257,20 +1216,44 @@ document.addEventListener('click', async (e) => {
   powerUi.set(name, ui);
   if (lastStatus) render(lastStatus);
 }, true);
-// sleepCtl is a machine's Auto-sleep toggle when Takt can sleep and wake
-// it, a "Can't auto-sleep" button that opens the reason and the fix when it
-// is online and can't, and nothing on the coordinator's own machine, which
-// never sleeps.
-function sleepCtl(m) {
-  if (m.ssh_host === 'local' || m.name === 'local') return '';
-  if (!m.sleep_why_not) {
-    const on = !!m.auto_sleep;
-    const tip = on ? 'On: Takt sleeps it after 30 idle minutes and wakes it for work' : 'Off: Takt never puts it to sleep. Turn on to sleep it after 30 idle minutes and wake it for work';
-    return `<button class="wake-btn" type="button" data-autosleep="${esc(m.name)}" aria-pressed="${on}" title="${esc(tip)}">Auto-sleep</button>`;
+// A machine's controls, small and always in one order: the Sleep and Auto
+// box (Wake in Sleep's place while it sleeps), Desktop, then Stop using. A
+// machine Takt can't sleep shows a small Can't auto-sleep label instead of
+// the box, which opens the card with the fix. The coordinator's own machine
+// never sleeps, so it has neither.
+function machineCtls(m) {
+  const { asleep } = machineState(m);
+  const local = m.ssh_host === 'local' || m.name === 'local';
+  let sleep = '';
+  if (!local) {
+    const auto = !m.sleep_why_not ? autoBtn(m) : '';
+    if (asleep) {
+      sleep = `<span class="sleep-box"><button class="wake-btn" type="button" data-wake="${esc(m.name)}" title="Wake it now with a magic packet">Wake</button>${auto}</span>`;
+    } else if (!m.sleep_why_not) {
+      const busy = (m.running_jobs || 0) > 0;
+      const tip = busy ? 'It runs jobs: it can sleep once they finish' : 'Put it to sleep now; Takt wakes it when work needs it';
+      const now = m.online ? `<button class="wake-btn" type="button" data-sleep="${esc(m.name)}"${busy ? ' disabled' : ''} title="${esc(tip)}">Sleep</button>` : '';
+      sleep = `<span class="sleep-box">${now}${auto}</span>`;
+    } else if (m.online) {
+      const open = powerOpen.has(m.name);
+      sleep = `<button class="wake-btn cant-sleep" type="button" data-power="${esc(m.name)}" aria-expanded="${open}" title="Why, and how to fix it">Can't auto-sleep</button>`;
+    }
   }
-  if (!m.online) return '';
-  const open = powerOpen.has(m.name);
-  return `<button class="wake-btn cant-sleep" type="button" data-power="${esc(m.name)}" aria-expanded="${open}" title="Why, and how to fix it">Can't auto-sleep</button>`;
+  return `<span class="ctls">${sleep}${desktopBtn(m)}${stopCtl(m)}</span>`;
+}
+// Auto is the auto-sleep toggle: pressed and quietly filled when on.
+function autoBtn(m) {
+  const on = !!m.auto_sleep;
+  const tip = on ? 'Auto-sleep on: Takt sleeps it after 30 idle minutes and wakes it for work' : 'Auto-sleep off: Takt never puts it to sleep. Turn on to sleep it after 30 idle minutes and wake it for work';
+  return `<button class="wake-btn" type="button" data-autosleep="${esc(m.name)}" aria-pressed="${on}" title="${esc(tip)}">Auto</button>`;
+}
+// Desktop says someone uses the machine: Takt keeps cores and memory free
+// for them and runs jobs there at the lowest priority.
+function desktopBtn(m) {
+  const on = !!m.desktop_on;
+  const keep = on ? `${m.desktop_cores || 0} ${m.desktop_cores === 1 ? 'core' : 'cores'} and ${fmtMem(m.desktop_mem_mb || 0)}` : '';
+  const tip = on ? `Desktop: someone uses it. Takt keeps ${keep} free for them and runs jobs here at the lowest priority` : 'Off: jobs may use all of it. Turn on when someone works at it, to keep it responsive';
+  return `<button class="wake-btn" type="button" data-desktop="${esc(m.name)}" aria-pressed="${on}" title="${esc(tip)}">Desktop</button>`;
 }
 // sentence turns a probe's reason into a sentence: "a; b" reads "A, and b.".
 function sentence(s) {
@@ -1305,12 +1288,13 @@ function powerCardHTML(m) {
     <div class="pc-foot"><button class="wake-btn" type="button" data-check-again="${esc(m.name)}"${ui.busy ? ' disabled' : ''}>Check again</button><span class="pc-status" role="status">${esc(ui.msg || 'After the fix, check again.')}</span></div>
   </div>`;
 }
-// stopCtl is a machine's Stop using button, or, once stopped, since when
-// and Use for jobs.
+// stopCtl is a machine's Stop using button, or, once stopped, Use for jobs
+// (in the paused colour; since when it stopped is in its tooltip). It is
+// the rightmost control.
 function stopCtl(m) {
   const { paused } = machineState(m);
   if (paused) {
-    return `<span class="paused-tag">stopped since ${esc(fmtHHMM(m.paused_since))}</span><button class="wake-btn" type="button" data-resume="${esc(m.name)}" title="Run jobs here again">Use for jobs</button>`;
+    return `<button class="wake-btn use-btn" type="button" data-resume="${esc(m.name)}" title="${esc(`Stopped since ${fmtHHMM(m.paused_since)}: Takt runs nothing here. Run jobs here again`)}">Use for jobs</button>`;
   }
   return m.online ? `<button class="wake-btn" type="button" data-pause="${esc(m.name)}" title="Run nothing here: the jobs running here go back to the queue and run elsewhere">Stop using</button>` : '';
 }
@@ -1359,13 +1343,6 @@ const cleanName = (j) => {
   }
   return j.id.slice(-8);
 };
-const pinExplain = (j) => {
-  if (j.here) return '--here, set by the submitter';
-  if (j.pin_machine) return `--machine ${j.pin_machine} (operator)`;
-  const feats = ((j.needs && j.needs.features) || []).filter(f => f !== 'local' && !f.startsWith('on:'));
-  if (feats.length) return `needs ${feats.join(',')}, set by the submitter`;
-  return '';
-};
 // The project a job comes from. An agent's worktree
 // (takt/.claude/worktrees/agent-1f2e...) names its repository, not itself.
 const projectOf = (j) => {
@@ -1373,8 +1350,18 @@ const projectOf = (j) => {
   if (wt) return dirBase(wt[1]);
   return j.project || dirBase(j.work_dir);
 };
+// Who asked for a job: the harness by its short name ("Claude" for Claude
+// Code), and the session it came from (a herdr pane), which only the
+// details show.
+const harnessNames = { 'Claude Code': 'Claude' };
+function requester(j) {
+  const raw = String(j.requested_by || '').trim();
+  const m = raw.match(/^(.*?)\s*\(([^()]*)\)$/);
+  const name = m ? m[1] : raw;
+  return { name, short: harnessNames[name] || name, session: m ? m[2] : '' };
+}
 const whoLine = (j) => {
-  const who = j.requested_by || '';
+  const who = requester(j).short;
   const folder = projectOf(j);
   if (who && folder) return `${who} · ${folder}`;
   return who || folder || '';
@@ -1386,53 +1373,6 @@ const shortMachine = (m, name) => (m && (m.ssh_host === 'local' || m.name === 'l
 function ownFeatures(j, m) {
   const implied = new Set(['local', m && m.os, m && m.arch, m && m.os === 'darwin' ? 'macos' : ''].filter(Boolean));
   return ((j.needs && j.needs.features) || []).filter(x => !implied.has(x) && !x.startsWith('on:'));
-}
-
-function renderEventLog(st) {
-  const recent = (st && st.recent) || [];
-  const q = (document.getElementById('log-search').value || '').trim().toLowerCase();
-  const filtered = recent.filter(j => {
-    if (logFilterState !== 'all') {
-      if (logFilterState === 'failed' && j.state !== 'failed' && j.state !== 'lost') return false;
-      if (logFilterState !== 'failed' && j.state !== logFilterState) return false;
-    }
-    if (!q) return true;
-    const hay = `${cleanName(j)} ${j.project||''} ${j.machine||''} ${j.requested_by||''} ${j.work_dir||''} ${j.reason||''} ${j.state||''}`.toLowerCase();
-    return hay.includes(q);
-  });
-  document.getElementById('log-count').textContent = `${filtered.length} ${logFilterState === 'failed' ? 'failed' : logFilterState === 'all' ? 'recent' : logFilterState} of the last ${recent.length} jobs`;
-  const tbody = document.getElementById('log-tbody');
-  const byName = new Map(((st && st.machines) || []).map(m => [m.name, m]));
-  if (!filtered.length) {
-    setHTML(tbody, `<tr><td colspan="8" style="color:var(--muted)">No matching jobs</td></tr>`);
-    return;
-  }
-  setHTML(tbody, filtered.map(j => {
-    const t = fmtHHMMSS(j.ended_at && !j.ended_at.startsWith('0001') ? j.ended_at : (j.started_at && !j.started_at.startsWith('0001') ? j.started_at : j.created_at));
-    let dur = '-';
-    if (j.started_at && !j.started_at.startsWith('0001')) {
-      const endMs = (j.ended_at && !j.ended_at.startsWith('0001')) ? Date.parse(j.ended_at) : Date.now();
-      dur = fmtDur(Math.max(0, (endMs - Date.parse(j.started_at)) / 1000));
-    }
-    const askedMem = (j.needs && j.needs.mem_mb) ? fmtMem(j.needs.mem_mb) : '';
-    const peak = j.peak_mem_mb
-      ? (askedMem ? `${fmtMem(j.peak_mem_mb)} / ${askedMem}` : fmtMem(j.peak_mem_mb))
-      : (askedMem ? `- / ${askedMem}` : '-');
-    const cpuPart = j.avg_cpu_cores ? ` · ${j.avg_cpu_cores.toFixed(1)}/${(j.needs && j.needs.cores) || 1}c` : '';
-    const reason = j.sizing_hint || j.reason || (j.state === 'done' ? 'exit 0' : `exit ${j.exit_code}`);
-    const who = whoLine(j);
-    const proj = projTag(j, cleanName(j), who);
-    return `<tr title="${esc(j.command)}">
-      <td>${esc(t)}</td>
-      <td><span class="st-badge ${esc(j.state)}">${esc(j.state)}</span></td>
-      <td>${esc(cleanName(j))}${proj}</td>
-      <td>${esc(who || '-')}</td>
-      <td>${esc(shortMachine(byName.get(j.machine), j.machine) || '-')}</td>
-      <td>${esc(dur)}</td>
-      <td>${esc(peak + cpuPart)}</td>
-      <td>${esc(reason)}</td>
-    </tr>`;
-  }).join(''));
 }
 
 document.getElementById('log-search').addEventListener('input', () => { if (lastStatus) renderEventLog(lastStatus); });
@@ -1644,16 +1584,16 @@ function renderOmaStrip(m) {
   const staleTag = !m.online ? `<span class="stale-tag">${asOf ? `as of ${esc(asOf)}` : 'last known'}</span>` : '';
 
   let html = staleTag + `
-    <span class="oma-mod" title="CPU: ${cpuTot}% (${Math.round(t.cpu_user_pct||0)}% user, ${Math.round(t.cpu_sys_pct||0)}% sys) · load ${loadStr} · Takt reserved ${m.reserved_cores}/${m.cores} cores">
+    <span class="oma-mod" title="CPU: ${cpuTot}% (${Math.round(t.cpu_user_pct||0)}% user, ${Math.round(t.cpu_sys_pct||0)}% system) · load ${loadStr}">
       ${stackLbl('CPU')}
       ${svgHistoryGraph([cpuU, cpuS], ['var(--oma-s1)', 'var(--oma-s2)'], { ceiling: 100, width: 42, height: 22 })}
-      <span class="oma-fig"><strong>${cpuTot}%</strong><span class="sub">${m.reserved_cores}/${m.cores}c · ld ${loadStr}</span></span>
+      <span class="oma-fig"><strong>${cpuTot}%</strong><span class="sub">load ${loadStr}</span></span>
     </span>
     <span class="oma-sep"></span>
-    <span class="oma-mod" title="Memory: ${fmtMem(usedMemMB)}/${fmtMem(m.mem_total_mb)} used (${fmtMem(m.mem_avail_mb)} free) · Takt reserved ${fmtMem(m.reserved_mem_mb)}${m.os==='linux' ? ' · PSI ' + (m.mem_psi||0).toFixed(1) + '%' : ''}">
+    <span class="oma-mod" title="Memory: ${fmtMem(usedMemMB)}/${fmtMem(m.mem_total_mb)} used (${fmtMem(m.mem_avail_mb)} free)${m.os==='linux' ? ' · pressure ' + (m.mem_psi||0).toFixed(1) + '% (time some tasks waited for memory)' : ''}">
       ${stackLbl('MEM')}
       ${svgHistoryGraph([memP], ['var(--oma-s1)'], { ceiling: 100, width: 42, height: 22 })}
-      <span class="oma-fig ${psiCls}"><strong>${memPct}% · ${fmtMem(m.mem_avail_mb)} free</strong><span class="sub">${fmtMem(m.reserved_mem_mb)} res${m.os==='linux' ? ' · PSI ' + (m.mem_psi||0).toFixed(1) + '%' : ''}</span></span>
+      <span class="oma-fig ${psiCls}"><strong>${memPct}% · ${fmtMem(m.mem_avail_mb)} free</strong>${m.os==='linux' ? `<span class="sub">pressure ${(m.mem_psi||0).toFixed(1)}%</span>` : ''}</span>
     </span>`;
 
   // Every card: the history graph is the first one's (the telemetry ring
@@ -1693,7 +1633,7 @@ function renderOmaStrip(m) {
       ${svgMirrorGraph(netTx, netRx, 'var(--oma-s2)', 'var(--oma-s1)', { width: 36, height: 22, floor: 10240 })}
       <span class="oma-fig"><strong>↓ ${fmtRate(t.net_rx_bps)}</strong><span class="sub">↑ ${fmtRate(t.net_tx_bps)}</span></span>
     </span>
-    <span class="oma-toggle">${isOpen ? '▴ Hide' : '▾ Stats'}</span>`;
+    <span class="oma-toggle">${isOpen ? 'Hide' : 'Stats'}</span>`;
   return html;
 }
 
@@ -1800,7 +1740,7 @@ function renderOmaDrawer(m) {
   return cpuCard + memCard + gpuCard + ioCard + procCard;
 }
 
-// What the dashboard says about one running job: its size, who asked, and where it runs.
+// What the dashboard says about one running job: its size and where it runs.
 function jobFacts(j, m, nowMs) {
   const needs = j.needs || {};
   const cores = Math.max(1, j.reserved_cores || needs.cores || 1);
@@ -1810,79 +1750,220 @@ function jobFacts(j, m, nowMs) {
     j, cores, mem,
     label: cleanName(j),
     elapsed: started ? Math.max(0, (nowMs - started) / 1000) : 0,
-    where: whereItRuns(j, m),
+    // In the live checkout: --here, or a job that shipped no snapshot.
+    here: !!j.here || (!j.container && !j.snapshot_ref),
     m,
     pcls: prioCls[j.priority] || 'p1',
   };
-}
-
-// Where a job runs, from what the job and machine say today.
-function whereItRuns(j, m) {
-  if (j.container) return '';
-  if (j.here || !j.snapshot_ref) return 'here';
-  if (m.os === 'darwin') return 'macOS VM';
-  return 'host';
 }
 
 function segHTML(f, value, total, unit) {
   const pct = Math.max(0, value / total * 100);
   return `<span class="seg ${f.pcls}" data-job-id="${esc(f.j.id)}" style="width:${pct.toFixed(3)}%" title="${esc(`${f.label}: ${unit}`)}"></span>`;
 }
-
-// One bar per resource: each job's reservation as a segment. The stats strip
-// above already shows what the machine really uses.
-function renderAlloc(m, rows) {
+// What Desktop mode keeps for the person at the machine, hatched at the end
+// of its strip.
+function keepHTML(value, total, what) {
+  if (!(value > 0)) return '';
+  const pct = Math.max(0, value / total * 100);
+  return `<span class="keep" style="width:${pct.toFixed(3)}%" title="${esc(what)} kept free for the person using it (Desktop)"></span>`;
+}
+// A machine's two reservation strips: each job a segment, the Desktop share
+// hatched at the end.
+function allocParts(m, rows) {
   const resMem = rows.reduce((a, f) => a + f.mem, 0);
   const resCores = rows.reduce((a, f) => a + f.cores, 0);
   // Scale to the larger of capacity and reservations, so an overcommitted strip still fits.
   const memTotal = Math.max(1, m.mem_total_mb || 0, resMem);
   const coreTotal = Math.max(1, m.cores || 0, resCores);
-  const memSegs = rows.map(f => segHTML(f, f.mem, memTotal, fmtMem(f.mem))).join('');
-  const coreSegs = rows.map(f => segHTML(f, f.cores, coreTotal, `${f.cores}c`)).join('');
-  return `
-    <span class="alloc-lbl">CPU</span>
-    <div class="strip" aria-label="cores reserved by job">${coreSegs}</div>
-    <span class="alloc-cap"><strong>${resCores}</strong> / ${m.cores || 0} cores reserved</span>
-    <span class="alloc-lbl">MEM</span>
-    <div class="strip" aria-label="memory reserved by job">${memSegs}</div>
-    <span class="alloc-cap"><strong>${fmtMem(resMem)}</strong> / ${fmtMem(m.mem_total_mb)} reserved</span>`;
+  const keepCores = m.desktop_on ? (m.desktop_cores || 0) : 0;
+  const keepMem = m.desktop_on ? (m.desktop_mem_mb || 0) : 0;
+  return {
+    resMem, resCores, keepCores, keepMem,
+    coreSegs: rows.map(f => segHTML(f, f.cores, coreTotal, `${f.cores} ${f.cores === 1 ? 'core' : 'cores'}`)).join('') + keepHTML(keepCores, coreTotal, `${keepCores} ${keepCores === 1 ? 'core' : 'cores'}`),
+    memSegs: rows.map(f => segHTML(f, f.mem, memTotal, fmtMem(f.mem))).join('') + keepHTML(keepMem, memTotal, fmtMem(keepMem)),
+  };
 }
 
-// The project tag, unless the job's name or requester line already names it.
-function projTag(j, label, who) {
-  const name = projectOf(j);
-  const p = name.toLowerCase();
-  if (!p || label.toLowerCase().includes(p) || (who || '').toLowerCase().includes(p)) return '';
-  return `<span class="proj-tag">${esc(name)}</span>`;
+// One bar per resource: each job's reservation as a segment. The stats strip
+// above already shows what the machine really uses.
+function renderAlloc(m, rows) {
+  const a = allocParts(m, rows);
+  return `
+    <span class="alloc-lbl">CPU</span>
+    <div class="strip" aria-label="cores reserved by job">${a.coreSegs}</div>
+    <span class="alloc-cap"><strong>${a.resCores}</strong> / ${m.cores || 0} cores reserved</span>
+    <span class="alloc-lbl">MEM</span>
+    <div class="strip" aria-label="memory reserved by job">${a.memSegs}</div>
+    <span class="alloc-cap"><strong>${fmtMem(a.resMem)}</strong> / ${fmtMem(m.mem_total_mb)} reserved</span>`;
+}
+
+// A job's size as its row says it: "2 cores 6G".
+function sizeHTML(cores, mem) {
+  return `<span class="jsize"><strong>${cores}</strong> ${cores === 1 ? 'core' : 'cores'} <strong>${fmtMem(mem)}</strong></span>`;
+}
+// The features a job asked for, as pills: here first, then what its machine
+// doesn't already say (see ownFeatures).
+function featurePills(j, m, here) {
+  const tags = here ? ['here'] : [];
+  ownFeatures(j, m).forEach(x => { if (!tags.includes(x)) tags.push(x); });
+  return tags.map(t => `<span class="pill">${esc(t)}</span>`).join('');
+}
+const isSet = (iso) => !!iso && !iso.startsWith('0001');
+
+// A job's details, under its row once clicked: everything the row leaves
+// out, with the session that asked and the full reason it waits.
+function jobDetails(j, m) {
+  const needs = j.needs || {};
+  const rq = requester(j);
+  const rows = [];
+  const add = (k, v, cls) => { if (v) rows.push(`<dt>${esc(k)}</dt><dd${cls ? ` class="${cls}"` : ''}>${v}</dd>`); };
+  add('Command', `<code>${esc(j.command)}</code>`, 'jd-cmd');
+  if (j.state === 'queued') add('Waits', esc(j.wait_reason || (j.after_job_id ? 'after ' + j.after_job_id : 'waiting')), 'jd-why');
+  add('Asked by', esc([rq.name, rq.session ? `session ${rq.session}` : ''].filter(Boolean).join(', ')));
+  const proj = projectOf(j);
+  add('Project', esc(proj) + (j.work_dir ? ` <span class="jd-dim">${esc(j.work_dir)}</span>` : ''));
+  const feats = (needs.features || []).filter(f => f !== 'local' && !f.startsWith('on:'));
+  if (j.here) feats.unshift('here');
+  add('Features', esc(feats.length ? feats.join(', ') : 'none'));
+  const where = j.machine ? shortMachine(m, j.machine) : (j.pin_machine ? `only ${j.pin_machine}` : '');
+  add('Machine', esc(where));
+  const cores = j.reserved_cores || needs.cores || 1;
+  const mem = j.reserved_mem_mb || j.mem_clamp_mb || needs.mem_mb || 512;
+  const asked = j.asked_cores && j.asked_cores !== cores ? ` (asked ${j.asked_cores} cores)` : '';
+  add('Reserved', esc(`${cores} ${cores === 1 ? 'core' : 'cores'} ${fmtMem(mem)}${asked}`));
+  let used = '';
+  if (j.peak_mem_mb || j.avg_cpu_cores) {
+    used = [j.peak_mem_mb ? `peak ${fmtMem(j.peak_mem_mb)}` : '', j.avg_cpu_cores ? `${j.avg_cpu_cores.toFixed(1)} cores on average` : ''].filter(Boolean).join(' · ');
+  } else if (j.state === 'running') {
+    used = 'measured when it ends';
+  }
+  add('Used', esc(used));
+  const times = [
+    isSet(j.created_at) ? `queued ${fmtHHMMSS(j.created_at)}` : '',
+    isSet(j.started_at) ? `started ${fmtHHMMSS(j.started_at)}` : '',
+    isSet(j.ended_at) ? `ended ${fmtHHMMSS(j.ended_at)}` : '',
+  ].filter(Boolean).join(' · ');
+  add('Times', esc(times));
+  if (['done', 'failed', 'cancelled', 'lost'].includes(j.state)) {
+    add('Exit', esc(`${j.state} · exit ${j.exit_code}${j.reason ? ' · ' + j.reason : ''}`));
+  }
+  add('Sizing', esc(j.sizing_hint || ''));
+  add('Memory', esc(j.clamp_note || ''));
+  add('Job', esc(j.id));
+  return `<dl class="jdetails">${rows.join('')}</dl>`;
+}
+
+// One way to show a job everywhere (running rows, the queue, the event
+// log): its priority, name, who asked and from which project, the pills of
+// what it asked for, then meta (size, time, reason) and, once clicked, its
+// details. It is a button: click, Enter or Space opens and closes them.
+function jobRow(j, o) {
+  const pcls = prioCls[j.priority] || 'p1';
+  const exp = expandedJobs.has(j.id);
+  const who = whoLine(j);
+  const after = o.after ? ` data-after="${esc(j.after_job_id || '')}"` : '';
+  return `<div class="jrow ${pcls}${o.cls ? ' ' + o.cls : ''}${exp ? ' expanded' : ''}" data-job-id="${esc(j.id)}"${after} tabindex="0" role="button" aria-expanded="${exp}">
+    <div class="jrow-main">
+      <span class="prio ${pcls}" title="${esc(prioHelp[j.priority] || '')}">${prioCode[j.priority] || 'P1'}</span>
+      <span class="jrow-name">${esc(cleanName(j))}</span>
+      ${who ? `<span class="jrow-who">${esc(who)}</span>` : ''}
+      ${featurePills(j, o.m, o.here)}
+    </div>
+    <div class="jrow-meta">${o.meta}</div>
+    ${jobDetails(j, o.m)}
+  </div>`;
 }
 
 function renderJobRow(f) {
-  const j = f.j;
-  const pc = prioCode[j.priority] || 'P1';
-  const phelp = prioHelp[j.priority] || '';
-  // The lane already says the machine, its OS and that it runs here.
-  const feats = ownFeatures(j, f.m);
-  const who = whoLine(j);
-  const pin = pinExplain(j);
-  const proj = projTag(j, f.label, who);
-  const tip = `${j.command}${who ? '\nRequested by: ' + who : ''}${pin ? '\nPinned: ' + pin : ''}`;
-  const exp = expandedJobs.has(j.id) ? ' expanded' : '';
-  return `<div class="jrow ${f.pcls}${exp}" data-job-id="${esc(j.id)}" data-after="${esc(j.after_job_id||'')}" title="${esc(tip)}">
+  return jobRow(f.j, {
+    m: f.m, here: f.here, after: true,
+    meta: `${sizeHTML(f.cores, f.mem)}<span>${fmtDur(f.elapsed)}</span>`,
+  });
+}
+
+// When a job entered the event log: when it ended, else started, else queued.
+const jobAt = (j) => isSet(j.ended_at) ? j.ended_at : (isSet(j.started_at) ? j.started_at : j.created_at);
+// Events dismissed here, hidden at once, before the next status drops them.
+const dismissedEvents = new Set();
+
+// The event log: finished jobs, and what went wrong on a machine in the
+// background (a download that failed and retries later), newest first and
+// mixed by time. Machine events show under All and Failed, each with an X
+// that dismisses it.
+function renderEventLog(st) {
+  const recent = (st && st.recent) || [];
+  const q = (document.getElementById('log-search').value || '').trim().toLowerCase();
+  const filtered = recent.filter(j => {
+    if (logFilterState !== 'all') {
+      if (logFilterState === 'failed' && j.state !== 'failed' && j.state !== 'lost') return false;
+      if (logFilterState !== 'failed' && j.state !== logFilterState) return false;
+    }
+    if (!q) return true;
+    const hay = `${cleanName(j)} ${j.project||''} ${j.machine||''} ${j.requested_by||''} ${j.work_dir||''} ${j.reason||''} ${j.state||''}`.toLowerCase();
+    return hay.includes(q);
+  });
+  const events = (logFilterState === 'all' || logFilterState === 'failed')
+    ? ((st && st.events) || []).filter(ev => !dismissedEvents.has(ev.id) && (!q || `${ev.machine||''} ${ev.text||''}`.toLowerCase().includes(q)))
+    : [];
+  const what = logFilterState === 'failed' ? 'failed' : logFilterState === 'all' ? 'recent' : logFilterState;
+  document.getElementById('log-count').textContent = `${filtered.length} ${what} of the last ${recent.length} jobs${events.length ? ` · ${events.length} machine ${events.length === 1 ? 'event' : 'events'}` : ''}`;
+  const list = document.getElementById('log-list');
+  const byName = new Map(((st && st.machines) || []).map(m => [m.name, m]));
+  if (!filtered.length && !events.length) {
+    setHTML(list, `<div class="tl-empty">No matching jobs</div>`);
+    return;
+  }
+  const entries = filtered.map(j => ({ at: Date.parse(jobAt(j)) || 0, html: () => logJobRow(j, byName.get(j.machine)) }))
+    .concat(events.map(ev => ({ at: Date.parse(ev.at) || 0, html: () => logEventRow(ev, byName.get(ev.machine)) })));
+  entries.sort((a, b) => b.at - a.at);
+  setHTML(list, entries.map(e => e.html()).join(''));
+}
+
+function logJobRow(j, m) {
+  let dur = '';
+  if (isSet(j.started_at)) {
+    const endMs = isSet(j.ended_at) ? Date.parse(j.ended_at) : Date.now();
+    dur = fmtDur(Math.max(0, (endMs - Date.parse(j.started_at)) / 1000));
+  }
+  const needs = j.needs || {};
+  const cores = j.reserved_cores || needs.cores || 1;
+  const mem = j.reserved_mem_mb || j.mem_clamp_mb || needs.mem_mb || 512;
+  const reason = j.reason || (j.state === 'done' ? '' : `exit ${j.exit_code}`);
+  const meta = `<span class="st-badge ${esc(j.state)}">${esc(j.state)}</span>`
+    + sizeHTML(cores, mem)
+    + (dur ? `<span>${esc(dur)}</span>` : '')
+    + (j.machine ? `<span>${esc(shortMachine(m, j.machine))}</span>` : '')
+    + `<span>${esc(fmtHHMMSS(jobAt(j)))}</span>`
+    + (reason ? `<span class="jrow-why" title="${esc(reason)}">${esc(reason)}</span>` : '');
+  return jobRow(j, { m, cls: 'log-row', meta });
+}
+
+// A machine event: what happened, on which machine and when, and an X.
+function logEventRow(ev, m) {
+  return `<div class="jrow ev-row" data-event-id="${esc(ev.id)}">
     <div class="jrow-main">
-      <span class="prio ${f.pcls}" title="${esc(phelp)}">${pc}</span>
-      <span class="jrow-name">${esc(f.label)}</span>${proj}
-      ${who ? `<span class="jrow-who">${esc(who)}</span>` : ''}
+      <span class="st-badge failed">machine</span>
+      <span class="ev-text">${esc(ev.text)}</span>
+      ${ev.machine ? `<span class="pill">${esc(shortMachine(m, ev.machine))}</span>` : ''}
     </div>
-    <div class="jrow-meta">
-      <span><strong>${f.cores}</strong> ${f.cores === 1 ? 'core' : 'cores'}</span>
-      <span><strong>${fmtMem(f.mem)}</strong> mem</span>
-      <span>${fmtDur(f.elapsed)}</span>
-      ${f.where ? `<span>${esc(f.where)}</span>` : ''}
-      ${feats.length ? `<span>${esc(feats.join(', '))}</span>` : ''}
-    </div>
-    <div class="cmd-full">${esc(j.command)}</div>
+    <div class="jrow-meta"><span>${esc(fmtHHMMSS(ev.at))}</span><button class="ev-x" type="button" data-dismiss="${esc(ev.id)}" aria-label="Dismiss" title="Dismiss">×</button></div>
   </div>`;
 }
+document.addEventListener('click', async (e) => {
+  const btn = e.target.closest && e.target.closest('.ev-x[data-dismiss]');
+  if (!btn) return;
+  const id = btn.dataset.dismiss;
+  dismissedEvents.add(id);
+  if (lastStatus) renderEventLog(lastStatus);
+  try {
+    const res = await fetch(`/api/events/${encodeURIComponent(id)}/dismiss`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Takt': '1' }, body: '{}' });
+    if (res.ok) return;
+  } catch (_) {}
+  // Not dismissed after all: show it again.
+  dismissedEvents.delete(id);
+  if (lastStatus) renderEventLog(lastStatus);
+}, true);
 
 // Segments and rows of the same job highlight together: hover previews, a tap pins.
 let hoverJob = '';
@@ -1912,10 +1993,6 @@ function applyHighlight() {
     const el = jobEl(ev);
     if (!el) return;
     const id = el.getAttribute('data-job-id');
-    if (el.classList.contains('jrow')) {
-      if (expandedJobs.has(id)) expandedJobs.delete(id); else expandedJobs.add(id);
-      el.classList.toggle('expanded', expandedJobs.has(id));
-    }
     pinnedJob = pinnedJob === id ? '' : id;
     if (!pinnedJob) hoverJob = ''; // a second tap clears it on touch screens, where hover sticks
     applyHighlight();
@@ -1932,32 +2009,26 @@ function machineState(m) {
   const offLabel = !m.online && !asleep ? (waitLogin ? `waiting for login since ${fmtHHMM(m.shut_down_at)}` : (offAt ? `offline since ${offAt}` : 'offline')) : '';
   const paused = !!(m.paused_since && !m.paused_since.startsWith('0001'));
   const st = m.state || (m.online ? (paused ? 'stopped' : 'ready') : 'offline');
-  const dotClass = st === 'ready' ? '' : (st === 'getting ready' || st === 'needs setup') ? 'warn' : st === 'asleep' ? 'asleep' : st === 'stopped' ? 'paused' : 'offline';
+  const dotClass = st === 'ready' ? '' : (st === 'getting ready' || st === 'needs setup') ? 'warn' : st === 'asleep' ? 'asleep' : st === 'stopped' ? 'paused' : waitLogin ? 'warn' : 'offline';
   return { offLabel, st, dotClass, waitLogin, asleep, paused };
 }
 
-// Compact view: one row per online machine with its reservations, the asleep
-// and offline machines folded into one line, then every running job in one list.
+// Compact view: one row per online machine (its controls, reservation bars
+// and job count) with its jobs right under it, drawn as in the full view;
+// the asleep and offline machines one line each.
 function renderCompact(running, machines, nowMs) {
   const byName = new Map(machines.map(m => [m.name, m]));
   const factsByMachine = new Map();
-  const all = running.map(j => {
+  running.forEach(j => {
     const f = jobFacts(j, byName.get(j.machine) || {}, nowMs);
     if (!factsByMachine.has(j.machine)) factsByMachine.set(j.machine, []);
     factsByMachine.get(j.machine).push(f);
-    return f;
   });
 
   const rowsHTML = machines.filter(m => m.online).map(m => {
-    const rows = factsByMachine.get(m.name) || [];
+    const rows = (factsByMachine.get(m.name) || []).sort((a, b) => (b.j.priority || 0) - (a.j.priority || 0) || b.elapsed - a.elapsed);
     const { st, dotClass } = machineState(m);
-    // Scale like renderAlloc: to the larger of capacity and reservations.
-    const resMem = rows.reduce((a, f) => a + f.mem, 0);
-    const resCores = rows.reduce((a, f) => a + f.cores, 0);
-    const memTotal = Math.max(1, m.mem_total_mb || 0, resMem);
-    const coreTotal = Math.max(1, m.cores || 0, resCores);
-    const coreSegs = rows.map(f => segHTML(f, f.cores, coreTotal, `${f.cores}c`)).join('');
-    const memSegs = rows.map(f => segHTML(f, f.mem, memTotal, fmtMem(f.mem))).join('');
+    const a = allocParts(m, rows);
     let stateTag = '';
     if (st === 'getting ready' || st === 'needs setup') {
       const ready = m.readiness || [];
@@ -1968,11 +2039,12 @@ function renderCompact(running, machines, nowMs) {
     const count = rows.length ? `<strong>${rows.length}</strong> ${rows.length === 1 ? 'job' : 'jobs'}` : (st === 'stopped' ? 'Stopped' : 'Idle');
     const card = powerCardHTML(m);
     return `<div class="c-mrow" data-machine="${esc(m.name)}">
-      <div class="c-id"><span class="dot ${dotClass}"></span><span class="c-name">${esc(machineLabel(m))}</span>${stateTag}${sleepCtl(m)}${stopCtl(m)}</div>
-      <div class="c-bar"><span class="alloc-lbl">CPU</span><div class="strip" aria-label="cores reserved by job">${coreSegs}</div><span class="alloc-cap" title="${resCores} of ${m.cores || 0} cores reserved"><strong>${resCores}</strong>/${m.cores || 0}c</span></div>
-      <div class="c-bar"><span class="alloc-lbl">MEM</span><div class="strip" aria-label="memory reserved by job">${memSegs}</div><span class="alloc-cap" title="${fmtMem(resMem)} of ${fmtMem(m.mem_total_mb)} reserved"><strong>${fmtMem(resMem)}</strong>/${fmtMem(m.mem_total_mb)}</span></div>
+      <div class="c-id"><span class="dot ${dotClass}"></span><span class="c-name">${esc(machineLabel(m))}</span>${stateTag}${machineCtls(m)}</div>
+      <div class="c-bar"><span class="alloc-lbl">CPU</span><div class="strip" aria-label="cores reserved by job">${a.coreSegs}</div><span class="alloc-cap" title="${a.resCores} of ${m.cores || 0} cores reserved"><strong>${a.resCores}</strong>/${m.cores || 0}</span></div>
+      <div class="c-bar"><span class="alloc-lbl">MEM</span><div class="strip" aria-label="memory reserved by job">${a.memSegs}</div><span class="alloc-cap" title="${fmtMem(a.resMem)} of ${fmtMem(m.mem_total_mb)} reserved"><strong>${fmtMem(a.resMem)}</strong>/${fmtMem(m.mem_total_mb)}</span></div>
       <div class="c-count">${count}</div>
       ${card ? `<div class="c-power">${card}</div>` : ''}
+      ${rows.length ? `<div class="c-jobs jobrows">${rows.map(renderJobRow).join('')}</div>` : ''}
     </div>`;
   }).join('');
 
@@ -1980,56 +2052,20 @@ function renderCompact(running, machines, nowMs) {
     const { offLabel, asleep, waitLogin, dotClass } = machineState(m);
     const name = `<strong>${esc(machineLabel(m))}</strong>`;
     if (asleep) {
-      return `<span class="c-away-item" data-machine="${esc(m.name)}"><span class="dot asleep"></span>${name} asleep <button class="wake-btn" type="button" data-wake="${esc(m.name)}">Wake</button>${sleepCtl(m)}${stopCtl(m)}</span>`;
+      return `<span class="c-away-item" data-machine="${esc(m.name)}"><span class="dot asleep"></span>${name} asleep ${machineCtls(m)}</span>`;
     }
-    return `<span class="c-away-item" data-machine="${esc(m.name)}"><span class="dot ${waitLogin ? 'warn' : dotClass}"></span>${name} ${esc(offLabel)}${sleepCtl(m)}${stopCtl(m)}</span>`;
+    return `<span class="c-away-item" data-machine="${esc(m.name)}"><span class="dot ${waitLogin ? 'warn' : dotClass}"></span>${name} ${esc(offLabel)}${machineCtls(m)}</span>`;
   }).join('');
 
-  all.sort((a, b) => (b.j.priority || 0) - (a.j.priority || 0) || b.elapsed - a.elapsed);
-  const jobsHTML = all.length ? all.map(f => {
-    const j = f.j;
-    // Tags only for the exceptions: running in the live checkout, or needing a feature.
-    const tags = [];
-    if (f.where === 'here') tags.push('here');
-    ownFeatures(j, f.m).forEach(x => { if (!tags.includes(x)) tags.push(x); });
-    const who = whoLine(j);
-    const tip = `${j.command}${who ? '\nRequested by: ' + who : ''}`;
-    const exp = expandedJobs.has(j.id) ? ' expanded' : '';
-    return `<div class="jrow c-jrow ${f.pcls}${exp}" data-job-id="${esc(j.id)}" title="${esc(tip)}">
-      <div class="jrow-main">
-        <span class="prio ${f.pcls}" title="${esc(prioHelp[j.priority] || '')}">${prioCode[j.priority] || 'P1'}</span>
-        <span class="jrow-name">${esc(f.label)}</span>
-        ${tags.map(t => `<span class="c-tag">${esc(t)}</span>`).join('')}
-      </div>
-      <div class="jrow-meta">
-        <span><strong>${esc(shortMachine(f.m, j.machine))}</strong></span>
-        <span><strong>${f.cores}</strong>c</span>
-        <span><strong>${fmtMem(f.mem)}</strong></span>
-        <span>${fmtDur(f.elapsed)}</span>
-      </div>
-      ${who ? `<div class="jrow-who c-who">${esc(who)}</div>` : ''}
-      <div class="cmd-full">${esc(j.command)}</div>
-    </div>`;
-  }).join('') : `<div class="tl-empty">No jobs running</div>`;
-
-  // Leave the compact view alone while someone selects text in it (a fix
-  // to copy by hand): redrawing would drop the selection.
-  const compactEl = document.getElementById('compact');
-  const sel = window.getSelection();
-  if (sel && !sel.isCollapsed && sel.rangeCount && compactEl.contains(sel.getRangeAt(0).commonAncestorContainer)) return;
-  compactEl.innerHTML = `
+  setHTML(document.getElementById('compact'), `
     <div class="c-machines">${rowsHTML}</div>
-    <div class="c-away">${awayHTML}</div>
-    <section>
-      <h2 class="c-head"><span>Running</span><span>${all.length}</span></h2>
-      <div class="jobrows">${jobsHTML}</div>
-    </section>`;
+    <div class="c-away">${awayHTML}</div>`);
 }
 
 // The queue. Jobs that wait for the same room (every machine they could use
-// is full) say it once at the top; each job then shows only its own size and
-// a reason only when it waits for something else. In the compact view each
-// job is one line that expands to its command, requester and full reason.
+// is full) say it once at the top; each job then says only its own short
+// reason, and its details the full one. In the compact view each job is one
+// line.
 function renderQueue(queued, nowMs) {
   const byRoom = new Map();
   queued.forEach(j => { if (j.wait_room) byRoom.set(j.wait_room, (byRoom.get(j.wait_room) || 0) + 1); });
@@ -2040,53 +2076,59 @@ function renderQueue(queued, nowMs) {
     : '';
   const compact = view === 'compact';
   return sharedHTML + queued.map(j => {
-    const pc = prioCode[j.priority] || 'P1';
     const pcls = prioCls[j.priority] || 'p1';
-    const phelp = prioHelp[j.priority] || '';
     const cores = (j.needs && j.needs.cores) || 1;
     const mem = (j.needs && j.needs.mem_mb) || 512;
     const waited = j.created_at ? Math.max(0, (nowMs - Date.parse(j.created_at)) / 1000) : 0;
-    const why = j.wait_reason || (j.after_job_id ? ('after ' + j.after_job_id.slice(-8)) : 'waiting');
+    const why = j.wait_short || j.wait_reason || (j.after_job_id ? ('after ' + j.after_job_id.slice(-8)) : 'waiting');
     const own = shared && j.wait_room === shared ? '' : why;
-    // The reason names the machine a pinned job waits for, so the size
-    // says only what the job asked for itself.
-    const tags = (j.here ? ['here'] : []).concat(ownFeatures(j, null));
-    const size = `${cores}c · ${fmtMem(mem)}${tags.length ? ' · ' + tags.join(', ') : ''}`;
-    const who = whoLine(j);
-    const label = cleanName(j);
-    const exp = expandedJobs.has(j.id) ? ' expanded' : '';
+    const whyHTML = own ? `<span class="q-why" title="${esc(j.wait_reason || own)}">${esc(own)}</span>` : '';
     if (compact) {
-      // "waits for mac-mini: its Linux VM has..." reads as "waits for mac-mini" on the line.
-      const short = /^(needs [^;]*; )?waits for [^:]+:/.test(own) ? own.slice(0, own.indexOf(':')) : own;
-      return `<div class="q-item q-line ${pcls}${exp}" data-job-id="${esc(j.id)}" data-after="${esc(j.after_job_id||'')}" title="${esc(j.command)}">
+      const exp = expandedJobs.has(j.id);
+      return `<div class="q-item q-line ${pcls}${exp ? ' expanded' : ''}" data-job-id="${esc(j.id)}" data-after="${esc(j.after_job_id||'')}" tabindex="0" role="button" aria-expanded="${exp}">
       <div class="q-line-main">
-        <span class="prio ${pcls}" title="${esc(phelp)}">${pc}</span>
-        <span class="q-line-name">${esc(label)}</span>
-        <span class="q-line-size">${esc(size)}</span>
+        <span class="prio ${pcls}" title="${esc(prioHelp[j.priority] || '')}">${prioCode[j.priority] || 'P1'}</span>
+        <span class="q-line-name">${esc(cleanName(j))}</span>
+        ${featurePills(j, null, !!j.here)}
+        ${sizeHTML(cores, mem)}
         <span class="q-line-wait">${fmtDur(waited)}</span>
-        ${short ? `<span class="q-line-why" title="${esc(own)}">${esc(short)}</span>` : ''}
+        ${whyHTML}
       </div>
-      <div class="q-detail">
-        ${who ? `<div class="q-detail-who">${esc(who)}</div>` : ''}
-        <div class="q-detail-why">${esc(why)}</div>
-      </div>
-      <div class="cmd-full">${esc(j.command)}</div>
+      ${jobDetails(j, null)}
     </div>`;
     }
-    const proj = projTag(j, label, who);
-    return `<div class="q-item ${pcls}${exp}" data-job-id="${esc(j.id)}" data-after="${esc(j.after_job_id||'')}" title="${esc(j.command)}">
-      <div class="block-top">
-        <span class="block-title-wrap"><span class="block-kind">${esc(label)}</span>${proj}</span>
-        <span class="prio ${pcls}" title="${esc(phelp)}">${pc}</span>
-      </div>
-      ${who ? `<div class="block-sub">${esc(who)}</div>` : ''}
-      <div class="block-meta"><span>${esc(size)}</span><span>wait ${fmtDur(waited)}</span></div>
-      ${own ? `<span class="chain-tag">${esc(own)}</span>` : `<div class="q-detail"><div class="q-detail-why">${esc(why)}</div></div>`}
-      <div class="cmd-full">${esc(j.command)}</div>
-    </div>`;
+    return jobRow(j, {
+      m: null, here: !!j.here, after: true, cls: 'q-item',
+      meta: `${sizeHTML(cores, mem)}<span>wait ${fmtDur(waited)}</span>${whyHTML}`,
+    });
   }).join('');
 }
 
+// Open or close a job's details: a click on its row (not inside the
+// details, where its command can be selected), or Enter or Space on it.
+function toggleJob(el) {
+  const id = el.getAttribute('data-job-id');
+  if (expandedJobs.has(id)) expandedJobs.delete(id); else expandedJobs.add(id);
+  const on = expandedJobs.has(id);
+  document.querySelectorAll(`.jrow[data-job-id="${CSS.escape(id)}"], .q-line[data-job-id="${CSS.escape(id)}"]`).forEach(r => {
+    r.classList.toggle('expanded', on);
+    r.setAttribute('aria-expanded', String(on));
+  });
+  requestAnimationFrame(drawChains);
+}
+const jobRowOf = (t) => (t && t.closest) ? t.closest('.jrow[data-job-id], .q-line[data-job-id]') : null;
+document.addEventListener('click', (e) => {
+  if (e.target.closest && e.target.closest('.jdetails')) return;
+  const el = jobRowOf(e.target);
+  if (el) toggleJob(el);
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter' && e.key !== ' ') return;
+  const el = jobRowOf(e.target);
+  if (!el || e.target !== el) return;
+  e.preventDefault();
+  toggleJob(el);
+});
 // setHTML redraws el only when its content changed, and never while someone
 // has text selected inside it: live updates come several times a second, and
 // rewriting a section drops the selection, so nothing could be copied.
@@ -2157,7 +2199,7 @@ function render(st) {
     const stateTag = (st === 'getting ready' || st === 'needs setup')
       ? `<span class="warn-tag">${esc(st)}</span>`
       : st === 'asleep'
-        ? `<span class="asleep-tag">asleep since ${esc(fmtHHMM(m.asleep_since))}</span><button class="wake-btn" type="button" data-wake="${esc(m.name)}">Wake</button>`
+        ? `<span class="asleep-tag">asleep since ${esc(fmtHHMM(m.asleep_since))}</span>`
         : '';
 
     setHTML(laneEl.querySelector('.lane-head'), `
@@ -2165,7 +2207,7 @@ function render(st) {
         <span class="dot ${dotClass}"></span>
         <span class="lane-titles">
           <span class="lane-name">${esc(machineLabel(m))}</span>
-          ${offLabel ? `<span class="offline-tag">${esc(offLabel)}</span>` : ''}${stateTag}${sleepCtl(m)}${stopCtl(m)}
+          ${offLabel ? `<span class="offline-tag">${esc(offLabel)}</span>` : ''}${stateTag}${machineCtls(m)}
         </span>
       </div>`);
 
@@ -2209,14 +2251,6 @@ function render(st) {
 
   const qEl = document.getElementById('q-list');
   setHTML(qEl, queued.length ? renderQueue(queued, nowMs) : `<div class="tl-empty">Queue empty</div>`);
-
-  document.querySelectorAll('.q-item[data-job-id]').forEach(el => {
-    el.onclick = () => {
-      const id = el.getAttribute('data-job-id');
-      if (expandedJobs.has(id)) { expandedJobs.delete(id); el.classList.remove('expanded'); }
-      else { expandedJobs.add(id); el.classList.add('expanded'); }
-    };
-  });
 
   renderEventLog(st);
   if (pinnedJob && !curRunSet.has(pinnedJob)) pinnedJob = '';
