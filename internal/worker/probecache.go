@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"takt.now/takt/internal/model"
+	"takt.now/takt/internal/paths"
 )
 
 // Detecting features, tools, and the package manager runs dozens of
@@ -36,11 +37,7 @@ type staticProbe struct {
 }
 
 func staticProbeCachePath() string {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		home = os.TempDir()
-	}
-	return filepath.Join(home, ".cache", "takt", "probe-static.json")
+	return filepath.Join(paths.DefaultCacheDir(), "probe-static.json")
 }
 
 // staticProbeKey changes whenever the takt binary changes, so a new release

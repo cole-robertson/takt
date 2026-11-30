@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"takt.now/takt/internal/model"
+	"takt.now/takt/internal/paths"
 	"takt.now/takt/internal/sched"
 	"takt.now/takt/internal/store"
 	"takt.now/takt/internal/worker"
@@ -70,10 +71,9 @@ const (
 	ReapGrace = 2 * time.Minute
 )
 
-func DefaultStateDir() string {
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".local", "state", "takt")
-}
+// DefaultStateDir is Takt's state directory on this OS (TAKT_STATE_DIR
+// moves it); see internal/paths.
+func DefaultStateDir() string { return paths.StateDir() }
 
 func SocketPath(stateDir string) string {
 	if stateDir == "" {

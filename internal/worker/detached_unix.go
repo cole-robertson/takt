@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+
+	"takt.now/takt/internal/paths"
 )
 
 func workerExecutable() (string, error) {
@@ -31,6 +33,7 @@ func spawnDetachedRunner(exe, dir, jobID string, attempt int, sealedSecrets stri
 		if sealedSecrets != "" {
 			args = append(args, "--setenv=TAKT_SEALED_SECRETS="+sealedSecrets)
 		}
+		args = append(args, overrideArgs()...)
 		args = append(args, "--", exe, "worker", "run-detached", dir)
 		if out, err := exec.Command("systemd-run", args...).CombinedOutput(); err != nil {
 			return fmt.Errorf("systemd-run detached: %w (%s)", err, string(out))
@@ -141,6 +144,16 @@ func isDetachedRunnerAlive(dir, jobID string, attempt int) bool {
 	return syscall.Kill(pid, 0) == nil
 }
 
+// overrideArgs pass TAKT_CACHE_DIR and TAKT_STATE_DIR on to a transient
+// unit, which starts from the user manager's environment, not the worker's.
+func overrideArgs() []string {
+	var out []string
+	for _, kv := range paths.Overrides() {
+		out = append(out, "--setenv="+kv)
+	}
+	return out
+}
+
 // detachProcess starts cmd in a session of its own so it outlives the SSH session.
 func detachProcess(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
@@ -152,11 +165,12 @@ func detachProcess(cmd *exec.Cmd) {
 func spawnPush(exe, req, dir string) error {
 	if hasSystemdUser() {
 		unit := "takt-push-" + strings.TrimSuffix(strings.TrimPrefix(filepath.Base(req), "push-"), ".json")
-		out, err := exec.Command("systemd-run", "--user", "--quiet", "--collect",
-			"--unit="+unit, "--slice=takt.slice",
+		args := append([]string{"--user", "--quiet", "--collect",
+			"--unit=" + unit, "--slice=takt.slice",
 			"--property=RuntimeMaxSec=1860",
-			"--description=Takt image push",
-			"--", exe, "worker", "push-image", req).CombinedOutput()
+			"--description=Takt image push"}, overrideArgs()...)
+		args = append(args, "--", exe, "worker", "push-image", req)
+		out, err := exec.Command("systemd-run", args...).CombinedOutput()
 		if err != nil {
 			return fmt.Errorf("systemd-run push: %w (%s)", err, strings.TrimSpace(string(out)))
 		}

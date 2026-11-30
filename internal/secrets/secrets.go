@@ -11,6 +11,8 @@ import (
 	"strings"
 
 	"golang.org/x/crypto/nacl/box"
+
+	"takt.now/takt/internal/paths"
 )
 
 type keyFile struct {
@@ -18,13 +20,9 @@ type keyFile struct {
 	Private string `json:"private"`
 }
 
-// DefaultWorkerKeyPath returns ~/.local/state/takt/worker.key.
+// DefaultWorkerKeyPath is worker.key in Takt's state directory.
 func DefaultWorkerKeyPath() string {
-	if dir := os.Getenv("TAKT_STATE_DIR"); dir != "" {
-		return filepath.Join(dir, "worker.key")
-	}
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".local", "state", "takt", "worker.key")
+	return filepath.Join(paths.StateDir(), "worker.key")
 }
 
 // EnsureWorkerKey loads or generates a NaCl X25519 keypair at keyPath (mode 0600)

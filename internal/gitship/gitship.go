@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"takt.now/takt/internal/filelock"
+	"takt.now/takt/internal/paths"
 )
 
 // RepoRoot returns the git top-level directory for dir.
@@ -142,15 +143,9 @@ func PushSnapshot(repoRoot, bareRepoPath, refName, commitSHA string) error {
 	return runGitEnv(repoRoot, os.Environ(), "push", "--no-verify", "--force", "-q", bareRepoPath, spec)
 }
 
-// WorkerCacheDir returns the OS cache directory for Takt (~/.cache/takt on Linux,
-// ~/Library/Caches/takt on macOS, %LOCALAPPDATA%\takt on Windows).
-func WorkerCacheDir() string {
-	if base, err := os.UserCacheDir(); err == nil && base != "" {
-		return filepath.Join(base, "takt")
-	}
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".cache", "takt")
-}
+// WorkerCacheDir is Takt's cache directory: clones, job checkouts, images
+// and build caches (TAKT_CACHE_DIR moves it; see internal/paths).
+func WorkerCacheDir() string { return paths.CacheDir() }
 
 // WorkerCheckout fetches refName from remoteURL into the worker's cached clone under cacheBase
 // and checks out a clean detached worktree for jobID.

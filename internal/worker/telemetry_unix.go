@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"takt.now/takt/internal/model"
+	"takt.now/takt/internal/paths"
 )
 
 type probeCounters struct {
@@ -35,11 +36,7 @@ type probeCounters struct {
 var counterMu sync.Mutex
 
 func countersPath() string {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return filepath.Join(os.TempDir(), "takt-probe-counters.json")
-	}
-	return filepath.Join(home, ".cache", "takt", "probe-counters.json")
+	return filepath.Join(paths.DefaultCacheDir(), "probe-counters.json")
 }
 
 func loadCounters() probeCounters {
