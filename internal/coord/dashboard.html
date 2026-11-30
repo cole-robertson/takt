@@ -903,6 +903,7 @@ header {
   color: var(--muted);
   cursor: pointer;
 }
+.ev-row .jrow-meta { align-items: center; }
 .ev-x:hover { color: var(--text); border-color: var(--muted); }
 </style>
 </head>
@@ -1886,6 +1887,9 @@ function renderJobRow(f) {
 const jobAt = (j) => isSet(j.ended_at) ? j.ended_at : (isSet(j.started_at) ? j.started_at : j.created_at);
 // Events dismissed here, hidden at once, before the next status drops them.
 const dismissedEvents = new Set();
+// Events whose Retry now was clicked: the button says it works on it until
+// a status without the event arrives.
+const retryingEvents = new Set();
 
 // The event log: finished jobs, and what went wrong on a machine in the
 // background (a download that failed and retries later), newest first and
@@ -1903,6 +1907,9 @@ function renderEventLog(st) {
     const hay = `${cleanName(j)} ${j.project||''} ${j.machine||''} ${j.requested_by||''} ${j.work_dir||''} ${j.reason||''} ${j.state||''}`.toLowerCase();
     return hay.includes(q);
   });
+  // A retried event that is gone needs no working button any more.
+  const live = new Set(((st && st.events) || []).map(ev => ev.id));
+  retryingEvents.forEach(id => { if (!live.has(id)) retryingEvents.delete(id); });
   const events = (logFilterState === 'all' || logFilterState === 'failed')
     ? ((st && st.events) || []).filter(ev => !dismissedEvents.has(ev.id) && (!q || `${ev.machine||''} ${ev.text||''}`.toLowerCase().includes(q)))
     : [];
@@ -1947,9 +1954,30 @@ function logEventRow(ev, m) {
       <span class="ev-text">${esc(ev.text)}</span>
       ${ev.machine ? `<span class="pill">${esc(shortMachine(m, ev.machine))}</span>` : ''}
     </div>
-    <div class="jrow-meta"><span>${esc(fmtHHMMSS(ev.at))}</span><button class="ev-x" type="button" data-dismiss="${esc(ev.id)}" aria-label="Dismiss" title="Dismiss">×</button></div>
+    <div class="jrow-meta"><span>${esc(fmtHHMMSS(ev.at))}</span>${ev.retryable ? retryBtn(ev) : ''}<button class="ev-x" type="button" data-dismiss="${esc(ev.id)}" aria-label="Dismiss" title="Dismiss">×</button></div>
   </div>`;
 }
+function retryBtn(ev) {
+  const busy = retryingEvents.has(ev.id);
+  return `<button class="wake-btn ev-retry" type="button" data-retry="${esc(ev.id)}"${busy ? ' disabled' : ''} title="Try it again now">${busy ? 'Retrying…' : 'Retry now'}</button>`;
+}
+document.addEventListener('click', async (e) => {
+  const btn = e.target.closest && e.target.closest('.ev-retry[data-retry]');
+  if (!btn) return;
+  const id = btn.dataset.retry;
+  retryingEvents.add(id);
+  if (lastStatus) renderEventLog(lastStatus);
+  let ok = false;
+  try {
+    const res = await fetch(`/api/events/${encodeURIComponent(id)}/retry`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Takt': '1' }, body: '{}' });
+    ok = res.ok;
+  } catch (_) {}
+  if (ok) return;
+  retryingEvents.delete(id);
+  if (lastStatus) renderEventLog(lastStatus);
+  const again = document.querySelector(`.ev-retry[data-retry="${CSS.escape(id)}"]`);
+  if (again) again.title = 'Retry failed';
+}, true);
 document.addEventListener('click', async (e) => {
   const btn = e.target.closest && e.target.closest('.ev-x[data-dismiss]');
   if (!btn) return;

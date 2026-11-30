@@ -33,7 +33,8 @@ import (
 //     the command, the session, the full wait reason or the exit
 //   - in the compact view a row per online machine with its jobs right under
 //     it, the asleep and offline machines one line each
-//   - machine events in the event log, with an X that dismisses them
+//   - machine events in the event log, with an X that dismisses them and,
+//     when retryable, Retry now
 //
 // Set TAKT_DASHBOARD_SHOTS to a directory to also save screenshots.
 func TestDashboardMobileNoHorizontalOverflow(t *testing.T) {
@@ -228,7 +229,7 @@ func TestDashboardMobileNoHorizontalOverflow(t *testing.T) {
 		raw, _ := json.Marshal(st)
 		var out map[string]any
 		_ = json.Unmarshal(raw, &out)
-		out["events"] = []map[string]any{{"id": "ev1", "machine": "gpu-box", "text": "Windows image download failed: connection reset; it tries again at 14:20", "at": now.Add(-30 * time.Second)}}
+		out["events"] = []map[string]any{{"id": "ev1", "machine": "gpu-box", "text": "Windows image download failed: connection reset; it tries again at 14:20", "at": now.Add(-30 * time.Second), "retryable": true}}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(out)
 	})
@@ -416,6 +417,18 @@ document.getElementById('f').addEventListener('load', () => {
       await new Promise(r => setTimeout(r, 30));
       copyOK = /polkit\.addRule/.test(clip) && clip.startsWith('sudo tee') && scope('thinkpad').querySelectorAll('.pc-copy')[1].textContent === 'Copied';
     }
+    // Retry now asks for it and says it works on it.
+    let retryOK = false;
+    const rb = log.querySelector('.ev-retry[data-retry="ev1"]');
+    if (rb) {
+      let asked = '';
+      fw.fetch = async (url, opts) => { asked = url + ' ' + opts.headers['X-Takt']; return { ok: true, json: async () => ({}) }; };
+      const label = rb.textContent;
+      rb.dispatchEvent(new fw.MouseEvent('click', { bubbles: true }));
+      await new Promise(r => setTimeout(r, 30));
+      const now = log.querySelector('.ev-retry[data-retry="ev1"]');
+      retryOK = label === 'Retry now' && asked === '/api/events/ev1/retry 1' && !!now && now.disabled && now.textContent === 'Retrying…';
+    }
     // The X dismisses the machine event.
     let dismissOK = false;
     const x = log.querySelector('.ev-x[data-dismiss="ev1"]');
@@ -426,7 +439,7 @@ document.getElementById('f').addEventListener('load', () => {
       await new Promise(r => setTimeout(r, 30));
       dismissOK = asked === '/api/events/ev1/dismiss 1' && !log.querySelector('.ev-row[data-event-id="ev1"]');
     }
-    Object.assign(res, { checkOK, copyOK, dismissOK });
+    Object.assign(res, { checkOK, copyOK, dismissOK, retryOK });
     const el = document.createElement('pre');
     el.id = 'overflow-result';
     el.textContent = JSON.stringify(res);
@@ -522,6 +535,7 @@ type layoutResult struct {
 	CheckOK   bool `json:"checkOK"`
 	CopyOK    bool `json:"copyOK"`
 	DismissOK bool `json:"dismissOK"`
+	RetryOK   bool `json:"retryOK"`
 }
 
 // measure loads the dashboard in one view at one width and theme inside the
@@ -641,6 +655,7 @@ func measure(t *testing.T, chromeBin, base, view string, width int, theme string
 	check(d.Log, "clicking a log row didn't open its details with the exit and peak memory")
 	check(m.CheckOK, "opening mac-studio's card and checking again after the fix didn't close it and show Auto")
 	check(m.CopyOK, "Copy didn't put thinkpad's suspend fix on the clipboard and say Copied")
+	check(m.RetryOK, "Retry now didn't ask to retry the machine event and show it working")
 	check(m.DismissOK, "the X didn't dismiss the machine event")
 	if !failed && !t.Failed() {
 		t.Logf("%s: OK (scrollWidth=%d <= innerWidth=%d)", at, m.ScrollWidth, m.InnerWidth)
