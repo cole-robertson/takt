@@ -85,6 +85,12 @@ func TestAWindowsVMReservesWhatWindowsNeeds(t *testing.T) {
 	if n := EffectiveNeeds(j, nil); n.MemMB != 16384 || n.Cores != 8 {
 		t.Fatalf("%+v", n)
 	}
+	// History measured the runner (12 MB), not the VM: it doesn't shrink it.
+	j.Kind = "win"
+	hist := map[string]model.HistoryStats{"win": {Kind: "win", Samples: 5, SizeRuns: 5, PeakMemMB: 12, P95MemMB: 12}}
+	if n := EffectiveNeeds(j, hist); n.MemMB != 16384 {
+		t.Fatalf("learned down to %+v", n)
+	}
 }
 
 func TestWindowsWaitSaysWhatTheHostsAreDoing(t *testing.T) {

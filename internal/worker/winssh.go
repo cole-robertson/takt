@@ -21,6 +21,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf16"
 
@@ -126,7 +127,10 @@ func winRun(ctx context.Context, cl *ssh.Client, command string, stdin io.Reader
 		return 1, err
 	}
 	defer sess.Close()
-	sess.Stdout, sess.Stderr, sess.Stdin = out, out, stdin
+	// The session copies stdout and stderr in goroutines of their own:
+	// one writer for both must take one write at a time.
+	w := &lockedWriter{w: out}
+	sess.Stdout, sess.Stderr, sess.Stdin = w, w, stdin
 	done := make(chan error, 1)
 	go func() { done <- sess.Run(command) }()
 	select {
@@ -143,6 +147,18 @@ func winRun(ctx context.Context, cl *ssh.Client, command string, stdin io.Reader
 		}
 		return 1, err
 	}
+}
+
+// lockedWriter serializes writes from several goroutines.
+type lockedWriter struct {
+	mu sync.Mutex
+	w  io.Writer
+}
+
+func (l *lockedWriter) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.w.Write(p)
 }
 
 // winRunOutput is winRun that collects the output, failing on a non-zero exit.
@@ -162,7 +178,8 @@ func winRunOutput(ctx context.Context, cl *ssh.Client, command string, stdin io.
 // nothing in it is cmd.exe's to parse. Text output: with -EncodedCommand and
 // redirected streams PowerShell otherwise answers in CLIXML.
 func powershellCommand(script string) string {
-	u := utf16.Encode([]rune(script))
+	// Progress records would come out as CLIXML on stderr.
+	u := utf16.Encode([]rune("$ProgressPreference = 'SilentlyContinue'\n" + script))
 	b := make([]byte, 2*len(u))
 	for i, c := range u {
 		binary.LittleEndian.PutUint16(b[2*i:], c)

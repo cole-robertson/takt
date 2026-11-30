@@ -428,10 +428,12 @@ func EffectiveNeeds(j model.Job, history map[string]model.HistoryStats) model.Ne
 	} else if maxMem > n.MemMB {
 		n.MemMB = maxMem
 	}
-	// A Windows VM holds at least what Windows 11 needs, whatever the job
-	// asked: the worker starts it with no less.
+	// A Windows VM holds the memory it is started with, which is what the
+	// job asked and at least what Windows 11 needs; history can't size it
+	// (the worker measures the job's runner, not the VM, so it learns next
+	// to nothing).
 	if IsWindowsVMJob(j) {
-		n.MemMB = max(n.MemMB, MinWindowsVMMemMB)
+		n.MemMB = max(j.Needs.MemMB, MinWindowsVMMemMB)
 		n.Cores = max(n.Cores, MinWindowsVMCores)
 	}
 	// Sidecars run beside the job and count toward what it holds.
@@ -450,7 +452,7 @@ func EffectiveNeeds(j model.Job, history map[string]model.HistoryStats) model.Ne
 
 // OverAskHint returns a plain-English suggestion when a job asks far more RAM than history shows.
 func OverAskHint(j model.Job, history map[string]model.HistoryStats) string {
-	if j.Needs.MemMB <= 0 {
+	if j.Needs.MemMB <= 0 || IsWindowsVMJob(j) { // a VM's use isn't measured
 		return ""
 	}
 	learnedMem, _, samples, maxMem := LearnedNeeds(j, history)

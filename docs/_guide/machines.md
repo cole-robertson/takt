@@ -157,7 +157,7 @@ The worker needs libvirt, QEMU and the OVMF firmware, and the user in the `kvm` 
 sudo pacman -S --needed libvirt qemu-system-x86 qemu-img edk2-ovmf
 ```
 
-Takt uses libvirt's per-user session (`qemu:///session`): no system daemon to enable, no `libvirt` group, and no bridge or firewall changes, since jobs only need outbound network through QEMU. No TPM emulator or Secure Boot firmware is needed either: the answer file skips Windows 11's TPM and Secure Boot checks, as dockur's does. Each job's VM is named `takt-win-<job>-r<attempt>`; `virsh -c qemu:///session list` shows the running ones, and the worker destroys those of jobs that ended and deletes their disks.
+Takt uses libvirt's per-user session (`qemu:///session`): no system daemon to enable, no `libvirt` group, and no bridge or firewall changes, since jobs only need outbound network through QEMU. No TPM emulator or Secure Boot firmware is needed either: the answer file skips Windows 11's TPM and Secure Boot checks, as dockur's does. Each job's VM is named `takt-win-<job>-r<attempt>`; `virsh -c qemu:///session list` shows the running ones, and the worker destroys those of jobs that ended and deletes their disks. Each VM runs in a scope of its own in `takt-jobs.slice` (`takt-vm-<name>.scope`), capped at its memory plus 1 GB, so it never counts as your session even when your own `virsh` started libvirt's daemon.
 
 ```sh
 takt worker windows-image status       # where the image is and how far a build got
