@@ -8,7 +8,7 @@ nfpm:
   maintainer: Carmine Paolino <carmine@paolino.me>
   homepage: https://takt.now
   description: The agent-native job scheduler for your software factory
-  license: MIT
+  license: AGPL-3.0-only
   recommends:
   - systemd
   name: takt

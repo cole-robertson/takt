@@ -2,7 +2,7 @@ class Takt < Formula
   desc "The agent-native job scheduler for your software factory"
   homepage "https://takt.now"
   version "@VERSION@"
-  license "MIT"
+  license "AGPL-3.0-only"
 
   on_macos do
     if Hardware::CPU.arm?

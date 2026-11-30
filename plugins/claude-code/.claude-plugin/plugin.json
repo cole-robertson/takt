@@ -8,6 +8,6 @@
   },
   "homepage": "https://takt.now",
   "repository": "https://github.com/crmne/takt",
-  "license": "MIT",
+  "license": "AGPL-3.0-only",
   "keywords": ["scheduler", "ci", "mcp", "ssh", "agents"]
 }

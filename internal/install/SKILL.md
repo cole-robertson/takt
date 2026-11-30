@@ -1,7 +1,7 @@
 ---
 name: takt
 description: Run heavy builds, tests, browsers, renders, and evals through Takt across your machines instead of locally in the agent session.
-license: MIT
+license: AGPL-3.0-only
 metadata:
   version: "0.3.1"
 ---

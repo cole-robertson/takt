@@ -13,7 +13,7 @@ One static Go binary, SSH only, SQLite state: Takt enforces native memory and CP
 - Documentation: [takt.now](https://takt.now) (source in `docs/`)
 - Design: [DESIGN.md](DESIGN.md)
 - Prior art: [research/prior-art.md](research/prior-art.md)
-- License: MIT (Copyright Carmine Paolino)
+- License: AGPL-3.0 (Copyright Carmine Paolino)
 
 ## Install
 

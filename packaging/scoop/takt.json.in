@@ -2,7 +2,7 @@
   "version": "@VERSION@",
   "description": "The agent-native job scheduler for your software factory",
   "homepage": "https://takt.now",
-  "license": "MIT",
+  "license": "AGPL-3.0-only",
   "architecture": {
     "64bit": {
       "url": "@WINDOWS_AMD64_URL@",
