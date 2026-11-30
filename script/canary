@@ -51,9 +51,11 @@ done
 # Someone stopped using these (paused_since): the canary neither wakes them nor runs jobs there.
 stopped=$("$TAKT" status --json | python3 -c 'import json,sys; print(" ".join(m["name"] for m in json.load(sys.stdin)["machines"] if not (m.get("paused_since") or "0001").startswith("0001")))')
 
-# Wake machines that are asleep and can be woken, so a deploy at night is
-# tested on them too, not skipped (they go back to sleep on their own).
-asleep=$("$TAKT" status --json | python3 -c 'import json,sys; print(" ".join(m["name"] for m in json.load(sys.stdin)["machines"] if (m.get("state") == "asleep" or (m.get("state") == "offline" and m.get("auto_sleep"))) and (m.get("power") or {}).get("wakeable") and (m.get("paused_since") or "0001").startswith("0001")))')
+# Wake machines Takt sleeps (auto-sleep on) that are asleep and can be woken,
+# so a deploy at night is tested on them too. A machine with auto-sleep off is
+# never woken: the Mac mini's wakes hijack a shared monitor. Woken machines
+# go back to sleep on their own.
+asleep=$("$TAKT" status --json | python3 -c 'import json,sys; print(" ".join(m["name"] for m in json.load(sys.stdin)["machines"] if m.get("auto_sleep") and m.get("state") in ("asleep", "offline") and (m.get("power") or {}).get("wakeable") and (m.get("paused_since") or "0001").startswith("0001")))')
 for m in $asleep; do
   echo "canary: waking $m"
   "$TAKT" wake "$m" >/dev/null 2>&1 &

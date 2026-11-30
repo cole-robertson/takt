@@ -184,6 +184,13 @@ func (c *Coordinator) Wake(ctx context.Context, name string) (time.Duration, err
 
 // SetAutoSleep turns auto-sleep on or off for a machine.
 func (c *Coordinator) SetAutoSleep(name string, on bool) error {
+	return c.SetAutoSleepFrom(name, on, "")
+}
+
+// SetAutoSleepFrom is SetAutoSleep that logs who asked ("the dashboard",
+// "the CLI", ...): a machine whose sleep must stay off had it turned back on
+// twice, and nothing said by what.
+func (c *Coordinator) SetAutoSleepFrom(name string, on bool, from string) error {
 	m, ok, err := c.store.GetMachine(name)
 	if err != nil {
 		return err
@@ -196,6 +203,16 @@ func (c *Coordinator) SetAutoSleep(name string, on bool) error {
 	}
 	if on && !m.Power.Ready() {
 		return fmt.Errorf("Takt can't sleep and wake %s yet: %s", name, m.Power.WhyNot())
+	}
+	if m.AutoSleep != on {
+		state := "off"
+		if on {
+			state = "on"
+		}
+		if from == "" {
+			from = "an API call"
+		}
+		fmt.Fprintf(os.Stderr, "takt: auto-sleep %s for %s, from %s\n", state, name, from)
 	}
 	m.AutoSleep = on
 	return c.store.UpsertMachine(m)

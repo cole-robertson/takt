@@ -1774,7 +1774,7 @@ func (c *Coordinator) addRoutes(mux *http.ServeMux, remote bool) {
 		}
 		var err error
 		if in.AutoSleep != nil {
-			err = c.SetAutoSleep(r.PathValue("name"), *in.AutoSleep)
+			err = c.SetAutoSleepFrom(r.PathValue("name"), *in.AutoSleep, "the CLI or MCP")
 		}
 		writeJSON(w, map[string]string{"machine": r.PathValue("name")}, err)
 	}))
