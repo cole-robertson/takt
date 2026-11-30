@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -91,6 +92,9 @@ var errNotConnected = errors.New("not connected")
 // coordinator's own machine, over the link for a joined one.
 func (c *Coordinator) applyInteractiveOn(ctx context.Context, m model.Machine, on bool) error {
 	if m.SSHHost == "local" {
+		if !c.ownsThisMachine() {
+			return nil
+		}
 		for _, l := range worker.ApplyInteractive(on) {
 			fmt.Fprintf(os.Stderr, "takt: %s Interactive mode: %s\n", m.Name, l)
 		}
@@ -117,6 +121,14 @@ func (c *Coordinator) applyInteractiveOn(ctx context.Context, m model.Machine, o
 		}
 	}
 	return nil
+}
+
+// ownsThisMachine says whether this coordinator is the one this machine
+// runs, keeping its state where Takt's does (TAKT_STATE_DIR or the OS's
+// default). Another one here, a test's, has a state dir of its own, and
+// must leave the host's shared slices and running jobs alone.
+func (c *Coordinator) ownsThisMachine() bool {
+	return filepath.Clean(c.stateDir) == filepath.Clean(DefaultStateDir())
 }
 
 // applyLocalInteractive applies the Interactive mode of the
