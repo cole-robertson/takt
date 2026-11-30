@@ -8,7 +8,7 @@
 
 The agent-native job scheduler for your software factory. Your coding agents hand it builds and tests; it runs them on the right machine of yours, at the right time, and tells them when they're done.
 
-One static Go binary, SSH only, SQLite state: Takt enforces native memory and CPU limits, cancels doomed siblings across machines, deduplicates identical runs, and pushes results back.
+One static Go binary and SQLite state. Every job runs in the project's own container or a fresh macOS VM, on the machine with the most room. Takt caps its memory, cancels doomed siblings across machines, joins identical runs, and tells the agent when it's done.
 
 - Documentation: [takt.now](https://takt.now) (source in `docs/`)
 - Design: [DESIGN.md](DESIGN.md)
@@ -21,13 +21,15 @@ One static Go binary, SSH only, SQLite state: Takt enforces native memory and CP
 curl -fsSL https://takt.now/install | sh
 ```
 
-Add reachable SSH machines:
+Set up the coordinator, then join your other machines:
 
 ```sh
-takt add --name mac-mini mac-mini.local
-takt add --name laptop --deny-features browser laptop.local
+takt setup          # coordinator service, agent skill
+takt join-command   # prints a line; run it on each machine (ssh <host> '<line>' works)
 takt machines
 ```
+
+Workers dial out to the coordinator over TLS; Takt uses no SSH and workers open no ports.
 
 ## Run jobs
 

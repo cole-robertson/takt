@@ -40,7 +40,7 @@ Queued-to-landed latency was **20m21s** at the median and **1h11m41s** for the s
 
 Takt puts one small scheduler in front of the machines you already own:
 
-- **Place by fit, never degrade silently.** Machines advertise probed features and machine-side constraints (such as `deny_features: [browser]` on slow laptops).
+- **Place by needs, never by machine.** A job says what it needs; Takt runs it in the project's own image on the machine with the most room.
 - **Reserve cores and RAM, plus a live `MemAvailable`/PSI floor.** No two jobs race for the same idle box, and non-Takt processes (desktop, Postgres, agents) stay safe.
-- **Strict priority classes (`ship` > `check` > `explore` > `idle`).** Shipping work can nominate a machine and freeze lower-class jobs (`cgroup.freeze` + `memory.reclaim` on Linux) instead of killing them.
+- **Priority classes (`P0` to `P3`).** Shipping work goes ahead of an agent checking itself.
 - **Stop waste early.** Shared `group_id` with `fail_fast` cancels sibling jobs across machines immediately; `supersede_key` cancels stale runs; identical in-flight jobs merge into one run.
