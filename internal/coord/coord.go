@@ -614,6 +614,11 @@ func (c *Coordinator) probeRemoteMachine(m model.Machine) {
 	}
 
 	wasOnline := m.Online
+	// This copy of m was read before the probe; keep what changed meanwhile
+	// (a machine marked asleep while the probe ran stays asleep).
+	if cur, ok, _ := c.store.GetMachine(m.Name); ok {
+		m.AsleepSince, m.AutoSleep, m.ShutDownAt = cur.AsleepSince, cur.AutoSleep, cur.ShutDownAt
+	}
 	m.Online = false
 	if m.OfflineSince.IsZero() {
 		m.OfflineSince = now
