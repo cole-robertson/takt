@@ -992,7 +992,14 @@ const fmtHHMM = (iso) => {
   if (!iso) return '';
   const d = new Date(iso);
   if (isNaN(d.getTime()) || d.getFullYear() < 2000) return '';
-  return String(d.getHours()).padStart(2,'0') + ':' + String(d.getMinutes()).padStart(2,'0');
+  const hm = String(d.getHours()).padStart(2,'0') + ':' + String(d.getMinutes()).padStart(2,'0');
+  // "since 17:03" reads as today: name the day when it wasn't.
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const day = new Date(d); day.setHours(0, 0, 0, 0);
+  const days = Math.round((today - day) / 86400000);
+  if (days <= 0) return hm;
+  if (days === 1) return 'yesterday ' + hm;
+  return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) + ' ' + hm;
 };
 const fmtHHMMSS = (iso) => {
   if (!iso) return '';
