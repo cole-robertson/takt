@@ -40,7 +40,7 @@ takt remove <machine>
 takt machines
 ```
 
-Lists every machine with its state (online, getting ready, paused since, asleep since, offline since, waiting for login, cooldown), cores, available memory and features, plus anything it still needs and the command that fixes it.
+Lists every machine with its state (online, getting ready, stopped since, asleep since, offline since, waiting for login, cooldown), cores, available memory and features, plus anything it still needs and the command that fixes it.
 
 ```sh
 takt sleep <machine>
@@ -51,12 +51,18 @@ takt machine set <machine> --auto-sleep on|off
 Put a machine to sleep, wake it with a Wake-on-LAN packet (waiting up to 3 minutes for it), or let Takt sleep it after 30 idle minutes and wake it when queued work needs it. A joined machine can set its own auto-sleep; the coordinator's machine can set any machine's.
 
 ```sh
-takt pause [machine]
-takt resume [machine]
+takt machine check <machine>
+```
+
+Read a machine's power settings again now, after fixing what kept it from sleeping or waking, and say whether it can auto-sleep. Takt also reads them again on its own at least every 2 minutes.
+
+```sh
+takt stop-using [machine]
+takt use-again [machine]
 takt machine set <machine> --paused on|off
 ```
 
-Stop placing new jobs on a machine, or take them again. Running jobs finish, and Takt neither sleeps nor wakes a paused machine. With no machine, on a joined machine, they pause and resume that machine. Another joined machine can't pause it; the coordinator's machine can pause any. The MCP `machines` tool shows each machine's `state` and `paused_since`. See [Machines](/machines/#pause-and-resume).
+Stop using a machine, or use it again. Stopping takes effect at once: the jobs running there are stopped and go back to the queue under the same id, with no failure or retry counted, and run on another machine with room. Jobs only that machine can run wait until it is used again. Takt neither sleeps nor wakes a stopped machine. `takt pause` and `takt resume` are other names for the same commands. With no machine, on a joined machine, they act on that machine. Another joined machine can't stop it; the coordinator's machine can stop any. The MCP `machines` tool shows each machine's `state` (`stopped`) and, since when, `paused_since`. See [Machines](/machines/#stop-using-and-use-again).
 
 ```sh
 takt drain

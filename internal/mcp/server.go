@@ -248,7 +248,7 @@ func ServeStdio(ctx context.Context, stateDir string) error {
 
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "machines",
-		Description: "List registered Takt machines, their probed features, constraints, and live resources.",
+		Description: "List registered Takt machines, their probed features, constraints, and live resources. A machine whose state is \"stopped\" (since paused_since) was taken out of use by a person: it runs nothing, and jobs only it can run wait. Never use it again yourself unless asked.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ EmptyInput) (*mcp.CallToolResult, any, error) {
 		ms, err := client.Machines(ctx)
 		if err != nil {

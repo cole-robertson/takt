@@ -3,7 +3,7 @@ name: takt
 description: Run heavy builds, tests, browsers, renders, and evals through Takt across your machines instead of locally in the agent session.
 license: AGPL-3.0-only
 metadata:
-  version: "0.3.5"
+  version: "0.3.6"
 ---
 
 # Work with Takt
@@ -35,7 +35,7 @@ When the project has a `takt.yml` with `jobs:`, run them by name: `takt run test
 - **Describe needs, not machines:** `--feature darwin` for macOS (a fresh macOS VM per job), `--feature xcode` or `ios-simulator` when it needs Xcode, `--gpu-mem 8000` or `--feature cuda` for a GPU, `arm64`/`amd64` for an architecture. Takt refuses a machine name.
 - **`--here` only for this machine's running services or devices:** a job that talks to the dev server you started, the local development database, a browser against the app running here, or a device plugged in. It runs in your checkout as it is, on this machine only, while the others idle, so never use it for tests or builds, or because the code is here (Takt ships the code).
 - A request bigger than any fitting machine runs with the most that machine can give, and the result says so.
-- A wait reason like "needs darwin: mac-mini is paused" means a person paused that machine: wait, or tell them; never `takt resume` it yourself unless asked.
+- A wait reason like "waits for mac-mini to be used again" means a person stopped using that machine: wait, or tell them; never `takt use-again` (or `takt resume`) it yourself unless asked. When someone stops a machine, the jobs running there go back to the queue and run elsewhere under the same id: keep waiting on it.
 
 When the project has no Dockerfile or devcontainer, its jobs run `--here` and `takt run` says so: add one (the tools only, the checkout is mounted at run time) rather than install things on machines. When detection is ambiguous, `takt.yml` takes one line: `image: ci/Dockerfile` or `image: ruby:3.4`.
 

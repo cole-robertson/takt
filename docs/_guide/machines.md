@@ -60,7 +60,7 @@ Once a machine has joined, `takt run`, `takt status`, `takt wait`, `takt logs`, 
 - **ready**: takes jobs.
 - **getting ready** or **needs setup**: something is still downloading (a Mac's VM images), or something needs a fix, shown with the command to run.
 - **asleep**: Takt put it to sleep, and can wake it for work.
-- **paused since**: someone paused it. It takes no new jobs until it is resumed.
+- **stopped since**: someone stopped using it. It runs nothing until someone uses it again.
 - **offline** or **waiting for login**: its worker isn't connected. A Mac with FileVault that shut down cleanly waits for someone to log in after a reboot.
 
 A machine that fails two jobs in a row for infrastructure reasons sits out a short cooldown.
@@ -75,26 +75,28 @@ takt machine set flow --auto-sleep on
 
 `takt sleep` suspends a machine. `takt wake` sends it a Wake-on-LAN packet and waits up to 3 minutes for its worker to come back. Both are MCP tools too.
 
-The dashboard shows an "Auto-sleep on" or "Auto-sleep off" toggle on each machine Takt can sleep and wake, and "can't sleep" on one it can't, with the reason on hover. A joined machine can change its own auto-sleep; the coordinator's machine can change any machine's.
+The dashboard shows an Auto-sleep toggle on each machine Takt can sleep and wake: filled when it is on, an outline when it is off. On a machine it can't, it shows "Can't auto-sleep". Click it for a card with the reason and the exact fix, ready to copy; once the fix is in, Check again reads the machine's power settings at once (`takt machine check <machine>` does the same). A joined machine can change its own auto-sleep; the coordinator's machine can change any machine's.
 
 With auto-sleep on, a machine goes to sleep after 30 minutes without jobs, when nothing queued could run on it. When a queued job could run on it and no awake machine takes it, or one takes it only by overcommitting its cores, the coordinator wakes it.
 
-Takt reads a machine's power settings and never changes them. When the machine can't be woken over the network, or can't suspend without a password, `takt sleep` refuses and prints the commands that fix it. Takt never sleeps the coordinator's machine or a machine that is running jobs.
+Takt reads a machine's power settings and never changes them. It reads them again at least every 2 minutes, so a fix shows without restarting anything. When the machine can't be woken over the network, or can't suspend without a password, `takt sleep` refuses and prints the commands that fix it. Takt never sleeps the coordinator's machine or a machine that is running jobs.
 
 Wake-on-LAN packets don't cross routers or Tailscale. Another awake machine on the sleeping machine's network sends the packet for the coordinator.
 
-## Pause and resume
+## Stop using and use again
 
 ```sh
-takt pause zenbook
-takt resume zenbook
+takt stop-using zenbook
+takt use-again zenbook
 ```
 
-Pause a machine you want to yourself for a while: a laptop you take on the road, a Mac you need for a demo. Takt starts no new jobs on a paused machine, and the jobs it is already running finish. It doesn't put a paused machine to sleep or wake it, for queued work or anything else. It stays joined and its stats keep showing; `takt machines`, `takt status` and the dashboard say "paused since 14:05". `takt machine set zenbook --paused on|off` does the same.
+Stop using a machine you want to yourself for a while: a laptop you take on the road, a Mac you need for a demo. It takes effect at once. Takt stops every job running there, for real (its container, VM or process), and puts each back in the queue as if just submitted: the same job id, priority and sizing, and it counts as neither a failure nor a retry. Its log says "takt: zenbook was stopped, so this job went back to the queue", then shows the new run. Another machine with room runs it.
 
-On a joined machine, `takt pause` and `takt resume` with no machine name pause and resume that machine. A joined machine can pause only itself; the coordinator's machine can pause any machine, including itself by its hostname. The dashboard has a Pause button on each online machine, and a Resume button on a paused one.
+Takt runs nothing on a stopped machine, and doesn't put it to sleep or wake it, for queued work or anything else. It stays joined and its stats keep showing; `takt machines`, `takt status` and the dashboard say "stopped since 14:05". `takt pause` and `takt resume` still work as other names for the same commands, and `takt machine set zenbook --paused on|off` does the same.
 
-A queued job that only paused machines could run says so, for example "needs darwin: mac-mini is paused", and waits until someone resumes one. A pause lasts until a resume, through restarts of the coordinator and the machine.
+On a joined machine, `takt stop-using` and `takt use-again` with no machine name act on that machine. A joined machine can stop only itself; the coordinator's machine can stop any machine, including itself by its hostname. The dashboard has a Stop using button on each online machine, right of Auto-sleep, and a Use again button on a stopped one.
+
+A queued job that only stopped machines could run, such as a `--here` job or one needing a feature only that machine has, says so, for example "waits for mac-mini to be used again", and runs once someone uses it again. A stop lasts until someone uses the machine again, through restarts of the coordinator and the machine.
 
 ## Macs
 
