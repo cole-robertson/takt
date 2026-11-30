@@ -18,6 +18,7 @@ func windowsVMReady() bool                { return false }
 func windowsReadiness() []model.ReadyItem { return nil }
 func keepWindowsImage(context.Context)    {}
 func removeWindowsImage() []string        { return nil }
+func kickWindowsImage()                   {}
 func asksForWindows([]string) bool        { return false }
 
 func runWindowsJob(context.Context, ExecRequest, io.Writer) ExecResult {

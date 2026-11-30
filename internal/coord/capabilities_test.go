@@ -138,7 +138,7 @@ func TestCapabilitySettingsPersistLogAndMask(t *testing.T) {
 	if mini.HasFeature("macos-vm") || mini.HasFeature("macos-vm-xcode") || mini.HasFeature("docker") || mini.Docker != nil {
 		t.Fatalf("mini with its VMs off: %v %+v", mini.Features, mini.Docker)
 	}
-	if caps := sent("mini"); caps.MacOSVMs == nil || *caps.MacOSVMs || caps.LinuxVM == nil || *caps.LinuxVM || *caps.WindowsVMs {
+	if caps := sent("mini"); caps.MacOSVMs == nil || *caps.MacOSVMs || caps.LinuxVM == nil || *caps.LinuxVM || caps.WindowsVMs != nil {
 		t.Fatalf("mini's worker was told %+v", caps)
 	}
 
@@ -183,49 +183,103 @@ func TestWindowsVMsOffGetNoImageLease(t *testing.T) {
 	}
 }
 
-// When the coordinator starts on a fleet from before the setting, a machine
-// with a Windows image (its last probe advertised Windows VMs) keeps them
-// on; every other machine has them off, so downloads still going stop. A
-// machine first seen later is decided by its first probe the same way.
+// A machine from before the setting is decided by its first fresh probe,
+// never by a stored one: a worker not told yet does what it did before, so
+// its probe says whether it has a Windows image. Until then nothing is sent
+// to it, not even to the coordinator's own machine in this process (sending
+// "off" before deciding once deleted that machine's image), and the first
+// thing it is sent is the decision. A machine that already had a decision
+// keeps it, masked at the start.
 func TestWindowsVMsMigration(t *testing.T) {
-	c, err := New(Config{StateDir: t.TempDir(), CapabilitiesFn: func(context.Context, model.Machine, worker.Capabilities) error { return nil }})
+	var mu sync.Mutex
+	var sent []string
+	probes := map[string][]string{
+		"flowbox": {"linux", "kvm", "windows", "windows-vm"}, // its image is ready
+		"pibox":   {"linux", "kvm"},                          // downloading still, or none
+	}
+	c, err := New(Config{StateDir: t.TempDir(),
+		CapabilitiesFn: func(_ context.Context, m model.Machine, caps worker.Capabilities) error {
+			mu.Lock()
+			defer mu.Unlock()
+			sent = append(sent, m.Name+" "+strings.Join(caps.Args(), " "))
+			return nil
+		},
+		ProbeFn: func(_ context.Context, m model.Machine) (model.Machine, error) {
+			return model.Machine{Name: m.Name, OS: "linux", Arch: "amd64", Link: true, Features: probes[m.Name]}, nil
+		}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(c.Close)
 	off := false
 	for _, m := range []model.Machine{
-		{Name: "coordbox", SSHHost: "local", OS: "linux", Arch: "amd64", Online: true, Features: []string{"kvm", "windows", "windows-vm"}},
-		{Name: "flowbox", OS: "linux", Arch: "amd64", Link: true, Online: true, Features: []string{"kvm"},
-			Readiness: []model.ReadyItem{{What: "Windows image", Detail: "downloading 12%"}}},
+		// The stored probe says no image (another build's, or stale): it
+		// must not decide.
+		{Name: "coordbox", SSHHost: "local", OS: "linux", Arch: "amd64", Online: true, Features: []string{"kvm"}},
+		{Name: "flowbox", OS: "linux", Arch: "amd64", Link: true, Online: true, Features: []string{"kvm"}},
+		{Name: "pibox", OS: "linux", Arch: "amd64", Link: true, Online: true, Features: []string{"kvm", "windows-vm"}},
 		{Name: "set", OS: "linux", Arch: "amd64", Link: true, Online: true, WindowsVMs: &off, Features: []string{"kvm", "windows-vm"}},
-		{Name: "mac", OS: "darwin", Arch: "arm64", Link: true, Online: true},
 	} {
 		_ = c.store.UpsertMachine(m)
 	}
+	sentNow := func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(sent)
+	}
+
+	// The coordinator starts: nothing is decided and nothing undecided is told.
 	c.migrateCapabilities()
-	want := map[string]bool{"coordbox": true, "flowbox": false, "set": false, "mac": false}
+	c.applyLocalCapabilities()
+	for _, n := range []string{"coordbox", "flowbox", "pibox"} {
+		c.applyCapabilities(n, false) // as when it connects
+		if m, _, _ := c.store.GetMachine(n); m.WindowsVMs != nil {
+			t.Fatalf("%s decided from a stored probe: %v", n, *m.WindowsVMs)
+		}
+	}
+	if s := sentNow(); len(s) != 0 {
+		t.Fatalf("told undecided machines %q", s)
+	}
+	if m, _, _ := c.store.GetMachine("set"); m.HasFeature("windows-vm") {
+		t.Error("a machine set off kept its Windows feature at the start")
+	}
+
+	// Fresh probes decide, and the machine is told what was decided.
+	cb, _, _ := c.store.GetMachine("coordbox")
+	c.storeLocalProbe(cb, model.Machine{Name: "coordbox", SSHHost: "local", OS: "linux", Arch: "amd64", Features: []string{"linux", "kvm", "windows", "windows-vm"}})
+	for _, n := range []string{"flowbox", "pibox"} {
+		m, _, _ := c.store.GetMachine(n)
+		if err := c.probeRemote(m, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := map[string]bool{"coordbox": true, "flowbox": true, "pibox": false}
 	for name, on := range want {
 		m, _, _ := c.store.GetMachine(name)
 		if m.WindowsVMs == nil || *m.WindowsVMs != on {
 			t.Errorf("%s: Windows VMs %v, want %v", name, m.WindowsVMs, on)
 		}
 	}
-	if m, _, _ := c.store.GetMachine("set"); m.HasFeature("windows-vm") {
-		t.Error("a machine set off kept its Windows feature")
+	wantSent := []string{
+		"coordbox windows_vms=on macos_vms=on linux_vm=on",
+		"flowbox windows_vms=on macos_vms=on linux_vm=on",
+		"pibox windows_vms=off macos_vms=on linux_vm=on",
 	}
+	for i := 0; i < 200 && len(sentNow()) < len(wantSent); i++ {
+		time.Sleep(5 * time.Millisecond)
+	}
+	got := sentNow()
+	slices.Sort(got)
+	if !slices.Equal(got, wantSent) {
+		t.Fatalf("told %q, want %q", got, wantSent)
+	}
+
 	// Decided once: a later probe doesn't decide again.
-	m, _, _ := c.store.GetMachine("flowbox")
-	m.Features = append(m.Features, "windows-vm")
-	settleCapabilities(&m)
-	if m.WindowsVMsOn() {
-		t.Error("flowbox's later probe turned Windows VMs on")
-	}
-	// A machine nobody has seen decides on its first probe.
-	fresh := model.Machine{Name: "new", OS: "linux", Arch: "amd64", Features: []string{"kvm"}}
-	settleCapabilities(&fresh)
-	if fresh.WindowsVMs == nil || *fresh.WindowsVMs {
-		t.Error("a new machine got Windows VMs on")
+	probes["pibox"] = append(probes["pibox"], "windows-vm")
+	m, _, _ := c.store.GetMachine("pibox")
+	_ = c.probeRemote(m, true)
+	if m, _, _ := c.store.GetMachine("pibox"); m.WindowsVMsOn() || m.HasFeature("windows-vm") {
+		t.Error("pibox's later probe turned Windows VMs on")
 	}
 }
 

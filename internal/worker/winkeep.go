@@ -190,6 +190,12 @@ func keepWindowsImage(ctx context.Context) {
 // which runs no worker service.
 func KeepWindowsImage(ctx context.Context) { keepWindowsImage(ctx) }
 
+// kickWindowsImage gets the image at once after Windows VMs were turned on:
+// the build or pull it starts runs as a unit of its own, so it outlives the
+// short `takt worker capabilities` process that turned them on. Tests
+// replace it.
+var kickWindowsImage = maintainWindowsImage
+
 func maintainWindowsImage() {
 	if !windowsVMsWanted() {
 		return

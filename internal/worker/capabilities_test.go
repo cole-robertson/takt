@@ -14,20 +14,31 @@ import (
 )
 
 // The settings the coordinator sends are kept for the probe and the image
-// keepers, which run in processes of their own: Windows VMs are off until
-// turned on, a Mac's VMs on until turned off, and turning off what a Mac
-// runs drops its image from what it downloads.
+// keepers, which run in processes of their own: turning off what a Mac runs
+// drops its image from what it downloads, and turning Windows VMs on asks
+// for the image at once.
 func TestCapabilitiesAreKeptAndRead(t *testing.T) {
 	t.Setenv("TAKT_CACHE_DIR", t.TempDir())
 	t.Setenv("TAKT_WINDOWS_VMS", "")
-	if windowsVMsOn() || !macOSVMsOn() || !linuxVMOn() {
-		t.Fatal("defaults: Windows VMs off, a Mac's VMs on")
+	kicks := 0
+	oldKick := kickWindowsImage
+	kickWindowsImage = func() { kicks++ }
+	defer func() { kickWindowsImage = oldKick }()
+	if !macOSVMsOn() || !linuxVMOn() {
+		t.Fatal("defaults: a Mac's VMs on")
 	}
 	if got := len(macImages()); got != 3 {
 		t.Fatalf("a Mac keeps %d images by default", got)
 	}
 	on, off := true, false
+	ApplyCapabilities(Capabilities{WindowsVMs: &off})
+	if windowsVMsOn() || kicks != 0 {
+		t.Fatalf("Windows VMs off: on %v, kicked %d", windowsVMsOn(), kicks)
+	}
 	lines := ApplyCapabilities(Capabilities{WindowsVMs: &on, MacOSVMs: &on, LinuxVM: &off})
+	if kicks != 1 {
+		t.Fatalf("turning Windows VMs on asked for the image %d times, want once", kicks)
+	}
 	if !windowsVMsOn() || !macOSVMsOn() || linuxVMOn() {
 		t.Fatalf("after applying: %+v", readCapabilities())
 	}
@@ -138,5 +149,43 @@ func TestWindowsVMsOffDeletesTheImage(t *testing.T) {
 	_ = os.RemoveAll(filepath.Join(dir, "jobs"))
 	if lines := removeWindowsImageIn(dir); len(lines) != 0 {
 		t.Fatalf("a second time said %q", lines)
+	}
+}
+
+// Until the coordinator decides, a machine does what it did before the
+// settings: no settings file, or one that can't be read, is never Windows
+// VMs off, and nothing but an explicit off from the coordinator deletes
+// the image. At a coordinator's start, taking "no file yet" for off once
+// deleted its own machine's image.
+func TestUndecidedWindowsVMsKeepTheImage(t *testing.T) {
+	t.Setenv("TAKT_CACHE_DIR", t.TempDir())
+	t.Setenv("TAKT_WINDOWS_VMS", "")
+	oldKick := kickWindowsImage
+	kickWindowsImage = func() {}
+	defer func() { kickWindowsImage = oldKick }()
+	disk := filepath.Join(windowsImageDir(), "images", "20261130-120000", "disk.qcow2")
+	_ = os.MkdirAll(filepath.Dir(disk), 0o755)
+	if err := os.WriteFile(disk, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !windowsVMsOn() {
+		t.Fatal("no settings file: Windows VMs taken for off")
+	}
+	_ = os.WriteFile(capabilitiesPath(), []byte("{not json"), 0o644)
+	if !windowsVMsOn() {
+		t.Fatal("an unreadable settings file: Windows VMs taken for off")
+	}
+	// Settings that say nothing about Windows VMs (a Mac's, say) leave it.
+	on := true
+	ApplyCapabilities(Capabilities{MacOSVMs: &on})
+	if _, err := os.Stat(disk); err != nil || !windowsVMsOn() {
+		t.Fatalf("settings without Windows VMs: image %v, on %v", err, windowsVMsOn())
+	}
+	// Only the coordinator's explicit off deletes it.
+	if code := runCapabilitiesCLI([]string{"windows_vms=off"}); code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	if _, err := os.Stat(disk); err == nil {
+		t.Fatal("an explicit off kept the image")
 	}
 }

@@ -122,10 +122,12 @@ func maskCapabilities(m *model.Machine) bool {
 }
 
 // migrateWindowsVMs decides Windows VMs once for a machine from before the
-// setting: on when it already has a Windows image (it advertises Windows
-// VMs), so the fleet keeps the image it built; off everywhere else, which
-// stops the downloads still going and deletes what they left. It says
-// whether it decided.
+// setting, from a fresh probe of it: on when it has a Windows image (it
+// advertises Windows VMs), so the fleet keeps the images it has; off
+// everywhere else, which stops the downloads still going and deletes what
+// they left. A worker that hasn't been told yet does what it did before the
+// settings, so its probe says whether its image is there. It says whether
+// it decided.
 func migrateWindowsVMs(m *model.Machine) bool {
 	if m.WindowsVMs != nil || m.EphemeralJob != "" {
 		return false
@@ -134,28 +136,33 @@ func migrateWindowsVMs(m *model.Machine) bool {
 	m.WindowsVMs = &on
 	if on {
 		fmt.Fprintf(os.Stderr, "takt: Windows VMs on for %s, which has a Windows image (machines from before the setting keep their image)\n", m.Name)
+	} else if m.WindowsVMsWhyNot() == "" {
+		fmt.Fprintf(os.Stderr, "takt: Windows VMs off for %s, which has no Windows image (machines from before the setting without one start with them off)\n", m.Name)
 	}
 	return true
 }
 
 // settleCapabilities runs on each fresh probe of m: it decides Windows VMs
-// for a machine from before the setting and masks what is off.
-func settleCapabilities(m *model.Machine) {
-	migrateWindowsVMs(m)
+// for a machine from before the setting and masks what is off. It says
+// whether it decided, so the caller tells the machine once it is stored.
+func settleCapabilities(m *model.Machine) bool {
+	decided := migrateWindowsVMs(m)
 	maskCapabilities(m)
+	return decided
 }
 
-// migrateCapabilities decides Windows VMs, when the coordinator starts, for
-// every machine from before the setting, from what its last probe said:
-// that was its old worker's, which advertised a ready Windows image.
+// migrateCapabilities masks, when the coordinator starts, what each
+// machine's settings turn off. It decides nothing: a stored probe may be
+// stale or another build's, so a machine from before the settings is
+// decided by its first fresh probe (settleCapabilities), and nothing is
+// sent to it until then.
 func (c *Coordinator) migrateCapabilities() {
 	ms, err := c.store.ListMachines()
 	if err != nil {
 		return
 	}
 	for _, m := range ms {
-		migrated := migrateWindowsVMs(&m)
-		if masked := maskCapabilities(&m); migrated || masked {
+		if m.WindowsVMs != nil && maskCapabilities(&m) {
 			_ = c.store.UpsertMachine(m)
 		}
 	}
@@ -184,18 +191,22 @@ func (c *Coordinator) releaseWindowsLease(name string) {
 var CapabilitiesApplyTimeout = 2 * time.Minute
 
 // workerCapabilities is what a machine's worker is told.
+// Windows VMs go only once decided: a worker never hears an off nobody chose.
 func workerCapabilities(m model.Machine) worker.Capabilities {
-	win, mac, lin := m.WindowsVMsOn(), m.MacOSVMsOn(), m.LinuxVMOn()
-	return worker.Capabilities{WindowsVMs: &win, MacOSVMs: &mac, LinuxVM: &lin}
+	mac, lin := m.MacOSVMsOn(), m.LinuxVMOn()
+	return worker.Capabilities{WindowsVMs: m.WindowsVMs, MacOSVMs: &mac, LinuxVM: &lin}
 }
 
 // applyCapabilities tells name's worker its settings, at once after a
 // change and again each time it connects (it may have missed one). When
 // something was turned on, it probes the machine again so the scheduler sees
-// what it now offers.
+// what it now offers. A machine that could run Windows VMs and whose
+// setting isn't decided yet is told nothing: its first fresh probe decides,
+// and tells it then. A worker too old for the command refuses it; it is
+// told again when it connects after its update.
 func (c *Coordinator) applyCapabilities(name string, probe bool) {
 	m, ok, _ := c.store.GetMachine(name)
-	if !ok || m.EphemeralJob != "" {
+	if !ok || m.EphemeralJob != "" || (m.WindowsVMs == nil && m.WindowsVMsWhyNot() == "") {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), CapabilitiesApplyTimeout)

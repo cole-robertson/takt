@@ -175,7 +175,7 @@ The menu shows the settings a machine can't have greyed, with why ("needs KVM (/
 - **macOS VMs off:** the Mac takes no macOS jobs and downloads no macOS images. The images it already has stay; delete them with `tart delete` if you need the space.
 - **Linux VM off:** the Mac takes no container jobs, and doesn't download the Linux VM's image. A Mac with both off takes no jobs.
 
-Machines from before these settings keep what they had: a machine that already had a Windows image has Windows VMs on, every other machine has them off (and a download still going there stops, and what it left is deleted). `TAKT_WINDOWS_VMS=off` in a worker's environment keeps Windows VMs off whatever the setting says; Takt's tests use it.
+Machines from before these settings keep what they had. Each is decided by its first probe after the update: a machine that has a Windows image gets Windows VMs on, every other machine gets them off (and a download still going there stops, and what it left is deleted). Until then its worker does what it did before and is sent nothing, and a worker deletes its image only when the coordinator tells it Windows VMs are off, never because it hasn't heard yet. Turning Windows VMs on starts the pull from the coordinator's registry (or the build) at once. `TAKT_WINDOWS_VMS=off` in a worker's environment keeps Windows VMs off whatever the setting says; Takt's tests use it.
 
 ## GPUs
 

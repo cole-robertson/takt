@@ -15,6 +15,9 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	os.Setenv("TAKT_CACHE_DIR", dir)
+	// The coordinator's own machine is this one, in this process: never
+	// let a test's settings start a real Windows image build or pull here.
+	os.Setenv("TAKT_WINDOWS_VMS", "off")
 	code := m.Run()
 	_ = os.RemoveAll(dir)
 	os.Exit(code)

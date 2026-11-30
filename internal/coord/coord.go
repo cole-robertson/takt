@@ -604,11 +604,14 @@ func (c *Coordinator) probeRemote(m model.Machine, fresh bool) error {
 		if cur, ok, _ := c.store.GetMachine(m.Name); ok {
 			keepCoordinatorFields(&updated, cur)
 		}
-		settleCapabilities(&updated)
+		decided := settleCapabilities(&updated)
 		updated.Online = true
 		updated.OfflineSince = time.Time{}
 		updated.LastProbeAt = now
 		_ = c.store.UpsertMachine(updated)
+		if decided {
+			go c.applyCapabilities(m.Name, false) // decided by this probe: tell it now
+		}
 		return nil
 	}
 
@@ -684,13 +687,16 @@ func (c *Coordinator) storeLocalProbe(m, updated model.Machine) {
 	if cur, ok, _ := c.store.GetMachine(m.Name); ok {
 		keepCoordinatorFields(&updated, cur)
 	}
-	settleCapabilities(&updated)
+	decided := settleCapabilities(&updated)
 	if updated.Version == "" {
 		updated.Version = m.Version
 	}
 	updated.Online = true
 	updated.OfflineSince = time.Time{}
 	_ = c.store.UpsertMachine(updated)
+	if decided {
+		go c.applyCapabilities(m.Name, false) // in this process: decided by this probe
+	}
 }
 
 // CheckAgain probes a machine now, detecting its power settings afresh

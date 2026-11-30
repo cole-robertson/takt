@@ -1237,7 +1237,7 @@ document.addEventListener('click', async (e) => {
   try {
     const { ok, out } = await postJSON('/api/capability', { machine: name, key, on });
     if (ok) {
-      msg = `${label} ${on ? 'on' : 'off'}` + (key === 'windows_vms' ? (on ? ': it gets the Windows image within a minute' : ': its Windows image is being deleted') : '');
+      msg = `${label} ${on ? 'on' : 'off'}` + (key === 'windows_vms' ? (on ? ': it is getting the Windows image' : ': its Windows image is being deleted') : '');
       menuMsg.set(name, msg);
       patchMachine(name, { capabilities: out.capabilities || [], [key]: on });
     } else {

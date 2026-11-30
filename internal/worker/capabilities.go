@@ -16,7 +16,8 @@ import (
 // container jobs run in. The coordinator sends them each time the worker
 // connects and when someone changes one; the worker keeps them in a file,
 // since the probe, the image keepers and the image build run in processes
-// of their own. nil is never set: Windows VMs off, a Mac's VMs on.
+// of their own. nil is not decided yet: the machine does what it did before
+// the settings (see windowsVMsOn); a Mac runs its VMs.
 type Capabilities struct {
 	WindowsVMs *bool `json:"windows_vms,omitempty"`
 	MacOSVMs   *bool `json:"macos_vms,omitempty"`
@@ -71,15 +72,20 @@ func writeCapabilities(c Capabilities) error {
 	return os.Rename(tmp, p)
 }
 
-// windowsVMsOn says whether this machine's Windows VMs are on. Off unless
-// the coordinator turned them on; TAKT_WINDOWS_VMS=off keeps them off
-// whatever it says (tests run on machines that may have them on).
+// windowsVMsOn says whether this machine's Windows VMs are on, as the
+// coordinator decided. Until it has (no settings file yet, or one that
+// can't be read), the machine does what it did before the settings: it
+// keeps the image it has and runs Windows VMs when it can, and its probe
+// says so, which is what the coordinator decides from. Taking a missing
+// decision for off once deleted a coordinator's own image at its start.
+// TAKT_WINDOWS_VMS=off keeps them off whatever the coordinator says (tests
+// run on machines that may have them on).
 func windowsVMsOn() bool {
 	if os.Getenv("TAKT_WINDOWS_VMS") == "off" {
 		return false
 	}
 	c := readCapabilities()
-	return c.WindowsVMs != nil && *c.WindowsVMs
+	return c.WindowsVMs == nil || *c.WindowsVMs
 }
 
 // macOSVMsOn says whether this Mac runs macOS jobs in VMs: on unless turned off.
@@ -110,8 +116,15 @@ func ApplyCapabilities(caps Capabilities) []string {
 		_ = os.Remove(staticProbeCachePath())
 		lines = append(lines, "settings: "+strings.Join(caps.Args(), " "))
 	}
+	// Only an explicit off from the coordinator deletes anything; a setting
+	// it didn't send leaves the image alone.
 	if caps.WindowsVMs != nil && !*caps.WindowsVMs {
 		lines = append(lines, removeWindowsImage()...)
+	}
+	// Turned on: ask for the image now (a pull from the coordinator's
+	// registry, or the build) rather than at the keeper's next round.
+	if caps.WindowsVMs != nil && *caps.WindowsVMs && (old.WindowsVMs == nil || !*old.WindowsVMs) {
+		kickWindowsImage()
 	}
 	return lines
 }
