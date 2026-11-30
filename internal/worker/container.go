@@ -981,6 +981,7 @@ type containerStats struct {
 func cgroupDirFor(id string) string {
 	for _, p := range []string{
 		"/sys/fs/cgroup/system.slice/docker-" + id + ".scope",
+		"/sys/fs/cgroup/" + ContainersSlice + "/docker-" + id + ".scope",
 		"/sys/fs/cgroup/docker/" + id,
 	} {
 		if _, err := os.Stat(filepath.Join(p, "cpu.stat")); err == nil {
