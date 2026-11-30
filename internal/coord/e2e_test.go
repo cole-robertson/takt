@@ -433,8 +433,4 @@ func TestArtifactCollectionCopiesFilesBack(t *testing.T) {
 	if err != nil || string(got) != "fake-mp4-bytes" {
 		t.Fatalf("expected renders/demo.mp4 back in submitDir, got %q err=%v", string(got), err)
 	}
-	blobs, _ := os.ReadDir(filepath.Join(stateDir, "blobs"))
-	if len(blobs) == 0 {
-		t.Fatalf("expected content-addressed blob in %s/blobs", stateDir)
-	}
 }

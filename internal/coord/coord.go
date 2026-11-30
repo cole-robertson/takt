@@ -440,6 +440,18 @@ func (c *Coordinator) StartLoops() {
 			}
 		}
 	}()
+	go func() {
+		t := time.NewTicker(pruneEvery)
+		defer t.Stop()
+		for {
+			c.prune()
+			select {
+			case <-c.stopCh:
+				return
+			case <-t.C:
+			}
+		}
+	}()
 	if c.reapInterval > 0 {
 		go func() {
 			t := time.NewTicker(c.reapInterval)
@@ -1188,7 +1200,7 @@ func (c *Coordinator) handleMemoryCapOOM(j model.Job, m model.Machine, capMemMB,
 		observed = capMemMB
 	}
 	// Record the observed peak as an OOM so learned sizing immediately raises above it.
-	_ = c.store.RecordHistoryFull(j.Project, j.Kind, m.Name, dur, observed, 0, 0, "oom", now)
+	_ = c.store.RecordRun(store.Run{Project: j.Project, Kind: j.Kind, Machine: m.Name, DurationSec: dur, PeakMemMB: observed, Outcome: "oom", At: now})
 
 	// Compute 1.5x cap (rounded up to 512 MB), bounded by what fits on the largest online machine.
 	bumped := ((int(float64(observed)*1.5) + 511) / 512) * 512
@@ -1234,7 +1246,7 @@ func (c *Coordinator) handleInfraFailure(j model.Job, m model.Machine, reason st
 	}
 	now := time.Now()
 	dur := now.Sub(j.StartedAt).Seconds()
-	_ = c.store.RecordHistory(j.Kind, m.Name, dur, peakMemMB, "infra", now)
+	_ = c.store.RecordRun(store.Run{Project: j.Project, Kind: j.Kind, Machine: m.Name, DurationSec: dur, PeakMemMB: peakMemMB, Outcome: "infra", At: now})
 
 	if j.Retries < 1 {
 		j.TriedMachines = append(j.TriedMachines, m.Name)
@@ -1286,12 +1298,12 @@ func (c *Coordinator) finishJob(jobID string, state model.JobState, exitCode, pe
 
 	dur := now.Sub(j.StartedAt).Seconds()
 	if state == model.StateDone {
-		_ = c.store.RecordHistoryRun(j.Project, j.Kind, m.Name, dur, peakMemMB, j.SidecarPeakMB, avgCores, peakCores, "done", now)
+		_ = c.store.RecordRun(store.Run{Project: j.Project, Kind: j.Kind, Machine: m.Name, DurationSec: dur, PeakMemMB: peakMemMB, SidecarPeakMB: j.SidecarPeakMB, AvgCores: avgCores, PeakCores: peakCores, Outcome: "done", At: now})
 		if hist, err := c.store.LoadHistoryStats(); err == nil {
 			j.SizingHint = sched.OverAskHint(j, hist)
 		}
 	} else if state == model.StateFailed {
-		_ = c.store.RecordHistoryRun(j.Project, j.Kind, m.Name, dur, peakMemMB, j.SidecarPeakMB, avgCores, peakCores, "failed", now)
+		_ = c.store.RecordRun(store.Run{Project: j.Project, Kind: j.Kind, Machine: m.Name, DurationSec: dur, PeakMemMB: peakMemMB, SidecarPeakMB: j.SidecarPeakMB, AvgCores: avgCores, PeakCores: peakCores, Outcome: "failed", At: now})
 		active, _ := c.store.ListJobsByStates(model.StateQueued, model.StateRunning)
 		for _, act := range sched.GroupFailFast(j, active) {
 			c.cancelLocked(act.JobID, act.Reason, "fail_fast")

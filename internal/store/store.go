@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -241,17 +242,54 @@ func (s *Store) ListJobsByStates(states ...model.JobState) ([]model.Job, error) 
 
 // ListJobsEndedSince returns jobs in the given states that ended at or after since.
 func (s *Store) ListJobsEndedSince(since time.Time, states ...model.JobState) ([]model.Job, error) {
-	all, err := s.ListJobsByStates(states...)
+	q := `SELECT data FROM jobs WHERE ended_at >= ? AND state IN (?` + strings.Repeat(",?", len(states)-1) + `)`
+	args := []any{since.Unix()}
+	for _, st := range states {
+		args = append(args, string(st))
+	}
+	rows, err := s.db.Query(q, args...)
 	if err != nil {
 		return nil, err
 	}
-	var out []model.Job
-	for _, j := range all {
-		if !j.EndedAt.Before(since) {
-			out = append(out, j)
+	defer rows.Close()
+	return scanJobs(rows)
+}
+
+// HistoryRunsKept is how many runs of each project's job on each machine
+// the history keeps: plenty to size from, and the table stays small.
+const HistoryRunsKept = 100
+
+// Prune deletes what Takt no longer needs: jobs that ended before before,
+// dismissed events from then, and all but the latest HistoryRunsKept runs
+// of each job's history. It returns the deleted jobs' ids, so their logs
+// can go too.
+func (s *Store) Prune(before time.Time) ([]string, error) {
+	rows, err := s.db.Query(`SELECT id FROM jobs WHERE ended_at > 0 AND ended_at < ?`, before.Unix())
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	rows.Close()
+	for _, stmt := range []string{
+		`DELETE FROM jobs WHERE ended_at > 0 AND ended_at < ?`,
+		`DELETE FROM events WHERE dismissed = 1 AND at < ?`,
+	} {
+		if _, err := s.db.Exec(stmt, before.Unix()); err != nil {
+			return nil, err
 		}
 	}
-	return out, nil
+	_, err = s.db.Exec(`DELETE FROM job_history WHERE id IN (
+		SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY project, kind, machine ORDER BY recorded_at DESC, id DESC) AS n FROM job_history)
+		WHERE n > ?)`, HistoryRunsKept)
+	return ids, err
 }
 
 func (s *Store) ListRecentJobs(limit int) ([]model.Job, error) {
@@ -288,20 +326,24 @@ func scanJobs(rows *sql.Rows) ([]model.Job, error) {
 	return out, rows.Err()
 }
 
-func (s *Store) RecordHistory(kind, machine string, durationSec float64, peakMemMB int, outcome string, at time.Time) error {
-	return s.RecordHistoryFull("", kind, machine, durationSec, peakMemMB, 0, 0, outcome, at)
+// Run is one run of a job as its history keeps it: what it used, and how
+// it ended (done, failed, oom, infra).
+type Run struct {
+	Project, Kind, Machine string
+	DurationSec            float64
+	PeakMemMB              int
+	SidecarPeakMB          int // its compose sidecars' peaks, summed
+	AvgCores, PeakCores    float64
+	Outcome                string
+	At                     time.Time
 }
 
-func (s *Store) RecordHistoryFull(project, kind, machine string, durationSec float64, peakMemMB int, avgCores, peakCores float64, outcome string, at time.Time) error {
-	return s.RecordHistoryRun(project, kind, machine, durationSec, peakMemMB, 0, avgCores, peakCores, outcome, at)
-}
-
-// RecordHistoryRun records a run, with its compose sidecars' summed peak.
-func (s *Store) RecordHistoryRun(project, kind, machine string, durationSec float64, peakMemMB, sidecarPeakMB int, avgCores, peakCores float64, outcome string, at time.Time) error {
+// RecordRun adds a run to the history sizing learns from.
+func (s *Store) RecordRun(r Run) error {
 	_, err := s.db.Exec(
 		`INSERT INTO job_history(project, kind, machine, duration_sec, peak_mem_mb, sidecar_peak_mb, avg_cpu_cores, peak_cpu_cores, outcome, recorded_at)
 		 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		project, kind, machine, durationSec, peakMemMB, sidecarPeakMB, avgCores, peakCores, outcome, at.Unix(),
+		r.Project, r.Kind, r.Machine, r.DurationSec, r.PeakMemMB, r.SidecarPeakMB, r.AvgCores, r.PeakCores, r.Outcome, r.At.Unix(),
 	)
 	return err
 }

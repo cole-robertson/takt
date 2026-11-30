@@ -6,6 +6,7 @@ import (
 
 	"takt.now/takt/internal/model"
 	"takt.now/takt/internal/sched"
+	"takt.now/takt/internal/store"
 )
 
 // zapfast's "full checks before push" was submitted unsized, stored as an
@@ -23,7 +24,7 @@ func TestUnsizedJobsStayUnsizedAndReserveWhatHistoryShows(t *testing.T) {
 		avg, pk float64
 		outcome string
 	}{{0.2, 40, 0, 0, "failed"}, {504, 11341, 7.5, 11.0, "done"}, {621, 13170, 7.4, 10.5, "done"}} {
-		_ = c.store.RecordHistoryFull("zapfast", "ZapFast: full checks before push", "gpubox", r.dur, r.peak, r.avg, r.pk, r.outcome, now)
+		_ = c.store.RecordRun(store.Run{Project: "zapfast", Kind: "ZapFast: full checks before push", Machine: "gpubox", DurationSec: r.dur, PeakMemMB: r.peak, AvgCores: r.avg, PeakCores: r.pk, Outcome: r.outcome, At: now})
 	}
 	j, err := c.Submit(model.Job{Command: "true", Kind: "ZapFast: full checks before push", Project: "zapfast", PinMachine: "none"})
 	if err != nil {
