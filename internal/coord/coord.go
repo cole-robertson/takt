@@ -61,6 +61,8 @@ type Config struct {
 	ReapInterval time.Duration
 	// ReapFn replaces the sweep of one machine (test hook).
 	ReapFn func(ctx context.Context, m model.Machine, keep []string, grace time.Duration) ([]string, error)
+	// DesktopFn replaces applying Desktop mode on a machine's worker (test hook).
+	DesktopFn func(ctx context.Context, m model.Machine, on bool) error
 }
 
 const (
@@ -107,6 +109,7 @@ type Coordinator struct {
 	waiters           map[string][]chan model.Job
 	attached          map[string][]string // primaryJobID -> attachedJobIDs
 	sealedSecrets     map[string]map[string]string
+	desktopFn         func(ctx context.Context, m model.Machine, on bool) error // tests replace applying Desktop mode on a machine
 	draining          bool
 	stopping          bool
 	startedAt         time.Time
@@ -166,6 +169,7 @@ func New(cfg Config) (*Coordinator, error) {
 		probeFn:           cfg.ProbeFn,
 		reapInterval:      reapInterval(cfg.ReapInterval),
 		reapFn:            cfg.ReapFn,
+		desktopFn:         cfg.DesktopFn,
 		hbState:           map[string]*machineHeartbeat{},
 		telemetryLatest:   map[string]*model.MachineTelemetry{},
 		telemetryHist:     map[string][]model.TelemetryPoint{},
@@ -415,6 +419,7 @@ func (c *Coordinator) triggerTick() {
 // StartLoops runs the background scheduler, reattaches running jobs, and starts the machine prober.
 func (c *Coordinator) StartLoops() {
 	c.reattachRunningJobs()
+	go c.applyLocalDesktop()
 	go func() {
 		t := time.NewTicker(2 * time.Second)
 		defer t.Stop()

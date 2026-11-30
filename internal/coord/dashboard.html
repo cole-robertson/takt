@@ -256,6 +256,8 @@ header {
 .wake-btn[aria-pressed="true"] { background: color-mix(in srgb, var(--text) 16%, var(--surface)); border-color: color-mix(in srgb, var(--text) 30%, var(--surface)); color: var(--text); }
 .wake-btn[aria-pressed="true"]:hover { border-color: color-mix(in srgb, var(--text) 45%, var(--surface)); }
 .wake-btn.cant-sleep { color: var(--muted); border-style: dashed; font-weight: 500; }
+/* Desktop set, but not yet applied to the jobs running there. */
+.wake-btn.pending { border-style: dashed; }
 .wake-btn.cant-sleep[aria-expanded="true"] { color: var(--text); border-style: solid; border-color: var(--amber); }
 /* Why a machine can't auto-sleep, under its header: the reason in plain
    words, the fix to copy, and Check again once it is in. */
@@ -1050,7 +1052,7 @@ function renderReadyItem(r) {
   const bar = r.percent ? `<div class="ri-bar"><i style="width:${Math.min(100, Math.max(0, r.percent))}%"></i></div>` : '';
   const fix = r.fix ? `<div class="ri-fix">${esc(r.fix)}</div>` : '';
   const note = r.blocking ? '' : ' note';
-  const after = r.blocking ? '' : ' (only the jobs that need it wait)';
+  const after = r.blocking || r.info ? '' : ' (only the jobs that need it wait)';
   return `<div class="ready-item${note}"><div><span class="ri-what">${esc(r.what)}</span> <span class="ri-detail">${esc(r.detail)}${esc(after)}</span></div>${bar}${fix}</div>`;
 }
 // Wake an asleep machine from the dashboard.
@@ -1131,7 +1133,7 @@ document.addEventListener('click', async (e) => {
   try {
     const { ok, out } = await postJSON('/api/desktop', { machine: name, on });
     if (ok) {
-      patchMachine(name, { desktop_on: on });
+      patchMachine(name, { desktop_on: on, desktop_applied: out.applied });
       return;
     }
     btn.title = out.error || 'Desktop failed';
@@ -1267,12 +1269,26 @@ function autoBtn(m) {
   return `<button class="wake-btn" type="button" data-autosleep="${esc(m.name)}" aria-pressed="${on}" title="${esc(tip)}">Auto</button>`;
 }
 // Desktop says someone uses the machine: Takt keeps cores and memory free
-// for them and runs jobs there at the lowest priority.
+// for them and runs jobs there at the lowest priority, the running ones too
+// once its worker applied it. Until then, and on a machine whose containers
+// can't yield yet (its "Desktop mode" readiness note), the tooltip says so.
 function desktopBtn(m) {
   const on = !!m.desktop_on;
   const keep = on ? `${m.desktop_cores || 0} ${m.desktop_cores === 1 ? 'core' : 'cores'} and ${fmtMem(m.desktop_mem_mb || 0)}` : '';
-  const tip = on ? `Desktop: someone uses it. Takt keeps ${keep} free for them and runs jobs here at the lowest priority` : 'Off: jobs may use all of it. Turn on when someone works at it, to keep it responsive';
-  return `<button class="wake-btn" type="button" data-desktop="${esc(m.name)}" aria-pressed="${on}" title="${esc(tip)}">Desktop</button>`;
+  let tip = on ? `Desktop: someone uses it. Takt keeps ${keep} free for them and runs jobs here at the lowest priority` : 'Off: jobs may use all of it. Turn on when someone works at it, to keep it responsive';
+  const pending = desktopPending(m);
+  if (pending) tip += `. Not applied to the jobs running here yet: ${m.online ? 'its worker applies it when it can' : 'it applies when the machine is back'}; jobs it starts from now take it`;
+  const note = (m.readiness || []).find(r => r.what === 'Desktop mode');
+  if (note) tip += `\n\n${sentence(note.detail)}${note.fix ? ' Run once: ' + note.fix : ''}`;
+  return `<button class="wake-btn${pending ? ' pending' : ''}" type="button" data-desktop="${esc(m.name)}" aria-pressed="${on}" title="${esc(tip)}">Desktop</button>`;
+}
+// desktopPending says whether m's worker hasn't applied its Desktop mode to
+// its running jobs: never applied counts only when on, as off is how jobs
+// run anyway.
+function desktopPending(m) {
+  const on = !!m.desktop_on;
+  if (m.desktop_applied === undefined || m.desktop_applied === null) return on;
+  return m.desktop_applied !== on;
 }
 // sentence turns a probe's reason into a sentence: "a; b" reads "A, and b.".
 function sentence(s) {

@@ -212,7 +212,7 @@ func (c *Coordinator) trackRun(j model.Job) func() {
 // sleep, its auto-sleep and Desktop settings and whether someone stopped using it.
 func keepCoordinatorFields(updated *model.Machine, cur model.Machine) {
 	updated.AsleepSince, updated.AutoSleep, updated.PausedSince = cur.AsleepSince, cur.AutoSleep, cur.PausedSince
-	updated.Desktop = cur.Desktop
+	updated.Desktop, updated.DesktopApplied = cur.Desktop, cur.DesktopApplied
 }
 
 // PauseResult is what stop-using and use-again answer: the machine, and how

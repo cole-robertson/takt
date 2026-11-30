@@ -1,0 +1,124 @@
+package coord
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"takt.now/takt/internal/link"
+	"takt.now/takt/internal/model"
+)
+
+// Pressing Desktop reaches the machine's worker at once, so the jobs
+// already running there yield (or stop yielding) without waiting for new
+// ones; what the worker applied shows in status and in the dashboard's
+// answer. A machine that isn't connected keeps its setting and gets it
+// when its worker connects again, as after a restart or a reboot.
+func TestDesktopModeIsAppliedLiveOnTheMachine(t *testing.T) {
+	type call struct {
+		machine string
+		on      bool
+	}
+	var mu sync.Mutex
+	connected := map[string]bool{"gpubox": true}
+	applied := make(chan call, 8)
+	c, err := New(Config{StateDir: t.TempDir(), DesktopFn: func(ctx context.Context, m model.Machine, on bool) error {
+		mu.Lock()
+		defer mu.Unlock()
+		if !connected[m.Name] {
+			return errNotConnected
+		}
+		applied <- call{m.Name, on}
+		return nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(c.Close)
+	_ = c.store.UpsertMachine(model.Machine{Name: "gpubox", Link: true, Online: true, Cores: 12, MemTotalMB: 32768})
+	_ = c.store.UpsertMachine(model.Machine{Name: "laptop", Link: true, Online: true, Cores: 8, MemTotalMB: 16384})
+	appliedOn := func(name string) *bool {
+		m, _, _ := c.store.GetMachine(name)
+		return m.DesktopApplied
+	}
+
+	if err := c.SetDesktopFrom("gpubox", true, "a test"); err != nil {
+		t.Fatal(err)
+	}
+	if a := appliedOn("gpubox"); a == nil || !*a {
+		t.Fatalf("Desktop on wasn't applied on gpubox: %v", a)
+	}
+	<-applied
+
+	// The dashboard's toggle answers with what the worker applied.
+	srv := httptest.NewServer(c.WebHandler())
+	defer srv.Close()
+	req, _ := http.NewRequest("POST", srv.URL+"/api/desktop", strings.NewReader(`{"machine":"gpubox","on":false}`))
+	req.Header.Set("X-Takt", "1")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out struct {
+		Desktop bool  `json:"desktop"`
+		Applied *bool `json:"applied"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&out)
+	resp.Body.Close()
+	if resp.StatusCode != 200 || out.Desktop || out.Applied == nil || *out.Applied {
+		t.Fatalf("dashboard Desktop off: %d %+v", resp.StatusCode, out)
+	}
+	if got := <-applied; got != (call{"gpubox", false}) {
+		t.Fatalf("applied %+v", got)
+	}
+
+	// A fresh probe keeps what was applied.
+	updated := model.Machine{Name: "gpubox", Link: true, Online: true}
+	cur, _, _ := c.store.GetMachine("gpubox")
+	keepCoordinatorFields(&updated, cur)
+	if updated.DesktopApplied == nil || *updated.DesktopApplied {
+		t.Fatal("a probe dropped the applied Desktop mode")
+	}
+
+	// The laptop's worker isn't connected: the setting sticks, nothing is
+	// applied, and status says so (desktop_on without desktop_applied).
+	if err := c.SetDesktopFrom("laptop", true, "a test"); err != nil {
+		t.Fatal(err)
+	}
+	if a := appliedOn("laptop"); a != nil {
+		t.Fatalf("applied on a machine that isn't connected: %v", *a)
+	}
+	st, _ := c.Status()
+	for _, m := range st.Machines {
+		raw, _ := json.Marshal(m)
+		switch m.Name {
+		case "laptop":
+			if !m.DesktopOn || strings.Contains(string(raw), "desktop_applied") {
+				t.Fatalf("laptop in status: %s", raw)
+			}
+		case "gpubox":
+			if !strings.Contains(string(raw), `"desktop_applied":false`) {
+				t.Fatalf("gpubox in status: %s", raw)
+			}
+		}
+	}
+
+	// Its worker connects again: the coordinator sends its Desktop mode.
+	mu.Lock()
+	connected["laptop"] = true
+	mu.Unlock()
+	c.linkConnected("laptop", link.Hello{Machine: "laptop", OS: "linux", Arch: "amd64"})
+	select {
+	case got := <-applied:
+		if got != (call{"laptop", true}) {
+			t.Fatalf("on connect: %+v", got)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the laptop's Desktop mode wasn't sent when it connected")
+	}
+}

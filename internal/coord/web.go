@@ -116,7 +116,10 @@ func (c *Coordinator) WebHandler() http.Handler {
 			conflict(w, err)
 			return
 		}
-		writeJSON(w, map[string]any{"machine": req.Machine, "desktop": *req.On}, nil)
+		// applied is what the machine's worker applied to its running jobs
+		// (null: not yet, as for a machine that isn't connected).
+		m, _, _ := c.store.GetMachine(req.Machine)
+		writeJSON(w, map[string]any{"machine": req.Machine, "desktop": *req.On, "applied": m.DesktopApplied}, nil)
 	})
 	// Sleep now: the same as takt sleep <m>.
 	mux.HandleFunc("POST /api/sleep", func(w http.ResponseWriter, r *http.Request) {
