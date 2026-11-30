@@ -45,10 +45,13 @@ type Server struct {
 	// garbage collection keeps, newest first (default 3).
 	KeepPerArch int
 	// MinFreeBytes refuses new uploads when the disk holding Dir has less
-	// free: workers then keep their own build (default 50 GB).
+	// free: workers then keep their own build (default a tenth of the
+	// disk, at most 50 GB).
 	MinFreeBytes uint64
-	// FreeBytes reports free space on Dir's disk; tests replace it.
+	// FreeBytes and SizeBytes report free space on Dir's disk and its
+	// size; tests replace them.
 	FreeBytes func(dir string) (uint64, bool)
+	SizeBytes func(dir string) (uint64, bool)
 
 	gcMu sync.Mutex
 	mu   sync.Mutex // tags
@@ -171,11 +174,23 @@ func (s *Server) freeBytes() (uint64, bool) {
 	return diskFree(s.Dir)
 }
 
+// minFree is the free space the registry leaves on its disk. A flat 50 GB
+// refused every push on a coordinator with a small disk (a 20 GB server, a
+// laptop with 40 GB free), and no machine could pull what another built: a
+// tenth of the disk keeps the same margin on big disks.
 func (s *Server) minFree() uint64 {
 	if s.MinFreeBytes > 0 {
 		return s.MinFreeBytes
 	}
-	return 50 << 30
+	const most = 50 << 30
+	size, ok := diskSize(s.Dir)
+	if s.SizeBytes != nil {
+		size, ok = s.SizeBytes(s.Dir)
+	}
+	if !ok || size == 0 || size/10 > most {
+		return most
+	}
+	return size / 10
 }
 
 func (s *Server) startUpload(w http.ResponseWriter, r *http.Request, repo string) {
