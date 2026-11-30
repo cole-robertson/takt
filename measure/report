@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Optional
 
-DEFAULT_LAND_DIR = "/home/carmine/Work/chatwithwork/.git/land/main"
+DEFAULT_LAND_DIR = os.environ.get("MEASURE_LAND_DIR", "")
 
 DURATION_RE = re.compile(r"(?:(\d+)h)?(?:(\d+)m)?(\d+)s")
 CI_LINE_RE = re.compile(r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) CI on ([0-9a-f]+): (.*)$")
@@ -99,15 +99,8 @@ def normalize_host(host: Optional[str]) -> str:
     if not host:
         return "unknown"
     h = host.strip().lower()
-    if h == "chalk":
-        return "chalk"
-    if "mac-mini" in h:
-        return "mac-mini"
-    if "mba" in h:
-        return "mba"
-    if "zenbook" in h:
-        return "zenbook"
-    return h
+    h = h.rsplit("@", 1)[-1]
+    return h.removesuffix(".local").split(".", 1)[0] or "unknown"
 
 
 def percentile(sorted_vals: list[float], p: float) -> float:
@@ -485,8 +478,10 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Measure landing queue performance (read-only).")
     parser.add_argument("start_date", nargs="?", help="Start date YYYY-MM-DD (inclusive)")
     parser.add_argument("end_date", nargs="?", help="End date YYYY-MM-DD (inclusive)")
-    parser.add_argument("--land-dir", default=DEFAULT_LAND_DIR, help="Path to .git/land/main")
+    parser.add_argument("--land-dir", default=DEFAULT_LAND_DIR, help="Path to .git/land/main (or MEASURE_LAND_DIR)")
     args = parser.parse_args()
+    if not args.land_dir:
+        parser.error("give --land-dir or set MEASURE_LAND_DIR")
 
     start_dt = datetime.strptime(args.start_date, "%Y-%m-%d") if args.start_date else None
     end_dt = (
