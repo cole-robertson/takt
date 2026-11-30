@@ -209,9 +209,10 @@ func (c *Coordinator) trackRun(j model.Job) func() {
 
 // keepCoordinatorFields copies onto a freshly probed machine record what
 // the coordinator decides and a probe can't know: whether Takt put it to
-// sleep, its auto-sleep setting and whether someone stopped using it.
+// sleep, its auto-sleep and Desktop settings and whether someone stopped using it.
 func keepCoordinatorFields(updated *model.Machine, cur model.Machine) {
 	updated.AsleepSince, updated.AutoSleep, updated.PausedSince = cur.AsleepSince, cur.AutoSleep, cur.PausedSince
+	updated.Desktop = cur.Desktop
 }
 
 // PauseResult is what stop-using and use-again answer: the machine, and how

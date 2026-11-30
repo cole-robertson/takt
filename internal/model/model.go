@@ -128,6 +128,8 @@ type Machine struct {
 	Readiness     []ReadyItem       `json:"readiness,omitempty"`    // what it still needs before it takes some or all jobs
 	State         string            `json:"state,omitempty"`        // filled in for status: see MachineState
 	AutoSleep     bool              `json:"auto_sleep,omitempty"`   // sleep it when idle, wake it when work needs it
+	Desktop       *bool             `json:"desktop,omitempty"`      // someone uses it: keep it responsive (nil: never set, see DesktopMode)
+	Laptop        bool              `json:"laptop,omitempty"`       // it has a battery: Desktop mode is on unless someone turned it off
 	PausedSince   time.Time         `json:"paused_since,omitempty"` // someone stopped using it ("paused" before): it runs nothing, and Takt never sleeps or wakes it
 	ShutDownAt    time.Time         `json:"shut_down_at,omitempty"` // its worker said the system was shutting down
 	OS            string            `json:"os"`
@@ -382,6 +384,16 @@ func (m Machine) WaitingForLogin() bool {
 	return !m.Online && m.FileVault && !m.ShutDownAt.IsZero()
 }
 
+// DesktopMode says whether someone uses m, so Takt keeps it responsive:
+// it leaves cores and memory unbooked for them and runs jobs there at the
+// lowest CPU and IO priority. Never set, it is on for laptops.
+func (m Machine) DesktopMode() bool {
+	if m.Desktop != nil {
+		return *m.Desktop
+	}
+	return m.Laptop
+}
+
 func (m Machine) EffectiveCores() int {
 	if m.Constraints.MaxCores > 0 && m.Constraints.MaxCores < m.Cores {
 		return m.Constraints.MaxCores
@@ -596,6 +608,11 @@ type MachineStatus struct {
 	ReservedCores int `json:"reserved_cores"`
 	ReservedMemMB int `json:"reserved_mem_mb"`
 	RunningJobs   int `json:"running_jobs"`
+	// DesktopOn is m.DesktopMode(); DesktopCores and DesktopMemMB are what
+	// Takt keeps unbooked there for the person using it.
+	DesktopOn    bool `json:"desktop_on,omitempty"`
+	DesktopCores int  `json:"desktop_cores,omitempty"`
+	DesktopMemMB int  `json:"desktop_mem_mb,omitempty"`
 	// SleepWhyNot says what keeps Takt from sleeping and waking it, for a
 	// machine other than the coordinator's own that can't; "" when it can.
 	SleepWhyNot string `json:"sleep_why_not,omitempty"`

@@ -27,10 +27,11 @@ func (c *Coordinator) WebHandler() http.Handler {
 		st, err := c.Status()
 		writeJSON(w, st, err)
 	})
-	// Waking, stopping and using a machine again, auto-sleep and checking
-	// a machine's power again are what the dashboard changes. They answer only this machine, and only requests with a header a
-	// cross-site form or image can't send, so another site open in the
-	// browser can't trigger them.
+	// Waking and sleeping a machine, stopping and using it again, auto-sleep,
+	// Desktop mode and checking its power again are what the dashboard
+	// changes. They answer only this machine, and only requests with a
+	// header a cross-site form or image can't send, so another site open in
+	// the browser can't trigger them.
 	type dashReq struct {
 		Machine string `json:"machine"`
 		On      *bool  `json:"on"`
@@ -100,6 +101,34 @@ func (c *Coordinator) WebHandler() http.Handler {
 			return
 		}
 		writeJSON(w, map[string]any{"machine": req.Machine, "auto_sleep": *req.On}, nil)
+	})
+	// The same as takt machine set <m> --desktop on|off.
+	mux.HandleFunc("POST /api/desktop", func(w http.ResponseWriter, r *http.Request) {
+		req, ok := machineFrom(w, r, "changing Desktop mode")
+		if !ok {
+			return
+		}
+		if req.On == nil {
+			http.Error(w, `{"error":"on or off?"}`, http.StatusBadRequest)
+			return
+		}
+		if err := c.SetDesktopFrom(req.Machine, *req.On, "the dashboard ("+r.RemoteAddr+")"); err != nil {
+			conflict(w, err)
+			return
+		}
+		writeJSON(w, map[string]any{"machine": req.Machine, "desktop": *req.On}, nil)
+	})
+	// Sleep now: the same as takt sleep <m>.
+	mux.HandleFunc("POST /api/sleep", func(w http.ResponseWriter, r *http.Request) {
+		req, ok := machineFrom(w, r, "putting a machine to sleep")
+		if !ok {
+			return
+		}
+		if err := c.Sleep(req.Machine); err != nil {
+			conflict(w, err)
+			return
+		}
+		writeJSON(w, map[string]any{"machine": req.Machine, "asleep": true}, nil)
 	})
 	mux.HandleFunc("POST /api/wake", func(w http.ResponseWriter, r *http.Request) {
 		req, ok := machineFrom(w, r, "waking")

@@ -1,0 +1,63 @@
+//go:build linux
+
+package worker
+
+import (
+	"reflect"
+	"strings"
+	"testing"
+
+	"takt.now/takt/internal/model"
+)
+
+// A job in place on a machine in Desktop mode runs in a scope with the
+// lowest CPU and IO weights, at nice 19; elsewhere its weight follows its
+// cores and priority and it runs at its normal nice.
+func TestScopeArgsInDesktopModeTakeTheLowestPriority(t *testing.T) {
+	req := ExecRequest{JobID: "j", Command: "make test", Cores: 4, MemMB: 2048, Priority: model.PriorityCheck}
+	got := scopeArgs(req, "takt-j-r1")
+	want := []string{"--user", "--scope", "--quiet", "--collect", "--slice=takt-jobs.slice", "--unit=takt-j-r1",
+		"-p", "CPUWeight=400", "-p", "MemoryMax=2048M", "-p", "MemorySwapMax=2048M", "--", "sh", "-c", "make test"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("plain scope %q", got)
+	}
+
+	req.Desktop = true
+	got = scopeArgs(req, "takt-j-r1")
+	want = []string{"--user", "--scope", "--quiet", "--collect", "--slice=takt-jobs.slice", "--unit=takt-j-r1",
+		"-p", "CPUWeight=1", "-p", "IOWeight=1", "-p", "MemoryMax=2048M", "-p", "MemorySwapMax=2048M",
+		"--", "nice", "-n", "19", "sh", "-c", "make test"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("Desktop scope %q", got)
+	}
+}
+
+func TestContainerPriorityInDesktopModeIsDockersLowest(t *testing.T) {
+	req := ExecRequest{Cores: 4, Priority: model.PriorityCheck}
+	if got := strings.Join(containerPriorityArgs(req), " "); got != "--cpu-shares 4096" {
+		t.Fatalf("plain container %q", got)
+	}
+	req.Priority = model.PriorityExplore
+	if got := strings.Join(containerPriorityArgs(req), " "); got != "--cpu-shares 256" {
+		t.Fatalf("P2 container %q", got)
+	}
+	req.Desktop = true
+	if got := strings.Join(containerPriorityArgs(req), " "); got != "--cpu-shares 2 --blkio-weight 10" {
+		t.Fatalf("Desktop container %q", got)
+	}
+}
+
+func TestWindowsVMScopeInDesktopModeTakesTheLowestWeights(t *testing.T) {
+	got := strings.Join(vmScopeArgs("takt-vm-x.scope", 42, 5120, true), " ")
+	if !strings.Contains(got, "takt-vm-x.scope fail 6 ") || !strings.Contains(got, "CPUWeight t 1 IOWeight t 1 0") {
+		t.Fatalf("%q", got)
+	}
+}
+
+func TestPmsetSaysWhetherAMacHasABattery(t *testing.T) {
+	book := "Now drawing from 'Battery Power'\n -InternalBattery-0 (id=1234)\t87%; discharging; 5:12 remaining present: true\n"
+	mini := "Now drawing from 'AC Power'\n"
+	if !pmsetHasBattery(book) || pmsetHasBattery(mini) {
+		t.Fatal("pmset battery detection is wrong")
+	}
+}

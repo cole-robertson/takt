@@ -123,7 +123,48 @@ func fmtGB(mb int) string {
 	}
 }
 
+// DesktopMemMB is the memory Takt keeps unbooked, and free, on a machine
+// in Desktop mode, for the person using it.
+const DesktopMemMB = 4096
+
+// DesktopCores is how many of m's cores Takt keeps unbooked for the person
+// using it in Desktop mode: a quarter, at least 2, and never all of them.
+func DesktopCores(m model.Machine) int {
+	if !m.DesktopMode() {
+		return 0
+	}
+	c := m.EffectiveCores()
+	r := max((c+3)/4, 2)
+	if r >= c {
+		r = c - 1
+	}
+	return max(r, 0)
+}
+
+// DesktopMem is the memory Takt keeps unbooked on m for its person, or 0.
+func DesktopMem(m model.Machine) int {
+	if !m.DesktopMode() {
+		return 0
+	}
+	return DesktopMemMB
+}
+
+// bookableCores are the cores jobs may reserve on m: all of them, less what
+// Desktop mode keeps for the person at it.
+func bookableCores(m model.Machine) int {
+	return m.EffectiveCores() - DesktopCores(m)
+}
+
+// bookableMemMB is the memory jobs may reserve on m, less Desktop mode's.
+func bookableMemMB(m model.Machine) int {
+	return m.MemTotalMB - DesktopMem(m)
+}
+
 func memHeadroomMB(m model.Machine) int {
+	if m.DesktopMode() {
+		// Desktop mode keeps this much really free, not only unbooked.
+		return DesktopMemMB
+	}
 	// macOS probeMemory() already reserves 1.5 GB desktop floor + active agent RSS;
 	// keep only a small 512 MB buffer here so we don't double-count the desktop reserve.
 	if m.OS == "darwin" {
@@ -290,10 +331,16 @@ func Refuse(m model.Machine, u MachineUsage, j model.Job, n model.Needs, now tim
 	if minElasticCores < 1 {
 		minElasticCores = 1
 	}
-	if m.EffectiveCores() < minElasticCores {
+	if bookableCores(m) < minElasticCores {
+		if d := DesktopCores(m); d > 0 {
+			return Refusal{State: fmt.Sprintf("has %d cores and keeps %d for its desktop", m.EffectiveCores(), d), Need: fmt.Sprintf("%d", n.Cores)}
+		}
 		return Refusal{State: fmt.Sprintf("has %d cores", m.EffectiveCores()), Need: fmt.Sprintf("%d", n.Cores)}
 	}
-	if m.MemTotalMB > 0 && m.MemTotalMB < n.MemMB {
+	if m.MemTotalMB > 0 && bookableMemMB(m) < n.MemMB {
+		if d := DesktopMem(m); d > 0 {
+			return Refusal{State: fmt.Sprintf("has %s memory and keeps %s for its desktop", fmtGB(m.MemTotalMB), fmtGB(d)), Need: fmtGB(n.MemMB)}
+		}
 		return Refusal{State: fmt.Sprintf("has %s memory in all", fmtGB(m.MemTotalMB)), Need: fmtGB(n.MemMB)}
 	}
 	if n.GPUMemMB > 0 && m.TotalGPUMemMB(n.Features...) < n.GPUMemMB {
@@ -306,21 +353,27 @@ func Refuse(m model.Machine, u MachineUsage, j model.Job, n model.Needs, now tim
 		return Refusal{State: "waiting for idle machine (exclusive)", Busy: true}
 	}
 	if elastic := (model.Needs{Cores: minElasticCores}); !coresFit(m, usage{cores: u.Cores}, elastic) {
-		free := max(m.EffectiveCores()-u.Cores, 0)
+		free := max(bookableCores(m)-u.Cores, 0)
 		busy := ""
 		if free > 0 && m.CPUUsePct > 0 {
 			// Free cores it won't use: the CPU is what is busy. With none
 			// free, the reservations say it all.
 			busy = fmt.Sprintf(" and CPU %.0f%% busy", m.CPUUsePct)
 		}
+		if d := DesktopCores(m); d > 0 {
+			busy += fmt.Sprintf(", %d more kept for its desktop", d)
+		}
 		return Refusal{State: fmt.Sprintf("%d of %d cores free%s", free, m.EffectiveCores(), busy), Need: fmt.Sprintf("%d", minElasticCores), Busy: true}
 	}
-	if free := m.MemTotalMB - u.MemMB; m.MemTotalMB > 0 && free < n.MemMB {
+	if free := bookableMemMB(m) - u.MemMB; m.MemTotalMB > 0 && free < n.MemMB {
 		have := fmtOf(free, m.MemTotalMB)
 		if free > 0 && fmtGB(free) == fmtGB(n.MemMB) {
 			// "16 GB free, needs 16 GB" reads as if it fits: show the
 			// fraction that's missing.
 			have = fmt.Sprintf("%.1f GB of %s", float64(free)/1024, fmtGB(m.MemTotalMB))
+		}
+		if d := DesktopMem(m); d > 0 {
+			return Refusal{State: have + " memory unreserved, " + fmtGB(d) + " more kept for its desktop", Need: fmtGB(n.MemMB), Busy: true}
 		}
 		return Refusal{State: have + " memory unreserved", Need: fmtGB(n.MemMB), Busy: true}
 	}
@@ -330,7 +383,11 @@ func Refuse(m model.Machine, u MachineUsage, j model.Job, n model.Needs, now tim
 			return Refusal{State: "Linux VM has " + fmtOf(m.Docker.MemMB-u.VMMemMB, m.Docker.MemMB) + " memory free", Need: fmtGB(n.MemMB), Busy: true}
 		}
 	} else if m.MemAvailMB > 0 && m.MemAvailMB < n.MemMB+headroom {
-		return Refusal{State: fmtGB(m.MemAvailMB) + " memory free right now", Need: fmtGB(n.MemMB) + " plus " + fmtGB(headroom) + " kept for the system", Busy: true}
+		kept := " kept for the system"
+		if m.DesktopMode() {
+			kept = " kept for its desktop"
+		}
+		return Refusal{State: fmtGB(m.MemAvailMB) + " memory free right now", Need: fmtGB(n.MemMB) + " plus " + fmtGB(headroom) + kept, Busy: true}
 	}
 	if m.MemPSI >= MaxMemPSI {
 		return Refusal{State: fmt.Sprintf("memory pressure %.0f%%", m.MemPSI), Busy: true}
@@ -509,10 +566,10 @@ func MachineFitsStatic(m model.Machine, j model.Job, n model.Needs, now time.Tim
 	if minElasticCores < 1 {
 		minElasticCores = 1
 	}
-	if m.EffectiveCores() < minElasticCores {
+	if bookableCores(m) < minElasticCores {
 		return false
 	}
-	if m.MemTotalMB > 0 && m.MemTotalMB < n.MemMB {
+	if m.MemTotalMB > 0 && bookableMemMB(m) < n.MemMB {
 		return false
 	}
 	if n.GPUMemMB > 0 && m.TotalGPUMemMB(n.Features...) < n.GPUMemMB {
@@ -612,17 +669,30 @@ const (
 
 // coresFit says whether a job's cores fit: within the machine's cores, or
 // past them up to CPUOvercommit while measured CPU leaves room for the job.
+// In Desktop mode both leave out the cores kept for the person at it: the
+// reservations stay within the rest, and measured CPU under their share.
 func coresFit(m model.Machine, u usage, n model.Needs) bool {
-	cores := m.EffectiveCores()
-	if cores <= 0 || cores-u.cores >= n.Cores {
+	total := m.EffectiveCores()
+	cores := bookableCores(m)
+	if total <= 0 || cores-u.cores >= n.Cores {
 		return true
 	}
 	if float64(u.cores+n.Cores) > float64(cores)*CPUOvercommit || m.CPUUsePct <= 0 {
 		return false
 	}
 	// The last reading plus what this round already placed, plus this job.
-	projected := m.CPUUsePct + 100*float64(u.freshCores+n.Cores)/float64(cores)
-	return projected <= MaxCPUUsePct
+	projected := m.CPUUsePct + 100*float64(u.freshCores+n.Cores)/float64(total)
+	return projected <= maxCPUUsePct(m)
+}
+
+// maxCPUUsePct is the measured CPU use past which m takes no more
+// overcommitted jobs: MaxCPUUsePct, or in Desktop mode the bookable share.
+func maxCPUUsePct(m model.Machine) float64 {
+	limit := MaxCPUUsePct
+	if total := m.EffectiveCores(); total > 0 && DesktopCores(m) > 0 {
+		limit = min(limit, 100*float64(bookableCores(m))/float64(total))
+	}
+	return limit
 }
 
 // MachineFitsNow checks both static fit and live reserved + MemAvailable/PSI capacity.
@@ -642,7 +712,7 @@ func MachineFitsNow(m model.Machine, u usage, j model.Job, n model.Needs, now ti
 	if IsWindowsVMJob(j) && u.winJobs >= MaxWindowsVMs {
 		return false
 	}
-	if m.MemTotalMB > 0 && m.MemTotalMB-u.memMB < n.MemMB {
+	if m.MemTotalMB > 0 && bookableMemMB(m)-u.memMB < n.MemMB {
 		return false
 	}
 	// Live memory floor: never place if actual MemAvailable cannot cover the job + headroom.
@@ -675,7 +745,8 @@ func spreadScore(m model.Machine, u usage, cores, memMB int) float64 {
 		if real := m.CPUUsePct/100*float64(c) + float64(u.freshCores); real > busy {
 			busy = real
 		}
-		score += (float64(c) - busy - float64(cores)) / float64(c)
+		// What Desktop mode keeps for the person counts as busy.
+		score += (float64(bookableCores(m)) - busy - float64(cores)) / float64(c)
 	}
 	if m.MemTotalMB > 0 {
 		free := m.MemTotalMB - u.memMB
@@ -689,7 +760,7 @@ func spreadScore(m model.Machine, u usage, cores, memMB int) float64 {
 
 // overcommits says whether placing cores on m reserves past its physical cores.
 func overcommits(m model.Machine, u usage, cores int) bool {
-	return m.EffectiveCores() > 0 && u.cores+cores > m.EffectiveCores()
+	return m.EffectiveCores() > 0 && u.cores+cores > bookableCores(m)
 }
 
 // isLocal says whether m is the coordinator's own machine, where people work.
@@ -790,7 +861,7 @@ func Plan(snap Snapshot) []Action {
 		if len(candidates) == 0 && n.Cores > 1 {
 			minCores := (n.Cores + 1) / 2
 			for _, m := range snap.Machines {
-				freeCores := m.EffectiveCores() - used[m.Name].cores
+				freeCores := bookableCores(m) - used[m.Name].cores
 				if freeCores < minCores {
 					continue
 				}

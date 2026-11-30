@@ -75,13 +75,23 @@ takt machine set flow --auto-sleep on
 
 `takt sleep` suspends a machine. `takt wake` sends it a Wake-on-LAN packet and waits up to 3 minutes for its worker to come back. Both are MCP tools too.
 
-The dashboard shows an Auto-sleep toggle on each machine Takt can sleep and wake: filled when it is on, an outline when it is off. On a machine it can't, it shows "Can't auto-sleep". Click it for a card with the reason and the exact fix, ready to copy; once the fix is in, Check again reads the machine's power settings at once (`takt machine check <machine>` does the same). A joined machine can change its own auto-sleep; the coordinator's machine can change any machine's.
+The dashboard shows a Sleep and Auto box on each machine Takt can sleep and wake: Sleep puts it to sleep now, and Auto is the auto-sleep toggle, filled when it is on, an outline when it is off. On an asleep machine Wake takes Sleep's place. On a machine Takt can't sleep, it shows "Can't auto-sleep". Click it for a card with the reason and the exact fix, ready to copy; once the fix is in, Check again reads the machine's power settings at once (`takt machine check <machine>` does the same). A joined machine can change its own auto-sleep; the coordinator's machine can change any machine's.
 
 With auto-sleep on, a machine goes to sleep after 30 minutes without jobs, when nothing queued could run on it. When a queued job could run on it and no awake machine takes it, or one takes it only by overcommitting its cores, the coordinator wakes it.
 
 Takt reads a machine's power settings and never changes them. It reads them again at least every 2 minutes, so a fix shows without restarting anything. When the machine can't be woken over the network, or can't suspend without a password, `takt sleep` refuses and prints the commands that fix it. Takt never sleeps the coordinator's machine or a machine that is running jobs.
 
 Wake-on-LAN packets don't cross routers or Tailscale. Another awake machine on the sleeping machine's network sends the packet for the coordinator.
+
+## Desktop mode
+
+```sh
+takt machine set zenbook --desktop on
+```
+
+Desktop mode is for a machine someone works at: Takt still uses it, but keeps it responsive. It keeps a quarter of the machine's cores (at least 2) and 4 GB of memory unbooked for the person, and keeps 4 GB really free; it overcommits the cores only while measured CPU stays under the share it may book (75% on most machines). Jobs there run at the lowest CPU and IO priority: on Linux, a job in place runs in a scope with a CPU and IO weight of 1 at nice 19, a Windows VM's scope gets the same weights, and a container gets Docker's lowest weights. Jobs already running keep their priority; the next ones get the new one.
+
+It is on by default for laptops (a machine with a battery, or a MacBook) and off for the rest, until someone sets it. The dashboard has a Desktop toggle on each machine, and `takt machines` marks the machines in Desktop mode. A joined machine can change its own; the coordinator's machine can change any machine's.
 
 ## Stop using and use again
 
@@ -94,7 +104,7 @@ Stop using a machine you want to yourself for a while: a laptop you take on the 
 
 Takt runs nothing on a stopped machine, and doesn't put it to sleep or wake it, for queued work or anything else. It stays joined and its stats keep showing; `takt machines`, `takt status` and the dashboard say "stopped since 14:05". `takt pause` and `takt resume` still work as other names for the same commands, and `takt machine set zenbook --paused on|off` does the same.
 
-On a joined machine, `takt stop-using` and `takt use-again` with no machine name act on that machine. A joined machine can stop only itself; the coordinator's machine can stop any machine, including itself by its hostname. The dashboard has a Stop using button on each online machine, right of Auto-sleep, and a Use for jobs button on a stopped one.
+On a joined machine, `takt stop-using` and `takt use-again` with no machine name act on that machine. A joined machine can stop only itself; the coordinator's machine can stop any machine, including itself by its hostname. The dashboard has a Stop using button on each online machine, the rightmost of its controls, and a Use for jobs button on a stopped one.
 
 A queued job that only stopped machines could run, such as a `--here` job or one needing a feature only that machine has, says so, for example "waits for mac-mini to be used again", and runs once someone uses it again. A stop lasts until someone uses the machine again, through restarts of the coordinator and the machine.
 

@@ -25,17 +25,20 @@ import (
 
 // ExecRequest is passed to `takt worker exec` as JSON on stdin or in-process.
 type ExecRequest struct {
-	JobID         string           `json:"job_id"`
-	Attempt       int              `json:"attempt,omitempty"`
-	Features      []string         `json:"features,omitempty"`       // what the job asked for (picks a macOS VM image)
-	CanaryVersion string           `json:"canary_version,omitempty"` // run with this staged build (deploy canary)
-	Command       string           `json:"command"`
-	WorkDir       string           `json:"work_dir,omitempty"`
-	WorkSubdir    string           `json:"work_subdir,omitempty"`
-	Cores         int              `json:"cores"`
-	MemMB         int              `json:"mem_mb"`
-	SidecarMemMB  int              `json:"sidecar_mem_mb,omitempty"` // cap for each compose sidecar that sets no limit
-	Priority      model.Priority   `json:"priority"`
+	JobID         string         `json:"job_id"`
+	Attempt       int            `json:"attempt,omitempty"`
+	Features      []string       `json:"features,omitempty"`       // what the job asked for (picks a macOS VM image)
+	CanaryVersion string         `json:"canary_version,omitempty"` // run with this staged build (deploy canary)
+	Command       string         `json:"command"`
+	WorkDir       string         `json:"work_dir,omitempty"`
+	WorkSubdir    string         `json:"work_subdir,omitempty"`
+	Cores         int            `json:"cores"`
+	MemMB         int            `json:"mem_mb"`
+	SidecarMemMB  int            `json:"sidecar_mem_mb,omitempty"` // cap for each compose sidecar that sets no limit
+	Priority      model.Priority `json:"priority"`
+	// Desktop: someone uses this machine (its Desktop mode), so the job runs
+	// at the lowest CPU and IO priority and never slows them down.
+	Desktop       bool             `json:"desktop,omitempty"`
 	TimeoutSec    int              `json:"timeout_sec,omitempty"`
 	Env           []string         `json:"env,omitempty"`
 	SealedSecrets string           `json:"sealed_secrets,omitempty"` // NaCl sealed box to this worker's PubKey
@@ -122,6 +125,7 @@ func ProbeWith(name, sshHost string, freshPower bool) model.Machine {
 		m.Docker = sp.Docker
 	})
 	prof.step("power", func() { m.Power = loadPower(freshPower) })
+	m.Laptop = isLaptop()
 	prof.step("readiness", func() { m.Readiness = readiness(m) })
 	// Offer each GPU capability only where jobs can use it: CUDA on Linux
 	// only through Docker's NVIDIA runtime (a card can move to a machine

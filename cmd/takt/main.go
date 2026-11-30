@@ -167,6 +167,9 @@ Machines:
   takt use-again [machine]      Run jobs on a stopped machine again (alias: takt resume)
   takt machine set <m> --auto-sleep on|off   Sleep it when idle, wake it when work needs it
   takt machine set <m> --paused on|off       The same as takt stop-using|use-again <m>
+  takt machine set <m> --desktop on|off      Someone uses it: keep a quarter of its cores and 4 GB
+                                             free for them, run jobs there at the lowest priority
+                                             (on by default for laptops)
   takt machine check <m>        Read its power settings again now (after a fix), and say if it can auto-sleep
   takt drain                    Stop starting jobs and wait for running ones (before a restart)
 
@@ -289,8 +292,12 @@ func runMachines(stateDir string) {
 	for _, m := range ms {
 		label := displayMachineName(m)
 		state := machineStateLine(m)
-		fmt.Printf("%-18s %-20s %s/%-6s %2d cores  %5d/%5d MB avail  features=%s\n",
-			label, state, m.OS, m.Arch, m.EffectiveCores(), m.MemAvailMB, m.MemTotalMB, strings.Join(m.Features, ","))
+		desk := ""
+		if m.DesktopMode() {
+			desk = "  desktop"
+		}
+		fmt.Printf("%-18s %-20s %s/%-6s %2d cores  %5d/%5d MB avail%s  features=%s\n",
+			label, state, m.OS, m.Arch, m.EffectiveCores(), m.MemAvailMB, m.MemTotalMB, desk, strings.Join(m.Features, ","))
 		for _, r := range m.Readiness {
 			line := "    · " + r.What + ": " + r.Detail
 			if r.Fix != "" {
@@ -851,17 +858,18 @@ func runMachineSet(stateDir string, args []string) {
 		return
 	}
 	if len(args) < 2 || args[0] != "set" {
-		fatal(fmt.Errorf("usage: takt machine set <machine> --auto-sleep on|off | --paused on|off"))
+		fatal(fmt.Errorf("usage: takt machine set <machine> --auto-sleep on|off | --paused on|off | --desktop on|off"))
 	}
 	name := args[1]
 	fs := flag.NewFlagSet("machine set", flag.ExitOnError)
 	auto := fs.String("auto-sleep", "", "on or off: sleep it when idle for 30 minutes, wake it when queued work needs it")
 	paused := fs.String("paused", "", "on or off: stop using it (its running jobs go back to the queue), or use it again")
+	desktop := fs.String("desktop", "", "on or off: someone uses it, so Takt keeps a quarter of its cores and 4 GB free for them and runs jobs there at the lowest priority")
 	_ = fs.Parse(args[2:])
-	if *auto == "" && *paused == "" {
-		fatal(fmt.Errorf("usage: takt machine set <machine> --auto-sleep on|off | --paused on|off"))
+	if *auto == "" && *paused == "" && *desktop == "" {
+		fatal(fmt.Errorf("usage: takt machine set <machine> --auto-sleep on|off | --paused on|off | --desktop on|off"))
 	}
-	for flagName, v := range map[string]string{"--auto-sleep": *auto, "--paused": *paused} {
+	for flagName, v := range map[string]string{"--auto-sleep": *auto, "--paused": *paused, "--desktop": *desktop} {
 		if v != "" && v != "on" && v != "off" {
 			fatal(fmt.Errorf("%s takes on or off", flagName))
 		}
@@ -871,6 +879,16 @@ func runMachineSet(stateDir string, args []string) {
 			fatal(err)
 		}
 		fmt.Printf("takt: auto-sleep %s for %s\n", *auto, name)
+	}
+	if *desktop != "" {
+		if err := coord.NewClient(stateDir).SetDesktop(context.Background(), name, *desktop == "on"); err != nil {
+			fatal(err)
+		}
+		if *desktop == "on" {
+			fmt.Printf("takt: Desktop mode on for %s: Takt keeps a quarter of its cores (at least 2) and 4 GB free for whoever uses it, and runs jobs there at the lowest priority\n", name)
+		} else {
+			fmt.Printf("takt: Desktop mode off for %s: jobs may use all of it\n", name)
+		}
 	}
 	if *paused != "" {
 		runPause(stateDir, name, *paused == "on")

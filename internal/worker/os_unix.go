@@ -270,6 +270,42 @@ func hasSystemdUser() bool {
 	return err == nil
 }
 
+// scopeArgs are systemd-run's arguments to run req's command in a scope of
+// its own in takt-jobs.slice: its CPU weight from its cores and priority,
+// capped at its memory. On a machine in Desktop mode the scope gets the
+// lowest CPU and IO weights (1) and the command runs at nice 19, so the
+// person at the machine always comes first. A scope takes no Nice=, so the
+// command runs under nice instead.
+func scopeArgs(req ExecRequest, unit string) []string {
+	weight := req.Cores * 100
+	if weight < 50 {
+		weight = 100
+	}
+	if req.Priority <= model.PriorityExplore {
+		weight = 25
+	}
+	if req.Desktop {
+		weight = 1
+	}
+	args := []string{
+		"--user", "--scope", "--quiet", "--collect",
+		"--slice=takt-jobs.slice",
+		"--unit=" + unit,
+		"-p", fmt.Sprintf("CPUWeight=%d", weight),
+	}
+	if req.Desktop {
+		args = append(args, "-p", "IOWeight=1")
+	}
+	if req.MemMB > 0 {
+		args = append(args, "-p", fmt.Sprintf("MemoryMax=%dM", req.MemMB), "-p", fmt.Sprintf("MemorySwapMax=%dM", req.MemMB))
+	}
+	args = append(args, "--")
+	if req.Desktop {
+		args = append(args, "nice", "-n", "19")
+	}
+	return append(args, "sh", "-c", req.Command)
+}
+
 // Exec runs a command in place, in one systemd scope capped at req.MemMB:
 // a --here job, or `takt run` while the coordinator is down. Only Linux
 // with a systemd user session runs jobs this way; everywhere else jobs run
@@ -289,24 +325,7 @@ func Exec(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 	}
 
 	unit := fmt.Sprintf("takt-%s-r%d", sanitizeUnit(req.JobID), req.Attempt)
-	weight := req.Cores * 100
-	if weight < 50 {
-		weight = 100
-	}
-	if req.Priority <= model.PriorityExplore {
-		weight = 25
-	}
-	args := []string{
-		"--user", "--scope", "--quiet", "--collect",
-		"--slice=takt-jobs.slice",
-		"--unit=" + unit,
-		"-p", fmt.Sprintf("CPUWeight=%d", weight),
-	}
-	if req.MemMB > 0 {
-		args = append(args, "-p", fmt.Sprintf("MemoryMax=%dM", req.MemMB), "-p", fmt.Sprintf("MemorySwapMax=%dM", req.MemMB))
-	}
-	args = append(args, "--", "sh", "-c", req.Command)
-	cmd := exec.CommandContext(ctx, "systemd-run", args...)
+	cmd := exec.CommandContext(ctx, "systemd-run", scopeArgs(req, unit)...)
 
 	if req.WorkDir != "" {
 		st, err := os.Stat(req.WorkDir)

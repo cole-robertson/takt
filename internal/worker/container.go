@@ -556,6 +556,27 @@ func imageEnv(ctx context.Context, image, key string) string {
 // runInContainer runs req.Command in the project's image with the checkout
 // mounted at its own path, the job's memory cap and CPU weight, its compose
 // sidecars, and warm cache volumes.
+// containerPriorityArgs are docker create's CPU and IO weights for req: by
+// its cores and priority, or in Desktop mode the lowest Docker allows
+// (--cpu-shares 2 and --blkio-weight 10, which cgroup v2 turns into a
+// cpu.weight and io.weight of 1). Docker puts the container in its own
+// cgroup under system.slice, so these weigh it against other containers
+// and services; against the person's session, Desktop mode's unbooked
+// cores and memory are what keep the machine responsive.
+func containerPriorityArgs(req ExecRequest) []string {
+	if req.Desktop {
+		return []string{"--cpu-shares", "2", "--blkio-weight", "10"}
+	}
+	shares := req.Cores * 1024
+	if shares < 1024 {
+		shares = 1024
+	}
+	if req.Priority <= model.PriorityExplore {
+		shares = 256
+	}
+	return []string{"--cpu-shares", strconv.Itoa(shares)}
+}
+
 func runInContainer(ctx context.Context, req ExecRequest, repoRoot string, out io.Writer) ExecResult {
 	if req.TimeoutSec > 0 {
 		var cancel context.CancelFunc
@@ -680,22 +701,16 @@ func runInContainer(ctx context.Context, req ExecRequest, repoRoot string, out i
 	env["GIT_CONFIG_KEY_0"] = "safe.directory"
 	env["GIT_CONFIG_VALUE_0"] = "*"
 
-	shares := req.Cores * 1024
-	if shares < 1024 {
-		shares = 1024
-	}
-	if req.Priority <= model.PriorityExplore {
-		shares = 256
-	}
 	args := []string{"create", "--name", name, "--init",
 		"--label", "takt.job=" + sanitizeUnit(req.JobID),
-		"--label", fmt.Sprintf("takt.attempt=%d", req.Attempt),
-		"--cpu-shares", strconv.Itoa(shares),
+		"--label", fmt.Sprintf("takt.attempt=%d", req.Attempt)}
+	args = append(args, containerPriorityArgs(req)...)
+	args = append(args,
 		"--add-host", "host.docker.internal:host-gateway",
 		"--entrypoint=",
 		"-w", req.WorkDir,
-		"-v", repoRoot + ":" + repoRoot,
-	}
+		"-v", repoRoot+":"+repoRoot,
+	)
 	if req.MemMB > 0 {
 		args = append(args, "--memory", fmt.Sprintf("%dm", req.MemMB), "--memory-swap", fmt.Sprintf("%dm", req.MemMB))
 	}

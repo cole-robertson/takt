@@ -335,6 +335,11 @@ func (c *Client) Wake(ctx context.Context, name string) (time.Duration, error) {
 	return time.Duration(out.TookSec * float64(time.Second)), err
 }
 
+// SetDesktop turns a machine's Desktop mode on or off.
+func (c *Client) SetDesktop(ctx context.Context, name string, on bool) error {
+	return c.doJSON(ctx, "POST", "/machines/"+url.PathEscape(name)+"/settings", map[string]bool{"desktop": on}, nil)
+}
+
 // SetAutoSleep turns a machine's auto-sleep on or off.
 func (c *Client) SetAutoSleep(ctx context.Context, name string, on bool) error {
 	return c.doJSON(ctx, "POST", "/machines/"+url.PathEscape(name)+"/settings", map[string]bool{"auto_sleep": on}, nil)

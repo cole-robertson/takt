@@ -57,7 +57,7 @@ func ClampNeeds(machines []model.Machine, usageOf func(string) MachineUsage, j m
 		if c := MemCeilingMB(m, usageOf(m.Name), j); c > bestMem {
 			bestMem, bestMemOn = c, m.Name
 		}
-		if c := m.EffectiveCores(); c > bestCores {
+		if c := bookableCores(m); c > bestCores {
 			bestCores, bestCoresOn = c, m.Name
 		}
 	}

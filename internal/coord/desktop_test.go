@@ -1,0 +1,80 @@
+package coord
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"takt.now/takt/internal/model"
+)
+
+// Desktop mode is on for a laptop nobody set, can be turned off and on from
+// the dashboard and by a machine for itself over HTTPS (never for another),
+// survives a fresh probe, and shows in status with what it keeps.
+func TestDesktopModeFromTheDashboardAndFromTheMachineItself(t *testing.T) {
+	c, cfg := remoteFleet(t)
+	_ = c.store.UpsertMachine(model.Machine{Name: "flow", Link: true, Online: true, Cores: 12, MemTotalMB: 32768})
+	_ = c.store.UpsertMachine(model.Machine{Name: "zenbook", Link: true, Online: true, Cores: 24, MemTotalMB: 32768, Laptop: true})
+
+	desk := func() map[string]model.MachineStatus {
+		st, _ := c.Status()
+		out := map[string]model.MachineStatus{}
+		for _, m := range st.Machines {
+			out[m.Name] = m
+		}
+		return out
+	}
+	if d := desk(); !d["zenbook"].DesktopOn || d["zenbook"].DesktopCores != 6 || d["zenbook"].DesktopMemMB != 4096 || d["flow"].DesktopOn {
+		t.Fatalf("defaults: zenbook %+v, flow on %v", d["zenbook"].DesktopOn, d["flow"].DesktopOn)
+	}
+
+	srv := httptest.NewServer(c.WebHandler())
+	defer srv.Close()
+	post := func(body string, header bool) int {
+		req, _ := http.NewRequest("POST", srv.URL+"/api/desktop", strings.NewReader(body))
+		if header {
+			req.Header.Set("X-Takt", "1")
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	if code := post(`{"machine":"zenbook","on":false}`, false); code != http.StatusForbidden {
+		t.Fatalf("Desktop mode without the dashboard's header: %d", code)
+	}
+	if code := post(`{"machine":"zenbook","on":false}`, true); code != 200 {
+		t.Fatalf("dashboard Desktop off: %d", code)
+	}
+	if m, _, _ := c.store.GetMachine("zenbook"); m.DesktopMode() || m.Desktop == nil {
+		t.Fatal("turning Desktop mode off on a laptop didn't stick")
+	}
+	// A fresh probe says it is a laptop again; the setting stays.
+	updated := model.Machine{Name: "zenbook", Link: true, Online: true, Cores: 24, Laptop: true}
+	cur, _, _ := c.store.GetMachine("zenbook")
+	keepCoordinatorFields(&updated, cur)
+	if updated.DesktopMode() {
+		t.Fatal("a probe turned Desktop mode back on")
+	}
+
+	cl := NewRemoteClient(cfg)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := cl.SetDesktop(ctx, "flow", true); err != nil {
+		t.Fatalf("flow turning on its own Desktop mode: %v", err)
+	}
+	if m, _, _ := c.store.GetMachine("flow"); !m.DesktopMode() {
+		t.Fatal("flow's own Desktop mode didn't stick")
+	}
+	if err := cl.SetDesktop(ctx, "zenbook", true); err == nil || !strings.Contains(err.Error(), "only its own") {
+		t.Fatalf("flow turning on the zenbook's Desktop mode: %v", err)
+	}
+	if d := desk(); d["zenbook"].DesktopOn || !d["flow"].DesktopOn || d["flow"].DesktopCores != 3 {
+		t.Fatalf("after the changes: zenbook %v, flow %v (%d cores)", d["zenbook"].DesktopOn, d["flow"].DesktopOn, d["flow"].DesktopCores)
+	}
+}

@@ -676,8 +676,8 @@ type winVM struct {
 
 // startWinVM boots a fresh VM from img: an overlay and a firmware variables
 // copy in dir, a transient domain named name. stop destroys it and deletes
-// dir.
-func startWinVM(ctx context.Context, img winImage, name, dir string, cores, memMB int) (*winVM, error) {
+// dir. desktop gives the VM the lowest CPU and IO weights (Desktop mode).
+func startWinVM(ctx context.Context, img winImage, name, dir string, cores, memMB int, desktop bool) (*winVM, error) {
 	ensureLibvirtSession()
 	_, _ = virsh(context.Background(), "destroy", name) // left by an earlier try
 	_ = os.RemoveAll(dir)
@@ -710,7 +710,7 @@ func startWinVM(ctx context.Context, img winImage, name, dir string, cores, memM
 		}
 		if _, lastErr = virsh(ctx, "create", xmlPath); lastErr == nil {
 			vm.port = port
-			if err := adoptVMScope(name, memMB); err != nil {
+			if err := adoptVMScope(name, memMB, desktop); err != nil {
 				fmt.Fprintf(os.Stderr, "takt: %s stays in libvirt's cgroup: %v\n", name, err)
 			}
 			return vm, nil
@@ -778,7 +778,7 @@ func runInWindowsVM(ctx context.Context, img winImage, jobsDir string, req ExecR
 	}
 	name := winJobDomain(req.JobID, req.Attempt)
 	fmt.Fprintf(out, "takt: starting a Windows VM (%d cores, %s) from the image built %s\n", cores, formatMemCap(mem), img.BuiltAt.Local().Format("2 Jan"))
-	vm, err := startWinVM(ctx, img, name, filepath.Join(jobsDir, name), cores, mem)
+	vm, err := startWinVM(ctx, img, name, filepath.Join(jobsDir, name), cores, mem, req.Desktop)
 	if err != nil {
 		return ExecResult{ExitCode: 1, InfraError: "Windows VM: " + err.Error()}
 	}

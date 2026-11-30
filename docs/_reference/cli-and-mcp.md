@@ -51,6 +51,12 @@ takt machine set <machine> --auto-sleep on|off
 Put a machine to sleep, wake it with a Wake-on-LAN packet (waiting up to 3 minutes for it), or let Takt sleep it after 30 idle minutes and wake it when queued work needs it. A joined machine can set its own auto-sleep; the coordinator's machine can set any machine's.
 
 ```sh
+takt machine set <machine> --desktop on|off
+```
+
+Desktop mode, for a machine someone works at: Takt keeps a quarter of its cores (at least 2) and 4 GB of memory unbooked for them, stops overcommitting its cores once measured CPU reaches the rest's share, and runs jobs there at the lowest CPU and IO priority (on Linux, a CPU and IO weight of 1 and nice 19 for jobs in place and Windows VMs, and the lowest Docker weights for containers). It is on by default for laptops (a machine with a battery) and off for the rest, until someone sets it. Jobs already running keep their priority. A joined machine can set its own; the coordinator's machine can set any machine's. `takt machines` marks the machines in Desktop mode with `desktop`.
+
+```sh
 takt machine check <machine>
 ```
 

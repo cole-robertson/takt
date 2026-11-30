@@ -1009,6 +1009,7 @@ func (c *Coordinator) runJob(j model.Job, m model.Machine) {
 		Artifacts:     j.Artifacts,
 		Container:     j.Container,
 		CanaryVersion: j.Canary,
+		Desktop:       m.DesktopMode(),
 	}
 	if j.RepoID != "" {
 		req.RemoteGitURL = filepath.Join(c.stateDir, "repos", j.RepoID+".git")
@@ -1573,6 +1574,7 @@ func (c *Coordinator) Status() (model.StatusSummary, error) {
 		}
 		item := model.MachineStatus{Machine: m}
 		item.State = m.MachineState()
+		item.DesktopOn, item.DesktopCores, item.DesktopMemMB = m.DesktopMode(), sched.DesktopCores(m), sched.DesktopMem(m)
 		if m.Name != "local" && m.SSHHost != "local" {
 			item.SleepWhyNot = m.Power.WhyNot()
 		}
@@ -1771,6 +1773,7 @@ func (c *Coordinator) addRoutes(mux *http.ServeMux, remote bool) {
 		}
 		var in struct {
 			AutoSleep *bool `json:"auto_sleep"`
+			Desktop   *bool `json:"desktop"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 			http.Error(w, err.Error(), 400)
@@ -1779,6 +1782,9 @@ func (c *Coordinator) addRoutes(mux *http.ServeMux, remote bool) {
 		var err error
 		if in.AutoSleep != nil {
 			err = c.SetAutoSleepFrom(r.PathValue("name"), *in.AutoSleep, "the CLI or MCP")
+		}
+		if in.Desktop != nil && err == nil {
+			err = c.SetDesktopFrom(r.PathValue("name"), *in.Desktop, "the CLI or MCP")
 		}
 		writeJSON(w, map[string]string{"machine": r.PathValue("name")}, err)
 	}))
