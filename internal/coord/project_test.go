@@ -80,11 +80,21 @@ func TestShipProjectOutsideGitRunsHere(t *testing.T) {
 	}
 }
 
-func TestShipProjectRefusesWindowsJobs(t *testing.T) {
-	dir := gitRepo(t, map[string]string{"Dockerfile": "FROM alpine\n"})
-	j := model.Job{Command: "true", WorkDir: dir, Needs: model.Needs{Features: []string{"windows"}}}
-	if _, err := ShipProject(context.Background(), NewClient(t.TempDir()), nil, &j); err != ErrNoWindowsJobs {
-		t.Fatalf("err = %v", err)
+// A Windows job ships its checkout for a Windows VM: never into the
+// project's Linux image, without the project's POSIX prepare step, and
+// never --here on whatever machine submitted it.
+func TestShipProjectSendsWindowsJobsToAVM(t *testing.T) {
+	dir := gitRepo(t, map[string]string{"Dockerfile": "FROM alpine\n", "takt.toml": "[prepare]\ncommand = \"bundle install\"\n"})
+	j := model.Job{Command: "cmd /c ver", WorkDir: dir, Needs: model.Needs{Features: []string{"windows"}}}
+	if _, err := ShipProject(context.Background(), NewClient(t.TempDir()), nil, &j); err != nil {
+		t.Fatal(err)
+	}
+	if j.Container != nil || j.Here || j.SnapshotRef == "" || j.PrepareCmd != "" {
+		t.Fatalf("container=%v here=%v snapshot=%q prepare=%q", j.Container != nil, j.Here, j.SnapshotRef, j.PrepareCmd)
+	}
+	plain := model.Job{Command: "cmd /c ver", WorkDir: t.TempDir(), Needs: model.Needs{Features: []string{"windows"}}}
+	if _, err := ShipProject(context.Background(), NewClient(t.TempDir()), nil, &plain); err == nil || plain.Here || !strings.Contains(err.Error(), "git init") {
+		t.Fatalf("outside git: here=%v err=%v", plain.Here, err)
 	}
 }
 

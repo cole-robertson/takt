@@ -45,6 +45,7 @@ type ExecRequest struct {
 	BaseBranch    string           `json:"base_branch,omitempty"`
 	RemoteGitURL  string           `json:"remote_git_url,omitempty"`
 	PrepareCmd    string           `json:"prepare_cmd,omitempty"` // runs before the job, in its container or VM
+	Artifacts     []string         `json:"artifacts,omitempty"`   // globs a Windows VM job copies back before its VM goes
 	Container     *model.Container `json:"container,omitempty"`
 	// Registry is how a job that can't use this machine's link config
 	// reaches the coordinator's registry: one on the coordinator's own
@@ -266,8 +267,11 @@ func RunExec(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 		if runtime.GOOS == "darwin" {
 			return runMacJob(ctx, req, wrappedOut)
 		}
-		// Takt runs a shipped job only in its project's image or a macOS VM.
-		return ExecResult{ExitCode: 1, InfraError: "no image to run this job in: Takt runs jobs in the project's container, a macOS VM, or --here"}
+		if asksForWindows(req.Features) {
+			return runWindowsJob(ctx, req, wrappedOut)
+		}
+		// Takt runs a shipped job only in its project's image or a VM.
+		return ExecResult{ExitCode: 1, InfraError: "no image to run this job in: Takt runs jobs in the project's container, a macOS or Windows VM, or --here"}
 	}
 
 	// In place: a --here job, or `takt run` while the coordinator is down.
@@ -385,6 +389,10 @@ func RunCLI(args []string) int {
 		return 0
 	case "vm-container":
 		return runVMContainer()
+	case "windows-image":
+		return runWindowsImageCLI(args[1:])
+	case "windows-run":
+		return runWindowsRunCLI(args[1:])
 	case "push-image":
 		if len(args) != 2 {
 			fmt.Fprintln(os.Stderr, "usage: takt worker push-image <request file>")

@@ -242,7 +242,8 @@ func runServe() int {
 	}
 	go keepAwake(ctx)
 	go watchForWake(ctx)
-	go keepMacImages(ctx) // a Mac downloads the VM images it runs jobs in
+	go keepMacImages(ctx)    // a Mac downloads the VM images it runs jobs in
+	go keepWindowsImage(ctx) // a KVM host builds the Windows image its Windows jobs run in
 	hello := link.Hello{Machine: cfg.Name, Version: model.BuildVersion, OS: runtime.GOOS, Arch: runtime.GOARCH}
 	logf := func(f string, a ...any) { fmt.Fprintf(os.Stderr, f+"\n", a...) }
 	cfg.OnLink = func(url string) {

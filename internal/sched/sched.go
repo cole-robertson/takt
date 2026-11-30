@@ -149,6 +149,7 @@ type usage struct {
 	gpuMemMB  int
 	jobs      int
 	macJobs   int // jobs in macOS VMs (Apple allows two)
+	winJobs   int // jobs in Windows VMs
 	exclusive bool
 	// freshCores were placed in this planning round, after the machine's
 	// last CPU reading, so that reading doesn't show them yet.
@@ -163,6 +164,7 @@ type MachineUsage struct {
 	GPUMemMB  int
 	Jobs      int
 	MacJobs   int // jobs in macOS VMs on a Mac
+	WinJobs   int // jobs in Windows VMs
 	Exclusive bool
 }
 
@@ -277,6 +279,12 @@ func Refuse(m model.Machine, u MachineUsage, j model.Job, n model.Needs, now tim
 	}
 	if takesOnlyMacJobs(m) && isMacVMJob(j) && u.MacJobs >= MaxMacVMs {
 		return Refusal{State: "runs two macOS VMs already, the most Apple allows", Busy: true}
+	}
+	if IsWindowsVMJob(j) && !m.HasFeature("windows-vm") {
+		return Refusal{State: "runs no Windows VMs"}
+	}
+	if IsWindowsVMJob(j) && u.WinJobs >= MaxWindowsVMs {
+		return Refusal{State: fmt.Sprintf("runs %d Windows VMs already, the most Takt runs on one machine", MaxWindowsVMs), Busy: true}
 	}
 	minElasticCores := (n.Cores + 1) / 2
 	if minElasticCores < 1 {
@@ -483,6 +491,9 @@ func MachineFitsStatic(m model.Machine, j model.Job, n model.Needs, now time.Tim
 	if !featuresFit(m, n) {
 		return false
 	}
+	if IsWindowsVMJob(j) && !m.HasFeature("windows-vm") {
+		return false // a Windows machine's own "windows" is its host, not a VM
+	}
 	if !fitsDocker(m, j, n) {
 		return false
 	}
@@ -560,6 +571,23 @@ func featuresFit(m model.Machine, n model.Needs) bool {
 // MaxMacVMs is how many macOS VMs one Mac may run at once.
 const MaxMacVMs = 2
 
+// MaxWindowsVMs is how many Windows VMs one KVM host runs at once.
+const MaxWindowsVMs = 2
+
+// IsWindowsVMJob says whether j runs in a fresh Windows VM: it asks for
+// windows and ships its checkout (a --here job runs on its machine).
+func IsWindowsVMJob(j model.Job) bool {
+	if j.Here || j.Container != nil {
+		return false
+	}
+	for _, f := range j.Needs.Features {
+		if f == "windows" || f == "windows-vm" {
+			return true
+		}
+	}
+	return false
+}
+
 // CPUOvercommit is how far past its cores a machine's reservations may go
 // while its real CPU use stays under MaxCPUUsePct. Cores are a weight, not a
 // cap: an overcommitted machine runs jobs a little slower, never kills them,
@@ -597,6 +625,9 @@ func MachineFitsNow(m model.Machine, u usage, j model.Job, n model.Needs, now ti
 	}
 	if takesOnlyMacJobs(m) && isMacVMJob(j) && u.macJobs >= MaxMacVMs {
 		return false // Apple's licence allows two macOS VMs per Mac
+	}
+	if IsWindowsVMJob(j) && u.winJobs >= MaxWindowsVMs {
+		return false
 	}
 	if m.MemTotalMB > 0 && m.MemTotalMB-u.memMB < n.MemMB {
 		return false
@@ -692,6 +723,9 @@ func Plan(snap Snapshot) []Action {
 		if m.OS == "darwin" && isMacVMJob(j) {
 			u.macJobs++
 		}
+		if IsWindowsVMJob(j) {
+			u.winJobs++
+		}
 		if n.Exclusive {
 			u.exclusive = true
 		}
@@ -724,7 +758,7 @@ func Plan(snap Snapshot) []Action {
 		n := EffectiveNeeds(j, snap.History)
 		usageOf := func(name string) MachineUsage {
 			u := used[name]
-			return MachineUsage{Cores: u.cores, MemMB: u.memMB, VMMemMB: u.vmMemMB, GPUMemMB: u.gpuMemMB, Jobs: u.jobs, MacJobs: u.macJobs, Exclusive: u.exclusive}
+			return MachineUsage{Cores: u.cores, MemMB: u.memMB, VMMemMB: u.vmMemMB, GPUMemMB: u.gpuMemMB, Jobs: u.jobs, MacJobs: u.macJobs, WinJobs: u.winJobs, Exclusive: u.exclusive}
 		}
 		n, clampNote := ClampNeeds(snap.Machines, usageOf, j, n, now)
 

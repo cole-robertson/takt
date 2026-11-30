@@ -49,26 +49,33 @@ func readiness(m model.Machine) []model.ReadyItem {
 	case "darwin":
 		return macReadiness()
 	case "linux":
-		if m.Docker == nil {
-			if item, ok := dockerReadiness(); ok {
-				return []model.ReadyItem{item}
-			}
-			// Docker works now, but the cached probe that offers this
-			// machine for container jobs is from before it did (Docker was
-			// just installed): it showed as online while every container
-			// job went elsewhere. Refresh the cache now.
-			// At most once a minute, by the cache's age: the probe may run
-			// in a short-lived process.
-			if st, err := os.Stat(staticProbeCachePath()); err != nil || time.Since(st.ModTime()) > time.Minute {
-				startStaticProbeRefresh()
-			}
-			return []model.ReadyItem{{What: "Docker", Detail: "found since the last check; picking it up", Blocking: true}}
-		} else if !buildxPresent() {
-			return []model.ReadyItem{BuildxMissing()}
-		}
-		if item, ok := gpuRuntimeReadiness(m); ok {
+		// Windows VMs get a note of their own: only Windows jobs wait for them.
+		return append(linuxReadiness(m), windowsReadiness()...)
+	}
+	return nil
+}
+
+// linuxReadiness is what a Linux machine needs before it runs container jobs.
+func linuxReadiness(m model.Machine) []model.ReadyItem {
+	if m.Docker == nil {
+		if item, ok := dockerReadiness(); ok {
 			return []model.ReadyItem{item}
 		}
+		// Docker works now, but the cached probe that offers this
+		// machine for container jobs is from before it did (Docker was
+		// just installed): it showed as online while every container
+		// job went elsewhere. Refresh the cache now.
+		// At most once a minute, by the cache's age: the probe may run
+		// in a short-lived process.
+		if st, err := os.Stat(staticProbeCachePath()); err != nil || time.Since(st.ModTime()) > time.Minute {
+			startStaticProbeRefresh()
+		}
+		return []model.ReadyItem{{What: "Docker", Detail: "found since the last check; picking it up", Blocking: true}}
+	} else if !buildxPresent() {
+		return []model.ReadyItem{BuildxMissing()}
+	}
+	if item, ok := gpuRuntimeReadiness(m); ok {
+		return []model.ReadyItem{item}
 	}
 	return nil
 }

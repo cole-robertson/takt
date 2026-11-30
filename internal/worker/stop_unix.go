@@ -297,6 +297,9 @@ func Reap(keep map[string]bool, grace time.Duration) ReapResult {
 	if ReapMacVMs != nil {
 		ReapMacVMs(keepJobs)
 	}
+	if ReapWindowsVMs != nil {
+		ReapWindowsVMs(keepJobs)
+	}
 	return res
 }
 

@@ -1,0 +1,54 @@
+package sched
+
+import (
+	"strconv"
+	"strings"
+
+	"takt.now/takt/internal/model"
+)
+
+// WindowsVMWait words why a Windows job waits when no machine runs Windows
+// VMs yet: what each KVM host is doing about it ("needs windows: chalk is
+// building its Windows image (34%)"), from the notes its worker reports.
+// ok is false when the job doesn't ask for Windows or a machine runs
+// Windows VMs, so the reason lies elsewhere.
+func WindowsVMWait(machines []model.Machine, features []string) (string, bool) {
+	asks := false
+	for _, f := range features {
+		asks = asks || f == "windows" || f == "windows-vm"
+	}
+	if !asks {
+		return "", false
+	}
+	for _, m := range machines {
+		if m.HasFeature("windows-vm") {
+			return "", false
+		}
+	}
+	var building, other []string
+	for _, m := range machines {
+		if !m.Online {
+			continue
+		}
+		for _, r := range m.Readiness {
+			switch {
+			case r.What == "Windows VMs":
+				other = append(other, m.Name+" needs setup for Windows VMs (see the note on "+m.Name+")")
+			case r.What != "Windows image":
+			case strings.Contains(r.Detail, "build failed"):
+				other = append(other, m.Name+"'s Windows image build failed (see the note on "+m.Name+")")
+			case strings.HasPrefix(r.Detail, "needs "):
+				other = append(other, m.Name+" needs more free disk for its Windows image (see the note on "+m.Name+")")
+			case r.Percent > 0:
+				building = append(building, m.Name+" is building its Windows image ("+strconv.Itoa(r.Percent)+"%)")
+			default:
+				detail, _, _ := strings.Cut(r.Detail, ";")
+				building = append(building, m.Name+" is building its Windows image ("+detail+")")
+			}
+		}
+	}
+	if all := append(building, other...); len(all) > 0 {
+		return "needs windows: " + strings.Join(all, " · "), true
+	}
+	return "needs windows: no machine runs Windows VMs (a Linux machine with KVM does once libvirt is installed)", true
+}

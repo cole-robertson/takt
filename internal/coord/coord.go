@@ -1006,6 +1006,7 @@ func (c *Coordinator) runJob(j model.Job, m model.Machine) {
 		BaseRef:       j.BaseRef,
 		BaseBranch:    j.BaseBranch,
 		PrepareCmd:    j.PrepareCmd,
+		Artifacts:     j.Artifacts,
 		Container:     j.Container,
 		CanaryVersion: j.Canary,
 	}
@@ -1591,6 +1592,9 @@ func (c *Coordinator) Status() (model.StatusSummary, error) {
 				if m.OS == "darwin" && r.Container == nil {
 					u.MacJobs++
 				}
+				if sched.IsWindowsVMJob(r) {
+					u.WinJobs++
+				}
 				u.GPUMemMB += n.GPUMemMB
 				if n.Exclusive {
 					u.Exclusive = true
@@ -2000,6 +2004,9 @@ func explainRefusals(j model.Job, n model.Needs, machines []model.MachineStatus,
 			all[i] = m.Machine
 		}
 		if why, ok := sched.GPUCapWait(all, n.Features); ok {
+			return why, ""
+		}
+		if why, ok := sched.WindowsVMWait(all, n.Features); ok {
 			return why, ""
 		}
 		if len(n.Features) > 0 {
