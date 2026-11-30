@@ -763,6 +763,20 @@ header {
   white-space: nowrap;
 }
 .c-count strong { color: var(--text); font-weight: 600; }
+/* At desktop widths each machine is exactly one row: name, state and
+   controls inline, then narrower bars and the job count. A long state tag
+   is cut short, its tooltip saying it all. Phones may wrap. */
+@media (min-width: 1024px) {
+  .c-mrow { grid-template-columns: minmax(auto, 1fr) minmax(60px, 110px) minmax(60px, 110px) 58px; gap: 6px 12px; }
+  .c-id { flex-wrap: nowrap; white-space: nowrap; gap: 6px; }
+  .c-id .ctls { flex-wrap: nowrap; gap: 4px; }
+  .c-id .wake-btn { font-size: 10px; padding: 2px 5px; }
+  .c-id > * { flex-shrink: 0; }
+  .c-id .warn-tag { flex-shrink: 1; min-width: 3em; max-width: 9em; overflow: hidden; text-overflow: ellipsis; }
+  .c-bar { grid-template-columns: 24px minmax(20px, 1fr) auto; gap: 4px; }
+  .c-bar .alloc-lbl { font-size: 8.5px; }
+  .c-bar .alloc-cap { font-size: 10px; }
+}
 .c-away {
   display: flex;
   flex-wrap: wrap;
@@ -1240,7 +1254,9 @@ function machineCtls(m) {
       sleep = `<button class="wake-btn cant-sleep" type="button" data-power="${esc(m.name)}" aria-expanded="${open}" title="Why, and how to fix it">Can't auto-sleep</button>`;
     }
   }
-  return `<span class="ctls">${sleep}${desktopBtn(m)}${stopCtl(m)}</span>`;
+  // An offline machine, or one waiting for login, has nothing to set.
+  const desk = (m.online || asleep) ? desktopBtn(m) : '';
+  return `<span class="ctls">${sleep}${desk}${stopCtl(m)}</span>`;
 }
 // Auto is the auto-sleep toggle: pressed and quietly filled when on.
 function autoBtn(m) {

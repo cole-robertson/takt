@@ -328,7 +328,17 @@ document.getElementById('f').addEventListener('load', () => {
       runningLists: [...fd.querySelectorAll('.c-head')].filter(shown).length,
       run1: (() => { const r = runRow('run1'); return r ? { who: text(r.querySelector('.jrow-who')), pills: pills(r), meta: [...r.querySelector('.jrow-meta').children].map(e => e.textContent.trim()).join(' ') } : null; })(),
       gpuBPills: pills(runRow('gpu-b')),
-      staleOK: !fd.querySelector('.lane[data-machine="mac-builder"] .lane-stats') || fd.querySelector('.lane[data-machine="mac-builder"] .lane-stats').textContent.trim() === '',
+      // In the compact view, the machines whose controls aren't on the
+      // name's row: its state, controls, bars and count share one line.
+      offRow: !isCompact ? [] : [...compact.querySelectorAll('.c-mrow')].filter(r => {
+        const mid = (el) => { const b = el.getBoundingClientRect(); return (b.top + b.bottom) / 2; };
+        const name = mid(r.querySelector('.c-name'));
+        const right = r.getBoundingClientRect().right + 1;
+        return [...r.querySelectorAll(':scope > .c-id > *, :scope > .c-bar, :scope > .c-count')].some(el => shown(el) && Math.abs(mid(el) - name) > 8)
+          || [...r.querySelectorAll(':scope > *')].some(el => shown(el) && el.getBoundingClientRect().right > right)
+          || [...r.querySelectorAll(':scope > .c-id > *')].some((el, i, all) => i > 0 && el.getBoundingClientRect().left < all[i - 1].getBoundingClientRect().right - 1);
+      }).map(r => r.getAttribute('data-machine')),
+      staleOK:!fd.querySelector('.lane[data-machine="mac-builder"] .lane-stats') || fd.querySelector('.lane[data-machine="mac-builder"] .lane-stats').textContent.trim() === '',
     };
     // Hovering a segment highlights its row only.
     const seg = scope('gpu-box') && scope('gpu-box').querySelector('.strip .seg');
@@ -510,9 +520,10 @@ type layoutResult struct {
 	Run1         *struct {
 		Who, Pills, Meta string
 	} `json:"run1"`
-	GPUBPills string `json:"gpuBPills"`
-	StaleOK   bool   `json:"staleOK"`
-	HoverOK   bool   `json:"hoverOK"`
+	GPUBPills string   `json:"gpuBPills"`
+	OffRow    []string `json:"offRow"`
+	StaleOK   bool     `json:"staleOK"`
+	HoverOK   bool     `json:"hoverOK"`
 	Queue     struct {
 		Rooms        int      `json:"rooms"`
 		RoomText     string   `json:"roomText"`
@@ -597,7 +608,10 @@ func measure(t *testing.T, chromeBin, base, view string, width int, theme string
 	check(c.Studio == "Can't auto-sleep,Desktop,Stop using", "mac-studio controls %q", c.Studio)
 	check(c.Nuc == "box(Wake|Auto),Desktop", "asleep nuc controls %q", c.Nuc)
 	check(c.Thinkpad == "Can't auto-sleep,Desktop,Use for jobs", "stopped thinkpad controls %q", c.Thinkpad)
-	check(c.Builder == "Desktop", "offline mac-builder controls %q", c.Builder)
+	check(c.Builder == "", "offline mac-builder has controls %q, want none", c.Builder)
+	if view == "compact" && width >= 1024 {
+		check(len(m.OffRow) == 0, "machines whose state, controls, bars or count leave the name's row: %q", m.OffRow)
+	}
 	check(m.TogglesOK, "Auto isn't pressed and filled on gpu-box and an outline on the laptop, or Desktop isn't on for the laptop and off for gpu-box")
 	check(m.CantOK, "mac-studio's Can't auto-sleep label isn't shown closed")
 	check(m.PausedOK, "stopped thinkpad has no paused dot, says \"stopped since\", or shows jobs")
