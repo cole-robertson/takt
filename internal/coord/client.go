@@ -199,17 +199,8 @@ func (c *Client) doJSON(ctx context.Context, method, path string, in, out any) e
 		return err
 	}
 	defer resp.Body.Close()
-	if coordVer := resp.Header.Get("X-Takt-Version"); coordVer != model.BuildVersion {
-		disp := coordVer
-		if disp == "" {
-			disp = "unknown/older"
-		}
-		fmt.Fprintf(os.Stderr, "takt: WARNING coordinator version (%s) != client version (%s); drain and restart takt.service\n", disp, model.BuildVersion)
-		if method == "POST" && path == "/submit" {
-			if sr, ok := in.(SubmitRequest); ok && (len(sr.Env) > 0 || sr.SnapshotRef != "" || len(sr.SealedSecrets) > 0) {
-				return fmt.Errorf("refusing to submit job with --env/snapshot/secrets to older coordinator (%s != %s); restart takt.service", disp, model.BuildVersion)
-			}
-		}
+	if v := resp.Header.Get("X-Takt-Version"); v != model.BuildVersion {
+		fmt.Fprintf(os.Stderr, "takt: the coordinator runs %s, this is %s\n", v, model.BuildVersion)
 	}
 	if resp.StatusCode >= 400 {
 		msg, _ := io.ReadAll(resp.Body)

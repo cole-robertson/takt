@@ -1784,7 +1784,6 @@ func (c *Coordinator) addRoutes(mux *http.ServeMux, remote bool) {
 		var in struct {
 			AutoSleep   *bool `json:"auto_sleep"`
 			Interactive *bool `json:"interactive"`
-			Desktop     *bool `json:"desktop"` // its name before Interactive, from an older CLI
 			WindowsVMs  *bool `json:"windows_vms"`
 			MacOSVMs    *bool `json:"macos_vms"`
 			LinuxVM     *bool `json:"linux_vm"`
@@ -1794,9 +1793,6 @@ func (c *Coordinator) addRoutes(mux *http.ServeMux, remote bool) {
 		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 			http.Error(w, err.Error(), 400)
 			return
-		}
-		if in.Interactive == nil {
-			in.Interactive = in.Desktop
 		}
 		from := "the CLI or MCP"
 		if in.MCP != "" {

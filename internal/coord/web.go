@@ -104,9 +104,8 @@ func (c *Coordinator) WebHandler() http.Handler {
 		}
 		writeJSON(w, map[string]any{"machine": req.Machine, "auto_sleep": *req.On}, nil)
 	})
-	// The same as takt machine set <m> --interactive on|off. /api/desktop is
-	// its name before Interactive, for a dashboard still open from then.
-	setInteractive := func(w http.ResponseWriter, r *http.Request) {
+	// The same as takt machine set <m> --interactive on|off.
+	mux.HandleFunc("POST /api/interactive", func(w http.ResponseWriter, r *http.Request) {
 		req, ok := machineFrom(w, r, "changing Interactive mode")
 		if !ok {
 			return
@@ -123,7 +122,7 @@ func (c *Coordinator) WebHandler() http.Handler {
 		// (null: not yet, as for a machine that isn't connected).
 		m, _, _ := c.store.GetMachine(req.Machine)
 		writeJSON(w, map[string]any{"machine": req.Machine, "interactive": *req.On, "applied": m.InteractiveApplied}, nil)
-	}
+	})
 	// The same as takt machine set <m> --windows, --macos or --linux-vm on|off:
 	// one of what the machine runs besides containers, from its menu.
 	mux.HandleFunc("POST /api/capability", func(w http.ResponseWriter, r *http.Request) {
@@ -142,8 +141,6 @@ func (c *Coordinator) WebHandler() http.Handler {
 		m, _, _ := c.store.GetMachine(req.Machine)
 		writeJSON(w, map[string]any{"machine": req.Machine, "capabilities": m.Capabilities()}, nil)
 	})
-	mux.HandleFunc("POST /api/interactive", setInteractive)
-	mux.HandleFunc("POST /api/desktop", setInteractive)
 	// Sleep now: the same as takt sleep <m>.
 	mux.HandleFunc("POST /api/sleep", func(w http.ResponseWriter, r *http.Request) {
 		req, ok := machineFrom(w, r, "putting a machine to sleep")

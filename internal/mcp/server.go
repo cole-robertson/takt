@@ -192,7 +192,7 @@ func newServer(client *coord.Client) *mcp.Server {
 		Name:        "protect",
 		Description: "Attach the calling agent session to its own protected systemd scope in takt-agents.slice (Linux) so runaway jobs in takt-jobs.slice are always OOM-killed before your session. Idempotent no-op if already protected; reports native headroom/watchdog status on macOS and Windows.",
 	}, func(_ context.Context, _ *mcp.CallToolRequest, _ EmptyInput) (*mcp.CallToolResult, any, error) {
-		res, err := protect.ProtectSelf(os.Getppid(), "")
+		res, err := protect.ProtectSelf(os.Getppid())
 		if err != nil {
 			return nil, nil, err
 		}

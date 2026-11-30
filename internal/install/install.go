@@ -56,7 +56,7 @@ func installSystemd(home, binPath string) error {
 	if err := os.MkdirAll(unitDir, 0o755); err != nil {
 		return err
 	}
-	if res, err := protect.EnsureSlices(""); err != nil {
+	if res, err := protect.EnsureSlices(); err != nil {
 		fmt.Fprintf(os.Stderr, "warning: takt protect slices: %v\n", err)
 	} else if res.Message != "" {
 		fmt.Println(res.Message)

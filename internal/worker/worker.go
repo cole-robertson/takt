@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -300,7 +299,7 @@ func sanitizeUnit(id string) string {
 // RunCLI handles `takt worker <probe|exec|stop>`.
 func RunCLI(args []string) int {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: takt worker <probe|exec|stop>")
+		fmt.Fprintln(os.Stderr, "usage: takt worker join|serve (the rest is for the coordinator)")
 		return 2
 	}
 	switch args[0] {
@@ -308,7 +307,7 @@ func RunCLI(args []string) int {
 		return runJoin(args[1:])
 	case "stay-awake":
 		return stayAwake()
-	case "interactive", "desktop": // desktop: its name before Interactive, for one release
+	case "interactive":
 		return runInteractiveCLI(args[1:])
 	case "send-wake":
 		// Wake a machine on this machine's network for the coordinator.
@@ -401,37 +400,12 @@ func RunCLI(args []string) int {
 		enc := json.NewEncoder(os.Stdout)
 		_ = enc.Encode(m)
 		return 0
-	case "exec":
-		var req ExecRequest
-		var raw []byte
-		var err error
-		if len(args) >= 3 && args[1] == "--b64" {
-			raw, err = base64.StdEncoding.DecodeString(args[2])
-		} else {
-			raw, err = io.ReadAll(os.Stdin)
-		}
-		raw = bytes.TrimPrefix(bytes.TrimSpace(raw), []byte{0xEF, 0xBB, 0xBF})
-		if err != nil || json.Unmarshal(raw, &req) != nil {
-			fmt.Fprintln(os.Stderr, "worker exec: invalid JSON request on stdin")
-			return 2
-		}
-		res := RunExec(context.Background(), req, os.Stdout)
-		b, _ := json.Marshal(res)
-		fmt.Fprintf(os.Stderr, "\n__TAKT_RESULT__%s\n", string(b))
-		return res.ExitCode
 	case "start":
 		// A Mac woken by network packet can stay in a dark wake, which macOS
 		// ends by sleeping mid-job; starting a job makes it a full wake.
 		stayAwake()
 		var req ExecRequest
-		var raw []byte
-		var err error
-		if len(args) >= 3 && args[1] == "--b64" {
-			raw, err = base64.StdEncoding.DecodeString(args[2])
-		} else {
-			raw, err = io.ReadAll(os.Stdin)
-		}
-		raw = bytes.TrimPrefix(bytes.TrimSpace(raw), []byte{0xEF, 0xBB, 0xBF})
+		raw, err := io.ReadAll(os.Stdin)
 		if err != nil || json.Unmarshal(raw, &req) != nil {
 			fmt.Fprintln(os.Stderr, "worker start: invalid JSON request on stdin")
 			return 2

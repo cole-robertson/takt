@@ -32,9 +32,9 @@ import (
 var LinkCommands = map[string]bool{
 	"probe": true, "start": true, "attach": true, "stop": true,
 	"reap": true, "receive-bundle": true, "collect-artifacts": true,
-	"fetch-canary": true, "version": true, "sleep": true, "send-wake": true, "stay-awake": true,
-	"interactive": true, "desktop": true, // desktop: the name before Interactive, for one release
-	"windows-vm": true, "windows-image": true, "capabilities": true,
+	"fetch-canary": true, "sleep": true, "send-wake": true, "stay-awake": true,
+	"interactive": true,
+	"windows-vm":  true, "windows-image": true, "capabilities": true,
 }
 
 const serviceName = "takt-worker"
@@ -160,7 +160,7 @@ func installService() error {
 	case "linux":
 		// The slices jobs and agent sessions run in: Takt makes them itself,
 		// so a bare machine needs nothing set up by hand.
-		if res, err := protect.EnsureSlices(""); err != nil {
+		if res, err := protect.EnsureSlices(); err != nil {
 			fmt.Fprintf(os.Stderr, "takt: couldn't set up the systemd slices (%v); jobs still run, without their protection\n", err)
 		} else if res.Message != "" {
 			fmt.Println("takt: " + res.Message)
@@ -238,7 +238,7 @@ func runServe() int {
 	if runtime.GOOS == "linux" {
 		// A machine that joined before joining wrote the slices, or whose
 		// slices changed in this build, gets them now.
-		if res, err := protect.EnsureSlices(""); err != nil {
+		if res, err := protect.EnsureSlices(); err != nil {
 			fmt.Fprintf(os.Stderr, "takt worker: couldn't set up the systemd slices: %v\n", err)
 		} else if len(res.SlicesWritten) > 0 {
 			fmt.Fprintf(os.Stderr, "takt worker: wrote %s: %s\n", strings.Join(res.SlicesWritten, ", "), res.Message)

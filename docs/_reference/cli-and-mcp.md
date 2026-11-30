@@ -74,7 +74,7 @@ Put a machine to sleep, wake it with a Wake-on-LAN packet (waiting up to 3 minut
 takt machine set <machine> --interactive on|off
 ```
 
-Interactive: someone is using this machine; Takt keeps 2 cores and 4 GB free and runs jobs at the lowest priority. In detail, Takt keeps 2 of its cores (1 on a machine with 4 or fewer) and 4 GB of memory unbooked for them, stops overcommitting its cores once measured CPU reaches the rest's share, and runs jobs there at the lowest CPU and IO priority (on Linux, a CPU and IO weight of 1 for `takt-jobs.slice` and, once `takt machine setup-interactive` ran, for `takt-containers.slice`, and nice 19 for jobs in place). It takes effect at once, for the jobs already running too: the machine's worker sets the slices' weights as soon as it is told. It is on by default for laptops (a machine with a battery) and off for the rest, until someone sets it. A joined machine can set its own; the coordinator's machine can set any machine's. `takt machines` marks the machines in Interactive mode with `interactive`. `--desktop`, its name before, still works.
+Interactive: someone is using this machine; Takt keeps 2 cores and 4 GB free and runs jobs at the lowest priority. In detail, Takt keeps 2 of its cores (1 on a machine with 4 or fewer) and 4 GB of memory unbooked for them, stops overcommitting its cores once measured CPU reaches the rest's share, and runs jobs there at the lowest CPU and IO priority (on Linux, a CPU and IO weight of 1 for `takt-jobs.slice` and, once `takt machine setup-interactive` ran, for `takt-containers.slice`, and nice 19 for jobs in place). It takes effect at once, for the jobs already running too: the machine's worker sets the slices' weights as soon as it is told. It is on by default for laptops (a machine with a battery) and off for the rest, until someone sets it. A joined machine can set its own; the coordinator's machine can set any machine's. `takt machines` marks the machines in Interactive mode with `interactive`.
 
 ```sh
 sudo takt machine setup-interactive --user <user>
@@ -94,7 +94,7 @@ takt use-again [machine]
 takt machine set <machine> --jobs on|off
 ```
 
-Turn Run jobs here off or on for a machine (in its ⋯ menu on the dashboard). `--paused on|off` is the same, the other way round. Stopping takes effect at once: the jobs running there are stopped and go back to the queue under the same id, with no failure or retry counted, and run on another machine with room. Jobs only that machine can run wait until it is used again. Takt neither sleeps nor wakes a stopped machine. `takt pause` and `takt resume` are other names for the same commands. With no machine, on a joined machine, they act on that machine. Another joined machine can't stop it; the coordinator's machine can stop any. The MCP `machines` tool shows each machine's `state` (`stopped`) and, since when, `paused_since`. See [Machines](/machines/#use).
+Turn Run jobs here off or on for a machine (in its ⋯ menu on the dashboard). Stopping takes effect at once: the jobs running there are stopped and go back to the queue under the same id, with no failure or retry counted, and run on another machine with room. Jobs only that machine can run wait until it is used again. Takt neither sleeps nor wakes a stopped machine. With no machine, on a joined machine, they act on that machine. Another joined machine can't stop it; the coordinator's machine can stop any. The MCP `machines` tool shows each machine's `state` (`stopped`) and, since when, `paused_since`. See [Machines](/machines/#use).
 
 ```sh
 takt machine set <machine> --windows on|off
@@ -109,6 +109,12 @@ takt drain
 ```
 
 Stops starting new jobs and waits until none are running, so the coordinator is safe to restart.
+
+```sh
+takt version
+```
+
+Prints this build's version; `takt status` shows the coordinator's too.
 
 ## Running jobs
 

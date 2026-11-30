@@ -227,8 +227,8 @@ func TestWorkerInteractiveCommandAndReapplyOnStart(t *testing.T) {
 	if got := strings.Join(*calls, "\n"); !strings.Contains(got, "takt-jobs.slice CPUWeight=1") || !strings.Contains(got, "takt-containers.slice CPUWeight=1") {
 		t.Fatalf("reapplied %q", got)
 	}
-	if !LinkCommands["interactive"] || !LinkCommands["desktop"] {
-		t.Fatal("the coordinator can't send interactive (or desktop, for one release) over the link")
+	if !LinkCommands["interactive"] {
+		t.Fatal("the coordinator can't send interactive over the link")
 	}
 }
 
