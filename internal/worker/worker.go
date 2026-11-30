@@ -19,6 +19,7 @@ import (
 
 	"takt.now/takt/internal/gitship"
 	"takt.now/takt/internal/model"
+	"takt.now/takt/internal/registry"
 	"takt.now/takt/internal/secrets"
 )
 
@@ -46,6 +47,10 @@ type ExecRequest struct {
 	RemoteGitURL  string           `json:"remote_git_url,omitempty"`
 	PrepareCmd    string           `json:"prepare_cmd,omitempty"` // runs before the job, in its container or VM
 	Container     *model.Container `json:"container,omitempty"`
+	// Registry is how a job that can't use this machine's link config
+	// reaches the coordinator's registry: one on the coordinator's own
+	// machine, or in the Mac's Linux VM. Empty means the worker's link.
+	Registry *registry.Access `json:"registry,omitempty"`
 
 	// objectsDir is the mirror's objects a container checkout borrows (never serialized).
 	objectsDir string

@@ -497,3 +497,39 @@ type MachineStatus struct {
 	ReservedMemMB int `json:"reserved_mem_mb"`
 	RunningJobs   int `json:"running_jobs"`
 }
+
+// ImageRepo is the registry repository a project's built images are pushed
+// to: "takt/<project>", lower case, with runs of other characters folded to
+// one dash so it is a valid OCI name.
+func ImageRepo(project string) string {
+	var b strings.Builder
+	sep := false
+	for _, r := range strings.ToLower(project) {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			if sep && b.Len() > 0 {
+				b.WriteByte('-')
+			}
+			sep = false
+			b.WriteRune(r)
+		} else {
+			sep = true
+		}
+	}
+	if b.Len() == 0 {
+		return "takt/project"
+	}
+	return "takt/" + b.String()
+}
+
+// BuiltImageRepo is the registry repository of the image j runs in when the
+// worker builds it from the project's Dockerfile, or "" when it doesn't.
+func (j Job) BuiltImageRepo() string {
+	if j.Container == nil || j.Container.Dockerfile == "" {
+		return ""
+	}
+	project := j.Container.Project
+	if project == "" {
+		project = j.RepoID
+	}
+	return ImageRepo(project)
+}

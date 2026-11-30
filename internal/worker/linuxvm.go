@@ -105,6 +105,9 @@ func runContainerInLinuxVM(ctx context.Context, req ExecRequest, repoRoot string
 		vmBin = vmTaktBin + "-canary" // never replaces the VM's live takt
 	}
 	req.SealedSecrets = "" // already opened into req.Env; it travels on stdin only
+	// The VM has no link config of its own: it reaches the registry with the
+	// Mac's, which travels on stdin only like the secrets.
+	req.Registry = registryFor(req)
 	payload, _ := json.Marshal(vmJobRequest{Request: req, RepoRoot: repoRoot, ObjectsDir: req.objectsDir})
 	cmd := exec.CommandContext(ctx, tartBin(), "exec", "-i", LinuxVMName, vmBin, "worker", "vm-container")
 	cmd.Stdin = strings.NewReader(string(payload))

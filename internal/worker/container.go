@@ -28,6 +28,7 @@ import (
 	"takt.now/takt/internal/filelock"
 	"takt.now/takt/internal/gitship"
 	"takt.now/takt/internal/model"
+	"takt.now/takt/internal/registry"
 )
 
 // dockerBin finds the docker CLI; workers run with a minimal PATH over SSH.
@@ -255,19 +256,22 @@ func imageTag(repoRoot, repoID string, c *model.Container) string {
 	return "takt/" + name + ":" + hex.EncodeToString(h.Sum(nil))[:16]
 }
 
-// ensureImage returns an image for c on this machine, building or pulling it
-// once; later jobs with the same inputs reuse it.
-func ensureImage(ctx context.Context, repoRoot, repoID string, c *model.Container, out io.Writer) (string, error) {
+// ensureImage returns an image for c on this machine, pulling it, or
+// building it once (or pulling that build from the coordinator's registry
+// when another machine pushed it); later jobs with the same inputs reuse it.
+// wait blocks until a push of a fresh build ends; call it when the job is done.
+func ensureImage(ctx context.Context, repoRoot, repoID string, c *model.Container, acc *registry.Access, out io.Writer) (image string, wait func(), err error) {
+	noop := func() {}
 	if c.Dockerfile == "" {
 		if c.Image == "" {
-			return "", fmt.Errorf("no image to run")
+			return "", noop, fmt.Errorf("no image to run")
 		}
 		// A cached image of another architecture would run emulated: pull the native one.
 		daemon, _ := docker(ctx, "info", "--format", "{{.OSType}}/{{.Architecture}}")
 		platform := normalizePlatform(daemon)
 		if have, err := docker(ctx, "image", "inspect", "--format", "{{.Os}}/{{.Architecture}}", c.Image); err == nil {
 			if platform == "" || normalizePlatform(have) == platform {
-				return c.Image, nil
+				return c.Image, noop, nil
 			}
 		}
 		fmt.Fprintf(out, "takt: pulling %s\n", c.Image)
@@ -276,17 +280,26 @@ func ensureImage(ctx context.Context, repoRoot, repoID string, c *model.Containe
 			pull = append(pull, "--platform", platform)
 		}
 		if err := dockerStream(ctx, out, append(pull, c.Image)...); err != nil {
-			return "", fmt.Errorf("pull %s: %w", c.Image, err)
+			return "", noop, fmt.Errorf("pull %s: %w", c.Image, err)
 		}
-		return c.Image, nil
+		return c.Image, noop, nil
 	}
 	tag := imageTag(repoRoot, repoID, c)
 	unlock := lockFile(filepath.Join(gitship.WorkerCacheDir(), "locks", lowerName(tag)+".lock"))
 	defer unlock()
-	if _, err := docker(ctx, "image", "inspect", "--format", "{{.Id}}", tag); err == nil {
-		return tag, nil
+	wait, err = builtImage(ctx, dockerImages{}, acc, tag, model.ImageRepo(repoID), func() error {
+		return buildImage(ctx, repoRoot, repoID, c, tag, out)
+	}, out)
+	if err != nil {
+		return "", noop, err
 	}
-	fmt.Fprintf(out, "takt: building %s from %s (once per machine until it changes)\n", tag, c.Dockerfile)
+	pruneImages(tag)
+	return tag, wait, nil
+}
+
+// buildImage builds c's Dockerfile on this machine as tag.
+func buildImage(ctx context.Context, repoRoot, repoID string, c *model.Container, tag string, out io.Writer) error {
+	fmt.Fprintf(out, "takt: building %s from %s\n", tag, c.Dockerfile)
 	args := []string{"build", "--progress=plain", "-f", filepath.Join(repoRoot, c.Dockerfile), "-t", tag,
 		"--label", "takt.repo=" + lowerName(repoID)}
 	if c.Target != "" {
@@ -302,10 +315,9 @@ func ensureImage(ctx context.Context, repoRoot, repoID string, c *model.Containe
 	}
 	args = append(args, filepath.Join(repoRoot, c.Context))
 	if err := dockerStream(ctx, out, args...); err != nil {
-		return "", fmt.Errorf("build %s: %w", c.Dockerfile, err)
+		return fmt.Errorf("build %s: %w", c.Dockerfile, err)
 	}
-	pruneImages(tag)
-	return tag, nil
+	return nil
 }
 
 // pruneImages keeps the three newest images of a repo.
@@ -584,7 +596,8 @@ func runInContainer(ctx context.Context, req ExecRequest, repoRoot string, out i
 		}
 	}
 
-	image, err := ensureImage(ctx, repoRoot, project, &c, out)
+	image, pushed, err := ensureImage(ctx, repoRoot, project, &c, registryFor(req), out)
+	defer pushed()
 	if err != nil {
 		if ctx.Err() != nil {
 			return ExecResult{ExitCode: 124, InfraError: "timeout"}
