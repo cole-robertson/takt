@@ -76,15 +76,25 @@ func readiness(m model.Machine) []model.ReadyItem {
 // gpuRuntimeReadiness notes a GPU that containers can't use: an NVIDIA card
 // moved into a machine whose Docker has no NVIDIA runtime yet. The machine
 // takes every other job, so the note doesn't block it.
+// AMD and Intel cards need nothing from Docker (their render nodes are
+// passed as devices), so only an NVIDIA card gets the note. Fix is a pure
+// command, copied as it is; the warning lives in Detail.
 func gpuRuntimeReadiness(m model.Machine) (model.ReadyItem, bool) {
-	if len(m.GPUs) == 0 || m.Docker == nil || m.Docker.GPU {
+	if m.Docker == nil || m.Docker.GPU {
 		return model.ReadyItem{}, false
 	}
-	return model.ReadyItem{
-		What:   "GPU",
-		Detail: m.GPUs[0].Model + " is here, but Docker can't pass it to jobs; GPU jobs go elsewhere until it can",
-		Fix:    "sudo nvidia-ctk runtime configure --runtime=docker && sudo systemctl restart docker (restarting Docker stops the jobs running here)",
-	}, true
+	for _, g := range m.GPUs {
+		if g.Vendor != "nvidia" {
+			continue
+		}
+		return model.ReadyItem{
+			What: "GPU",
+			Detail: g.Model + " is here, but Docker can't pass it to jobs; cuda and nvenc jobs go elsewhere until it can. " +
+				"Restarting Docker stops the container jobs running here, so run it when the machine is quiet",
+			Fix: "sudo nvidia-ctk runtime configure --runtime=docker && sudo systemctl restart docker",
+		}, true
+	}
+	return model.ReadyItem{}, false
 }
 
 func macReadiness() []model.ReadyItem {

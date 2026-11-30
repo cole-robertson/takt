@@ -114,13 +114,25 @@ func TestDockerProblemsComeWithTheirFix(t *testing.T) {
 }
 
 func TestAGPUDockerCantUseIsANoteNotABlock(t *testing.T) {
-	m := model.Machine{GPUs: []model.GPU{{Model: "NVIDIA GeForce RTX 3090"}}, Docker: &model.DockerEngine{GPU: false}}
+	m := model.Machine{GPUs: []model.GPU{{Vendor: "nvidia", Model: "NVIDIA GeForce RTX 3090"}}, Docker: &model.DockerEngine{GPU: false}}
 	item, ok := gpuRuntimeReadiness(m)
 	if !ok || item.Blocking || !strings.Contains(item.Fix, "nvidia-ctk") {
 		t.Fatalf("got %+v, %v", item, ok)
 	}
+	// Fix is copied and pasted as a command: nothing but shell in it.
+	if want := "sudo nvidia-ctk runtime configure --runtime=docker && sudo systemctl restart docker"; item.Fix != want {
+		t.Fatalf("Fix %q, want the bare command %q", item.Fix, want)
+	}
+	if !strings.Contains(item.Detail, "Restarting Docker stops the container jobs running here") {
+		t.Fatalf("Detail should carry the warning: %q", item.Detail)
+	}
 	m.Docker.GPU = true
 	if _, ok := gpuRuntimeReadiness(m); ok {
 		t.Fatal("a GPU Docker can use needs no note")
+	}
+	// An AMD card needs nothing from Docker: its render node is a device.
+	amd := model.Machine{GPUs: []model.GPU{{Vendor: "amd", Model: "AMD Radeon RX 570"}}, Docker: &model.DockerEngine{}}
+	if item, ok := gpuRuntimeReadiness(amd); ok {
+		t.Fatalf("an AMD card got the NVIDIA runtime note: %+v", item)
 	}
 }
