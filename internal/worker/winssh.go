@@ -159,14 +159,15 @@ func winRunOutput(ctx context.Context, cl *ssh.Client, command string, stdin io.
 }
 
 // powershellCommand runs a PowerShell script through -EncodedCommand, so
-// nothing in it is cmd.exe's to parse.
+// nothing in it is cmd.exe's to parse. Text output: with -EncodedCommand and
+// redirected streams PowerShell otherwise answers in CLIXML.
 func powershellCommand(script string) string {
 	u := utf16.Encode([]rune(script))
 	b := make([]byte, 2*len(u))
 	for i, c := range u {
 		binary.LittleEndian.PutUint16(b[2*i:], c)
 	}
-	return "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " + base64.StdEncoding.EncodeToString(b)
+	return "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -InputFormat None -OutputFormat Text -EncodedCommand " + base64.StdEncoding.EncodeToString(b)
 }
 
 // shipToWindows copies a job's checkout into the guest as C:\w, with a
