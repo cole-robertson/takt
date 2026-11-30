@@ -119,7 +119,13 @@ func (h gpuHost) detect() []hostGPU {
 		}
 		gpus = append(gpus, g)
 	}
-	sort.Slice(gpus, func(i, j int) bool { return gpus[i].Slot < gpus[j].Slot })
+	// Discrete cards first: the dashboard's GPU history follows the first card.
+	sort.Slice(gpus, func(i, j int) bool {
+		if gpus[i].Shared != gpus[j].Shared {
+			return !gpus[i].Shared
+		}
+		return gpus[i].Slot < gpus[j].Slot
+	})
 	return gpus
 }
 

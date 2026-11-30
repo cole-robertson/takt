@@ -95,7 +95,7 @@ func TestDetectGPUsFromSysfs(t *testing.T) {
 	if len(gpus) != 4 {
 		t.Fatalf("want the NVIDIA, two AMD and the Intel card, got %d: %+v", len(gpus), gpus)
 	}
-	intel, nv, rx570, navi := gpus[0], gpus[1], gpus[2], gpus[3]
+	nv, rx570, navi, intel := gpus[0], gpus[1], gpus[2], gpus[3]
 	if intel.Vendor != "intel" || intel.Model != "Intel Iris Xe Graphics" || !intel.Shared || intel.MemMB != 0 || intel.RenderNode != "/dev/dri/renderD131" {
 		t.Errorf("intel: %+v", intel)
 	}
