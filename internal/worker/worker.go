@@ -205,10 +205,14 @@ func appendServiceFeatures(features []string) []string {
 		}
 	}
 	if !has["chrome"] {
+		// A browser Playwright downloaded into its usual cache counts too.
 		home, _ := os.UserHomeDir()
-		if matches, _ := filepath.Glob(filepath.Join(home, "agent-work", "chatwithwork-ci", "browsers", "*", "*", "chrome-headless-shell*")); len(matches) > 0 {
-			add("chrome")
-			add("browser")
+		for _, dir := range []string{filepath.Join(home, ".cache", "ms-playwright"), filepath.Join(home, "Library", "Caches", "ms-playwright")} {
+			if matches, _ := filepath.Glob(filepath.Join(dir, "chromium*")); len(matches) > 0 {
+				add("chrome")
+				add("browser")
+				break
+			}
 		}
 	}
 	return features

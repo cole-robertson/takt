@@ -94,7 +94,7 @@ jobs:
 func TestLoadYAMLImageForms(t *testing.T) {
 	for _, tc := range []struct{ value, image, dockerfile string }{
 		{"ruby:3.4", "ruby:3.4", ""},
-		{"ghcr.io/crmne/ci:latest", "ghcr.io/crmne/ci:latest", ""},
+		{"ghcr.io/example/ci:latest", "ghcr.io/example/ci:latest", ""},
 		{".devcontainer", "", ""},
 		{"Dockerfile.ci", "", "Dockerfile.ci"},
 	} {

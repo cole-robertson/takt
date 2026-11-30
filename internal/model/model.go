@@ -432,7 +432,7 @@ type Job struct {
 	Here          bool              `json:"here,omitempty"`         // --here: runs on the submitting machine, in its working directory as it is
 	PinMachine    string            `json:"pin_machine,omitempty"`  // operator-only: Takt's own tools (the canary) run a job on one machine
 	Submitter     string            `json:"submitter,omitempty"`    // the joined machine a job came from over HTTPS (empty over the coordinator's socket); set from the caller's token, never from the request
-	Project       string            `json:"project,omitempty"`      // Repo or folder basename (e.g. "chatwithwork")
+	Project       string            `json:"project,omitempty"`      // Repo or folder basename (e.g. "myapp")
 	RequestedBy   string            `json:"requested_by,omitempty"` // Requesting agent/session (e.g. "Claude Code (w1:pBV)", "Antigravity")
 	SecretNames   []string          `json:"secret_names,omitempty"`
 	SealedSecrets map[string]string `json:"-"` // In-memory only: machineName -> base64 NaCl sealed box; never persisted.
