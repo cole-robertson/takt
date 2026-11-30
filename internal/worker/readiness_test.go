@@ -41,6 +41,34 @@ func TestDockerWithoutBuildxNeedsSetup(t *testing.T) {
 	}
 }
 
+// A worker's cached probe said "no Docker" for five minutes after Docker
+// was installed: the machine showed as online while every container job
+// went elsewhere. It is getting ready instead, and the cache is refreshed.
+func TestDockerInstalledSinceTheCachedProbeIsPickedUp(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux workers run Docker themselves")
+	}
+	dir := t.TempDir()
+	t.Setenv("HOME", t.TempDir())
+	fake := "#!/bin/sh\ncase \"$1\" in info) echo 'linux/x86_64 3 3576000000 {}';; esac\nexit 0\n"
+	if err := os.WriteFile(filepath.Join(dir, "docker"), []byte(fake), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	dockerReadyMu.Lock()
+	dockerReadyAt = time.Time{}
+	dockerReadyMu.Unlock()
+
+	items := readiness(model.Machine{}) // the cached probe found no Docker
+	if len(items) != 1 || !items[0].Blocking || items[0].Fix != "" || !strings.Contains(items[0].Detail, "picking it up") {
+		t.Fatalf("Docker usable, probe stale: %+v", items)
+	}
+	sp, ok := readStaticProbe(staticProbeCachePath())
+	if !ok || sp.Docker == nil {
+		t.Fatalf("the probe cache wasn't refreshed with Docker: %+v", sp)
+	}
+}
+
 func TestTartPullProgressIsReadFromItsOutput(t *testing.T) {
 	out := "pulling ghcr.io/cirruslabs/macos-tahoe-base:latest...\npulling manifest...\npulling disk (27.1 GB compressed)...\n0%\r1%\r2%\r45%"
 	p, ok := ParsePullProgress(out)
