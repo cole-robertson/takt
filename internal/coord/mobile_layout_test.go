@@ -21,7 +21,7 @@ import (
 // Chromium at phone and desktop widths, in both themes and both views, and
 // checks that nothing overflows sideways and that the dashboard shows:
 //   - each machine's controls in one order: the Sleep and Auto box (Wake in
-//     Sleep's place while asleep), Desktop, then Stop using; "Can't
+//     Sleep's place while asleep), Interactive, then Stop using; "Can't
 //     auto-sleep" as a small label that opens a card with each fix, Copy and
 //     Check again; none of the sleep controls on the coordinator's machine;
 //     a stopped machine only Use for jobs, never "stopped since"
@@ -103,7 +103,7 @@ func TestDashboardMobileNoHorizontalOverflow(t *testing.T) {
 	}
 	_ = c.store.UpsertMachine(studio)
 	// A Linux laptop whose Docker isn't usable yet: yellow, with the fix. It
-	// has a battery, so Desktop mode is on.
+	// has a battery, so Interactive mode is on.
 	laptop := model.Machine{
 		Name: "laptop", OS: "linux", Arch: "amd64", Link: true, Cores: 24, MemTotalMB: 31180, MemAvailMB: 26000, Laptop: true,
 		Online: true, LastProbeAt: now, LastSuccessAt: now, Power: &power.Info{Wakeable: true, CanSuspend: true},
@@ -268,7 +268,7 @@ document.getElementById('f').addEventListener('load', () => {
       const t = h && h.querySelector('[' + attr + '="' + name + '"]');
       return shown(t) && t.textContent === label && t.getAttribute('aria-pressed') === String(on) && filled(t) === on;
     };
-    // The controls in their order: the Sleep and Auto box, Desktop, Stop using.
+    // The controls in their order: the Sleep and Auto box, Interactive, Stop using.
     const ctlOrder = (h) => {
       const ctls = h && h.querySelector('.ctls');
       return ctls ? [...ctls.children].map(el => el.classList.contains('sleep-box') ? 'box(' + [...el.children].map(b => b.textContent).join('|') + ')' : el.textContent).join(',') : 'missing';
@@ -308,7 +308,7 @@ document.getElementById('f').addEventListener('load', () => {
         builder: ctlOrder(head('mac-builder')),
       },
       togglesOK: toggle(head('gpu-box'), 'data-autosleep', 'gpu-box', 'Auto', true) && toggle(head('laptop'), 'data-autosleep', 'laptop', 'Auto', false)
-        && toggle(head('laptop'), 'data-desktop', 'laptop', 'Desktop', true) && toggle(head('gpu-box'), 'data-desktop', 'gpu-box', 'Desktop', false),
+        && toggle(head('laptop'), 'data-interactive', 'laptop', 'Interactive', true) && toggle(head('gpu-box'), 'data-interactive', 'gpu-box', 'Interactive', false),
       cantOK: (() => { const b = head('mac-studio') && head('mac-studio').querySelector('.cant-sleep'); return shown(b) && b.getAttribute('aria-expanded') === 'false' && !scope('mac-studio').querySelector('.power-card'); })(),
       pausedOK: (() => {
         const s = scope('thinkpad');
@@ -602,20 +602,20 @@ func measure(t *testing.T, chromeBin, base, view string, width int, theme string
 
 	// The controls, in order. Sleep is disabled while gpu-box runs jobs, but there.
 	c := m.Ctls
-	check(c.GPU == "box(Sleep|Auto),Desktop,Stop using", "gpu-box controls %q", c.GPU)
-	check(c.Laptop == "box(Sleep|Auto),Desktop,Stop using", "laptop controls %q", c.Laptop)
-	check(c.Local == "Desktop,Stop using", "the coordinator's controls %q", c.Local)
-	check(c.Studio == "Can't auto-sleep,Desktop,Stop using", "mac-studio controls %q", c.Studio)
-	check(c.Nuc == "box(Wake|Auto),Desktop", "asleep nuc controls %q", c.Nuc)
-	check(c.Thinkpad == "Can't auto-sleep,Desktop,Use for jobs", "stopped thinkpad controls %q", c.Thinkpad)
+	check(c.GPU == "box(Sleep|Auto),Interactive,Stop using", "gpu-box controls %q", c.GPU)
+	check(c.Laptop == "box(Sleep|Auto),Interactive,Stop using", "laptop controls %q", c.Laptop)
+	check(c.Local == "Interactive,Stop using", "the coordinator's controls %q", c.Local)
+	check(c.Studio == "Can't auto-sleep,Interactive,Stop using", "mac-studio controls %q", c.Studio)
+	check(c.Nuc == "box(Wake|Auto),Interactive", "asleep nuc controls %q", c.Nuc)
+	check(c.Thinkpad == "Can't auto-sleep,Interactive,Use for jobs", "stopped thinkpad controls %q", c.Thinkpad)
 	check(c.Builder == "", "offline mac-builder has controls %q, want none", c.Builder)
 	if view == "compact" && width >= 1024 {
 		check(len(m.OffRow) == 0, "machines whose state, controls, bars or count leave the name's row: %q", m.OffRow)
 	}
-	check(m.TogglesOK, "Auto isn't pressed and filled on gpu-box and an outline on the laptop, or Desktop isn't on for the laptop and off for gpu-box")
+	check(m.TogglesOK, "Auto isn't pressed and filled on gpu-box and an outline on the laptop, or Interactive isn't on for the laptop and off for gpu-box")
 	check(m.CantOK, "mac-studio's Can't auto-sleep label isn't shown closed")
 	check(m.PausedOK, "stopped thinkpad has no paused dot, says \"stopped since\", or shows jobs")
-	check(m.KeepOK, "the laptop's strips don't hatch what Desktop mode keeps, or gpu-box's do")
+	check(m.KeepOK, "the laptop's strips don't hatch what Interactive mode keeps, or gpu-box's do")
 	check(m.PowerOK, "thinkpad's Can't auto-sleep card isn't under its head with both problems, their fixes, Copy and Check again")
 	check(m.StatesOK, "getting ready, needs setup, asleep, offline since or waiting for login isn't shown")
 	check(m.HoverOK, "hovering a segment didn't highlight just its row")

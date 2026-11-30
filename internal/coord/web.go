@@ -28,7 +28,7 @@ func (c *Coordinator) WebHandler() http.Handler {
 		writeJSON(w, st, err)
 	})
 	// Waking and sleeping a machine, stopping and using it again, auto-sleep,
-	// Desktop mode and checking its power again are what the dashboard
+	// Interactive mode and checking its power again are what the dashboard
 	// changes. They answer only this machine, and only requests with a
 	// header a cross-site form or image can't send, so another site open in
 	// the browser can't trigger them.
@@ -102,9 +102,10 @@ func (c *Coordinator) WebHandler() http.Handler {
 		}
 		writeJSON(w, map[string]any{"machine": req.Machine, "auto_sleep": *req.On}, nil)
 	})
-	// The same as takt machine set <m> --desktop on|off.
-	mux.HandleFunc("POST /api/desktop", func(w http.ResponseWriter, r *http.Request) {
-		req, ok := machineFrom(w, r, "changing Desktop mode")
+	// The same as takt machine set <m> --interactive on|off. /api/desktop is
+	// its name before Interactive, for a dashboard still open from then.
+	setInteractive := func(w http.ResponseWriter, r *http.Request) {
+		req, ok := machineFrom(w, r, "changing Interactive mode")
 		if !ok {
 			return
 		}
@@ -112,15 +113,17 @@ func (c *Coordinator) WebHandler() http.Handler {
 			http.Error(w, `{"error":"on or off?"}`, http.StatusBadRequest)
 			return
 		}
-		if err := c.SetDesktopFrom(req.Machine, *req.On, "the dashboard ("+r.RemoteAddr+")"); err != nil {
+		if err := c.SetInteractiveFrom(req.Machine, *req.On, "the dashboard ("+r.RemoteAddr+")"); err != nil {
 			conflict(w, err)
 			return
 		}
 		// applied is what the machine's worker applied to its running jobs
 		// (null: not yet, as for a machine that isn't connected).
 		m, _, _ := c.store.GetMachine(req.Machine)
-		writeJSON(w, map[string]any{"machine": req.Machine, "desktop": *req.On, "applied": m.DesktopApplied}, nil)
-	})
+		writeJSON(w, map[string]any{"machine": req.Machine, "interactive": *req.On, "applied": m.InteractiveApplied}, nil)
+	}
+	mux.HandleFunc("POST /api/interactive", setInteractive)
+	mux.HandleFunc("POST /api/desktop", setInteractive)
 	// Sleep now: the same as takt sleep <m>.
 	mux.HandleFunc("POST /api/sleep", func(w http.ResponseWriter, r *http.Request) {
 		req, ok := machineFrom(w, r, "putting a machine to sleep")

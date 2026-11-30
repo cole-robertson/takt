@@ -61,8 +61,8 @@ type Config struct {
 	ReapInterval time.Duration
 	// ReapFn replaces the sweep of one machine (test hook).
 	ReapFn func(ctx context.Context, m model.Machine, keep []string, grace time.Duration) ([]string, error)
-	// DesktopFn replaces applying Desktop mode on a machine's worker (test hook).
-	DesktopFn func(ctx context.Context, m model.Machine, on bool) error
+	// InteractiveFn replaces applying Interactive mode on a machine's worker (test hook).
+	InteractiveFn func(ctx context.Context, m model.Machine, on bool) error
 }
 
 const (
@@ -109,7 +109,7 @@ type Coordinator struct {
 	waiters           map[string][]chan model.Job
 	attached          map[string][]string // primaryJobID -> attachedJobIDs
 	sealedSecrets     map[string]map[string]string
-	desktopFn         func(ctx context.Context, m model.Machine, on bool) error // tests replace applying Desktop mode on a machine
+	interactiveFn     func(ctx context.Context, m model.Machine, on bool) error // tests replace applying Interactive mode on a machine
 	draining          bool
 	stopping          bool
 	startedAt         time.Time
@@ -169,7 +169,7 @@ func New(cfg Config) (*Coordinator, error) {
 		probeFn:           cfg.ProbeFn,
 		reapInterval:      reapInterval(cfg.ReapInterval),
 		reapFn:            cfg.ReapFn,
-		desktopFn:         cfg.DesktopFn,
+		interactiveFn:     cfg.InteractiveFn,
 		hbState:           map[string]*machineHeartbeat{},
 		telemetryLatest:   map[string]*model.MachineTelemetry{},
 		telemetryHist:     map[string][]model.TelemetryPoint{},
@@ -419,7 +419,7 @@ func (c *Coordinator) triggerTick() {
 // StartLoops runs the background scheduler, reattaches running jobs, and starts the machine prober.
 func (c *Coordinator) StartLoops() {
 	c.reattachRunningJobs()
-	go c.applyLocalDesktop()
+	go c.applyLocalInteractive()
 	go func() {
 		t := time.NewTicker(2 * time.Second)
 		defer t.Stop()
@@ -1014,7 +1014,7 @@ func (c *Coordinator) runJob(j model.Job, m model.Machine) {
 		Artifacts:     j.Artifacts,
 		Container:     j.Container,
 		CanaryVersion: j.Canary,
-		Desktop:       m.DesktopMode(),
+		Interactive:   m.InteractiveMode(),
 	}
 	if j.RepoID != "" {
 		req.RemoteGitURL = filepath.Join(c.stateDir, "repos", j.RepoID+".git")
@@ -1579,7 +1579,7 @@ func (c *Coordinator) Status() (model.StatusSummary, error) {
 		}
 		item := model.MachineStatus{Machine: m}
 		item.State = m.MachineState()
-		item.DesktopOn, item.DesktopCores, item.DesktopMemMB = m.DesktopMode(), sched.DesktopCores(m), sched.DesktopMem(m)
+		item.InteractiveOn, item.InteractiveCores, item.InteractiveMemMB = m.InteractiveMode(), sched.InteractiveCores(m), sched.InteractiveMem(m)
 		if m.Name != "local" && m.SSHHost != "local" {
 			item.SleepWhyNot = m.Power.WhyNot()
 		}
@@ -1778,19 +1778,23 @@ func (c *Coordinator) addRoutes(mux *http.ServeMux, remote bool) {
 			return
 		}
 		var in struct {
-			AutoSleep *bool `json:"auto_sleep"`
-			Desktop   *bool `json:"desktop"`
+			AutoSleep   *bool `json:"auto_sleep"`
+			Interactive *bool `json:"interactive"`
+			Desktop     *bool `json:"desktop"` // its name before Interactive, from an older CLI
 		}
 		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 			http.Error(w, err.Error(), 400)
 			return
 		}
+		if in.Interactive == nil {
+			in.Interactive = in.Desktop
+		}
 		var err error
 		if in.AutoSleep != nil {
 			err = c.SetAutoSleepFrom(r.PathValue("name"), *in.AutoSleep, "the CLI or MCP")
 		}
-		if in.Desktop != nil && err == nil {
-			err = c.SetDesktopFrom(r.PathValue("name"), *in.Desktop, "the CLI or MCP")
+		if in.Interactive != nil && err == nil {
+			err = c.SetInteractiveFrom(r.PathValue("name"), *in.Interactive, "the CLI or MCP")
 		}
 		writeJSON(w, map[string]string{"machine": r.PathValue("name")}, err)
 	}))

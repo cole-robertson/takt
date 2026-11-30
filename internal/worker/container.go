@@ -588,17 +588,17 @@ func imageEnv(ctx context.Context, image, key string) string {
 // containerPriorityArgs are docker create's CPU and IO weights for req, and
 // its cgroup parent when it has one (takt-containers.slice, once the
 // one-time setup made it). In that slice the container's weight, by its
-// cores and priority, only ranks it against the other jobs: Desktop mode
+// cores and priority, only ranks it against the other jobs: Interactive mode
 // lowers the slice, at once for every container in it. Without the slice
 // Docker puts the container under system.slice, where only the container's
-// own weight can do anything, so in Desktop mode it gets the lowest Docker
+// own weight can do anything, so in Interactive mode it gets the lowest Docker
 // allows (--cpu-shares 2 and --blkio-weight 10, which cgroup v2 turns into
 // a cpu.weight and io.weight of 1), against other containers and services.
 func containerPriorityArgs(req ExecRequest, cgroupParent string) []string {
 	if cgroupParent != "" {
 		return append(jobShares(req), "--cgroup-parent="+cgroupParent)
 	}
-	if req.Desktop {
+	if req.Interactive {
 		return []string{"--cpu-shares", "2", "--blkio-weight", "10"}
 	}
 	return jobShares(req)
@@ -647,11 +647,11 @@ func runInContainer(ctx context.Context, req ExecRequest, repoRoot string, out i
 	defer stopSidecarStats()
 	var runOpts, sidecars, unlimited []string
 	// The job and its sidecars start in takt-containers.slice when the
-	// machine has it, which then gets this job's Desktop mode (the
+	// machine has it, which then gets this job's Interactive mode (the
 	// coordinator also sets it live whenever someone changes it).
 	cgroupParent := containerCgroupParent()
 	if cgroupParent != "" {
-		if line := setContainersSlice(req.Desktop); strings.Contains(line, "polkit") {
+		if line := setContainersSlice(req.Interactive); strings.Contains(line, "polkit") {
 			fmt.Fprintln(out, "takt:", line)
 		}
 	}

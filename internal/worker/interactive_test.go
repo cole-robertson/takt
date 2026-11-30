@@ -11,10 +11,10 @@ import (
 )
 
 // A job in place runs in a scope whose weight follows its cores and
-// priority, Desktop mode or not: Desktop mode lowers takt-jobs.slice, live,
+// priority, Interactive mode or not: Interactive mode lowers takt-jobs.slice, live,
 // so turning it off reaches the jobs that started in it. A job started in
-// Desktop mode also runs at nice 19.
-func TestScopeArgsLeaveDesktopModeToTheJobsSlice(t *testing.T) {
+// Interactive mode also runs at nice 19.
+func TestScopeArgsLeaveInteractiveModeToTheJobsSlice(t *testing.T) {
 	req := ExecRequest{JobID: "j", Command: "make test", Cores: 4, MemMB: 2048, Priority: model.PriorityCheck}
 	got := scopeArgs(req, "takt-j-r1")
 	want := []string{"--user", "--scope", "--quiet", "--collect", "--slice=takt-jobs.slice", "--unit=takt-j-r1",
@@ -23,21 +23,21 @@ func TestScopeArgsLeaveDesktopModeToTheJobsSlice(t *testing.T) {
 		t.Fatalf("plain scope %q", got)
 	}
 
-	req.Desktop = true
+	req.Interactive = true
 	got = scopeArgs(req, "takt-j-r1")
 	want = []string{"--user", "--scope", "--quiet", "--collect", "--slice=takt-jobs.slice", "--unit=takt-j-r1",
 		"-p", "CPUWeight=400", "-p", "MemoryMax=2048M", "-p", "MemorySwapMax=2048M",
 		"--", "nice", "-n", "19", "sh", "-c", "make test"}
 	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("Desktop scope %q", got)
+		t.Fatalf("Interactive scope %q", got)
 	}
 }
 
 // Without takt-containers.slice a container sits under system.slice, where
-// only its own weight can do anything: in Desktop mode, Docker's lowest. In
-// the slice its weight follows its cores and priority, Desktop mode or not,
-// since Desktop mode lowers the slice.
-func TestContainerPriorityInDesktopModeIsDockersLowest(t *testing.T) {
+// only its own weight can do anything: in Interactive mode, Docker's lowest. In
+// the slice its weight follows its cores and priority, Interactive mode or not,
+// since Interactive mode lowers the slice.
+func TestContainerPriorityInInteractiveModeIsDockersLowest(t *testing.T) {
 	req := ExecRequest{Cores: 4, Priority: model.PriorityCheck}
 	if got := strings.Join(containerPriorityArgs(req, ""), " "); got != "--cpu-shares 4096" {
 		t.Fatalf("plain container %q", got)
@@ -46,23 +46,23 @@ func TestContainerPriorityInDesktopModeIsDockersLowest(t *testing.T) {
 	if got := strings.Join(containerPriorityArgs(req, ""), " "); got != "--cpu-shares 256" {
 		t.Fatalf("P2 container %q", got)
 	}
-	req.Desktop = true
+	req.Interactive = true
 	if got := strings.Join(containerPriorityArgs(req, ""), " "); got != "--cpu-shares 2 --blkio-weight 10" {
-		t.Fatalf("Desktop container %q", got)
+		t.Fatalf("Interactive container %q", got)
 	}
 	req.Priority = model.PriorityCheck
 	if got := strings.Join(containerPriorityArgs(req, ContainersSlice), " "); got != "--cpu-shares 4096 --cgroup-parent=takt-containers.slice" {
-		t.Fatalf("Desktop container in the slice %q", got)
+		t.Fatalf("Interactive container in the slice %q", got)
 	}
-	req.Desktop = false
+	req.Interactive = false
 	if got := strings.Join(containerPriorityArgs(req, ContainersSlice), " "); got != "--cpu-shares 4096 --cgroup-parent=takt-containers.slice" {
 		t.Fatalf("container in the slice %q", got)
 	}
 }
 
 // A Windows VM's scope keeps systemd's default weights: takt-jobs.slice
-// carries Desktop mode, so turning it off reaches a VM already running.
-func TestWindowsVMScopeLeavesDesktopModeToTheSlice(t *testing.T) {
+// carries Interactive mode, so turning it off reaches a VM already running.
+func TestWindowsVMScopeLeavesInteractiveModeToTheSlice(t *testing.T) {
 	got := strings.Join(vmScopeArgs("takt-vm-x.scope", 42, 5120), " ")
 	if !strings.Contains(got, "takt-vm-x.scope fail 4 ") || strings.Contains(got, "Weight") {
 		t.Fatalf("%q", got)
@@ -77,13 +77,13 @@ func TestPmsetSaysWhetherAMacHasABattery(t *testing.T) {
 	}
 }
 
-// Desktop mode lowers takt-jobs.slice itself: a scope's weight counts only
+// Interactive mode lowers takt-jobs.slice itself: a scope's weight counts only
 // against the other jobs, the slice's against the person's programs.
-func TestDesktopModeLowersTheJobsSlice(t *testing.T) {
-	if got := strings.Join(desktopSliceArgs(jobsSliceDesktopWeight), " "); got != "--user set-property --runtime takt-jobs.slice CPUWeight=1 IOWeight=1" {
+func TestInteractiveModeLowersTheJobsSlice(t *testing.T) {
+	if got := strings.Join(interactiveSliceArgs(jobsSliceInteractiveWeight), " "); got != "--user set-property --runtime takt-jobs.slice CPUWeight=1 IOWeight=1" {
 		t.Fatalf("%q", got)
 	}
-	if got := strings.Join(desktopSliceArgs(jobsSliceWeight), " "); got != "--user set-property --runtime takt-jobs.slice CPUWeight=50 IOWeight=50" {
+	if got := strings.Join(interactiveSliceArgs(jobsSliceWeight), " "); got != "--user set-property --runtime takt-jobs.slice CPUWeight=50 IOWeight=50" {
 		t.Fatalf("%q", got)
 	}
 }

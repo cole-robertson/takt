@@ -20,7 +20,7 @@ import (
 
 // vmScopeArgs are busctl's arguments to make scope adopt pid in
 // takt-jobs.slice with memMB as its memory cap. The scope keeps systemd's
-// default weights: Desktop mode lowers takt-jobs.slice, which reaches a VM
+// default weights: Interactive mode lowers takt-jobs.slice, which reaches a VM
 // already running as soon as someone turns it on or off.
 func vmScopeArgs(scope string, pid, memMB int) []string {
 	props := [][]string{

@@ -14,12 +14,12 @@ import (
 	"takt.now/takt/internal/model"
 )
 
-// Pressing Desktop reaches the machine's worker at once, so the jobs
+// Pressing Interactive reaches the machine's worker at once, so the jobs
 // already running there yield (or stop yielding) without waiting for new
 // ones; what the worker applied shows in status and in the dashboard's
 // answer. A machine that isn't connected keeps its setting and gets it
 // when its worker connects again, as after a restart or a reboot.
-func TestDesktopModeIsAppliedLiveOnTheMachine(t *testing.T) {
+func TestInteractiveModeIsAppliedLiveOnTheMachine(t *testing.T) {
 	type call struct {
 		machine string
 		on      bool
@@ -27,7 +27,7 @@ func TestDesktopModeIsAppliedLiveOnTheMachine(t *testing.T) {
 	var mu sync.Mutex
 	connected := map[string]bool{"gpubox": true}
 	applied := make(chan call, 8)
-	c, err := New(Config{StateDir: t.TempDir(), DesktopFn: func(ctx context.Context, m model.Machine, on bool) error {
+	c, err := New(Config{StateDir: t.TempDir(), InteractiveFn: func(ctx context.Context, m model.Machine, on bool) error {
 		mu.Lock()
 		defer mu.Unlock()
 		if !connected[m.Name] {
@@ -44,34 +44,34 @@ func TestDesktopModeIsAppliedLiveOnTheMachine(t *testing.T) {
 	_ = c.store.UpsertMachine(model.Machine{Name: "laptop", Link: true, Online: true, Cores: 8, MemTotalMB: 16384})
 	appliedOn := func(name string) *bool {
 		m, _, _ := c.store.GetMachine(name)
-		return m.DesktopApplied
+		return m.InteractiveApplied
 	}
 
-	if err := c.SetDesktopFrom("gpubox", true, "a test"); err != nil {
+	if err := c.SetInteractiveFrom("gpubox", true, "a test"); err != nil {
 		t.Fatal(err)
 	}
 	if a := appliedOn("gpubox"); a == nil || !*a {
-		t.Fatalf("Desktop on wasn't applied on gpubox: %v", a)
+		t.Fatalf("Interactive on wasn't applied on gpubox: %v", a)
 	}
 	<-applied
 
 	// The dashboard's toggle answers with what the worker applied.
 	srv := httptest.NewServer(c.WebHandler())
 	defer srv.Close()
-	req, _ := http.NewRequest("POST", srv.URL+"/api/desktop", strings.NewReader(`{"machine":"gpubox","on":false}`))
+	req, _ := http.NewRequest("POST", srv.URL+"/api/interactive", strings.NewReader(`{"machine":"gpubox","on":false}`))
 	req.Header.Set("X-Takt", "1")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var out struct {
-		Desktop bool  `json:"desktop"`
-		Applied *bool `json:"applied"`
+		Interactive bool  `json:"interactive"`
+		Applied     *bool `json:"applied"`
 	}
 	_ = json.NewDecoder(resp.Body).Decode(&out)
 	resp.Body.Close()
-	if resp.StatusCode != 200 || out.Desktop || out.Applied == nil || *out.Applied {
-		t.Fatalf("dashboard Desktop off: %d %+v", resp.StatusCode, out)
+	if resp.StatusCode != 200 || out.Interactive || out.Applied == nil || *out.Applied {
+		t.Fatalf("dashboard Interactive off: %d %+v", resp.StatusCode, out)
 	}
 	if got := <-applied; got != (call{"gpubox", false}) {
 		t.Fatalf("applied %+v", got)
@@ -81,13 +81,13 @@ func TestDesktopModeIsAppliedLiveOnTheMachine(t *testing.T) {
 	updated := model.Machine{Name: "gpubox", Link: true, Online: true}
 	cur, _, _ := c.store.GetMachine("gpubox")
 	keepCoordinatorFields(&updated, cur)
-	if updated.DesktopApplied == nil || *updated.DesktopApplied {
-		t.Fatal("a probe dropped the applied Desktop mode")
+	if updated.InteractiveApplied == nil || *updated.InteractiveApplied {
+		t.Fatal("a probe dropped the applied Interactive mode")
 	}
 
 	// The laptop's worker isn't connected: the setting sticks, nothing is
-	// applied, and status says so (desktop_on without desktop_applied).
-	if err := c.SetDesktopFrom("laptop", true, "a test"); err != nil {
+	// applied, and status says so (interactive_on without interactive_applied).
+	if err := c.SetInteractiveFrom("laptop", true, "a test"); err != nil {
 		t.Fatal(err)
 	}
 	if a := appliedOn("laptop"); a != nil {
@@ -98,17 +98,17 @@ func TestDesktopModeIsAppliedLiveOnTheMachine(t *testing.T) {
 		raw, _ := json.Marshal(m)
 		switch m.Name {
 		case "laptop":
-			if !m.DesktopOn || strings.Contains(string(raw), "desktop_applied") {
+			if !m.InteractiveOn || strings.Contains(string(raw), "interactive_applied") {
 				t.Fatalf("laptop in status: %s", raw)
 			}
 		case "gpubox":
-			if !strings.Contains(string(raw), `"desktop_applied":false`) {
+			if !strings.Contains(string(raw), `"interactive_applied":false`) {
 				t.Fatalf("gpubox in status: %s", raw)
 			}
 		}
 	}
 
-	// Its worker connects again: the coordinator sends its Desktop mode.
+	// Its worker connects again: the coordinator sends its Interactive mode.
 	mu.Lock()
 	connected["laptop"] = true
 	mu.Unlock()
@@ -119,6 +119,6 @@ func TestDesktopModeIsAppliedLiveOnTheMachine(t *testing.T) {
 			t.Fatalf("on connect: %+v", got)
 		}
 	case <-time.After(10 * time.Second):
-		t.Fatal("the laptop's Desktop mode wasn't sent when it connected")
+		t.Fatal("the laptop's Interactive mode wasn't sent when it connected")
 	}
 }

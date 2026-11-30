@@ -251,12 +251,12 @@ header {
 }
 .wake-btn:hover { border-color: var(--muted); }
 .wake-btn:disabled { opacity: 0.6; cursor: default; }
-/* Auto and Desktop are toggles: a quiet, darker fill when on (not a status
+/* Auto and Interactive are toggles: a quiet, darker fill when on (not a status
    colour), an outline when off. */
 .wake-btn[aria-pressed="true"] { background: color-mix(in srgb, var(--text) 16%, var(--surface)); border-color: color-mix(in srgb, var(--text) 30%, var(--surface)); color: var(--text); }
 .wake-btn[aria-pressed="true"]:hover { border-color: color-mix(in srgb, var(--text) 45%, var(--surface)); }
 .wake-btn.cant-sleep { color: var(--muted); border-style: dashed; font-weight: 500; }
-/* Desktop set, but not yet applied to the jobs running there. */
+/* Interactive set, but not yet applied to the jobs running there. */
 .wake-btn.pending { border-style: dashed; }
 .wake-btn.cant-sleep[aria-expanded="true"] { color: var(--text); border-style: solid; border-color: var(--amber); }
 /* Why a machine can't auto-sleep, under its header: the reason in plain
@@ -895,7 +895,7 @@ header {
 .jdetails .jd-cmd code { font: inherit; white-space: pre-wrap; word-break: break-all; }
 .jdetails .jd-why { color: var(--accent-text); }
 .jdetails .jd-dim { color: var(--muted); }
-/* What Desktop mode keeps for the person, hatched at the end of a strip. */
+/* What Interactive mode keeps for the person, hatched at the end of a strip. */
 .keep {
   flex: 0 0 auto;
   margin-left: auto;
@@ -1122,23 +1122,23 @@ document.addEventListener('click', async (e) => {
   btn.setAttribute('aria-pressed', String(!on));
   btn.disabled = false;
 }, true);
-// The Desktop toggle, as takt machine set --desktop on|off.
+// The Interactive toggle, as takt machine set --interactive on|off.
 document.addEventListener('click', async (e) => {
-  const btn = e.target.closest('.wake-btn[data-desktop]');
+  const btn = e.target.closest('.wake-btn[data-interactive]');
   if (!btn) return;
   const on = btn.getAttribute('aria-pressed') !== 'true';
-  const name = btn.dataset.desktop;
+  const name = btn.dataset.interactive;
   btn.disabled = true;
   btn.setAttribute('aria-pressed', String(on));
   try {
-    const { ok, out } = await postJSON('/api/desktop', { machine: name, on });
+    const { ok, out } = await postJSON('/api/interactive', { machine: name, on });
     if (ok) {
-      patchMachine(name, { desktop_on: on, desktop_applied: out.applied });
+      patchMachine(name, { interactive_on: on, interactive_applied: out.applied });
       return;
     }
-    btn.title = out.error || 'Desktop failed';
+    btn.title = out.error || 'Interactive failed';
   } catch (err) {
-    btn.title = 'Desktop failed';
+    btn.title = 'Interactive failed';
   }
   btn.setAttribute('aria-pressed', String(!on));
   btn.disabled = false;
@@ -1236,7 +1236,7 @@ document.addEventListener('click', async (e) => {
   if (lastStatus) render(lastStatus);
 }, true);
 // A machine's controls, small and always in one order: the Sleep and Auto
-// box (Wake in Sleep's place while it sleeps), Desktop, then Stop using. A
+// box (Wake in Sleep's place while it sleeps), Interactive, then Stop using. A
 // machine Takt can't sleep shows a small Can't auto-sleep label instead of
 // the box, which opens the card with the fix. The coordinator's own machine
 // never sleeps, so it has neither.
@@ -1259,7 +1259,7 @@ function machineCtls(m) {
     }
   }
   // An offline machine, or one waiting for login, has nothing to set.
-  const desk = (m.online || asleep) ? desktopBtn(m) : '';
+  const desk = (m.online || asleep) ? interactiveBtn(m) : '';
   return `<span class="ctls">${sleep}${desk}${stopCtl(m)}</span>`;
 }
 // Auto is the auto-sleep toggle: pressed and quietly filled when on.
@@ -1268,27 +1268,27 @@ function autoBtn(m) {
   const tip = on ? 'Auto-sleep on: Takt sleeps it after 30 idle minutes and wakes it for work' : 'Auto-sleep off: Takt never puts it to sleep. Turn on to sleep it after 30 idle minutes and wake it for work';
   return `<button class="wake-btn" type="button" data-autosleep="${esc(m.name)}" aria-pressed="${on}" title="${esc(tip)}">Auto</button>`;
 }
-// Desktop says someone uses the machine: Takt keeps cores and memory free
+// Interactive says someone uses the machine: Takt keeps cores and memory free
 // for them and runs jobs there at the lowest priority, the running ones too
 // once its worker applied it. Until then, and on a machine whose containers
-// can't yield yet (its "Desktop mode" readiness note), the tooltip says so.
-function desktopBtn(m) {
-  const on = !!m.desktop_on;
-  const keep = on ? `${m.desktop_cores || 0} ${m.desktop_cores === 1 ? 'core' : 'cores'} and ${fmtMem(m.desktop_mem_mb || 0)}` : '';
-  let tip = on ? `Desktop: someone uses it. Takt keeps ${keep} free for them and runs jobs here at the lowest priority` : 'Off: jobs may use all of it. Turn on when someone works at it, to keep it responsive';
-  const pending = desktopPending(m);
+// can't yield yet (its "Interactive" readiness note), the tooltip says so.
+function interactiveBtn(m) {
+  const on = !!m.interactive_on;
+  const keep = on ? `${m.interactive_cores || 0} ${m.interactive_cores === 1 ? 'core' : 'cores'} and ${fmtMem(m.interactive_mem_mb || 0)}` : '';
+  let tip = on ? `Interactive: someone is using this machine; Takt keeps ${keep} free and runs jobs at the lowest priority` : 'Off: jobs may use all of it. Turn on when someone works at it, to keep it responsive';
+  const pending = interactivePending(m);
   if (pending) tip += `. Not applied to the jobs running here yet: ${m.online ? 'its worker applies it when it can' : 'it applies when the machine is back'}; jobs it starts from now take it`;
-  const note = (m.readiness || []).find(r => r.what === 'Desktop mode');
+  const note = (m.readiness || []).find(r => r.what === 'Interactive');
   if (note) tip += `\n\n${sentence(note.detail)}${note.fix ? ' Run once: ' + note.fix : ''}`;
-  return `<button class="wake-btn${pending ? ' pending' : ''}" type="button" data-desktop="${esc(m.name)}" aria-pressed="${on}" title="${esc(tip)}">Desktop</button>`;
+  return `<button class="wake-btn${pending ? ' pending' : ''}" type="button" data-interactive="${esc(m.name)}" aria-pressed="${on}" title="${esc(tip)}">Interactive</button>`;
 }
-// desktopPending says whether m's worker hasn't applied its Desktop mode to
+// interactivePending says whether m's worker hasn't applied its Interactive mode to
 // its running jobs: never applied counts only when on, as off is how jobs
 // run anyway.
-function desktopPending(m) {
-  const on = !!m.desktop_on;
-  if (m.desktop_applied === undefined || m.desktop_applied === null) return on;
-  return m.desktop_applied !== on;
+function interactivePending(m) {
+  const on = !!m.interactive_on;
+  if (m.interactive_applied === undefined || m.interactive_applied === null) return on;
+  return m.interactive_applied !== on;
 }
 // sentence turns a probe's reason into a sentence: "a; b" reads "A, and b.".
 function sentence(s) {
@@ -1796,14 +1796,14 @@ function segHTML(f, value, total, unit) {
   const pct = Math.max(0, value / total * 100);
   return `<span class="seg ${f.pcls}" data-job-id="${esc(f.j.id)}" style="width:${pct.toFixed(3)}%" title="${esc(`${f.label}: ${unit}`)}"></span>`;
 }
-// What Desktop mode keeps for the person at the machine, hatched at the end
+// What Interactive mode keeps for the person at the machine, hatched at the end
 // of its strip.
 function keepHTML(value, total, what) {
   if (!(value > 0)) return '';
   const pct = Math.max(0, value / total * 100);
-  return `<span class="keep" style="width:${pct.toFixed(3)}%" title="${esc(what)} kept free for the person using it (Desktop)"></span>`;
+  return `<span class="keep" style="width:${pct.toFixed(3)}%" title="${esc(what)} kept free for the person using it (Interactive)"></span>`;
 }
-// A machine's two reservation strips: each job a segment, the Desktop share
+// A machine's two reservation strips: each job a segment, the Interactive share
 // hatched at the end.
 function allocParts(m, rows) {
   const resMem = rows.reduce((a, f) => a + f.mem, 0);
@@ -1811,8 +1811,8 @@ function allocParts(m, rows) {
   // Scale to the larger of capacity and reservations, so an overcommitted strip still fits.
   const memTotal = Math.max(1, m.mem_total_mb || 0, resMem);
   const coreTotal = Math.max(1, m.cores || 0, resCores);
-  const keepCores = m.desktop_on ? (m.desktop_cores || 0) : 0;
-  const keepMem = m.desktop_on ? (m.desktop_mem_mb || 0) : 0;
+  const keepCores = m.interactive_on ? (m.interactive_cores || 0) : 0;
+  const keepMem = m.interactive_on ? (m.interactive_mem_mb || 0) : 0;
   return {
     resMem, resCores, keepCores, keepMem,
     coreSegs: rows.map(f => segHTML(f, f.cores, coreTotal, `${f.cores} ${f.cores === 1 ? 'core' : 'cores'}`)).join('') + keepHTML(keepCores, coreTotal, `${keepCores} ${keepCores === 1 ? 'core' : 'cores'}`),

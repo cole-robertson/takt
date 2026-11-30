@@ -123,15 +123,15 @@ func fmtGB(mb int) string {
 	}
 }
 
-// DesktopMemMB is the memory Takt keeps unbooked, and free, on a machine
-// in Desktop mode, for the person using it.
-const DesktopMemMB = 4096
+// InteractiveMemMB is the memory Takt keeps unbooked, and free, on a machine
+// in Interactive mode, for the person using it.
+const InteractiveMemMB = 4096
 
-// DesktopCores is how many of m's cores Takt keeps unbooked for the person
-// using it in Desktop mode: 2, or 1 on a machine with 4 cores or fewer, and
+// InteractiveCores is how many of m's cores Takt keeps unbooked for the person
+// using it in Interactive mode: 2, or 1 on a machine with 4 cores or fewer, and
 // never all of them.
-func DesktopCores(m model.Machine) int {
-	if !m.DesktopMode() {
+func InteractiveCores(m model.Machine) int {
+	if !m.InteractiveMode() {
 		return 0
 	}
 	c := m.EffectiveCores()
@@ -145,29 +145,29 @@ func DesktopCores(m model.Machine) int {
 	return max(r, 0)
 }
 
-// DesktopMem is the memory Takt keeps unbooked on m for its person, or 0.
-func DesktopMem(m model.Machine) int {
-	if !m.DesktopMode() {
+// InteractiveMem is the memory Takt keeps unbooked on m for its person, or 0.
+func InteractiveMem(m model.Machine) int {
+	if !m.InteractiveMode() {
 		return 0
 	}
-	return DesktopMemMB
+	return InteractiveMemMB
 }
 
 // bookableCores are the cores jobs may reserve on m: all of them, less what
-// Desktop mode keeps for the person at it.
+// Interactive mode keeps for the person at it.
 func bookableCores(m model.Machine) int {
-	return m.EffectiveCores() - DesktopCores(m)
+	return m.EffectiveCores() - InteractiveCores(m)
 }
 
-// bookableMemMB is the memory jobs may reserve on m, less Desktop mode's.
+// bookableMemMB is the memory jobs may reserve on m, less Interactive mode's.
 func bookableMemMB(m model.Machine) int {
-	return m.MemTotalMB - DesktopMem(m)
+	return m.MemTotalMB - InteractiveMem(m)
 }
 
 func memHeadroomMB(m model.Machine) int {
-	if m.DesktopMode() {
-		// Desktop mode keeps this much really free, not only unbooked.
-		return DesktopMemMB
+	if m.InteractiveMode() {
+		// Interactive mode keeps this much really free, not only unbooked.
+		return InteractiveMemMB
 	}
 	// macOS probeMemory() already reserves 1.5 GB desktop floor + active agent RSS;
 	// keep only a small 512 MB buffer here so we don't double-count the desktop reserve.
@@ -336,14 +336,14 @@ func Refuse(m model.Machine, u MachineUsage, j model.Job, n model.Needs, now tim
 		minElasticCores = 1
 	}
 	if bookableCores(m) < minElasticCores {
-		if d := DesktopCores(m); d > 0 {
-			return Refusal{State: fmt.Sprintf("has %d cores and keeps %d for its desktop", m.EffectiveCores(), d), Need: fmt.Sprintf("%d", n.Cores)}
+		if d := InteractiveCores(m); d > 0 {
+			return Refusal{State: fmt.Sprintf("has %d cores and keeps %d for interactive use", m.EffectiveCores(), d), Need: fmt.Sprintf("%d", n.Cores)}
 		}
 		return Refusal{State: fmt.Sprintf("has %d cores", m.EffectiveCores()), Need: fmt.Sprintf("%d", n.Cores)}
 	}
 	if m.MemTotalMB > 0 && bookableMemMB(m) < n.MemMB {
-		if d := DesktopMem(m); d > 0 {
-			return Refusal{State: fmt.Sprintf("has %s memory and keeps %s for its desktop", fmtGB(m.MemTotalMB), fmtGB(d)), Need: fmtGB(n.MemMB)}
+		if d := InteractiveMem(m); d > 0 {
+			return Refusal{State: fmt.Sprintf("has %s memory and keeps %s for interactive use", fmtGB(m.MemTotalMB), fmtGB(d)), Need: fmtGB(n.MemMB)}
 		}
 		return Refusal{State: fmt.Sprintf("has %s memory in all", fmtGB(m.MemTotalMB)), Need: fmtGB(n.MemMB)}
 	}
@@ -364,8 +364,8 @@ func Refuse(m model.Machine, u MachineUsage, j model.Job, n model.Needs, now tim
 			// free, the reservations say it all.
 			busy = fmt.Sprintf(" and CPU %.0f%% busy", m.CPUUsePct)
 		}
-		if d := DesktopCores(m); d > 0 {
-			busy += fmt.Sprintf(", %d more kept for its desktop", d)
+		if d := InteractiveCores(m); d > 0 {
+			busy += fmt.Sprintf(", %d more kept for interactive use", d)
 		}
 		return Refusal{State: fmt.Sprintf("%d of %d cores free%s", free, m.EffectiveCores(), busy), Need: fmt.Sprintf("%d", minElasticCores), Busy: true}
 	}
@@ -376,8 +376,8 @@ func Refuse(m model.Machine, u MachineUsage, j model.Job, n model.Needs, now tim
 			// fraction that's missing.
 			have = fmt.Sprintf("%.1f GB of %s", float64(free)/1024, fmtGB(m.MemTotalMB))
 		}
-		if d := DesktopMem(m); d > 0 {
-			return Refusal{State: have + " memory unreserved, " + fmtGB(d) + " more kept for its desktop", Need: fmtGB(n.MemMB), Busy: true}
+		if d := InteractiveMem(m); d > 0 {
+			return Refusal{State: have + " memory unreserved, " + fmtGB(d) + " more kept for interactive use", Need: fmtGB(n.MemMB), Busy: true}
 		}
 		return Refusal{State: have + " memory unreserved", Need: fmtGB(n.MemMB), Busy: true}
 	}
@@ -388,8 +388,8 @@ func Refuse(m model.Machine, u MachineUsage, j model.Job, n model.Needs, now tim
 		}
 	} else if m.MemAvailMB > 0 && m.MemAvailMB < n.MemMB+headroom {
 		kept := " kept for the system"
-		if m.DesktopMode() {
-			kept = " kept for its desktop"
+		if m.InteractiveMode() {
+			kept = " kept for interactive use"
 		}
 		return Refusal{State: fmtGB(m.MemAvailMB) + " memory free right now", Need: fmtGB(n.MemMB) + " plus " + fmtGB(headroom) + kept, Busy: true}
 	}
@@ -673,7 +673,7 @@ const (
 
 // coresFit says whether a job's cores fit: within the machine's cores, or
 // past them up to CPUOvercommit while measured CPU leaves room for the job.
-// In Desktop mode both leave out the cores kept for the person at it: the
+// In Interactive mode both leave out the cores kept for the person at it: the
 // reservations stay within the rest, and measured CPU under their share.
 func coresFit(m model.Machine, u usage, n model.Needs) bool {
 	total := m.EffectiveCores()
@@ -690,10 +690,10 @@ func coresFit(m model.Machine, u usage, n model.Needs) bool {
 }
 
 // maxCPUUsePct is the measured CPU use past which m takes no more
-// overcommitted jobs: MaxCPUUsePct, or in Desktop mode the bookable share.
+// overcommitted jobs: MaxCPUUsePct, or in Interactive mode the bookable share.
 func maxCPUUsePct(m model.Machine) float64 {
 	limit := MaxCPUUsePct
-	if total := m.EffectiveCores(); total > 0 && DesktopCores(m) > 0 {
+	if total := m.EffectiveCores(); total > 0 && InteractiveCores(m) > 0 {
 		limit = min(limit, 100*float64(bookableCores(m))/float64(total))
 	}
 	return limit
@@ -749,7 +749,7 @@ func spreadScore(m model.Machine, u usage, cores, memMB int) float64 {
 		if real := m.CPUUsePct/100*float64(c) + float64(u.freshCores); real > busy {
 			busy = real
 		}
-		// What Desktop mode keeps for the person counts as busy.
+		// What Interactive mode keeps for the person counts as busy.
 		score += (float64(bookableCores(m)) - busy - float64(cores)) / float64(c)
 	}
 	if m.MemTotalMB > 0 {

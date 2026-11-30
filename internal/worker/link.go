@@ -33,7 +33,7 @@ var LinkCommands = map[string]bool{
 	"probe": true, "start": true, "attach": true, "stop": true,
 	"reap": true, "receive-bundle": true, "collect-artifacts": true,
 	"fetch-canary": true, "version": true, "sleep": true, "send-wake": true, "stay-awake": true,
-	"desktop": true,
+	"interactive": true, "desktop": true, // desktop: the name before Interactive, for one release
 }
 
 const serviceName = "takt-worker"
@@ -240,12 +240,12 @@ func runServe() int {
 			fmt.Fprintf(os.Stderr, "takt worker: wrote %s: %s\n", strings.Join(res.SlicesWritten, ", "), res.Message)
 		}
 		if containersNeedSetup() {
-			fmt.Fprintf(os.Stderr, "takt worker: container jobs don't yield in Desktop mode until a one-time setup; run: %s\n", setupDesktopFix())
+			fmt.Fprintf(os.Stderr, "takt worker: container jobs don't yield in Interactive mode until a one-time setup; run: %s\n", setupInteractiveFix())
 		}
 	}
-	// The weights Desktop mode set live are gone after a reboot: apply the
+	// The weights Interactive mode set live are gone after a reboot: apply the
 	// last one again now, before the coordinator sends its own.
-	reapplyStoredDesktop()
+	reapplyStoredInteractive()
 	go func() {
 		// A deploy publishes the new build only after its canary passes;
 		// check each minute so the fleet runs it soon after.

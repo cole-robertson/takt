@@ -274,10 +274,10 @@ func hasSystemdUser() bool {
 // scopeArgs are systemd-run's arguments to run req's command in a scope of
 // its own in takt-jobs.slice: its CPU weight from its cores and priority,
 // capped at its memory. The weight only ranks it against the other jobs;
-// Desktop mode lowers takt-jobs.slice itself, live, so the person at the
+// Interactive mode lowers takt-jobs.slice itself, live, so the person at the
 // machine comes first and comes first no longer as soon as someone says so.
-// A job started in Desktop mode also runs at nice 19 (a scope takes no
-// Nice=, so under nice), as the worker renices running jobs when Desktop
+// A job started in Interactive mode also runs at nice 19 (a scope takes no
+// Nice=, so under nice), as the worker renices running jobs when Interactive
 // mode turns on.
 func scopeArgs(req ExecRequest, unit string) []string {
 	weight := req.Cores * 100
@@ -297,7 +297,7 @@ func scopeArgs(req ExecRequest, unit string) []string {
 		args = append(args, "-p", fmt.Sprintf("MemoryMax=%dM", req.MemMB), "-p", fmt.Sprintf("MemorySwapMax=%dM", req.MemMB))
 	}
 	args = append(args, "--")
-	if req.Desktop {
+	if req.Interactive {
 		args = append(args, "nice", "-n", "19")
 	}
 	return append(args, "sh", "-c", req.Command)
@@ -322,7 +322,7 @@ func Exec(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 	}
 
 	unit := fmt.Sprintf("takt-%s-r%d", sanitizeUnit(req.JobID), req.Attempt)
-	prepareJobSlices(req.Desktop)
+	prepareJobSlices(req.Interactive)
 	cmd := exec.CommandContext(ctx, "systemd-run", scopeArgs(req, unit)...)
 
 	if req.WorkDir != "" {

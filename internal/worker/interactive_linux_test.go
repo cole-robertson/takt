@@ -11,17 +11,17 @@ import (
 	"takt.now/takt/internal/model"
 )
 
-// fakeDesktop swaps the machine Desktop mode touches for a fake systemctl,
+// fakeInteractive swaps the machine Interactive mode touches for a fake systemctl,
 // a fake job cgroup tree and temporary files. It returns the systemctl
 // calls made and the nice values set, by pid.
-func fakeDesktop(t *testing.T, sliceInstalled bool) (calls *[]string, niced map[int]int, dir string) {
+func fakeInteractive(t *testing.T, sliceInstalled bool) (calls *[]string, niced map[int]int, dir string) {
 	t.Helper()
 	dir = t.TempDir()
-	oldHost, oldState, oldSet := desktop, desktopStatePath, desktopSliceSet
-	t.Cleanup(func() { desktop, desktopStatePath, desktopSliceSet = oldHost, oldState, oldSet })
+	oldHost, oldState, oldSet := interactiveEnv, interactiveStatePath, interactiveSliceSet
+	t.Cleanup(func() { interactiveEnv, interactiveStatePath, interactiveSliceSet = oldHost, oldState, oldSet })
 	calls = &[]string{}
 	niced = map[int]int{}
-	desktop = desktopHost{
+	interactiveEnv = interactiveHost{
 		systemd: func() bool { return true },
 		systemctl: func(args ...string) ([]byte, error) {
 			*calls = append(*calls, strings.Join(args, " "))
@@ -32,11 +32,11 @@ func fakeDesktop(t *testing.T, sliceInstalled bool) (calls *[]string, niced map[
 		setPriority: func(pid, nice int) error { niced[pid] = nice; return nil },
 		cgroupInfo:  func() (string, bool) { return "systemd", false },
 	}
-	desktopStatePath = func() string { return filepath.Join(dir, "config", "desktop") }
-	desktopSliceSet = nil
+	interactiveStatePath = func() string { return filepath.Join(dir, "config", "interactive") }
+	interactiveSliceSet = nil
 	if sliceInstalled {
-		_ = os.MkdirAll(filepath.Dir(desktop.unitPath), 0o755)
-		if err := os.WriteFile(desktop.unitPath, []byte(ContainersSliceUnit()), 0o644); err != nil {
+		_ = os.MkdirAll(filepath.Dir(interactiveEnv.unitPath), 0o755)
+		if err := os.WriteFile(interactiveEnv.unitPath, []byte(ContainersSliceUnit()), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -80,7 +80,7 @@ func TestContainersSliceUnitAndPolkitRule(t *testing.T) {
 	if strings.Count(rule, "polkit.Result.") != 1 {
 		t.Fatalf("the rule should only ever allow, never deny or ask:\n%s", rule)
 	}
-	if got := SetupDesktopCommand("/opt/takt/bin/takt", "alice"); got != "sudo /opt/takt/bin/takt machine setup-desktop --user alice" {
+	if got := SetupInteractiveCommand("/opt/takt/bin/takt", "alice"); got != "sudo /opt/takt/bin/takt machine setup-interactive --user alice" {
 		t.Fatalf("setup command %q", got)
 	}
 }
@@ -88,16 +88,16 @@ func TestContainersSliceUnitAndPolkitRule(t *testing.T) {
 // The setup writes both files where systemd and polkit read them, reloads
 // systemd and starts the slice; a name that isn't a user name never reaches
 // the rule's JavaScript.
-func TestSetupDesktopWritesTheSliceAndTheRule(t *testing.T) {
+func TestSetupInteractiveWritesTheSliceAndTheRule(t *testing.T) {
 	root := t.TempDir()
-	if err := setupDesktop("alice", root, func(...string) ([]byte, error) { return nil, nil }); err == nil || !strings.Contains(err.Error(), "polkit isn't installed") {
+	if err := setupInteractive("alice", root, func(...string) ([]byte, error) { return nil, nil }); err == nil || !strings.Contains(err.Error(), "polkit isn't installed") {
 		t.Fatalf("without polkit: %v", err)
 	}
 	_ = os.MkdirAll(filepath.Join(root, "etc", "polkit-1"), 0o755)
 	_ = os.MkdirAll(filepath.Join(root, "etc", "systemd", "system"), 0o755)
 	var calls []string
 	run := func(args ...string) ([]byte, error) { calls = append(calls, strings.Join(args, " ")); return nil, nil }
-	if err := setupDesktop("alice", root, run); err != nil {
+	if err := setupInteractive("alice", root, run); err != nil {
 		t.Fatal(err)
 	}
 	unit, _ := os.ReadFile(filepath.Join(root, containersSliceUnitPath))
@@ -109,12 +109,12 @@ func TestSetupDesktopWritesTheSliceAndTheRule(t *testing.T) {
 		t.Fatalf("systemctl %q", calls)
 	}
 	for _, bad := range []string{`x"); polkit.Result.YES; //`, "Alice Smith", ""} {
-		if err := setupDesktop(bad, root, run); err == nil {
+		if err := setupInteractive(bad, root, run); err == nil {
 			t.Fatalf("%q accepted as a user", bad)
 		}
 	}
 	failing := func(...string) ([]byte, error) { return []byte("Access denied"), errors.New("exit status 1") }
-	if err := setupDesktop("alice", root, failing); err == nil || !strings.Contains(err.Error(), "Access denied") {
+	if err := setupInteractive("alice", root, failing); err == nil || !strings.Contains(err.Error(), "Access denied") {
 		t.Fatalf("a failing systemctl: %v", err)
 	}
 }
@@ -122,33 +122,33 @@ func TestSetupDesktopWritesTheSliceAndTheRule(t *testing.T) {
 // Containers start in takt-containers.slice only once the setup made it and
 // only from a rootful daemon with the systemd cgroup driver.
 func TestContainersStartInTheSliceOnlyWhereDockerCanUseIt(t *testing.T) {
-	fakeDesktop(t, false)
+	fakeInteractive(t, false)
 	if got := containerCgroupParent(); got != "" {
 		t.Fatalf("without the setup: %q", got)
 	}
-	fakeDesktop(t, true)
+	fakeInteractive(t, true)
 	if got := containerCgroupParent(); got != ContainersSlice {
 		t.Fatalf("with the setup: %q", got)
 	}
-	desktop.cgroupInfo = func() (string, bool) { return "cgroupfs", false }
+	interactiveEnv.cgroupInfo = func() (string, bool) { return "cgroupfs", false }
 	if got := containerCgroupParent(); got != "" {
 		t.Fatalf("cgroupfs driver: %q", got)
 	}
-	desktop.cgroupInfo = func() (string, bool) { return "systemd", true }
+	interactiveEnv.cgroupInfo = func() (string, bool) { return "systemd", true }
 	if got := containerCgroupParent(); got != "" {
 		t.Fatalf("rootless Docker: %q", got)
 	}
 }
 
-// Turning Desktop mode on lowers takt-jobs.slice and takt-containers.slice
+// Turning Interactive mode on lowers takt-jobs.slice and takt-containers.slice
 // at once and renices the jobs already running; turning it off puts both
 // slices back to Takt's usual weights.
-func TestDesktopModeAppliesLiveToTheSlicesAndRunningJobs(t *testing.T) {
-	calls, niced, dir := fakeDesktop(t, true)
+func TestInteractiveModeAppliesLiveToTheSlicesAndRunningJobs(t *testing.T) {
+	calls, niced, dir := fakeInteractive(t, true)
 	jobProcs(t, dir, "takt-j1-r1.scope", "101\n102\n")
 	jobProcs(t, dir, "takt-vm-w.scope", "201\n")
 
-	lines := applyDesktopOS(true)
+	lines := applyInteractiveOS(true)
 	want := []string{
 		"--user set-property --runtime takt-jobs.slice CPUWeight=1 IOWeight=1",
 		"--no-ask-password set-property --runtime takt-containers.slice CPUWeight=1 IOWeight=1",
@@ -164,7 +164,7 @@ func TestDesktopModeAppliesLiveToTheSlicesAndRunningJobs(t *testing.T) {
 	}
 
 	*calls = nil
-	applyDesktopOS(false)
+	applyInteractiveOS(false)
 	want = []string{
 		"--user set-property --runtime takt-jobs.slice CPUWeight=50 IOWeight=50",
 		"--no-ask-password set-property --runtime takt-containers.slice CPUWeight=100 IOWeight=100",
@@ -180,11 +180,11 @@ func TestDesktopModeAppliesLiveToTheSlicesAndRunningJobs(t *testing.T) {
 // Without the one-time setup only takt-jobs.slice changes; a renice the
 // user may not make (lowering nice) is reported, not fatal; and the
 // polkit rule missing says where to look.
-func TestDesktopModeWithoutTheContainerSetup(t *testing.T) {
-	calls, _, dir := fakeDesktop(t, false)
+func TestInteractiveModeWithoutTheContainerSetup(t *testing.T) {
+	calls, _, dir := fakeInteractive(t, false)
 	jobProcs(t, dir, "takt-j1-r1.scope", "101\n")
-	desktop.setPriority = func(int, int) error { return errors.New("permission denied") }
-	lines := applyDesktopOS(false)
+	interactiveEnv.setPriority = func(int, int) error { return errors.New("permission denied") }
+	lines := applyInteractiveOS(false)
 	if len(*calls) != 1 || !strings.Contains((*calls)[0], "takt-jobs.slice") {
 		t.Fatalf("systemctl %q", *calls)
 	}
@@ -192,72 +192,72 @@ func TestDesktopModeWithoutTheContainerSetup(t *testing.T) {
 		t.Fatalf("%s", got)
 	}
 
-	fakeDesktop(t, true)
-	desktop.systemctl = func(args ...string) ([]byte, error) {
+	fakeInteractive(t, true)
+	interactiveEnv.systemctl = func(args ...string) ([]byte, error) {
 		if strings.Contains(strings.Join(args, " "), ContainersSlice) {
 			return []byte("Interactive authentication required."), errors.New("exit status 1")
 		}
 		return nil, nil
 	}
-	if got := strings.Join(applyDesktopOS(true), "\n"); !strings.Contains(got, "polkit rule") {
+	if got := strings.Join(applyInteractiveOS(true), "\n"); !strings.Contains(got, "polkit rule") {
 		t.Fatalf("%s", got)
 	}
 }
 
-// `takt worker desktop on|off` applies Desktop mode and remembers it; the
+// `takt worker interactive on|off` applies Interactive mode and remembers it; the
 // worker applies the remembered mode again when it starts.
-func TestWorkerDesktopCommandAndReapplyOnStart(t *testing.T) {
-	calls, _, _ := fakeDesktop(t, true)
-	if code := runDesktopCLI([]string{"maybe"}); code != 2 {
+func TestWorkerInteractiveCommandAndReapplyOnStart(t *testing.T) {
+	calls, _, _ := fakeInteractive(t, true)
+	if code := runInteractiveCLI([]string{"maybe"}); code != 2 {
 		t.Fatalf("bad argument: %d", code)
 	}
-	reapplyStoredDesktop()
+	reapplyStoredInteractive()
 	if len(*calls) != 0 {
 		t.Fatalf("a worker that never applied one applied %q", *calls)
 	}
-	if code := runDesktopCLI([]string{"on"}); code != 0 {
-		t.Fatalf("desktop on: %d", code)
+	if code := runInteractiveCLI([]string{"on"}); code != 0 {
+		t.Fatalf("interactive on: %d", code)
 	}
-	if on, ok := storedDesktop(); !on || !ok {
-		t.Fatal("desktop on wasn't remembered")
+	if on, ok := storedInteractive(); !on || !ok {
+		t.Fatal("interactive on wasn't remembered")
 	}
 	*calls = nil
-	desktopSliceSet = nil // a fresh process
-	reapplyStoredDesktop()
+	interactiveSliceSet = nil // a fresh process
+	reapplyStoredInteractive()
 	if got := strings.Join(*calls, "\n"); !strings.Contains(got, "takt-jobs.slice CPUWeight=1") || !strings.Contains(got, "takt-containers.slice CPUWeight=1") {
 		t.Fatalf("reapplied %q", got)
 	}
-	if !LinkCommands["desktop"] {
-		t.Fatal("the coordinator can't send desktop over the link")
+	if !LinkCommands["interactive"] || !LinkCommands["desktop"] {
+		t.Fatal("the coordinator can't send interactive (or desktop, for one release) over the link")
 	}
 }
 
 // The readiness note: only a systemd machine whose rootful Docker could use
 // the slice but lacks the setup gets the fix; the cgroupfs driver gets a
 // note without one; nothing blocks the machine.
-func TestContainersDesktopNote(t *testing.T) {
-	fix := "sudo /usr/bin/takt machine setup-desktop --user alice"
+func TestContainersInteractiveNote(t *testing.T) {
+	fix := "sudo /usr/bin/takt machine setup-interactive --user alice"
 	d := &model.DockerEngine{CgroupDriver: "systemd"}
-	item, ok := containersDesktopNote(d, true, false, fix)
-	if !ok || item.Fix != fix || item.Blocking || !item.Info || item.What != "Desktop mode" {
+	item, ok := containersInteractiveNote(d, true, false, fix)
+	if !ok || item.Fix != fix || item.Blocking || !item.Info || item.What != "Interactive" {
 		t.Fatalf("%+v %v", item, ok)
 	}
-	if _, ok := containersDesktopNote(d, true, true, fix); ok {
+	if _, ok := containersInteractiveNote(d, true, true, fix); ok {
 		t.Fatal("a note after the setup ran")
 	}
-	if _, ok := containersDesktopNote(d, false, false, fix); ok {
+	if _, ok := containersInteractiveNote(d, false, false, fix); ok {
 		t.Fatal("a note without systemd")
 	}
-	if _, ok := containersDesktopNote(nil, true, false, fix); ok {
+	if _, ok := containersInteractiveNote(nil, true, false, fix); ok {
 		t.Fatal("a note without Docker")
 	}
-	if _, ok := containersDesktopNote(&model.DockerEngine{CgroupDriver: "systemd", Rootless: true}, true, false, fix); ok {
+	if _, ok := containersInteractiveNote(&model.DockerEngine{CgroupDriver: "systemd", Rootless: true}, true, false, fix); ok {
 		t.Fatal("a note for rootless Docker")
 	}
-	if _, ok := containersDesktopNote(&model.DockerEngine{}, true, false, fix); ok {
+	if _, ok := containersInteractiveNote(&model.DockerEngine{}, true, false, fix); ok {
 		t.Fatal("a note from a probe that doesn't know the driver")
 	}
-	item, ok = containersDesktopNote(&model.DockerEngine{CgroupDriver: "cgroupfs"}, true, false, fix)
+	item, ok = containersInteractiveNote(&model.DockerEngine{CgroupDriver: "cgroupfs"}, true, false, fix)
 	if !ok || item.Fix != "" || item.Blocking || !strings.Contains(item.Detail, "cgroupfs") {
 		t.Fatalf("cgroupfs: %+v", item)
 	}

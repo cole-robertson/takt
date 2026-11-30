@@ -36,9 +36,9 @@ type ExecRequest struct {
 	MemMB         int            `json:"mem_mb"`
 	SidecarMemMB  int            `json:"sidecar_mem_mb,omitempty"` // cap for each compose sidecar that sets no limit
 	Priority      model.Priority `json:"priority"`
-	// Desktop: someone uses this machine (its Desktop mode), so the job runs
+	// Interactive: someone uses this machine (its Interactive mode), so the job runs
 	// at the lowest CPU and IO priority and never slows them down.
-	Desktop       bool             `json:"desktop,omitempty"`
+	Interactive   bool             `json:"interactive,omitempty"`
 	TimeoutSec    int              `json:"timeout_sec,omitempty"`
 	Env           []string         `json:"env,omitempty"`
 	SealedSecrets string           `json:"sealed_secrets,omitempty"` // NaCl sealed box to this worker's PubKey
@@ -369,8 +369,8 @@ func RunCLI(args []string) int {
 		return runJoin(args[1:])
 	case "stay-awake":
 		return stayAwake()
-	case "desktop":
-		return runDesktopCLI(args[1:])
+	case "interactive", "desktop": // desktop: its name before Interactive, for one release
+		return runInteractiveCLI(args[1:])
 	case "send-wake":
 		// Wake a machine on this machine's network for the coordinator.
 		if len(args) != 3 {

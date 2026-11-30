@@ -676,7 +676,7 @@ type winVM struct {
 
 // startWinVM boots a fresh VM from img: an overlay and a firmware variables
 // copy in dir, a transient domain named name. stop destroys it and deletes
-// dir. Its scope is in takt-jobs.slice, whose weights carry Desktop mode.
+// dir. Its scope is in takt-jobs.slice, whose weights carry Interactive mode.
 func startWinVM(ctx context.Context, img winImage, name, dir string, cores, memMB int) (*winVM, error) {
 	ensureLibvirtSession()
 	_, _ = virsh(context.Background(), "destroy", name) // left by an earlier try
@@ -778,7 +778,7 @@ func runInWindowsVM(ctx context.Context, img winImage, jobsDir string, req ExecR
 	}
 	name := winJobDomain(req.JobID, req.Attempt)
 	fmt.Fprintf(out, "takt: starting a Windows VM (%d cores, %s) from the image built %s\n", cores, formatMemCap(mem), img.BuiltAt.Local().Format("2 Jan"))
-	prepareJobSlices(req.Desktop)
+	prepareJobSlices(req.Interactive)
 	vm, err := startWinVM(ctx, img, name, filepath.Join(jobsDir, name), cores, mem)
 	if err != nil {
 		return ExecResult{ExitCode: 1, InfraError: "Windows VM: " + err.Error()}
