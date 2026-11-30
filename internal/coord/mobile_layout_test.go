@@ -21,10 +21,10 @@ import (
 // Chromium at phone and desktop widths, in both themes and both views, and
 // checks that nothing overflows sideways and that the dashboard shows:
 //   - each machine's controls in one order: the Sleep and Auto box (Wake in
-//     Sleep's place while asleep), Interactive, then Stop using; "Can't
+//     Sleep's place while asleep), Interactive, then Use; "Can't
 //     auto-sleep" as a small label that opens a card with each fix, Copy and
 //     Check again; none of the sleep controls on the coordinator's machine;
-//     a stopped machine only Use for jobs, never "stopped since"
+//     a stopped machine shows Use unpressed, never "stopped since"
 //   - the stats strip's CPU as usage and "load", memory as "% · free" and
 //     "pressure", without reservations, and a Stats toggle without a glyph
 //   - one way to show a job in running rows, the queue and the event log:
@@ -268,7 +268,7 @@ document.getElementById('f').addEventListener('load', () => {
       const t = h && h.querySelector('[' + attr + '="' + name + '"]');
       return shown(t) && t.textContent === label && t.getAttribute('aria-pressed') === String(on) && filled(t) === on;
     };
-    // The controls in their order: the Sleep and Auto box, Interactive, Stop using.
+    // The controls in their order: the Sleep and Auto box, Interactive, Use.
     const ctlOrder = (h) => {
       const ctls = h && h.querySelector('.ctls');
       return ctls ? [...ctls.children].map(el => el.classList.contains('sleep-box') ? 'box(' + [...el.children].map(b => b.textContent).join('|') + ')' : el.textContent).join(',') : 'missing';
@@ -602,12 +602,12 @@ func measure(t *testing.T, chromeBin, base, view string, width int, theme string
 
 	// The controls, in order. Sleep is disabled while gpu-box runs jobs, but there.
 	c := m.Ctls
-	check(c.GPU == "Auto-sleep,Interactive,Stop using", "gpu-box controls %q", c.GPU)
-	check(c.Laptop == "Auto-sleep,Interactive,Stop using", "laptop controls %q", c.Laptop)
-	check(c.Local == "Interactive,Stop using", "the coordinator's controls %q", c.Local)
-	check(c.Studio == "Can't auto-sleep,Interactive,Stop using", "mac-studio controls %q", c.Studio)
+	check(c.GPU == "Auto-sleep,Interactive,Use", "gpu-box controls %q", c.GPU)
+	check(c.Laptop == "Auto-sleep,Interactive,Use", "laptop controls %q", c.Laptop)
+	check(c.Local == "Interactive,Use", "the coordinator's controls %q", c.Local)
+	check(c.Studio == "Can't auto-sleep,Interactive,Use", "mac-studio controls %q", c.Studio)
 	check(c.Nuc == "Wake,Auto-sleep,Interactive", "asleep nuc controls %q", c.Nuc)
-	check(c.Thinkpad == "Can't auto-sleep,Interactive,Use for jobs", "stopped thinkpad controls %q", c.Thinkpad)
+	check(c.Thinkpad == "Can't auto-sleep,Interactive,Use", "stopped thinkpad controls %q", c.Thinkpad)
 	check(c.Builder == "", "offline mac-builder has controls %q, want none", c.Builder)
 	if view == "compact" && width >= 1024 {
 		check(len(m.OffRow) == 0, "machines whose state, controls, bars or count leave the name's row: %q", m.OffRow)

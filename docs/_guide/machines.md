@@ -139,16 +139,16 @@ It writes `/etc/systemd/system/takt-containers.slice`, a system slice Takt start
 
 It works with Docker's systemd cgroup driver, the default on current distributions. With the cgroupfs driver, or rootless Docker, containers stay in Docker's own cgroup: `takt machines` notes it, and jobs in place and VMs still yield. Until the setup runs, a container job in Interactive mode still gets Docker's lowest weights, against other containers only. Docker's image builds run inside the Docker daemon itself, so they don't yield either way.
 
-## Stop using and use again
+## Use
 
 ```sh
 takt stop-using laptop
 takt use-again laptop
 ```
 
-Stop using a machine you want to yourself for a while: a laptop you take on the road, a Mac you need for a demo. It takes effect at once. Takt stops every job running there, for real (its container, VM or process), and puts each back in the queue as if just submitted: the same job id, priority and sizing, and it counts as neither a failure nor a retry. Its log says "takt: laptop was stopped, so this job went back to the queue", then shows the new run. Another machine with room runs it.
+Turn **Use** off on the dashboard (or run `takt stop-using`) for a machine you want to yourself for a while: a laptop you take on the road, a Mac you need for a demo. It takes effect at once. Takt stops every job running there, for real (its container, VM or process), and puts each back in the queue as if just submitted: the same job id, priority and sizing, and it counts as neither a failure nor a retry. Its log says "takt: laptop was stopped, so this job went back to the queue", then shows the new run. Another machine with room runs it.
 
-Takt runs nothing on a stopped machine, and doesn't put it to sleep or wake it, for queued work or anything else. It stays joined and its stats keep showing; `takt machines`, `takt status` and the dashboard say "stopped since 14:05". `takt pause` and `takt resume` still work as other names for the same commands, and `takt machine set laptop --paused on|off` does the same.
+Takt runs nothing on a stopped machine, and doesn't put it to sleep or wake it, for queued work or anything else. It stays joined and its stats keep showing; `takt machines` and `takt status` say "stopped since 14:05", and the dashboard shows Use unpressed. Turning Use back on (or `takt use-again`) lets Takt run jobs there again. `takt pause` and `takt resume` still work as other names for the same commands, and `takt machine set laptop --paused on|off` does the same.
 
 On a joined machine, `takt stop-using` and `takt use-again` with no machine name act on that machine. A joined machine can stop only itself; the coordinator's machine can stop any machine, including itself by its hostname. The dashboard has a Stop using button on each online machine, the rightmost of its controls, and a Use for jobs button on a stopped one.
 

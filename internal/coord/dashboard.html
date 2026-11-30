@@ -848,8 +848,6 @@ header {
 .st-badge.running, .st-badge.queued { background: var(--track); color: var(--muted); }
 /* Machine controls: small, in one order. Sleep and Auto share a box. */
 .ctls { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 5px; }
-/* A stopped machine: only Use for jobs, in the paused colour. */
-.wake-btn.use-btn { color: var(--paused); background: var(--paused-soft); border-color: color-mix(in srgb, var(--paused) 40%, transparent); }
 .sleep-box {
   display: inline-flex;
   border: 1px solid var(--line);
@@ -1083,7 +1081,7 @@ function patchMachine(name, fields) {
   (lastStatus.machines || []).forEach((m, i, all) => { if (m.name === name) all[i] = Object.assign({}, m, fields); });
   render(lastStatus);
 }
-// Stop using a machine, or use it again. Stopping sends the jobs running
+// Turn Use off or on. Turning it off sends the jobs running
 // there back to the queue, so another machine takes them.
 document.addEventListener('click', async (e) => {
   const btn = e.target.closest('.wake-btn[data-pause], .wake-btn[data-resume]');
@@ -1097,10 +1095,10 @@ document.addEventListener('click', async (e) => {
     if (ok) {
       patchMachine(name, { paused_since: on ? out.paused_since : '0001-01-01T00:00:00Z', state: on ? 'stopped' : '' });
     } else {
-      btn.textContent = out.error || (on ? 'Stop failed' : 'Use for jobs failed');
+      btn.textContent = out.error || (on ? 'Turning off failed' : 'Turning on failed');
     }
   } catch (err) {
-    btn.textContent = on ? 'Stop failed' : 'Use for jobs failed';
+    btn.textContent = on ? 'Turning off failed' : 'Turning on failed';
   }
 }, true);
 // The Auto-sleep toggle, as takt machine set --auto-sleep on|off.
@@ -1238,7 +1236,7 @@ document.addEventListener('click', async (e) => {
   if (lastStatus) render(lastStatus);
 }, true);
 // A machine's controls, small and always in one order: Auto-sleep (with
-// Wake before it while the machine sleeps), Interactive, then Stop using. A
+// Wake before it while the machine sleeps), Interactive, then Use. A
 // machine Takt can't sleep shows a small Can't auto-sleep label instead of
 // the box, which opens the card with the fix. The coordinator's own machine
 // never sleeps, so it has neither.
@@ -1322,15 +1320,16 @@ function powerCardHTML(m) {
     <div class="pc-foot"><button class="wake-btn" type="button" data-check-again="${esc(m.name)}"${ui.busy ? ' disabled' : ''}>Check again</button><span class="pc-status" role="status">${esc(ui.msg || 'After the fix, check again.')}</span></div>
   </div>`;
 }
-// stopCtl is a machine's Stop using button, or, once stopped, Use for jobs
-// (in the paused colour; since when it stopped is in its tooltip). It is
 // the rightmost control.
+// Use is a toggle like Auto-sleep and Interactive: pressed while Takt runs
+// jobs here. Turning it off stops the jobs running here and sends them back
+// to the queue, so they run elsewhere.
 function stopCtl(m) {
   const { paused } = machineState(m);
   if (paused) {
-    return `<button class="wake-btn use-btn" type="button" data-resume="${esc(m.name)}" title="${esc(`Stopped since ${fmtHHMM(m.paused_since)}: Takt runs nothing here. Run jobs here again`)}">Use for jobs</button>`;
+    return `<button class="wake-btn" type="button" data-resume="${esc(m.name)}" aria-pressed="false" title="${esc(`Not used since ${fmtHHMM(m.paused_since)}: Takt runs nothing here. Turn on to run jobs here again`)}">Use</button>`;
   }
-  return m.online ? `<button class="wake-btn" type="button" data-pause="${esc(m.name)}" title="Run nothing here: the jobs running here go back to the queue and run elsewhere">Stop using</button>` : '';
+  return m.online ? `<button class="wake-btn" type="button" data-pause="${esc(m.name)}" aria-pressed="true" title="Takt runs jobs here. Turn off to run nothing here: the jobs running here go back to the queue and run elsewhere">Use</button>` : '';
 }
 const esc = (s) => String(s||'').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const dirBase = (p) => {

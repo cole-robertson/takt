@@ -74,7 +74,7 @@ takt use-again [machine]
 takt machine set <machine> --paused on|off
 ```
 
-Stop using a machine, or use it again. Stopping takes effect at once: the jobs running there are stopped and go back to the queue under the same id, with no failure or retry counted, and run on another machine with room. Jobs only that machine can run wait until it is used again. Takt neither sleeps nor wakes a stopped machine. `takt pause` and `takt resume` are other names for the same commands. With no machine, on a joined machine, they act on that machine. Another joined machine can't stop it; the coordinator's machine can stop any. The MCP `machines` tool shows each machine's `state` (`stopped`) and, since when, `paused_since`. See [Machines](/machines/#stop-using-and-use-again).
+Turn a machine's Use off or on (the dashboard's Use toggle). Stopping takes effect at once: the jobs running there are stopped and go back to the queue under the same id, with no failure or retry counted, and run on another machine with room. Jobs only that machine can run wait until it is used again. Takt neither sleeps nor wakes a stopped machine. `takt pause` and `takt resume` are other names for the same commands. With no machine, on a joined machine, they act on that machine. Another joined machine can't stop it; the coordinator's machine can stop any. The MCP `machines` tool shows each machine's `state` (`stopped`) and, since when, `paused_since`. See [Machines](/machines/#stop-using-and-use-again).
 
 ```sh
 takt drain
