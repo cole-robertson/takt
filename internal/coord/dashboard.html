@@ -252,8 +252,9 @@ header {
 .wake-btn:hover { border-color: var(--muted); }
 .wake-btn:disabled { opacity: 0.6; cursor: default; }
 /* Auto-sleep is a toggle: filled when on, an outline when off. */
-.wake-btn[aria-pressed="true"] { background: var(--green); border-color: var(--green); color: var(--surface); }
-.wake-btn[aria-pressed="true"]:hover { border-color: var(--green); filter: brightness(1.08); }
+/* A setting that's on: a quiet, darker fill, not a status colour. */
+.wake-btn[aria-pressed="true"] { background: color-mix(in srgb, var(--text) 16%, var(--surface)); border-color: color-mix(in srgb, var(--text) 30%, var(--surface)); color: var(--text); }
+.wake-btn[aria-pressed="true"]:hover { border-color: color-mix(in srgb, var(--text) 45%, var(--surface)); }
 .wake-btn.cant-sleep { color: var(--muted); border-style: dashed; }
 .wake-btn.cant-sleep[aria-expanded="true"] { color: var(--text); border-style: solid; border-color: var(--amber); }
 /* Why a machine can't auto-sleep, under its header: the reason in plain
@@ -1118,10 +1119,10 @@ document.addEventListener('click', async (e) => {
     if (ok) {
       patchMachine(name, { paused_since: on ? out.paused_since : '0001-01-01T00:00:00Z', state: on ? 'stopped' : '' });
     } else {
-      btn.textContent = out.error || (on ? 'Stop failed' : 'Use again failed');
+      btn.textContent = out.error || (on ? 'Stop failed' : 'Use for jobs failed');
     }
   } catch (err) {
-    btn.textContent = on ? 'Stop failed' : 'Use again failed';
+    btn.textContent = on ? 'Stop failed' : 'Use for jobs failed';
   }
 }, true);
 // The Auto-sleep toggle, as takt machine set --auto-sleep on|off.
@@ -1266,11 +1267,11 @@ function powerCardHTML(m) {
   </div>`;
 }
 // stopCtl is a machine's Stop using button, or, once stopped, since when
-// and Use again.
+// and Use for jobs.
 function stopCtl(m) {
   const { paused } = machineState(m);
   if (paused) {
-    return `<span class="paused-tag">stopped since ${esc(fmtHHMM(m.paused_since))}</span><button class="wake-btn" type="button" data-resume="${esc(m.name)}" title="Run jobs here again">Use again</button>`;
+    return `<span class="paused-tag">stopped since ${esc(fmtHHMM(m.paused_since))}</span><button class="wake-btn" type="button" data-resume="${esc(m.name)}" title="Run jobs here again">Use for jobs</button>`;
   }
   return m.online ? `<button class="wake-btn" type="button" data-pause="${esc(m.name)}" title="Run nothing here: the jobs running here go back to the queue and run elsewhere">Stop using</button>` : '';
 }

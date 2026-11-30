@@ -94,7 +94,7 @@ Stop using a machine you want to yourself for a while: a laptop you take on the 
 
 Takt runs nothing on a stopped machine, and doesn't put it to sleep or wake it, for queued work or anything else. It stays joined and its stats keep showing; `takt machines`, `takt status` and the dashboard say "stopped since 14:05". `takt pause` and `takt resume` still work as other names for the same commands, and `takt machine set zenbook --paused on|off` does the same.
 
-On a joined machine, `takt stop-using` and `takt use-again` with no machine name act on that machine. A joined machine can stop only itself; the coordinator's machine can stop any machine, including itself by its hostname. The dashboard has a Stop using button on each online machine, right of Auto-sleep, and a Use again button on a stopped one.
+On a joined machine, `takt stop-using` and `takt use-again` with no machine name act on that machine. A joined machine can stop only itself; the coordinator's machine can stop any machine, including itself by its hostname. The dashboard has a Stop using button on each online machine, right of Auto-sleep, and a Use for jobs button on a stopped one.
 
 A queued job that only stopped machines could run, such as a `--here` job or one needing a feature only that machine has, says so, for example "waits for mac-mini to be used again", and runs once someone uses it again. A stop lasts until someone uses the machine again, through restarts of the coordinator and the machine.
 

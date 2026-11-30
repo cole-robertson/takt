@@ -25,7 +25,7 @@ import (
 // they are. It does the same for the compact view (?view=compact): one row per
 // online machine, the asleep, offline and waiting-for-login machines on one
 // line, and every running job in one list that expands on a click. A
-// stopped machine shows its dot, "stopped since", Use again and no jobs, in
+// stopped machine shows its dot, "stopped since", Use for jobs and no jobs, in
 // both views; an online one shows Stop using, right of Auto-sleep.
 // Auto-sleep is a toggle on machines Takt can sleep: pressed and filled for
 // flow, an outline for the zenbook, labelled just "Auto-sleep". A machine
@@ -281,7 +281,7 @@ document.getElementById('f').addEventListener('load', () => {
         const flow = fd.querySelector('.lane[data-machine="flow"]');
         const use = lane && lane.querySelector('.wake-btn[data-resume="thinkpad"]');
         return !!lane && !!lane.querySelector('.dot.paused') && /stopped since/.test(lane.querySelector('.lane-head').textContent)
-          && shown(use) && use.textContent === 'Use again' && !lane.querySelector('[data-pause]')
+          && shown(use) && use.textContent === 'Use for jobs' && !lane.querySelector('[data-pause]')
           && lane.querySelectorAll('.jrow').length === 0 && /^Stopped/.test(lane.querySelector('.jobrows').textContent.trim())
           && !!flow && stopRightOfToggle(flow.querySelector('.lane-head'), 'flow')
           && !fd.querySelector('.lane[data-machine="mac-mini"] [data-pause]');
@@ -497,7 +497,7 @@ func measure(t *testing.T, chromeBin, base, view string, width int, theme string
 			t.Errorf("auto-sleep isn't on for flow, off for the zenbook, \"can't sleep\" with its reason on mac-studio and absent on local, in %s", at)
 		}
 		if !m.PausedOK {
-			t.Errorf("stopped thinkpad isn't shown with its dot, stopped since, Use again and no jobs, or flow has no Stop using right of Auto-sleep, in %s", at)
+			t.Errorf("stopped thinkpad isn't shown with its dot, stopped since, Use for jobs and no jobs, or flow has no Stop using right of Auto-sleep, in %s", at)
 		}
 		if !m.GPUOK {
 			t.Errorf("flow's stats strip and drawer in %s don't show both its GPUs, the AMD one's model and target, and each card's capabilities as tags", at)
@@ -539,7 +539,7 @@ func measure(t *testing.T, chromeBin, base, view string, width int, theme string
 			t.Errorf("compact view in %s doesn't show auto-sleep on for flow, off for the zenbook, can't sleep for mac-studio, and nothing for local", at)
 		}
 		if !m.CPausedOK {
-			t.Errorf("compact view in %s doesn't show stopped thinkpad with its dot, stopped since, Use again and Stopped, or Stop using right of Auto-sleep on flow", at)
+			t.Errorf("compact view in %s doesn't show stopped thinkpad with its dot, stopped since, Use for jobs and Stopped, or Stop using right of Auto-sleep on flow", at)
 		}
 		if !m.CPowerOK {
 			t.Errorf("compact view in %s doesn't show thinkpad's Can't auto-sleep card with both problems, their fixes, Copy and Check again", at)
