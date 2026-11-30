@@ -67,7 +67,7 @@ func (h *Hub) Call(ctx context.Context, name string, args []string, in io.Reader
 	if in == nil {
 		in = http.NoBody
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://worker/call", in)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://worker/call", in)
 	if err != nil {
 		return err
 	}

@@ -21,8 +21,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"golang.org/x/net/http2"
 )
 
 const (
@@ -73,7 +71,7 @@ type Hub struct {
 	OnDisconnect func(name string)
 
 	mu    sync.Mutex
-	conns map[string]*http2.ClientConn
+	conns map[string]*http.ClientConn
 }
 
 // ServeHTTP accepts a worker's connection at ConnectPath.
@@ -117,14 +115,14 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		conn.Close()
 		return
 	}
-	cc, err := (&http2.Transport{}).NewClientConn(&bufConn{Conn: conn, r: rw.Reader})
+	cc, err := clientConn(&bufConn{Conn: conn, r: rw.Reader})
 	if err != nil {
 		conn.Close()
 		return
 	}
 	h.mu.Lock()
 	if h.conns == nil {
-		h.conns = map[string]*http2.ClientConn{}
+		h.conns = map[string]*http.ClientConn{}
 	}
 	if old := h.conns[name]; old != nil {
 		_ = old.Close() // a reconnect replaces the link it left behind
@@ -137,16 +135,27 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	go h.watch(name, cc)
 }
 
-// watch drops a link once its connection is gone: a ping every few seconds
-// notices a worker that vanished without closing (power cut, sleep).
-func (h *Hub) watch(name string, cc *http2.ClientConn) {
+// clientConn speaks HTTP/2 to the worker over the upgraded connection
+// (prior knowledge: the TLS under it is the link's own). A quiet link is
+// pinged every PingEvery, and fails when a ping goes PingTimeout
+// unanswered, so a worker that vanished without closing (power cut,
+// sleep) is noticed.
+func clientConn(conn net.Conn) (*http.ClientConn, error) {
+	tr := &http.Transport{
+		DialContext: func(context.Context, string, string) (net.Conn, error) { return conn, nil },
+		Protocols:   new(http.Protocols),
+		HTTP2:       &http.HTTP2Config{SendPingTimeout: PingEvery, PingTimeout: PingTimeout},
+	}
+	tr.Protocols.SetUnencryptedHTTP2(true)
+	return tr.NewClientConn(context.Background(), "http", "worker:0")
+}
+
+// watch drops a link once its connection is gone.
+func (h *Hub) watch(name string, cc *http.ClientConn) {
 	t := time.NewTicker(PingEvery)
 	defer t.Stop()
 	for range t.C {
-		ctx, cancel := context.WithTimeout(context.Background(), PingTimeout)
-		err := cc.Ping(ctx)
-		cancel()
-		if err != nil || !cc.CanTakeNewRequest() {
+		if cc.Err() != nil {
 			break
 		}
 	}
@@ -177,7 +186,7 @@ func (h *Hub) Connected(name string) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	cc := h.conns[name]
-	return cc != nil && cc.CanTakeNewRequest()
+	return cc != nil && cc.Err() == nil
 }
 
 // bufConn reads first what a bufio.Reader already took off the connection.

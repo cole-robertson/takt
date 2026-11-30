@@ -12,9 +12,9 @@ import (
 	"os/exec"
 	"runtime"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
-
-	"golang.org/x/net/http2"
 )
 
 // WorkerConfig is what a worker needs to reach its coordinator; the join
@@ -163,10 +163,56 @@ func serveOnce(ctx context.Context, cfg WorkerConfig, hello Hello, handler http.
 		case <-done:
 		}
 	}()
-	srv := &http2.Server{IdleTimeout: 0, ReadIdleTimeout: 30 * time.Second, PingTimeout: 15 * time.Second}
-	srv.ServeConn(&bufConn{Conn: conn, r: br}, &http2.ServeConnOpts{Context: ctx, Handler: handler})
+	// The coordinator speaks HTTP/2 with prior knowledge over the upgraded
+	// connection; a link quiet for 30 seconds is pinged, and dropped when
+	// the ping goes unanswered.
+	srv := &http.Server{
+		Handler:     handler,
+		Protocols:   new(http.Protocols),
+		HTTP2:       &http.HTTP2Config{SendPingTimeout: 30 * time.Second, PingTimeout: 15 * time.Second},
+		BaseContext: func(net.Listener) context.Context { return ctx },
+	}
+	srv.Protocols.SetUnencryptedHTTP2(true)
+	_ = srv.Serve(newConnListener(&bufConn{Conn: conn, r: br}))
 	close(done)
 	return errors.New("connection closed")
+}
+
+// connListener hands http.Server one connection, then waits for it to
+// close, so Serve returns when the link ends.
+type connListener struct {
+	conn   net.Conn
+	closed chan struct{}
+	once   sync.Once
+	taken  atomic.Bool
+}
+
+func newConnListener(c net.Conn) *connListener {
+	l := &connListener{closed: make(chan struct{})}
+	l.conn = &signalConn{Conn: c, closed: func() { l.once.Do(func() { close(l.closed) }) }}
+	return l
+}
+
+func (l *connListener) Accept() (net.Conn, error) {
+	if !l.taken.Swap(true) {
+		return l.conn, nil
+	}
+	<-l.closed
+	return nil, net.ErrClosed
+}
+
+func (l *connListener) Close() error   { return nil }
+func (l *connListener) Addr() net.Addr { return l.conn.LocalAddr() }
+
+// signalConn calls closed once it is closed.
+type signalConn struct {
+	net.Conn
+	closed func()
+}
+
+func (c *signalConn) Close() error {
+	defer c.closed()
+	return c.Conn.Close()
 }
 
 // Network is "tcp4" for a .local name: mDNS often answers with an IPv6
