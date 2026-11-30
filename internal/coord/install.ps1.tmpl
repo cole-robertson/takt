@@ -90,8 +90,16 @@ if (($kept -join ';') -ne $userPath) {
   [Environment]::SetEnvironmentVariable('TAKT_PATH_CHANGED', $null, 'User')
 }
 $envKey.Close()
-Remove-Item -Recurse -Force $dir
-Write-Host 'takt: removed the Takt worker from this machine'
+# A program that just ended stays locked a moment.
+for ($i = 0; $i -lt 20 -and (Test-Path $dir); $i++) {
+  Remove-Item -Recurse -Force $dir
+  if (Test-Path $dir) { Start-Sleep -Milliseconds 500 }
+}
+$left = @()
+if (Get-ScheduledTask -TaskName 'takt-worker') { $left += 'the Scheduled Task takt-worker (delete it in Task Scheduler)' }
+if (Test-Path $dir) { $left += "$dir (delete it once nothing runs from it)" }
+if ($left.Count -eq 0) { Write-Host 'takt: removed the Takt worker from this machine' }
+else { Write-Host ('takt: removed the Takt worker, except ' + ($left -join ' and ')) }
 '@
 
     # takt on this user's PATH, kept as the registry has it (%VARS% stay).
@@ -125,6 +133,16 @@ Write-Host 'takt: removed the Takt worker from this machine'
       -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew -Priority 7
     Register-ScheduledTask -TaskName $task -Description 'Takt worker: runs the jobs the coordinator sends. takt remove on the coordinator removes it.' `
       -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
+    # Registered from an elevated PowerShell (or over SSH as an
+    # administrator), the task belongs to Administrators and its user may
+    # only read it; uninstall.ps1, run by the worker with the user's normal
+    # rights, must be able to delete it.
+    $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    $scheduler = New-Object -ComObject Schedule.Service
+    $scheduler.Connect()
+    $registered = $scheduler.GetFolder('\').GetTask($task)
+    $dacl = $registered.GetSecurityDescriptor(4) # the DACL only
+    if ($dacl -notmatch "\(A;[^)]*;FA;;;$sid\)") { $registered.SetSecurityDescriptor("$dacl(A;;FA;;;$sid)", 0) }
     Start-ScheduledTask -TaskName $task
     Write-Host "takt: the worker runs now, and from each logon on (Scheduled Task $task)"
   } finally {

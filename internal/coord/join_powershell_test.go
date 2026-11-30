@@ -63,7 +63,7 @@ func TestWindowsJoinLinePinsTheCoordinatorsKey(t *testing.T) {
 	// The installer, PowerShell, registers the task and writes its removal:
 	// takt.exe writes no program and no task (Defender quarantines one that does).
 	for _, want := range []string{"$url = 'https://coord.example:7743'", "$pin = '" + pin + "'", "FromBase64String('" + prefix + "')", "$keyHash = '" + hash + "'", "'--token', $Token",
-		"/bin/$($pair[0])", "'takt-worker-windows-amd64.exe'", "Register-ScheduledTask -TaskName $task", "-RunLevel Limited", "Unregister-ScheduledTask -TaskName 'takt-worker'", "'uninstall.ps1'"} {
+		"/bin/$($pair[0])", "'takt-worker-windows-amd64.exe'", "Register-ScheduledTask -TaskName $task", "-RunLevel Limited", "Unregister-ScheduledTask -TaskName 'takt-worker'", "'uninstall.ps1'", "SetSecurityDescriptor(\"$dacl(A;;FA;;;$sid)\", 0)"} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("no %s in the installer", want)
 		}
