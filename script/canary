@@ -56,6 +56,14 @@ for m in $asleep; do
   "$TAKT" wake "$m" >/dev/null 2>&1 &
 done
 wait
+# A woken machine reconnects first and reports ready a few seconds later,
+# once its first probe is in; wait for that rather than skip it.
+for m in $asleep; do
+  for _ in $(seq 1 30); do
+    "$TAKT" status --json | python3 -c 'import json,sys; m=[x for x in json.load(sys.stdin)["machines"] if x["name"]==sys.argv[1]][0]; sys.exit(0 if m["online"] and m.get("state","ready")=="ready" else 1)' "$m" && break
+    sleep 2
+  done
+done
 
 online=$("$TAKT" status --json | python3 -c 'import json,sys; print(" ".join(m["name"] for m in json.load(sys.stdin)["machines"] if m["online"] and m.get("state", "ready") == "ready"))')
 
