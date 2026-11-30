@@ -177,6 +177,26 @@ When no machine offers a capability, the job waits and says so: "needs vaapi: no
 
 Metal in a macOS VM is Apple's paravirtualized GPU: Metal works, but it is slower than the Mac's own GPU and lacks some of its features, so check that a Metal-heavy job runs there before relying on it.
 
+## Disk
+
+Everything Takt keeps on a machine can be rebuilt, and Takt removes it again by itself. It keeps:
+
+- **Images**: each project's image, built or pulled from the coordinator's registry, and the small image on top of it that gives the job's user your uid, plus Docker's build cache.
+- **Caches**: each project's package and build caches (npm, Cargo's registry and one `target` per project, Gradle, pip and the like) in Takt's cache directory, and the volumes a project's image declares.
+- **VM images**: a Mac's Tart images, and a KVM host's Windows image.
+
+Every hour, and before a job when a disk is short of space, the worker removes what has gone unused:
+
+| What | Removed after |
+| --- | --- |
+| Docker build cache | 7 days unused |
+| Takt images, except each project's newest | 7 days unused, or as soon as their base image is gone |
+| Stopped job containers, and volumes no job uses any more | at once |
+| Project caches | 14 days unused |
+| VM images the machine's settings no longer need | 30 days unused |
+
+Takt keeps at least 15% of each disk it writes to free (its cache directory's and Docker's), and its own files to at most 25% of that disk. When a disk is past either line, the worker removes more in the same order, least recently used first, and stops once the disk is back within them. It never touches what a running job uses, anything used in the last 3 hours, or Docker images, containers and volumes that aren't Takt's. A Mac does the same inside its Linux VM while that runs. A pass that frees more than 5 GB says so in the dashboard's event log. The coordinator's image registry keeps the newest three images of each project, and only the newest when its disk is short.
+
 ## Macs
 
 A Mac runs `takt worker` and Tart, nothing else. Each macOS job runs in a fresh Tart VM that is deleted afterwards: the base image for most jobs, and an image with Xcode for jobs that need `xcode` or `ios-simulator`. A Mac runs at most two macOS VMs at a time, as Apple's licence allows. Linux container jobs run on the Mac too, in one Linux VM that starts on demand and stops after 15 minutes without jobs.
