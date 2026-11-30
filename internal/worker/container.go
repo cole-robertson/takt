@@ -1128,21 +1128,6 @@ func init() {
 	}
 }
 
-// PauseContainers freezes (or thaws) a job's containers.
-func PauseContainers(jobID string, pause bool) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	ids, err := docker(ctx, "ps", "-q", "--filter", "label=takt.job="+sanitizeUnit(jobID))
-	if err != nil || ids == "" {
-		return
-	}
-	verb := "unpause"
-	if pause {
-		verb = "pause"
-	}
-	_, _ = docker(ctx, append([]string{verb}, strings.Fields(ids)...)...)
-}
-
 // ListJobContainers returns the sanitized job ids of Takt containers on this machine.
 func ListJobContainers() map[string]bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)

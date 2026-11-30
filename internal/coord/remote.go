@@ -22,7 +22,6 @@ type remote interface {
 	Probe(ctx context.Context) (model.Machine, error)
 	StartDetachedJob(ctx context.Context, req worker.ExecRequest) error
 	AttachJob(ctx context.Context, jobID string, attempt int, offset int64, out io.Writer) worker.ExecResult
-	FreezeJob(ctx context.Context, jobID string) error
 	StopJob(ctx context.Context, jobID string) error
 	ReapJobs(ctx context.Context, keep []string, grace time.Duration) (worker.ReapResult, error)
 	CheckTools(ctx context.Context, tools []string) ([]string, error)
@@ -93,11 +92,6 @@ func (r *linkRemote) AttachJob(ctx context.Context, jobID string, attempt int, o
 		return worker.ExecResult{ExitCode: 1, InfraError: "link: " + err.Error()}
 	}
 	return worker.ExecResult{ExitCode: code}
-}
-
-func (r *linkRemote) FreezeJob(ctx context.Context, jobID string) error {
-	_, err := r.run(ctx, []string{"freeze", jobID}, nil, io.Discard)
-	return err
 }
 
 func (r *linkRemote) StopJob(ctx context.Context, jobID string) error {

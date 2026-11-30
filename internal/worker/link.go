@@ -29,7 +29,7 @@ import (
 // LinkCommands are the `takt worker` subcommands a joined worker runs for
 // the coordinator, and nothing else.
 var LinkCommands = map[string]bool{
-	"probe": true, "start": true, "attach": true, "freeze": true, "thaw": true, "stop": true,
+	"probe": true, "start": true, "attach": true, "stop": true,
 	"reap": true, "check-tools": true, "receive-bundle": true, "collect-artifacts": true,
 	"fetch-canary": true, "version": true, "sleep": true, "send-wake": true, "stay-awake": true,
 }

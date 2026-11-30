@@ -487,43 +487,6 @@ func Exec(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 	return res
 }
 
-// Freeze pauses a running job on Linux using cgroup.freeze + memory.reclaim.
-func Freeze(jobID string) error {
-	if runtime.GOOS != "linux" {
-		return fmt.Errorf("cgroup freeze only supported on linux")
-	}
-	PauseContainers(jobID, true)
-	cg := activeJobCgroup(jobID)
-	if err := os.WriteFile(filepath.Join(cg, "cgroup.freeze"), []byte("1"), 0o644); err != nil {
-		return err
-	}
-	_ = os.WriteFile(filepath.Join(cg, "memory.reclaim"), []byte("max"), 0o644)
-	return nil
-}
-
-// Thaw resumes a frozen Linux cgroup job.
-func Thaw(jobID string) error {
-	if runtime.GOOS != "linux" {
-		return nil
-	}
-	PauseContainers(jobID, false)
-	cg := activeJobCgroup(jobID)
-	return os.WriteFile(filepath.Join(cg, "cgroup.freeze"), []byte("0"), 0o644)
-}
-
-// activeJobCgroup returns the cgroup of the job's live attempt scope
-// (takt-<id>-r<attempt>.scope), falling back to the attempt-less name.
-func activeJobCgroup(jobID string) string {
-	clean := sanitizeUnit(jobID)
-	for _, dir := range jobCgroupDirs(clean, -1) {
-		name := filepath.Base(dir)
-		if strings.HasPrefix(name, "takt-"+clean+"-r") && cgroupHasProcs(dir) {
-			return dir
-		}
-	}
-	return cgroupPath("takt-" + clean)
-}
-
 func cgroupPath(unit string) string {
 	uid := os.Getuid()
 	nested := fmt.Sprintf("/sys/fs/cgroup/user.slice/user-%d.slice/user@%d.service/takt.slice/takt-jobs.slice/%s.scope", uid, uid, unit)

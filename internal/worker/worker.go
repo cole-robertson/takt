@@ -618,10 +618,10 @@ func sanitizeUnit(id string) string {
 	return b.String()
 }
 
-// RunCLI handles `takt worker <probe|exec|freeze|thaw|stop>`.
+// RunCLI handles `takt worker <probe|exec|stop>`.
 func RunCLI(args []string) int {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: takt worker <probe|exec|freeze|thaw|stop>")
+		fmt.Fprintln(os.Stderr, "usage: takt worker <probe|exec|stop>")
 		return 2
 	}
 	switch args[0] {
@@ -774,16 +774,6 @@ func RunCLI(args []string) int {
 	case "check-tools":
 		found := CheckTools(args[1:])
 		_ = json.NewEncoder(os.Stdout).Encode(found)
-		return 0
-	case "freeze":
-		if len(args) < 2 || Freeze(args[1]) != nil {
-			return 1
-		}
-		return 0
-	case "thaw":
-		if len(args) < 2 || Thaw(args[1]) != nil {
-			return 1
-		}
 		return 0
 	case "stop":
 		if len(args) < 2 || Stop(args[1]) != nil {
