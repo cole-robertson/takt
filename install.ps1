@@ -1,6 +1,7 @@
 # Install the takt binary on Windows (amd64 or arm64).
-# The coordinator runs on Linux or macOS, and Windows workers aren't
-# supported yet, so this installs the binary only.
+# The coordinator runs on Linux or macOS. This installs the binary only: a
+# Windows machine joins as a worker with the PowerShell line takt
+# join-command prints on the coordinator.
 # Usage:
 #   irm https://takt.now/install.ps1 | iex
 #   $env:TAKT_FROM_DIR = "C:\path\to\dist"; .\install.ps1
@@ -9,7 +10,7 @@ $ErrorActionPreference = "Stop"
 if ($env:TAKT_WORKER -eq "1") {
   # The old worker mode set up OpenSSH for takt add; v2 has no SSH.
   # return, not exit: under irm | iex, exit would close the person's shell.
-  Write-Warning "takt install: worker mode is gone. Windows workers aren't supported yet; Linux and macOS machines join with the line takt join-command prints on the coordinator."
+  Write-Warning "takt install: worker mode is gone. Machines join with the line takt join-command prints on the coordinator (the PowerShell one on Windows)."
   return
 }
 
@@ -50,5 +51,5 @@ if (-not ($UserPath -split ";" | Where-Object { $_ -eq $InstallDir })) {
 Write-Host "Installed takt $Version to $(Join-Path $InstallDir 'takt.exe')"
 
 Write-Host ""
-Write-Host "Takt's coordinator runs on Linux or macOS, and Windows workers aren't supported yet."
-Write-Host "Linux and macOS machines join with the line takt join-command prints on the coordinator."
+Write-Host "Takt's coordinator runs on Linux or macOS. To make this machine a worker, run the"
+Write-Host "PowerShell line takt join-command prints on the coordinator instead."

@@ -44,7 +44,7 @@ sudo systemctl enable --now docker && sudo usermod -aG docker $USER
 
 Install it before joining: the worker runs as a service that keeps running after you log out, so a group added later only reaches it after a reboot. `takt machines` says what is missing and the command that fixes it.
 
-Joining a Linux machine also writes the systemd user slices its jobs run in (`takt.slice`, `takt-agents.slice` and `takt-jobs.slice`, see [protecting agent sessions](#protecting-agent-sessions)); nothing needs setting up by hand. Windows machines can't join as workers yet: Windows jobs run in VMs on Linux machines with KVM (see below).
+Joining a Linux machine also writes the systemd user slices its jobs run in (`takt.slice`, `takt-agents.slice` and `takt-jobs.slice`, see [protecting agent sessions](#protecting-agent-sessions)); nothing needs setting up by hand. A Windows machine joins with the PowerShell line `takt join-command` also prints, and runs Windows jobs natively (see [Windows](#windows)).
 
 ## Protecting agent sessions
 
@@ -229,7 +229,7 @@ A Mac downloads its VM images by itself after joining. It shows as getting ready
 
 ## Windows
 
-Windows jobs (`--feature windows`, or `runs-on: windows` in `takt.yml`) run like GitHub's hosted Windows runners: each in a fresh Windows 11 VM that is thrown away afterwards, on a worker of its own. The VMs run on Linux x86_64 machines with KVM that have [Windows VMs on](#what-a-machine-runs), at most two at a time on each.
+Windows jobs (`--feature windows`, or `runs-on: windows` in `takt.yml`) run on a Windows machine that joined the fleet, or like GitHub's hosted Windows runners: each in a fresh Windows 11 VM that is thrown away afterwards, on a worker of its own. The VMs run on Linux x86_64 machines with KVM that have [Windows VMs on](#what-a-machine-runs), at most two at a time on each. With both, a job goes to a Windows machine that is online and has room, where it starts at once; placement stays by its needs, so when none has room it runs in a VM.
 
 ```sh
 takt run --name "myapp: windows tests" --feature windows --cores 4 --mem 8G -- cargo test --workspace
@@ -273,4 +273,14 @@ takt worker windows-image build        # build one now, in the foreground
 takt worker windows-run -- cmd /c ver  # this checkout in a fresh VM over SSH, without a coordinator
 ```
 
-Windows machines themselves can't join as workers yet. Windows-only software that needs real hardware attached stays outside Takt.
+### A Windows machine of your own
+
+A Windows 10 or 11 machine (amd64) joins like any other, with no administrator: `takt join-command` prints a PowerShell line next to the sh one, with the same token (`takt join-command --windows` prints only that line). Run it in PowerShell on the machine, or from cmd or over SSH as `powershell -NoProfile -Command "<line>"`; add `-Name <name>` at its end to choose the machine's name (a laptop that dual-boots joins under another name than its Linux side).
+
+The line fetches the installer from the coordinator over HTTPS, trusting only the coordinator's key, installs `takt.exe` into `%LOCALAPPDATA%\takt\bin` (and on your PATH), joins, and starts the worker. The worker is a Scheduled Task of yours: it starts at your logon, runs hidden with your normal rights at below-normal priority, keeps running on battery, and starts again if it fails; it logs to `%LOCALAPPDATA%\takt\state\worker.log`. It updates itself to the coordinator's build, and `takt remove <name>` on the coordinator removes the task, the programs and the PATH entry.
+
+- **Git for Windows** checks the jobs out. Without it the machine says "needs setup" with the fix, `winget install --id Git.Git -e --scope user`, and takes no jobs until it is there; the worker finds it without a restart.
+- **Jobs** run natively as in a VM: a checkout of the job's snapshot, the command under `cmd.exe` in a Job Object capped at the job's memory, cancelled by ending the Job Object. The machine takes Windows jobs only; a job without `--feature windows` expects a Unix shell.
+- **Sleep:** the machine stays awake while a job runs (a power request; the display can still turn off). Takt doesn't put Windows machines to sleep or wake them: it shows whether one could be woken (never over Wi-Fi), and only reads those settings.
+
+Windows-only software that needs real hardware attached stays outside Takt.
