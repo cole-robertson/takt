@@ -50,7 +50,7 @@ Each job runs a clean snapshot of your checkout, uncommitted changes and untrack
 
 ## Secrets and environment
 
-Secrets go in `takt.yml`'s `secrets:` (`RAILS_MASTER_KEY: { from_file: config/master.key }`, or `API_KEY: $(pass show api/key)`, any command that prints it), or an existing `takt.toml`'s `[secrets]`: read when you submit, sealed to the worker, never on disk or in logs. Never write a secret's value into either file. Plain values go on `--env NAME=VALUE`. Every job gets `TAKT_JOB_ID`, `TAKT_CORES` and `TAKT_MEM_MB`; size test parallelism from them.
+Secrets go in `takt.yml`'s `secrets:` (`RAILS_MASTER_KEY: { from_file: config/master.key }`, or `API_KEY: $(pass show api/key)`, any command that prints it): read when you submit, sealed to the worker, never on disk or in logs. Never write a secret's value into it. Plain values go on `--env NAME=VALUE`. Every job gets `TAKT_JOB_ID`, `TAKT_CORES` and `TAKT_MEM_MB`; size test parallelism from them.
 
 ## Never poll
 

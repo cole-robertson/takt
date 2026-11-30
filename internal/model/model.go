@@ -514,7 +514,7 @@ type Job struct {
 	SnapshotRef   string            `json:"snapshot_ref,omitempty"`
 	BaseRef       string            `json:"base_ref,omitempty"`    // the default branch's commit, shipped beside the snapshot
 	BaseBranch    string            `json:"base_branch,omitempty"` // its name, e.g. main: checkouts get origin/<it>
-	PrepareCmd    string            `json:"prepare_cmd,omitempty"` // takt.yml prepare (or takt.toml [prepare]): runs before the job in its container or VM
+	PrepareCmd    string            `json:"prepare_cmd,omitempty"` // takt.yml prepare: runs before the job in its container or VM
 	Container     *Container        `json:"container,omitempty"`   // Set when the job runs in a Docker container
 	Artifacts     []string          `json:"artifacts,omitempty"`
 	Detached      bool              `json:"detached,omitempty"` // True for `takt submit`; false for waiting `takt run`

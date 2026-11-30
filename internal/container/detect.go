@@ -1,5 +1,5 @@
 // Package container finds the image a project's jobs run in, from the
-// project's own files: a takt.toml line, a devcontainer, or a root Dockerfile.
+// project's own files: takt.yml's image, a devcontainer, or a root Dockerfile.
 package container
 
 import (
@@ -15,10 +15,10 @@ import (
 
 // Detect returns the container a job in repoRoot runs in, or nil when the
 // project has no image of its own (the job then runs --here).
-// image and dockerfile come from takt.toml and win over detection.
+// image and dockerfile come from takt.yml and win over detection.
 func Detect(repoRoot, image, dockerfile string) (*model.Container, error) {
 	if image != "" {
-		return &model.Container{Source: "takt.toml", Image: image}, nil
+		return &model.Container{Source: "takt.yml", Image: image}, nil
 	}
 	if dockerfile != "" {
 		rel, err := inside(repoRoot, dockerfile)
@@ -26,9 +26,9 @@ func Detect(repoRoot, image, dockerfile string) (*model.Container, error) {
 			return nil, err
 		}
 		if !isFile(filepath.Join(repoRoot, rel)) {
-			return nil, fmt.Errorf("takt.toml dockerfile %s does not exist", dockerfile)
+			return nil, fmt.Errorf("takt.yml dockerfile %s does not exist", dockerfile)
 		}
-		return &model.Container{Source: "takt.toml", Dockerfile: rel, Context: "."}, nil
+		return &model.Container{Source: "takt.yml", Dockerfile: rel, Context: "."}, nil
 	}
 	if dc := findDevcontainer(repoRoot); dc != "" {
 		return fromDevcontainer(repoRoot, dc)

@@ -189,11 +189,11 @@ func TestFromFileSecretArrivesByteIdentical(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(repoDir, "config", "master.key"), []byte(rawKey+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(repoDir, "takt.toml"), []byte("[secrets]\nTEST_MASTER_KEY = { from_file = \"config/master.key\" }\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(repoDir, "takt.yml"), []byte("secrets:\n  TEST_MASTER_KEY: { from_file: config/master.key }\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
-	cfg, err := config.Load(filepath.Join(repoDir, "takt.toml"))
+	cfg, err := config.LoadYAML(filepath.Join(repoDir, "takt.yml"))
 	if err != nil {
 		t.Fatal(err)
 	}

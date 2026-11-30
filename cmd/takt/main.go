@@ -649,11 +649,8 @@ func namedJob(cwd string, args, rest []string) (*config.Job, error) {
 	cfg, _, err := config.FindAndLoad(cwd)
 	if err != nil {
 		// A broken takt.yml stops `takt run test` here rather than running a
-		// command called test; a broken takt.toml is warned about at submit.
-		if strings.HasPrefix(err.Error(), "takt.y") {
-			return nil, err
-		}
-		return nil, nil
+		// command called test.
+		return nil, err
 	}
 	if j, ok := cfg.Job(rest[0]); ok {
 		return &j, nil

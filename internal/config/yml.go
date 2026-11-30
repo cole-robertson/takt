@@ -47,7 +47,7 @@ func LoadYAML(path string) (*Config, error) {
 		return nil, err
 	}
 	p := &ymlParser{file: filepath.Base(path), dir: filepath.Dir(path)}
-	cfg := &Config{Files: []string{p.file}}
+	cfg := &Config{}
 	var doc yaml.Node
 	if err := yaml.Unmarshal(data, &doc); err != nil {
 		return nil, fmt.Errorf("%s: %v", p.file, strings.TrimPrefix(err.Error(), "yaml: "))
@@ -89,7 +89,6 @@ func LoadYAML(path string) (*Config, error) {
 			p.unknown(k.Value)
 		}
 	}
-	cfg.Unknown = p.unknownKeys
 	if len(p.unknownKeys) > 0 {
 		cfg.Warnings = append(cfg.Warnings, fmt.Sprintf("%s: ignoring %s (not a key Takt reads)", p.file, strings.Join(p.unknownKeys, ", ")))
 	}
@@ -215,9 +214,9 @@ func (p *ymlParser) secrets(n *yaml.Node, key string) (map[string]SecretSource, 
 					return nil, err
 				}
 				switch sk.Value {
-				case "from_env", "from-env":
+				case "from_env":
 					src.FromEnv = s
-				case "from_file", "from-file":
+				case "from_file":
 					src.FromFile = s
 				default:
 					return nil, p.errf(sk, where, "unknown key %q (use from_env or from_file)", sk.Value)
@@ -280,7 +279,7 @@ func (p *ymlParser) job(name string, n *yaml.Node) (Job, error) {
 		switch k.Value {
 		case "run":
 			j.Run, err = p.str(v, key)
-		case "runs-on", "runs_on":
+		case "runs-on":
 			j.RunsOn, err = p.list(v, key)
 			for _, l := range j.RunsOn {
 				if strings.HasPrefix(l, "on:") {
@@ -294,7 +293,7 @@ func (p *ymlParser) job(name string, n *yaml.Node) (Job, error) {
 			j.Cores, err = p.int(v, key)
 		case "mem":
 			j.MemMB, err = p.mem(v, key)
-		case "gpu-mem", "gpu_mem":
+		case "gpu-mem":
 			j.GPUMemMB, err = p.mem(v, key)
 		case "timeout":
 			j.TimeoutSec, err = p.duration(v, key)
