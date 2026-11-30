@@ -99,7 +99,7 @@ func main() {
 	case "unpin":
 		fatal(fmt.Errorf("takt unpin is gone: a --here job stays on this machine; cancel it and submit it again without --here"))
 	case "pull":
-		runPull(stateDir, args)
+		fatal(fmt.Errorf("takt pull is gone: jobs bring files back with --artifact"))
 	case "skill":
 		runSkill(args)
 	case "drain":
@@ -131,28 +131,40 @@ func main() {
 }
 
 func usage() {
-	fmt.Println(`takt: the software factory floor for your agents
+	fmt.Println(`takt: GitHub CI for your own machines
 
-Commands:
+Set up:
+  takt setup                    Run the coordinator on this machine and install the agent skill
+  takt join-command             Print the one line that joins another machine as a worker
   takt init                     Say how Takt runs this repository; write a takt.yml stub
-  takt serve                    Run the coordinator daemon
-  takt add <ssh-host> [flags]   Deploy takt to a machine, probe it, and register it
-  takt machines                 List registered machines and capabilities
-  takt run [flags] -- <cmd>     Submit a job, wait for completion, and print logs
+
+Run jobs:
+  takt run [flags] -- <cmd>     Submit a job, wait for it, print its log, exit with its code
   takt run [flags] <job>        Run a job named in the project's takt.yml
-  takt submit [flags] -- <cmd>  Submit a job and print its ID immediately (or: takt submit <job>)
+  takt submit [flags] -- <cmd>  Submit a job and print its ID at once (or: takt submit <job>)
   takt wait <job-id>            Block until a job finishes
-  takt pull <job-id>            Fetch and apply a job's code result commit
-  takt skill install [flags]    Install the version-matched Takt skill for your coding agents
-  takt logs <job-id>            Print a job's output log
+  takt logs <job-id>            Print a job's log
   takt cancel <job-id>          Cancel a queued or running job
-  takt status [--json]          Show fleet status, latency, and wasted machine-hours
-  takt mcp                      Run the stdio MCP server
-  takt join-command             Print a one-line command that joins a machine as a worker
+  takt status [--json]          Show the fleet, the queue, latency and wasted machine-hours
+
+Machines:
+  takt machines                 List machines, their state and what they still need
   takt remove <machine>         Remove a machine; its worker uninstalls itself
   takt sleep|wake <machine>     Put a machine to sleep, or wake it with a magic packet
   takt machine set <m> --auto-sleep on|off   Sleep it when idle, wake it when work needs it
-  takt worker <serve|join|...>  The worker service and the subcommands the coordinator runs`)
+  takt drain                    Stop starting jobs and wait for running ones (before a restart)
+
+Agents:
+  takt protect --self           Protect the calling agent session from runaway jobs (Linux)
+  takt agent [flags] -- <cmd>   Start an agent session in its own protected scope
+  takt skill install|print      Install or print the version-matched Takt skill
+  takt mcp                      Run the stdio MCP server
+
+Services:
+  takt serve                    Run the coordinator in the foreground (takt setup installs it)
+  takt worker                   The worker service (takt join-command sets it up)
+
+Run takt <command> -h for a command's flags.`)
 }
 
 func runServe(stateDir string, args []string) {
@@ -201,7 +213,7 @@ func runProjectInit(args []string) {
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage: takt init [--dir DIR]")
 		fmt.Fprintln(os.Stderr, "Say how Takt runs this repository: in its devcontainer or Dockerfile, and write a commented takt.yml when there is none.")
-		fmt.Fprintln(os.Stderr, "For machine setup (SSH key, coordinator service, takt protect, skills), run: takt setup")
+		fmt.Fprintln(os.Stderr, "To set up this machine as the coordinator (service, takt protect slices, skills), run: takt setup")
 		fs.PrintDefaults()
 	}
 	_ = fs.Parse(args)
@@ -211,7 +223,10 @@ func runProjectInit(args []string) {
 	}
 	root, err := gitship.RepoRoot(target)
 	if err != nil || root == "" {
-		fatal(fmt.Errorf("takt init must be run inside a git repository (for machine setup, use: takt setup)"))
+		// Nothing to set up outside a project, which isn't a failure:
+		// say where takt init helps and what sets up the machine.
+		fmt.Printf("takt init: %s isn't in a git repository; run it in a project, or run takt setup to set up this machine\n", target)
+		return
 	}
 	image, dockerfile := "", ""
 	cfg, _, _ := config.FindAndLoad(root)
@@ -240,7 +255,8 @@ func runMachineSetup(args []string) {
 	fs := flag.NewFlagSet("setup", flag.ExitOnError)
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage: takt setup")
-		fmt.Fprintln(os.Stderr, "Install Takt on this machine: SSH key, coordinator service, takt protect slices, and agent skills.")
+		fmt.Fprintln(os.Stderr, "Set up this machine as the coordinator: the coordinator service, the takt protect slices (Linux), and the agent skills.")
+		fmt.Fprintln(os.Stderr, "Other machines join with the line takt join-command prints.")
 	}
 	_ = fs.Parse(args)
 	exe, _ := os.Executable()
@@ -287,8 +303,8 @@ func runMachines(stateDir string) {
 func runSubmit(stateDir string, args []string, block bool) {
 	fs := flag.NewFlagSet("submit", flag.ExitOnError)
 	prioStr := fs.String("priority", "P1", "Priority class: P0 (urgent/ship), P1 (check, default), P2 (explore), P3 (idle)")
-	cores := fs.Int("cores", 0, "CPU cores needed (omit to auto-size from history, default 1)")
-	mem := fs.String("mem", "", "RAM needed (e.g. 512M, 4G; omit to auto-size from history, default 512M)")
+	cores := fs.Int("cores", 0, "CPU cores needed; omit to auto-size from history, 1 for a new kind")
+	mem := fs.String("mem", "", "RAM needed (e.g. 512M, 4G); omit to auto-size from history, 2G for a new kind")
 	gpuMem := fs.Int("gpu-mem", 0, "GPU VRAM needed in MB")
 	features := fs.String("feature", "", "What the job needs, comma-separated, never a machine: darwin (macOS VM), xcode, ios-simulator, gpu, cuda, arm64, amd64. Leave it out by default")
 	here := fs.Bool("here", false, "Run on this machine, in the working directory as it is: only for this machine's running services (a dev server you look at, the local database, a browser against the local app) or attached devices")
@@ -309,12 +325,13 @@ func runSubmit(stateDir string, args []string, block bool) {
 	if os.Getenv("TAKT_OPERATOR") == "1" {
 		pinMachine = fs.String("machine", "", "Operator only: run on this machine (Takt's own canary)")
 	}
-	// Old flags, accepted so scripts that pass them keep working.
+	// Old flags: --host is accepted so scripts that pass it keep working;
+	// --after and --input stop with a note.
 	hostMode := fs.Bool("host", false, "Gone: jobs run in the project's container (or use --here)")
-	afterJob := fs.String("after", "", "Start from this earlier job's result commit")
+	afterJob := fs.String("after", "", "Gone: result commits are gone; submit the next job when this one is done")
 	var inputs, artifacts, envSpecs stringListFlag
 	fs.Var(&envSpecs, "env", "Forward plain env var NAME or NAME=VALUE to the job (repeatable; secrets stay in [secrets])")
-	fs.Var(&inputs, "input", "Non-code input file to ship to the worker (repeatable)")
+	fs.Var(&inputs, "input", "Gone: put the file in your checkout (untracked files ship), or use --here")
 	fs.Var(&artifacts, "artifact", "Output artifact path or glob to copy back (repeatable)")
 	_ = fs.Parse(args)
 	setFlags := map[string]bool{}
@@ -349,6 +366,14 @@ func runSubmit(stateDir string, args []string, block bool) {
 	}
 	if *hostMode {
 		fmt.Fprintln(os.Stderr, "takt: --host is gone and ignored: jobs run in the project's container (use --here for this machine's own services)")
+	}
+	// --after and --input are gone, and nothing calls them; ignoring them
+	// would run a chained job too early or without its file, so say why.
+	if *afterJob != "" {
+		fatal(fmt.Errorf("--after is gone with result commits: wait for the earlier job (takt wait), then submit this one"))
+	}
+	if len(inputs) > 0 {
+		fatal(fmt.Errorf("--input is gone: put the file in your checkout (untracked files ship, gitignored ones do not), or use --here"))
 	}
 	if *features != "" {
 		for _, f := range strings.Split(*features, ",") {
@@ -396,9 +421,7 @@ func runSubmit(stateDir string, args []string, block bool) {
 		NoCache:      *noCache || *canary != "",
 		Canary:       *canary,
 		TimeoutSec:   *timeoutSec,
-		Inputs:       inputs,
 		Artifacts:    artifacts,
-		AfterJobID:   *afterJob,
 		Detached:     !block,
 		SubmitterPID: os.Getpid(),
 		Needs: model.Needs{
@@ -467,11 +490,6 @@ func runSubmit(stateDir string, args []string, block bool) {
 	}
 	if logs, err := coord.NewClient(stateDir).Logs(context.Background(), done.ID); err == nil && logs != "" {
 		fmt.Print(logs)
-	}
-	if done.ResultCommit != "" {
-		fmt.Fprintf(os.Stderr, "takt: code result commit %s (apply with: takt pull %s)\n", done.ResultCommit[:9], done.ID)
-	} else if done.SnapshotRef != "" {
-		fmt.Fprintf(os.Stderr, "takt: no code changes\n")
 	}
 	detail := fmt.Sprintf("exit %d", done.ExitCode)
 	if done.State != model.StateDone && done.Reason != "" && done.Reason != detail {
@@ -794,34 +812,6 @@ func (s *stringListFlag) String() string { return strings.Join(*s, ",") }
 func (s *stringListFlag) Set(v string) error {
 	*s = append(*s, v)
 	return nil
-}
-
-func runPull(stateDir string, args []string) {
-	if len(args) < 1 {
-		fatal(fmt.Errorf("usage: takt pull <job-id>"))
-	}
-	client := coord.NewClient(stateDir)
-	j, err := client.GetJob(context.Background(), args[0])
-	if err != nil {
-		fatal(err)
-	}
-	if j.ResultCommit == "" || j.ResultRef == "" || j.RepoID == "" {
-		fatal(fmt.Errorf("job %s has no code result commit", j.ID))
-	}
-	cwd, _ := os.Getwd()
-	repoRoot, err := gitship.RepoRoot(cwd)
-	if err != nil {
-		fatal(err)
-	}
-	sd := stateDir
-	if sd == "" {
-		sd = coord.DefaultStateDir()
-	}
-	bareRepo := filepath.Join(sd, "repos", j.RepoID+".git")
-	if err := gitship.PullResult(repoRoot, bareRepo, j.ResultRef); err != nil {
-		fatal(err)
-	}
-	fmt.Printf("Pulled code result %s from job %s into %s\n", j.ResultCommit[:9], j.ID, repoRoot)
 }
 
 func runSkill(args []string) {

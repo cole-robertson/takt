@@ -90,7 +90,7 @@ If the coordinator can't be reached, `takt run` runs the command on this machine
 | `--exclusive` | off | Run alone on the machine (for benchmarks) |
 | `--timeout` | `3600` | Timeout in seconds |
 
-`--host` is gone: Takt accepts it, ignores it and says so.
+`--host` is gone: Takt accepts it, ignores it and says so. `--after` and `--input` are gone with result commits: Takt stops and says what to do instead (wait for the earlier job; put the file in your checkout). `takt pull` is gone too: jobs bring files back with `--artifact`.
 
 ```sh
 takt wait <job-id>

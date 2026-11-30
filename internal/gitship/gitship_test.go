@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-func TestGitBothWaysSnapshotShipAndPull(t *testing.T) {
+func TestSnapshotShipsUncommittedButNotIgnoredFiles(t *testing.T) {
 	tmp := t.TempDir()
 	repo := filepath.Join(tmp, "repo")
 	bare := filepath.Join(tmp, "bare.git")
@@ -63,25 +63,9 @@ func TestGitBothWaysSnapshotShipAndPull(t *testing.T) {
 		t.Fatalf("gitignored file must not travel in git snapshot")
 	}
 
-	// Simulate job editing a code file and writing a gitignored file (must NOT come back in git).
-	_ = os.WriteFile(filepath.Join(workDir, "generated.txt"), []byte("from-worker\n"), 0o644)
-	_ = os.WriteFile(filepath.Join(workDir, "ignored.txt"), []byte("worker-ignored\n"), 0o644)
-
-	resSHA, err := WorkerCommitResult(workDir, bare, "refs/takt/job-1-result")
-	if err != nil || resSHA == "" {
-		t.Fatalf("WorkerCommitResult: sha=%q err=%v", resSHA, err)
-	}
-
-	if err := PullResult(repo, bare, "refs/takt/job-1-result"); err != nil {
-		t.Fatalf("PullResult: %v", err)
-	}
-	gotGen, err := os.ReadFile(filepath.Join(repo, "generated.txt"))
-	if err != nil || strings.TrimSpace(string(gotGen)) != "from-worker" {
-		t.Fatalf("expected pulled generated.txt, got %q err=%v", string(gotGen), err)
-	}
 }
 
-func TestPushSnapshotSkipsHooksAndResultIgnoresPrepareBaseline(t *testing.T) {
+func TestPushSnapshotSkipsHooks(t *testing.T) {
 	tmp := t.TempDir()
 	repo := filepath.Join(tmp, "repo")
 	bare := filepath.Join(tmp, "bare.git")
@@ -119,19 +103,8 @@ func TestPushSnapshotSkipsHooksAndResultIgnoresPrepareBaseline(t *testing.T) {
 		t.Fatalf("PushSnapshot must bypass pre-push hooks: %v", err)
 	}
 
-	workDir, err := WorkerCheckout(cache, "hookrepo", bare, "refs/takt/job-2", "job-2")
-	if err != nil {
+	if _, err := WorkerCheckout(cache, "hookrepo", bare, "refs/takt/job-2", "job-2"); err != nil {
 		t.Fatalf("WorkerCheckout: %v", err)
-	}
-	// Simulate [prepare] leaving an untracked build output, then a read-only job changing nothing.
-	_ = os.WriteFile(filepath.Join(workDir, "build-bin"), []byte("binary\n"), 0o755)
-	baseline := WorktreeStatus(workDir)
-	resSHA, err := WorkerCommitResultSince(workDir, bare, "refs/takt/job-2-result", baseline)
-	if err != nil {
-		t.Fatalf("WorkerCommitResultSince: %v", err)
-	}
-	if resSHA != "" {
-		t.Fatalf("expected empty result commit when job made no changes beyond [prepare], got %s", resSHA)
 	}
 }
 

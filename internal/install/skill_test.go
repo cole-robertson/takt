@@ -24,7 +24,7 @@ func TestInstallSkillTargets(t *testing.T) {
 		if string(b) != EmbeddedSkillMarkdown {
 			t.Fatalf("content mismatch in %s", p)
 		}
-		if !strings.Contains(string(b), "takt pull") || !strings.Contains(string(b), "--env") {
+		if !strings.Contains(string(b), "--artifact") || !strings.Contains(string(b), "--env") {
 			t.Fatalf("skill missing expected guidance in %s", p)
 		}
 	}

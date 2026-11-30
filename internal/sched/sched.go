@@ -320,7 +320,7 @@ func LearnedNeeds(j model.Job, history map[string]model.HistoryStats) (learnedMe
 }
 
 // EffectiveNeeds returns the admission sizing for j:
-//   - When --mem or --cores are omitted (<= 0), sizes from history (p95 + margin) or 512 MB / 1 core.
+//   - When --mem or --cores are omitted (<= 0), sizes from history (p95 + margin) or DefaultMemMB (2 GB) / 1 core.
 //   - When history has >= 3 runs and measured peak is well below an over-asked --mem, admission reserves
 //     the learned memory so idle RAM gets used (while the worker cgroup cap keeps max(asked, learned)).
 //   - When history shows a higher peak than asked, bumps admission RAM up so we don't OOM.
