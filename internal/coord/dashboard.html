@@ -651,8 +651,9 @@ header {
   color: var(--muted);
   margin-top: 5px;
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
-  gap: 8px;
+  gap: 2px 8px;
   white-space: nowrap;
 }
 .queue-col {
@@ -679,18 +680,56 @@ header {
   cursor: pointer;
 }
 .q-item.p0 { border-color: var(--ship-border); background: var(--ship-bg); }
-.pin-tag {
-  display: block;
-  margin-top: 4px;
-  font: 500 10px/1.3 "JetBrains Mono", monospace;
-  color: var(--muted);
-}
 .chain-tag {
   display: block;
   margin-top: 4px;
   font: 500 10.5px/1.3 "JetBrains Mono", monospace;
   color: var(--accent-text);
+  overflow-wrap: anywhere;
 }
+/* What every machine lacks, said once for the jobs that all wait for it. */
+.q-room {
+  font: 500 10.5px/1.45 "JetBrains Mono", monospace;
+  color: var(--accent-text);
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: var(--ship-bg);
+  overflow-wrap: anywhere;
+}
+.q-room-lbl { font-weight: 700; color: var(--text); }
+.q-room-part { white-space: normal; }
+.q-detail { display: none; margin-top: 4px; font: 500 10.5px/1.35 "JetBrains Mono", monospace; color: var(--muted); overflow-wrap: anywhere; }
+.expanded .q-detail { display: block; }
+.q-detail-why { color: var(--accent-text); }
+/* Compact queue: one line per job. */
+.q-list:has(.q-line) { gap: 4px; }
+.q-item.q-line { padding: 5px 9px 5px 8px; border-left: 4px solid var(--prio-c); border-radius: 7px; }
+.q-line.p0 { --prio-c: var(--prio-0); }
+.q-line.p1 { --prio-c: var(--prio-1); }
+.q-line.p2 { --prio-c: var(--prio-2); }
+.q-line.p3 { --prio-c: var(--prio-3); }
+.q-line-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  white-space: nowrap;
+  font: 500 11px/1.3 "JetBrains Mono", monospace;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+.q-line-name {
+  font: 600 12.5px/1.3 "Space Grotesk", sans-serif;
+  color: var(--text);
+  flex: 0 1 auto;
+  min-width: 4em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.q-line-size, .q-line-wait { flex: none; }
+.q-line-why { flex: 0 1 auto; min-width: 4em; max-width: 50%; margin-left: auto; overflow: hidden; text-overflow: ellipsis; color: var(--accent-text); }
+/* Room for the reason on a compact queue line. */
+@media (min-width: 981px) { [data-view="compact"] .board { grid-template-columns: minmax(0, 1fr) 400px; } }
 .cmd-full {
   display: none;
   margin-top: 6px;
@@ -992,7 +1031,7 @@ header {
               <th>Time</th>
               <th>State</th>
               <th>Job</th>
-              <th>Who / Folder</th>
+              <th>Who / Project</th>
               <th>Machine</th>
               <th>Duration</th>
               <th>Peak RAM</th>
@@ -1327,12 +1366,27 @@ const pinExplain = (j) => {
   if (feats.length) return `needs ${feats.join(',')}, set by the submitter`;
   return '';
 };
+// The project a job comes from. An agent's worktree
+// (takt/.claude/worktrees/agent-1f2e...) names its repository, not itself.
+const projectOf = (j) => {
+  const wt = String(j.work_dir || '').match(/^(.*?)\/\.[^/]+\/worktrees\/[^/]+/);
+  if (wt) return dirBase(wt[1]);
+  return j.project || dirBase(j.work_dir);
+};
 const whoLine = (j) => {
   const who = j.requested_by || '';
-  const folder = dirBase(j.work_dir);
+  const folder = projectOf(j);
   if (who && folder) return `${who} · ${folder}`;
   return who || folder || '';
 };
+// The name people know a machine by, without the "(local)" its lane adds.
+const shortMachine = (m, name) => (m && (m.ssh_host === 'local' || m.name === 'local') && m.hostname) ? m.hostname : (name || (m && m.name) || '');
+// A job's features its machine doesn't already say: not the pin to it, its
+// OS or architecture, or "local".
+function ownFeatures(j, m) {
+  const implied = new Set(['local', m && m.os, m && m.arch, m && m.os === 'darwin' ? 'macos' : ''].filter(Boolean));
+  return ((j.needs && j.needs.features) || []).filter(x => !implied.has(x) && !x.startsWith('on:'));
+}
 
 function renderEventLog(st) {
   const recent = (st && st.recent) || [];
@@ -1348,6 +1402,7 @@ function renderEventLog(st) {
   });
   document.getElementById('log-count').textContent = `${filtered.length} ${logFilterState === 'failed' ? 'failed' : logFilterState === 'all' ? 'recent' : logFilterState} of the last ${recent.length} jobs`;
   const tbody = document.getElementById('log-tbody');
+  const byName = new Map(((st && st.machines) || []).map(m => [m.name, m]));
   if (!filtered.length) {
     setHTML(tbody, `<tr><td colspan="8" style="color:var(--muted)">No matching jobs</td></tr>`);
     return;
@@ -1365,13 +1420,14 @@ function renderEventLog(st) {
       : (askedMem ? `- / ${askedMem}` : '-');
     const cpuPart = j.avg_cpu_cores ? ` · ${j.avg_cpu_cores.toFixed(1)}/${(j.needs && j.needs.cores) || 1}c` : '';
     const reason = j.sizing_hint || j.reason || (j.state === 'done' ? 'exit 0' : `exit ${j.exit_code}`);
-    const proj = j.project ? ` <span class="proj-tag">${esc(j.project)}</span>` : '';
+    const who = whoLine(j);
+    const proj = projTag(j, cleanName(j), who);
     return `<tr title="${esc(j.command)}">
       <td>${esc(t)}</td>
       <td><span class="st-badge ${esc(j.state)}">${esc(j.state)}</span></td>
       <td>${esc(cleanName(j))}${proj}</td>
-      <td>${esc(whoLine(j) || '-')}</td>
-      <td>${esc(j.machine || '-')}</td>
+      <td>${esc(who || '-')}</td>
+      <td>${esc(shortMachine(byName.get(j.machine), j.machine) || '-')}</td>
       <td>${esc(dur)}</td>
       <td>${esc(peak + cpuPart)}</td>
       <td>${esc(reason)}</td>
@@ -1755,6 +1811,7 @@ function jobFacts(j, m, nowMs) {
     label: cleanName(j),
     elapsed: started ? Math.max(0, (nowMs - started) / 1000) : 0,
     where: whereItRuns(j, m),
+    m,
     pcls: prioCls[j.priority] || 'p1',
   };
 }
@@ -1793,17 +1850,18 @@ function renderAlloc(m, rows) {
 
 // The project tag, unless the job's name or requester line already names it.
 function projTag(j, label, who) {
-  const p = (j.project || '').toLowerCase();
+  const name = projectOf(j);
+  const p = name.toLowerCase();
   if (!p || label.toLowerCase().includes(p) || (who || '').toLowerCase().includes(p)) return '';
-  return `<span class="proj-tag">${esc(j.project)}</span>`;
+  return `<span class="proj-tag">${esc(name)}</span>`;
 }
 
 function renderJobRow(f) {
   const j = f.j;
   const pc = prioCode[j.priority] || 'P1';
   const phelp = prioHelp[j.priority] || '';
-  // "local" and "darwin" repeat what the row already says (here, macOS VM).
-  const feats = ((j.needs && j.needs.features) || []).filter(x => x !== 'local' && !(x === 'darwin' && f.where === 'macOS VM'));
+  // The lane already says the machine, its OS and that it runs here.
+  const feats = ownFeatures(j, f.m);
   const who = whoLine(j);
   const pin = pinExplain(j);
   const proj = projTag(j, f.label, who);
@@ -1933,7 +1991,7 @@ function renderCompact(running, machines, nowMs) {
     // Tags only for the exceptions: running in the live checkout, or needing a feature.
     const tags = [];
     if (f.where === 'here') tags.push('here');
-    ((j.needs && j.needs.features) || []).forEach(x => { if (x !== 'local' && !x.startsWith('on:') && !tags.includes(x)) tags.push(x); });
+    ownFeatures(j, f.m).forEach(x => { if (!tags.includes(x)) tags.push(x); });
     const who = whoLine(j);
     const tip = `${j.command}${who ? '\nRequested by: ' + who : ''}`;
     const exp = expandedJobs.has(j.id) ? ' expanded' : '';
@@ -1944,7 +2002,7 @@ function renderCompact(running, machines, nowMs) {
         ${tags.map(t => `<span class="c-tag">${esc(t)}</span>`).join('')}
       </div>
       <div class="jrow-meta">
-        <span><strong>${esc(j.machine || '')}</strong></span>
+        <span><strong>${esc(shortMachine(f.m, j.machine))}</strong></span>
         <span><strong>${f.cores}</strong>c</span>
         <span><strong>${fmtMem(f.mem)}</strong></span>
         <span>${fmtDur(f.elapsed)}</span>
@@ -1966,6 +2024,67 @@ function renderCompact(running, machines, nowMs) {
       <h2 class="c-head"><span>Running</span><span>${all.length}</span></h2>
       <div class="jobrows">${jobsHTML}</div>
     </section>`;
+}
+
+// The queue. Jobs that wait for the same room (every machine they could use
+// is full) say it once at the top; each job then shows only its own size and
+// a reason only when it waits for something else. In the compact view each
+// job is one line that expands to its command, requester and full reason.
+function renderQueue(queued, nowMs) {
+  const byRoom = new Map();
+  queued.forEach(j => { if (j.wait_room) byRoom.set(j.wait_room, (byRoom.get(j.wait_room) || 0) + 1); });
+  let shared = '';
+  byRoom.forEach((n, room) => { if (n >= 2 && (!shared || n > byRoom.get(shared))) shared = room; });
+  const sharedHTML = shared
+    ? `<div class="q-room"><span class="q-room-lbl">Waiting for room:</span> ${shared.split(' · ').map(p => `<span class="q-room-part">${esc(p)}</span>`).join(' · ')}</div>`
+    : '';
+  const compact = view === 'compact';
+  return sharedHTML + queued.map(j => {
+    const pc = prioCode[j.priority] || 'P1';
+    const pcls = prioCls[j.priority] || 'p1';
+    const phelp = prioHelp[j.priority] || '';
+    const cores = (j.needs && j.needs.cores) || 1;
+    const mem = (j.needs && j.needs.mem_mb) || 512;
+    const waited = j.created_at ? Math.max(0, (nowMs - Date.parse(j.created_at)) / 1000) : 0;
+    const why = j.wait_reason || (j.after_job_id ? ('after ' + j.after_job_id.slice(-8)) : 'waiting');
+    const own = shared && j.wait_room === shared ? '' : why;
+    // The reason names the machine a pinned job waits for, so the size
+    // says only what the job asked for itself.
+    const tags = (j.here ? ['here'] : []).concat(ownFeatures(j, null));
+    const size = `${cores}c · ${fmtMem(mem)}${tags.length ? ' · ' + tags.join(', ') : ''}`;
+    const who = whoLine(j);
+    const label = cleanName(j);
+    const exp = expandedJobs.has(j.id) ? ' expanded' : '';
+    if (compact) {
+      // "waits for mac-mini: its Linux VM has..." reads as "waits for mac-mini" on the line.
+      const short = /^(needs [^;]*; )?waits for [^:]+:/.test(own) ? own.slice(0, own.indexOf(':')) : own;
+      return `<div class="q-item q-line ${pcls}${exp}" data-job-id="${esc(j.id)}" data-after="${esc(j.after_job_id||'')}" title="${esc(j.command)}">
+      <div class="q-line-main">
+        <span class="prio ${pcls}" title="${esc(phelp)}">${pc}</span>
+        <span class="q-line-name">${esc(label)}</span>
+        <span class="q-line-size">${esc(size)}</span>
+        <span class="q-line-wait">${fmtDur(waited)}</span>
+        ${short ? `<span class="q-line-why" title="${esc(own)}">${esc(short)}</span>` : ''}
+      </div>
+      <div class="q-detail">
+        ${who ? `<div class="q-detail-who">${esc(who)}</div>` : ''}
+        <div class="q-detail-why">${esc(why)}</div>
+      </div>
+      <div class="cmd-full">${esc(j.command)}</div>
+    </div>`;
+    }
+    const proj = projTag(j, label, who);
+    return `<div class="q-item ${pcls}${exp}" data-job-id="${esc(j.id)}" data-after="${esc(j.after_job_id||'')}" title="${esc(j.command)}">
+      <div class="block-top">
+        <span class="block-title-wrap"><span class="block-kind">${esc(label)}</span>${proj}</span>
+        <span class="prio ${pcls}" title="${esc(phelp)}">${pc}</span>
+      </div>
+      ${who ? `<div class="block-sub">${esc(who)}</div>` : ''}
+      <div class="block-meta"><span>${esc(size)}</span><span>wait ${fmtDur(waited)}</span></div>
+      ${own ? `<span class="chain-tag">${esc(own)}</span>` : `<div class="q-detail"><div class="q-detail-why">${esc(why)}</div></div>`}
+      <div class="cmd-full">${esc(j.command)}</div>
+    </div>`;
+  }).join('');
 }
 
 // setHTML redraws el only when its content changed, and never while someone
@@ -2089,33 +2208,7 @@ function render(st) {
   document.getElementById('board').classList.toggle('no-queue', !queued.length);
 
   const qEl = document.getElementById('q-list');
-  setHTML(qEl, queued.length ? queued.map(j => {
-    const pc = prioCode[j.priority] || 'P1';
-    const pcls = prioCls[j.priority] || 'p1';
-    const phelp = prioHelp[j.priority] || '';
-    const cores = (j.needs && j.needs.cores) || 1;
-    const mem = (j.needs && j.needs.mem_mb) || 512;
-    const waited = j.created_at ? Math.max(0, (nowMs - Date.parse(j.created_at)) / 1000) : 0;
-    const why = j.wait_reason || (j.after_job_id ? ('after ' + j.after_job_id.slice(-8)) : 'waiting');
-    const feats = (j.needs && j.needs.features) || [];
-    const reqStr = `${cores}c · ${fmtMem(mem)}${feats.length ? ' · ' + feats.join(',') : ''}`;
-    const pin = pinExplain(j);
-    const who = whoLine(j);
-    const label = cleanName(j);
-    const proj = projTag(j, label, who);
-    const exp = expandedJobs.has(j.id) ? ' expanded' : '';
-    return `<div class="q-item ${pcls}${exp}" data-job-id="${esc(j.id)}" data-after="${esc(j.after_job_id||'')}" title="${esc(j.command)}">
-      <div class="block-top">
-        <span class="block-title-wrap"><span class="block-kind">${esc(label)}</span>${proj}</span>
-        <span class="prio ${pcls}" title="${esc(phelp)}">${pc}</span>
-      </div>
-      ${who ? `<div class="block-sub">${esc(who)}</div>` : ''}
-      <div class="block-meta"><span>${esc(reqStr)}</span><span>wait ${fmtDur(waited)}</span></div>
-      ${pin ? `<span class="pin-tag">${esc(pin)}</span>` : ''}
-      <span class="chain-tag">${esc(why)}</span>
-      <div class="cmd-full">${esc(j.command)}</div>
-    </div>`;
-  }).join('') : `<div class="tl-empty">Queue empty</div>`);
+  setHTML(qEl, queued.length ? renderQueue(queued, nowMs) : `<div class="tl-empty">Queue empty</div>`);
 
   document.querySelectorAll('.q-item[data-job-id]').forEach(el => {
     el.onclick = () => {

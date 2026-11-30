@@ -55,7 +55,7 @@ func TestDashboardMobileNoHorizontalOverflow(t *testing.T) {
 	// Seed realistic fleet + telemetry + running/queued/recent jobs so mobile layout is fully exercised.
 	flow := model.Machine{
 		Name: "flow", Hostname: "flow", SSHHost: "flow.local", OS: "linux", Arch: "amd64",
-		Cores: 12, CPUUsePct: 42, Load1: 5.4, MemTotalMB: 32768, MemAvailMB: 24000, FreeDiskGB: 400, Online: true,
+		Cores: 12, CPUUsePct: 90, Load1: 5.4, MemTotalMB: 32768, MemAvailMB: 24000, FreeDiskGB: 400, Online: true,
 		Docker: &model.DockerEngine{Platform: "linux/amd64", CPUs: 12, MemMB: 31736, Compose: true},
 		Power:  &power.Info{Wakeable: true, CanSuspend: true, MAC: "30:c5:99:a8:ed:44", Broadcast: "192.168.8.255"}, AutoSleep: true,
 		// Two cards: the NVIDIA module as before, and an AMD one with its
@@ -163,12 +163,47 @@ func TestDashboardMobileNoHorizontalOverflow(t *testing.T) {
 		if s.container {
 			j.Container = &model.Container{Source: "Dockerfile"}
 		}
+		if s.id == "flow-b" {
+			// What flow's lane already says: the machine, its OS and arch.
+			j.Needs.Features = []string{"on:flow", "amd64", "linux"}
+		}
 		_ = c.store.SaveJob(j)
 	}
 	_ = c.store.SaveJob(model.Job{
 		ID: "20261129-033000-q1", Project: "chatwithwork", Kind: "Chat with Work: unit tests, shard 2/2",
 		Command: "script/takt-ci shard-unit 1 2", RequestedBy: "Antigravity", Priority: model.PriorityCheck,
 		State: model.StateQueued, Needs: model.Needs{Cores: 4, MemMB: 4096}, CreatedAt: now.Add(-30 * time.Second),
+	})
+	// The coordinator's machine is chalk, full like flow: container jobs
+	// that fit neither wait for the same room, which the queue says once.
+	if local, ok, _ := c.store.GetMachine("local"); ok {
+		local.Hostname, local.Online, local.Cores, local.CPUUsePct = "chalk", true, 4, 90
+		local.MemTotalMB, local.MemAvailMB = 16384, 12000
+		local.Docker = &model.DockerEngine{Platform: "linux/amd64", CPUs: 4, MemMB: 16384}
+		_ = c.store.UpsertMachine(local)
+	}
+	shared := []struct {
+		id, kind, who, dir, project string
+		cores, mem                  int
+	}{
+		{"q-s1", "takt: queue cleanup check", "Claude Code (w1:pBZ)", "/home/carmine/Code/takt/.claude/worktrees/agent-ad884088a6a325bee", "agent-ad884088a6a325bee", 8, 12288},
+		{"q-s2", "Chat with Work: system tests, shard 1/4", "Codex", "/home/carmine/Work/chatwithwork", "chatwithwork", 6, 8192},
+		{"q-s3", "RubyLLM: full suite", "Claude Code (w2:aZ9)", "/home/carmine/Code/ruby_llm", "ruby_llm", 8, 6144},
+	}
+	for i, s := range shared {
+		_ = c.store.SaveJob(model.Job{
+			ID: "20261129-033000-" + s.id, Project: s.project, Kind: s.kind, RequestedBy: s.who, WorkDir: s.dir,
+			Command: "script/check", SnapshotRef: "refs/takt/snap-" + s.id, Container: &model.Container{Source: "Dockerfile"},
+			Priority: model.PriorityCheck, State: model.StateQueued, Needs: model.Needs{Cores: s.cores, MemMB: s.mem},
+			CreatedAt: now.Add(-time.Duration(7+i) * time.Minute),
+		})
+	}
+	// Takt's canary, pinned to flow by the operator.
+	_ = c.store.SaveJob(model.Job{
+		ID: "20261129-033000-q-canary", Project: "takt", Kind: "takt: deploy canary", RequestedBy: "takt deploy",
+		Command: "takt canary-job", SnapshotRef: "refs/takt/snap-canary", Container: &model.Container{Source: "Dockerfile"},
+		Priority: model.PriorityShip, State: model.StateQueued, PinMachine: "flow",
+		Needs: model.Needs{Cores: 6, MemMB: 4096, Features: []string{"on:flow"}}, CreatedAt: now.Add(-3 * time.Minute),
 	})
 	_ = c.store.SaveJob(model.Job{
 		ID: "20261129-033000-done1", Project: "chatwithwork", Kind: "Chat with Work: lint & security",
@@ -326,7 +361,44 @@ document.getElementById('f').addEventListener('load', () => {
           && /NVIDIA GeForce RTX 3090/.test(hdrs) && /AMD Radeon RX 570 · gfx803/.test(hdrs);
       })(),
       cTags: tagsOf('20261129-033000-run1') + '|' + tagsOf('20261129-033000-flow-b'),
+      fullMeta: (() => {
+        const r = fd.querySelector('.lane[data-machine="flow"] .jrow[data-job-id="20261129-033000-flow-b"] .jrow-meta');
+        return r ? r.textContent.replace(/\s+/g, ' ').trim() : 'missing';
+      })(),
+      cRunMachine: (() => {
+        const r = compact.querySelector('.c-jrow[data-job-id="20261129-033000-run1"] .jrow-meta strong');
+        return r ? r.textContent : 'missing';
+      })(),
+      queue: (() => {
+        const q = fd.getElementById('q-list');
+        const card = (id) => q.querySelector('.q-item[data-job-id="20261129-033000-' + id + '"]');
+        const sharedIds = ['q-s1', 'q-s2', 'q-s3'];
+        const rooms = [...q.querySelectorAll('.q-room')];
+        const lines = [...q.querySelectorAll('.q-line')];
+        return {
+          rooms: rooms.length, roomText: rooms[0] ? rooms[0].textContent.replace(/\s+/g, ' ').trim() : '',
+          sharedCards: sharedIds.filter(id => card(id)).length,
+          sharedOwnWhy: sharedIds.filter(id => card(id) && shown(card(id).querySelector('.chain-tag, .q-line-why'))).length,
+          canary: card('q-canary') ? card('q-canary').innerText : 'missing',
+          more: /more\)/.test(q.textContent),
+          worktree: card('q-s1') ? card('q-s1').textContent.replace(/\s+/g, ' ') : 'missing',
+          items: q.querySelectorAll('.q-item').length, lines: lines.length,
+          tallLines: lines.filter(l => l.getBoundingClientRect().height > 30).map(l => l.textContent.replace(/\s+/g, ' ').trim()),
+        };
+      })(),
     };
+    // A compact queue line expands to its requester, full reason and command.
+    let qExpandOK = false;
+    const qLine = fd.querySelector('#q-list .q-line[data-job-id="20261129-033000-q-s1"]');
+    if (qLine) {
+      const hidden = !shown(qLine.querySelector('.q-detail')) && !shown(qLine.querySelector('.cmd-full'));
+      qLine.click();
+      qExpandOK = hidden && qLine.classList.contains('expanded') && shown(qLine.querySelector('.q-detail-who'))
+        && /Claude Code \(w1:pBZ\) · takt/.test(qLine.querySelector('.q-detail-who').textContent)
+        && shown(qLine.querySelector('.q-detail-why')) && shown(qLine.querySelector('.cmd-full'));
+      qLine.click();
+    }
+    res.qExpandOK = qExpandOK;
     // Clicks change what is shown, so they come after the checks above.
     // Open mac-studio's card, then check again after its fix took: the
     // card closes and the Auto-sleep toggle takes its place.
@@ -458,6 +530,21 @@ func measure(t *testing.T, chromeBin, base, view string, width int, theme string
 		CStatesOK    bool     `json:"cStatesOK"`
 		CTags        string   `json:"cTags"`
 		GPUOK        bool     `json:"gpuOK"`
+		FullMeta     string   `json:"fullMeta"`
+		CRunMachine  string   `json:"cRunMachine"`
+		QExpandOK    bool     `json:"qExpandOK"`
+		Queue        struct {
+			Rooms        int      `json:"rooms"`
+			RoomText     string   `json:"roomText"`
+			SharedCards  int      `json:"sharedCards"`
+			SharedOwnWhy int      `json:"sharedOwnWhy"`
+			Canary       string   `json:"canary"`
+			More         bool     `json:"more"`
+			Worktree     string   `json:"worktree"`
+			Items        int      `json:"items"`
+			Lines        int      `json:"lines"`
+			TallLines    []string `json:"tallLines"`
+		} `json:"queue"`
 	}
 	if err := json.Unmarshal([]byte(strings.ReplaceAll(rest[:end], "&amp;", "&")), &m); err != nil {
 		t.Fatalf("parse overflow-result %q: %v", rest[:end], err)
@@ -547,6 +634,41 @@ func measure(t *testing.T, chromeBin, base, view string, width int, theme string
 		if m.CTags != "here,browser|" {
 			t.Errorf("compact job tags in %s: %q, want \"here,browser|\" (exceptions only)", at, m.CTags)
 		}
+	}
+	// The queue: the room every machine lacks said once, each job only
+	// what is its own, the canary's machine named once, and the worktree's
+	// project instead of the worktree.
+	q := m.Queue
+	if q.Rooms != 1 || !strings.HasPrefix(q.RoomText, "Waiting for room: chalk: 0 of 4 cores free") || !strings.Contains(q.RoomText, "flow: 2 of 12 cores free") {
+		t.Errorf("queue in %s: %d shared lines, %q, want one naming chalk and flow", at, q.Rooms, q.RoomText)
+	}
+	if q.SharedCards != 3 || q.SharedOwnWhy != 0 {
+		t.Errorf("queue in %s: %d of 3 jobs waiting for the shared room, %d repeat it", at, q.SharedCards, q.SharedOwnWhy)
+	}
+	if n := strings.Count(q.Canary, "flow"); n != 1 || !strings.Contains(q.Canary, "waits for flow") || strings.Contains(q.Canary, "operator") {
+		t.Errorf("canary in %s names flow %d times: %q", at, n, q.Canary)
+	}
+	if q.More {
+		t.Errorf("queue in %s still says \"+N more\"", at)
+	}
+	if !strings.Contains(q.Worktree, "· takt") || strings.Contains(q.Worktree, "agent-ad88") {
+		t.Errorf("worktree job in %s: %q, want the project takt, not the worktree", at, q.Worktree)
+	}
+	if strings.Contains(m.FullMeta, "amd64") || strings.Contains(m.FullMeta, "on:flow") || strings.Contains(m.FullMeta, "linux") {
+		t.Errorf("flow's job row in %s repeats what the lane says: %q", at, m.FullMeta)
+	}
+	if view == "compact" {
+		if q.Lines != 5 || q.Items != 5 || len(q.TallLines) > 0 {
+			t.Errorf("compact queue in %s: %d lines of %d jobs, taller than one line: %q", at, q.Lines, q.Items, q.TallLines)
+		}
+		if !m.QExpandOK {
+			t.Errorf("clicking a compact queue line in %s didn't show its requester, full reason and command", at)
+		}
+		if m.CRunMachine != "chalk" {
+			t.Errorf("compact running job on the coordinator's machine in %s says %q, want chalk", at, m.CRunMachine)
+		}
+	} else if q.Lines != 0 || q.Items != 5 {
+		t.Errorf("full queue in %s: %d cards, %d compact lines", at, q.Items, q.Lines)
 	}
 	if !m.CheckOK {
 		t.Errorf("in %s, opening mac-studio's card and checking again after the fix didn't close it and show the Auto-sleep toggle", at)
