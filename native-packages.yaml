@@ -1,4 +1,7 @@
-# Binary packages (DEB, RPM), AUR recipe, and Homebrew formula for Takt.
+# Takt's packages: DEB, RPM, Arch and Alpine packages for Linux, a per-user
+# Windows Installer package (built and signed on Windows), and the AUR and
+# Homebrew recipes. The release workflow builds the archives these start
+# from (script/release-build). PACKAGING.md has the release steps.
 ---
 schema: 1
 tool:
@@ -33,6 +36,14 @@ nfpm:
     dst: "/usr/share/doc/takt/README.md"
     file_info:
       mode: 420
+# Windows programs and installers are signed through Azure Artifact Signing
+# as PlentyLabs when the windows-signing environment provides the account
+# (PACKAGING.md, "Windows signing").
+windows:
+  signing:
+    provider: azure-artifact-signing
+    description: Takt
+    publisher: PlentyLabs UG (haftungsbeschränkt) & Co. KG
 targets:
   linux-amd64:
     platform: linux
@@ -58,6 +69,28 @@ targets:
     input:
       local: dist/takt_@VERSION@_linux_arm64.tar.gz
       release_asset: takt_@VERSION@_linux_arm64.tar.gz
+  # The Windows Installer packages build on Windows, from the signed
+  # programs the release workflow staged.
+  windows-amd64:
+    platform: windows
+    arch: amd64
+    formats: [msi]
+    input:
+      kind: directory
+      local: dist/windows-amd64
+    native:
+      command: [powershell, -NoProfile, -File, packaging/windows/msi.ps1, '@PAYLOAD@', '@PACKAGE@', '@VERSION@']
+      output: 'takt-@TAG@-windows-amd64.msi'
+  windows-arm64:
+    platform: windows
+    arch: arm64
+    formats: [msi]
+    input:
+      kind: directory
+      local: dist/windows-arm64
+    native:
+      command: [powershell, -NoProfile, -File, packaging/windows/msi.ps1, '@PAYLOAD@', '@PACKAGE@', '@VERSION@']
+      output: 'takt-@TAG@-windows-arm64.msi'
 release:
   repository: crmne/takt
   checksums: checksums.txt
@@ -83,7 +116,6 @@ assets:
 templates:
   arch/takt-bin/PKGBUILD: packaging/arch/takt-bin/PKGBUILD.in
   homebrew/Formula/takt.rb: packaging/homebrew/takt.rb.in
-  scoop/bucket/takt.json: packaging/scoop/takt.json.in
 repositories:
   aur-bin:
     group: aur

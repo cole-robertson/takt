@@ -51,7 +51,4 @@ Then `takt run test` runs it; `takt run -- <command>` still runs anything.
 
 ## Build from source
 
-```sh
-script/check   # gofmt, vet and build for Linux, macOS and Windows, then go test
-CGO_ENABLED=0 go build -o ~/.local/bin/takt ./cmd/takt
-```
+See [CONTRIBUTING.md](CONTRIBUTING.md), which also has the release steps.
