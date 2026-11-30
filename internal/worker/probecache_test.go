@@ -4,6 +4,8 @@ import (
 	"reflect"
 	"testing"
 	"time"
+
+	"takt.now/takt/internal/power"
 )
 
 func TestLoadStaticProbeServesFreshCache(t *testing.T) {
@@ -56,5 +58,39 @@ func TestParsePSSnapshot(t *testing.T) {
 	}
 	if rows[0].CPUPct != 12.5 || rows[0].RSSKB != 2048 || rows[0].Comm != "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" {
 		t.Fatalf("row 0: %+v", rows[0])
+	}
+}
+
+// Installing the polkit rule on a joined machine must show up without
+// restarting its worker: power is read again once its reading is
+// PowerProbeTTL (2 minutes) old, and at once when the coordinator asks to
+// check again.
+func TestPowerIsDetectedAgainAfterItsTTLAndOnCheckAgain(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("TAKT_PROBE_NO_CACHE", "")
+	if PowerProbeTTL > 2*time.Minute {
+		t.Fatalf("power is reused for %v; read it again at least every 2 minutes", PowerProbeTTL)
+	}
+	canSuspend, calls := false, 0
+	defer func(orig func() *power.Info) { detectPower = orig }(detectPower)
+	detectPower = func() *power.Info {
+		calls++
+		return &power.Info{Wakeable: true, MAC: "30:c5:99:a8:ed:44", CanSuspend: canSuspend}
+	}
+	if p := loadPower(false); p.CanSuspend || calls != 1 {
+		t.Fatalf("first reading: %+v after %d detections", p, calls)
+	}
+	canSuspend = true // the polkit rule went in
+	if p := loadPower(false); p.CanSuspend || calls != 1 {
+		t.Fatalf("a fresh reading wasn't reused: %+v after %d detections", p, calls)
+	}
+	if p := loadPower(true); !p.CanSuspend || calls != 2 {
+		t.Fatalf("check again didn't detect again: %+v after %d detections", p, calls)
+	}
+	canSuspend = false
+	defer func(orig time.Duration) { PowerProbeTTL = orig }(PowerProbeTTL)
+	PowerProbeTTL = 0
+	if p := loadPower(false); p.CanSuspend || calls != 3 {
+		t.Fatalf("a reading past its TTL was reused: %+v after %d detections", p, calls)
 	}
 }

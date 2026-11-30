@@ -33,7 +33,6 @@ type staticProbe struct {
 	At       time.Time           `json:"at"`
 	Features []string            `json:"features"`
 	Docker   *model.DockerEngine `json:"docker,omitempty"`
-	Power    *power.Info         `json:"power,omitempty"`
 }
 
 func staticProbeCachePath() string {
@@ -74,7 +73,6 @@ func computeStaticProbe() staticProbe {
 		Key:      staticProbeKey(),
 		At:       time.Now(),
 		Features: features,
-		Power:    power.Detect(),
 	}
 }
 
@@ -156,4 +154,50 @@ func startStaticProbeRefresh() {
 	if cmd.Start() == nil {
 		_ = cmd.Process.Release()
 	}
+}
+
+// Power settings change under a running worker: someone installs the polkit
+// rule or turns Wake-on-LAN on, and Takt must see it without a restart. So
+// power is detected apart from the static probe, again whenever its result
+// is older than PowerProbeTTL (a few quick commands), and at once when the
+// coordinator asks to check again.
+
+// PowerProbeTTL is how long a power reading is reused.
+var PowerProbeTTL = 2 * time.Minute
+
+// detectPower is power.Detect; tests replace it.
+var detectPower = power.Detect
+
+type powerProbe struct {
+	At    time.Time   `json:"at"`
+	Power *power.Info `json:"power,omitempty"`
+}
+
+func powerProbeCachePath() string {
+	return filepath.Join(filepath.Dir(staticProbeCachePath()), "probe-power.json")
+}
+
+// loadPower returns this machine's power settings: the cached reading while
+// it is fresh, else (or when fresh is set) a new one.
+func loadPower(fresh bool) *power.Info {
+	path := powerProbeCachePath()
+	if !fresh && os.Getenv("TAKT_PROBE_NO_CACHE") != "1" {
+		if raw, err := os.ReadFile(path); err == nil {
+			var pp powerProbe
+			if json.Unmarshal(raw, &pp) == nil && pp.Power != nil {
+				if age := time.Since(pp.At); age >= 0 && age < PowerProbeTTL {
+					return pp.Power
+				}
+			}
+		}
+	}
+	info := detectPower()
+	if raw, err := json.Marshal(powerProbe{At: time.Now(), Power: info}); err == nil {
+		_ = os.MkdirAll(filepath.Dir(path), 0o755)
+		tmp := fmt.Sprintf("%s.%d.tmp", path, os.Getpid())
+		if os.WriteFile(tmp, raw, 0o600) == nil {
+			_ = os.Rename(tmp, path)
+		}
+	}
+	return info
 }

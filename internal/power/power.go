@@ -32,12 +32,15 @@ func (i *Info) WhyNot() string {
 	switch {
 	case i == nil:
 		return "its worker doesn't report whether it can sleep (update it)"
-	case !i.Wakeable:
-		return fmt.Sprintf("it can't be woken over the network: %s. Fix: %s", i.Reason, i.Fix)
-	case !i.CanSuspend:
-		return "its worker can't put it to sleep without a password. Fix: " + i.SuspendFix
 	}
-	return ""
+	var why []string
+	if !i.Wakeable {
+		why = append(why, fmt.Sprintf("it can't be woken over the network: %s. Fix: %s", i.Reason, i.Fix))
+	}
+	if !i.CanSuspend {
+		why = append(why, "its worker can't put it to sleep without a password. Fix: "+i.SuspendFix)
+	}
+	return strings.Join(why, "; and ")
 }
 
 // MagicPacket is the Wake-on-LAN packet for mac: six 0xff bytes, then the

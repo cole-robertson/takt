@@ -69,7 +69,11 @@ type ExecResult struct {
 }
 
 // Probe collects live machine specs, free memory, PSI, GPUs, and features.
-func Probe(name, sshHost string) model.Machine {
+func Probe(name, sshHost string) model.Machine { return ProbeWith(name, sshHost, false) }
+
+// ProbeWith is Probe; freshPower detects the power settings again now
+// instead of reusing a reading up to PowerProbeTTL old ("check again").
+func ProbeWith(name, sshHost string, freshPower bool) model.Machine {
 	hostShort := ""
 	if h, err := os.Hostname(); err == nil {
 		hostShort = strings.Split(h, ".")[0]
@@ -114,8 +118,8 @@ func Probe(name, sshHost string) model.Machine {
 		sp := loadStaticProbe()
 		m.Features = append([]string(nil), sp.Features...)
 		m.Docker = sp.Docker
-		m.Power = sp.Power
 	})
+	prof.step("power", func() { m.Power = loadPower(freshPower) })
 	prof.step("readiness", func() { m.Readiness = readiness(m) })
 	if len(m.GPUs) > 0 {
 		m.Features = append(m.Features, "gpu", "cuda", "nvenc")
@@ -448,14 +452,23 @@ func RunCLI(args []string) int {
 		}
 		return 0
 	case "probe":
-		name, host := "", ""
-		if len(args) > 1 {
-			name = args[1]
+		// takt worker probe [name] [ssh-host] [--fresh-power]
+		name, host, fresh := "", "", false
+		var pos []string
+		for _, a := range args[1:] {
+			if a == "--fresh-power" {
+				fresh = true
+			} else {
+				pos = append(pos, a)
+			}
 		}
-		if len(args) > 2 {
-			host = args[2]
+		if len(pos) > 0 {
+			name = pos[0]
 		}
-		m := Probe(name, host)
+		if len(pos) > 1 {
+			host = pos[1]
+		}
+		m := ProbeWith(name, host, fresh)
 		enc := json.NewEncoder(os.Stdout)
 		_ = enc.Encode(m)
 		return 0
