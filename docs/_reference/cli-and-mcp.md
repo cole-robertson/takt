@@ -1,41 +1,62 @@
 ---
 layout: default
-title: CLI and MCP Reference
+title: CLI and MCP reference
 nav_order: 1
-description: Complete command-line and Model Context Protocol tool reference for Takt.
+description: Every Takt command, the flags of takt run and takt submit, and the MCP tools.
 ---
 
-# CLI and MCP Reference
+# CLI and MCP reference
 
-## CLI commands
+The CLI and the MCP server talk to the coordinator over its Unix socket (`~/.local/state/takt/coord.sock`), so they run on the coordinator's machine.
 
-### Setup and fleet management
+## Setup and fleet
+
+```sh
+takt setup
+```
+
+Sets up this machine as the coordinator: installs and starts the coordinator user service (`systemd --user` on Linux, `launchd` on macOS), sets up the protected `takt.slice` slices on Linux, installs the agent skill, and prints the MCP commands for Claude Code and Codex.
 
 ```sh
 takt init
 ```
 
-Inside a git repository, says how its jobs run (its devcontainer or Dockerfile, or `--here` when it has neither) and writes a commented `takt.yml` when there is none. Outside one, `takt setup` generates `~/.ssh/takt_ed25519` if missing, installs and starts the coordinator user service (`systemd --user` on Linux, `launchd` on macOS), installs `~/.agents/skills/takt/SKILL.md`, and lists hosts from `~/.ssh/config`.
+Inside a git repository: says how its jobs run (its devcontainer or Dockerfile, or `--here` when it has neither) and writes a commented `takt.yml` when there is none.
 
 ```sh
-takt serve
+takt serve [--web 127.0.0.1:7742] [--link :7743]
 ```
 
-Runs the coordinator daemon in the foreground, listening on `~/.local/state/takt/coord.sock` (override with `TAKT_STATE_DIR`).
+Runs the coordinator in the foreground: the Unix socket for the CLI and MCP, the dashboard on `--web`, and the port workers dial in on (`--link`). `TAKT_STATE_DIR` moves its state.
 
 ```sh
-takt add [--name NAME] [--bin-dir DIR] [--deny-features F1,F2] [--max-cores N] [--min-priority P] <ssh-host>
+takt join-command
+takt remove <machine>
 ```
 
-Detects the remote OS and architecture, deploys the matching static `takt` binary to `~/.local/bin/takt`, runs `takt worker probe`, and registers the machine with any machine-side constraints.
+`takt join-command` prints a one-line installer with a fresh token; run it on a machine to join it. `takt remove` revokes a machine's token and cancels its running jobs; its worker uninstalls itself when it next connects. See [Machines](/machines/).
 
 ```sh
 takt machines
 ```
 
-Lists every registered machine with its online/cooldown state, effective cores, live available RAM, and probed features.
+Lists every machine with its state (online, getting ready, asleep since, offline since, waiting for login, cooldown), cores, available memory and features, plus anything it still needs and the command that fixes it.
 
-### Submitting and inspecting jobs
+```sh
+takt sleep <machine>
+takt wake <machine>
+takt machine set <machine> --auto-sleep on|off
+```
+
+Put a machine to sleep, wake it with a Wake-on-LAN packet (waiting up to 3 minutes for it), or let Takt sleep it after 30 idle minutes and wake it when queued work needs it.
+
+```sh
+takt drain
+```
+
+Stops starting new jobs and waits until none are running, so the coordinator is safe to restart.
+
+## Running jobs
 
 ```sh
 takt run [flags] -- <command>
@@ -44,26 +65,32 @@ takt submit [flags] -- <command>
 takt submit [flags] <job>
 ```
 
-`takt submit` returns `<job-id> <state>` immediately. `takt run` submits, blocks until completion, streams the log, and exits with the job's exit code.
+`takt run` submits, waits, prints the log and exits with the job's exit code. If the agent that ran it goes away, the job is cancelled. `takt submit` prints `<job-id> <state>` at once, and the job keeps running on its own.
 
-`<job>` is a job named in the project's [`takt.yml`](/takt-yml/): a single word with no `--` before it, which `takt.yml` defines. Any other word is a command, as always. Flags given win over the job's keys.
+`<job>` is a job named in the project's [`takt.yml`](/takt-yml/): one word with no `--` before it. Any other word is a command. Flags you give win over the job's keys.
+
+If the coordinator can't be reached, `takt run` runs the command on this machine under a memory cap and says so.
 
 | Flag | Default | Description |
 | :--- | :--- | :--- |
-| `--priority` | `check` | Priority class: `ship`, `check`, `explore`, `idle` |
-| `--cores` | `1` | CPU cores reserved |
-| `--mem` | `512M` | RAM reserved (e.g. `512M`, `8G`, `14G`) |
-| `--gpu-mem` | `0` | GPU VRAM reserved in MB |
-| `--feature` | `""` | What the job needs, never a machine: `darwin` (fresh macOS VM), `xcode` or `ios-simulator`, `cuda` or `gpu`, `arm64` or `amd64`. A machine name is refused |
-| `--here` | `false` | Run on this machine in the working directory as it is, in one systemd scope capped at `--mem` (Linux), only for this machine's running services (dev server, local database, a browser against the local app) or attached devices. `--local` and `--feature local` are old spellings |
-| `--exclusive` | `false` | Require the machine to be completely idle |
-| `--kind` | normalized cmd | Job kind key for learned speed and peak-RAM history |
-| `--cwd` | current dir | Working directory on the target machine |
-| `--group` | `""` | Shared group ID for related jobs |
-| `--fail-fast` | `false` | Cancel all active siblings in `--group` on failure |
-| `--supersede` | `""` | Cancel older queued or running jobs with the same key |
-| `--no-cache` | `false` | Skip in-flight deduplication: never attach to an identical running job |
-| `--timeout` | `3600` | Hard timeout in seconds |
+| `--name` | normalized command | The job's name, in history, `takt status` and the dashboard. Repeated names are sized from their past runs |
+| `--priority` | `P1` | `P0` (landing), `P1` (checks), `P2` (explore), `P3` (idle). `ship`, `check`, `explore` and `idle` also work |
+| `--cores` | from history, else 1 | CPU cores to reserve |
+| `--mem` | from history, else 2G | Memory to reserve and cap the job at (`512M`, `8G`) |
+| `--gpu-mem` | `0` | GPU memory in MB |
+| `--feature` | none | What the job needs, comma-separated, never a machine: `darwin` (a fresh macOS VM), `xcode`, `ios-simulator`, `gpu`, `cuda`, `arm64`, `amd64`. A machine name is refused |
+| `--here` | off | Run on this machine, in the working directory as it is, capped at `--mem`. Only for this machine's running services (a dev server, the local database, a browser against the local app) or attached devices. `--local` and `--feature local` are old spellings |
+| `--cwd` | current directory | The directory to run from |
+| `--env` | none | A plain environment variable, `NAME` or `NAME=VALUE` (repeatable). Secrets go in `takt.yml` |
+| `--artifact` | none | A path or glob to copy back to the working directory after the job (repeatable) |
+| `--group` | none | A group ID shared by related jobs |
+| `--fail-fast` | off | When this job fails, cancel the other active jobs in its `--group` |
+| `--supersede` | none | Cancel older queued or running jobs with the same key |
+| `--no-cache` | off | Never join an identical job that is already running |
+| `--exclusive` | off | Run alone on the machine (for benchmarks) |
+| `--timeout` | `3600` | Timeout in seconds |
+
+`--host` is gone: Takt accepts it, ignores it and says so.
 
 ```sh
 takt wait <job-id>
@@ -72,23 +99,38 @@ takt cancel <job-id>
 takt status [--json]
 ```
 
+`takt wait` blocks until a job ends and exits with its exit code. `takt status` shows machines (reserved and real free memory), running and queued jobs with why each waits, submit-to-result p50 and p90, and wasted machine-hours by cause.
+
+## Agent sessions
+
+```sh
+takt protect --self
+takt agent [--name NAME] [--mem-high 12G] [--mem-max 16G] -- <command>
+takt skill install [--agents claude,codex,cursor]
+takt skill print
+```
+
+`takt protect --self` moves the calling agent session into its own scope in `takt-agents.slice` on Linux, so a runaway job is stopped before the session is. `takt agent` starts a command that way. `takt skill install` writes the version-matched skill for your agents.
+
 ## MCP tools
 
-Start the stdio MCP server with `takt mcp`. Every tool description includes the instruction: *Takt queues work across your machines; it never vetoes a task. Submit work and wait for the result rather than skipping verification.*
+Start the stdio MCP server with `takt mcp`. Every tool that runs work says: *Takt queues work across your machines; it never vetoes a task.*
 
-| Tool | Purpose |
+| Tool | What it does |
 | :--- | :--- |
-| `submit` | Queue a job with `command` (or `job`, a job named in the project's `takt.yml`), `work_dir`, `kind`, `cores`, `mem_mb`, `gpu_mem_mb`, `features`, `here`, `exclusive`, `priority`, `group_id`, `fail_fast`, `supersede_key`, `no_cache`, `timeout_sec`. Returns the final result inline if it finishes within 10s, otherwise returns `job_id` and `state`. |
-| `wait` | Block until `job_id` finishes and return exit code, machine, duration, peak RAM, and the last 60 lines of logs. |
-| `status` | Fleet snapshot: machines (reserved vs real free RAM), running and queued jobs, 24h p50/p90 submit-to-result latency, cache/dedupe hits, and wasted machine-hours by cause. |
-| `logs` | Return the last `lines` (default 100) of a job's log. |
-| `cancel` | Cancel a single `job_id` or every job in a `group_id`. |
-| `machines` | List registered machines, probed features, constraints, and live capacity. |
+| `submit` | Queue a job: `command`, or `job` (a job named in `takt.yml`), with `work_dir`, `name`, `cores`, `mem_mb`, `gpu_mem_mb`, `features`, `here`, `priority`, `env`, `artifacts`, `group_id`, `fail_fast`, `supersede_key`, `no_cache`, `exclusive`, `timeout_sec`. Returns the result inline if the job ends within 10 seconds, otherwise `job_id` and `state`. |
+| `wait` | Block until `job_id` ends; returns exit code, machine, duration, peak memory and the last 60 lines of its log. |
+| `status` | Fleet snapshot: machines, running and queued jobs, latency, and wasted machine-hours. |
+| `logs` | The last `lines` (default 100) of a job's log. |
+| `cancel` | Cancel a `job_id`, or every job in a `group_id`. |
+| `machines` | Machines with their features and live resources. |
+| `sleep`, `wake` | Put a machine to sleep, or wake it. |
+| `protect` | Protect the calling agent session, like `takt protect --self`. |
 
-## On-disk layout
+## Files
 
-- `~/.local/bin/takt` (single static binary on coordinator and workers)
-- `~/.ssh/takt_ed25519` and `~/.ssh/takt_ed25519.pub` (dedicated SSH key)
-- `~/.local/state/takt/takt.db` (SQLite WAL database)
-- `~/.local/state/takt/coord.sock` (local Unix socket for CLI and MCP)
-- `~/.local/state/takt/logs/<job-id>.log` (job output logs)
+- `~/.local/bin/takt`: the one binary, on the coordinator and every worker.
+- `~/.local/state/takt/takt.db`: the coordinator's SQLite database.
+- `~/.local/state/takt/coord.sock`: the socket the CLI and MCP use.
+- `~/.local/state/takt/logs/<job-id>.log`: job logs.
+- `~/.local/state/takt/worker.key`: a worker's key for sealed secrets.

@@ -1,59 +1,80 @@
 ---
 layout: default
 title: Design
-nav_order: 4
-description: Four concepts, the pure-function scheduler, native OS limits, SSH-only transport, and the codebase map.
+nav_order: 6
+description: Takt's five concepts, how a job runs, how the scheduler places it, the registry, and the map of the code.
 ---
 
 # Design
 
-Takt is built around four concepts and a single SQLite-backed coordinator. The entire codebase is ~3,500 lines of Go, small enough to read in an afternoon.
+Takt is GitHub CI for your own machines. A job is a command that runs in an isolated image on whichever machine fits it best. Workers dial in to one coordinator, get the job, run it, stream the log back and throw the box away. The coordinator keeps its state in one SQLite database.
 
-## Four concepts
+## Five concepts
 
-### 1. Machine
+- **Job**: a command, its image, the resources it needs (cores, memory, GPU memory), what it runs on (`darwin`, `gpu`, `arm64`...), its secrets, priority and timeout.
+- **Machine**: a worker, with its labels and capacity.
+- **Image**: a container image for Linux jobs, or a Tart VM image for macOS jobs.
+- **Secret**: an environment variable the submitter resolves, sealed to the worker that runs the job, masked in its log.
+- **Cache**: a named per-project volume (package and build caches, and the VOLUMEs an image declares) kept on each machine.
 
-Any host reachable over SSH with `~/.ssh/takt_ed25519` (plus `local` on the coordinator). Probing discovers OS, architecture, CPU cores, total RAM, live `MemAvailable`, Linux PSI `memory.pressure`, GPUs, free disk, and named **features** (`kvm`, `docker`, `cuda`, `nvenc`, `xcode`, `ios-simulator`, `ruby`, `go`, `node`, `local`).
+## How a job runs
 
-Machines can also declare **constraints** (HTCondor-style symmetric policy): `deny_features`, `max_cores`, and `min_priority`. A slow laptop with `--deny-features browser` will never be handed headless Chrome tests.
+1. `takt run` snapshots the working tree as a commit, uncommitted changes included, and pushes it to the coordinator's git store.
+2. Takt picks the image: `takt.yml`'s `image`, else `.devcontainer/`, else a root `Dockerfile`. macOS jobs use a Tart VM image.
+3. The scheduler places the job and sends it over the chosen worker's open connection.
+4. The worker gets the commit from the coordinator and starts the container (or VM) with the job's caches, sidecars, secrets and memory cap. It streams the log and reports the exit code, peak memory and CPU.
+5. Artifacts the job declared come back to the working directory. The box is removed.
 
-### 2. Environment
+Jobs run as a non-root user: the devcontainer's `remoteUser`, else the image's `USER`, else the submitter's uid mapped into the container.
 
-The project's own container image: from its devcontainer or root Dockerfile, built once per machine and keyed by a hash of the Dockerfile and its lockfiles, with compose sidecars and per-project cache volumes. Jobs that need macOS run in a fresh macOS VM, and jobs that need one machine's own services run `--here`, in one systemd scope.
+`--here` is the one way out of isolation. It runs on the submitting machine, in the checkout as it is, in one systemd scope capped at the job's memory. It is for that machine's running services and attached devices only.
 
-### 3. Job
+## Scheduling
 
-A command, working directory, `kind` (for speed and peak-RAM history), resource `needs` (`cores`, `mem_mb`, `gpu_mem_mb`, `features`, `exclusive`), `priority` (`ship`, `check`, `explore`, `idle`), optional `group_id` with `fail_fast`, optional `supersede_key`, and deduplication key.
+1. **Filter.** Keep machines that are online, have the labels the job needs, and have the cores, memory and GPU memory free, counting reservations. A live floor on `MemAvailable` and Linux PSI keeps processes outside Takt safe.
+2. **Spread.** Pick the fitting machine with the most free capacity left after placing the job. Ties go to a machine that isn't the coordinator's, then to one that already has the project's newest image.
+3. **Wake instead of overcommit.** A machine may reserve up to twice its cores while its real CPU use stays under 85%. When the only fitting awake machine would have to overcommit, and an asleep auto-sleep machine takes the job outright, Takt wakes that machine and the job waits for it. If it isn't back within 3 minutes, the job overcommits after all.
+4. **Queue order.** Priority (`P0` to `P3`), then age. A job that can't be placed doesn't hold up later ones that can.
 
-### 4. Queue
+Around that:
 
-One SQLite WAL database on the coordinator (`~/.local/state/takt/takt.db`). Every scheduling tick feeds an immutable snapshot into a pure-function scheduler (`internal/sched`) that returns explicit actions: `Start`, `Nominate`, `Preempt`, `Cancel`.
+- **Sizing.** A job that names no size is sized from its own history of peak memory and cores. A request no machine can ever give is clamped to the most the biggest fitting machine can give, and the job says so.
+- **Retries.** A job killed at its memory cap is retried once with more. A job lost to the infrastructure (a machine dropped, a known crash pattern) is retried once on another machine. Two infrastructure failures in a row put a machine in a short cooldown.
+- **Waste.** A failure in a fail-fast group cancels its siblings on every machine. A newer job with the same supersede key cancels the older one. An identical job already in flight is joined.
+- **Ownership.** When the agent that ran `takt run` goes away, its job is cancelled. `takt submit` jobs are detached and keep running.
 
-## Scheduler rules
+## Workers and transport
 
-1. **Filter:** keep online, non-cooled-down machines whose features, machine-side constraints, unreserved cores/RAM/GPU, live `MemAvailable` floor (requested RAM + 2 GB headroom), and Linux PSI (< 10%) satisfy the job's effective needs (the max of declared RAM and learned historical `memory.peak`).
-2. **Score:** rank feasible machines by measured p50 duration for `(job.kind, machine)` (fastest first), environment warmth, Buildkite-style recency-of-success tie-breaker, and least-allocated spread.
-3. **Reserve atomically:** reservations are updated in memory and SQLite before the SSH command starts. Jobs are never pre-assigned to per-machine queues (late binding).
-4. **Nominate and preempt:** when a `ship` (or aged `check`) job has no feasible machine, pick the machine where preempting lower-class preemptible jobs loses the **least elapsed work** (newest victim first), nominate that machine atomically so nothing steals the slot, and pause victims (`cgroup.freeze` + `memory.reclaim` on Linux) or requeue them.
-5. **Backfill with p80 windows:** while a head-of-line job waits on a nominated machine, smaller waiting jobs may run there only if their measured p80 duration fits before the nominated start time.
-6. **Infrastructure retries and cooldown:** signal exits (137/143), SSH drops, timeouts, and crash patterns (`invalid session id`, `condition was not met`) retry once on a different machine. Two consecutive infrastructure failures put a machine into a 2-minute cooldown.
+Takt doesn't use SSH. `takt join-command` prints a line that installs `takt` from the coordinator and joins the machine with a token. The worker then dials the coordinator over TLS, pinned to the coordinator's key, and keeps one connection open for jobs, code, logs, telemetry and images. Workers open no ports. See [Machines](/machines/).
 
-## Native resource enforcement
+## Registry
 
-- **Linux:** `systemd-run --user --scope --slice=takt-jobs.slice` with `MemoryMax` and `CPUWeight`. Peak RAM is read from `memory.peak`. Preemption freezes via `cgroup.freeze` and pushes pages to swap with `memory.reclaim`.
-- **macOS:** `taskpolicy -b` for lower-priority classes (`explore`, `idle`) and process-tree RSS tracking.
-- **Transport:** `golang.org/x/crypto/ssh` with a dedicated key (`~/.ssh/takt_ed25519`), keepalives, and `.local` mDNS resolution with `CGO_ENABLED=0`. No worker daemons, no open ports, no TLS PKI.
+The coordinator serves a container registry on the workers' TLS port. The first machine that needs an image builds it and pushes it as `takt/<project>:<hash>-<arch>`, where the hash covers the Dockerfile, its lockfiles and the files it copies. Other machines of the same architecture pull it. Workers reach the registry through a local proxy over their own connection, so Docker needs no registry setup.
 
-## Reading the codebase in an afternoon
+If the registry doesn't answer or a pull fails, the worker builds the image itself. Pushing never holds up the job. The registry keeps the newest 3 tags per project and architecture.
 
-| Package | Responsibility |
+## Secrets
+
+The submitter resolves each secret, seals the values with the public key of the worker the job lands on (a NaCl sealed box), and only that worker opens them. The coordinator stores sealed blobs only, and keeps them across a restart until the job ends. Values are masked in the job's log and never reach the database, status or MCP output. See [Code shipping and secrets](/code-and-secrets/).
+
+## Reading the code
+
+| Package | What it does |
 | :--- | :--- |
-| `internal/model` | Four concepts (`Machine`, `Environment`, `Job`, `StatusSummary`) and enums |
-| `internal/store` | Pure-Go SQLite (`modernc.org/sqlite`) schema, CRUD, p50/p80/peak RAM history, pass cache |
-| `internal/sched` | Pure-function scheduler: filter, score, nominate/preempt, p80 backfill, fail-fast, dedupe |
-| `internal/worker` | Local/remote probe, Linux systemd/cgroup v2 and macOS exec/freeze/stop |
-| `internal/ssh` | Dedicated-key SSH pool, mDNS fallback, binary deployment, remote exec |
-| `internal/coord` | Coordinator loop, Unix socket JSON API, supervision, infra retries, push waiters |
-| `internal/mcp` | Official Go MCP SDK server bridging tools to the coordinator socket |
-| `internal/install` | `takt init` (SSH key, systemd/launchd service, agent skill, SSH host discovery) |
-| `cmd/takt` | CLI flag parsing and dispatch |
+| `cmd/takt` | CLI flags and dispatch |
+| `internal/coord` | Coordinator: the Unix socket API, the worker links, placement loop, retries, the installer, sleep and wake, the dashboard |
+| `internal/sched` | Pure-function scheduler: filter, spread, wake, sizing, fail-fast, supersede, dedupe |
+| `internal/store` | SQLite schema, jobs, machines, history |
+| `internal/worker` | The worker service: probe, containers, Tart VMs, `--here` scopes, telemetry, readiness |
+| `internal/link` | The worker connection protocol |
+| `internal/registry` | The built-in image registry |
+| `internal/container` | Finding a project's image and sidecars |
+| `internal/gitship` | Working-tree snapshots and code transport |
+| `internal/secrets` | Sealing and opening secrets |
+| `internal/config` | `takt.yml` and `takt.toml` |
+| `internal/power` | Wake-on-LAN and sleep |
+| `internal/protect` | Protected agent sessions (`takt protect`, `takt agent`) |
+| `internal/mcp` | The MCP server |
+| `internal/install` | `takt setup`, services, the agent skill |
+
+The full design record, with what changed in v2 and why, is [`docs/v2.md`](https://github.com/crmne/takt/blob/main/docs/v2.md).

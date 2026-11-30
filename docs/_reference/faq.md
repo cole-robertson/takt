@@ -2,10 +2,10 @@
 layout: default
 title: FAQ
 nav_order: 3
-description: Common questions about Windows, Docker, Nomad, security, and architecture choices.
+description: Common questions about Nomad, Docker, Windows, security, and architecture choices.
 ---
 
-# Frequently Asked Questions
+# Frequently asked questions
 
 ## Why the name?
 
@@ -15,7 +15,7 @@ description: Common questions about Windows, Docker, Nomad, security, and archit
 
 Takt and Nomad now have a similar shape: a coordinator, a worker on every machine that dials in, containers and VMs, and placement by what a job needs. Nomad is the more mature system, with highly available servers, ACLs, a web UI and years of production use. Takt is built for a different fleet: the laptops, workstations and Macs your agents already work on, rather than servers set aside for jobs.
 
-1. **Placement on real use.** Nomad places jobs by the resources they ask for. Agents ask for far more than they use, so a fleet scheduled by asks sits mostly idle. Takt learns each kind of job's real CPU and peak memory, places on what machines are actually using, and refuses a job that asks for more memory than any machine has.
+1. **Placement on real use.** Nomad places jobs by the resources they ask for. Agents ask for far more than they use, so a fleet scheduled by asks sits mostly idle. Takt learns each kind of job's real CPU and peak memory, places on what machines are actually using, and runs a job that asks for more than any machine has with the most one can give.
 2. **Sessions come first.** On a machine where people and agents work, Takt runs agent sessions in a protected systemd slice and every job in its own capped scope in a slice that is reclaimed first, so memory pressure stops a job, never a session. Nomad caps each task, but it assumes the machine belongs to it.
 3. **Machines that sleep.** Takt puts idle machines to sleep, wakes them with Wake-on-LAN when queued work needs them, and shows them as asleep rather than offline. To Nomad, a sleeping machine is a lost node.
 4. **Macs.** Takt runs every macOS job in a fresh Tart VM and Linux containers in a Linux VM it starts on demand, on a stock Mac with FileVault on. Nomad has no Tart driver.
@@ -26,24 +26,24 @@ Takt and Nomad now have a similar shape: a coordinator, a worker on every machin
 
 Yes, always: most projects already have a Dockerfile or a devcontainer, so Takt runs each job in that image instead of asking every machine to install the project's tools. A Mac takes Linux jobs in a Linux VM of its own, and Mac builds that need macOS or Xcode in a fresh macOS VM. The one exception is `--here`, for jobs that need this machine's own running services or devices: it runs in the checkout as it is, in a systemd scope capped at the job's memory. See the [`takt.yml` reference](/takt-yml/).
 
-## What about Windows and FreeBSD?
+## What about Windows?
 
-0.1.0 ships static binaries for Linux (`amd64`, `arm64`), macOS (`amd64`, `arm64`), Windows (`amd64`, `arm64`), and FreeBSD (`amd64`, `arm64`).
+Windows machines can't run jobs yet, and jobs that ask for `windows` are refused. The plan is Windows-native jobs in a fresh VM per job on Linux KVM hosts, the way macOS jobs run in Tart VMs. Until then, cross-compile Windows builds in a Linux image (for example with `cargo-xwin`).
 
-On Windows, the client and SSH worker run natively over Windows OpenSSH Server and enforce memory limits and process-tree teardown with Windows Job Objects (`JOB_OBJECT_LIMIT_JOB_MEMORY` and `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`). Install with `irm https://takt.now/install.ps1 | iex` or Scoop.
+The coordinator and workers run on Linux and macOS.
 
-The coordinator service currently requires a Unix domain socket and runs on Linux (`systemd --user`) and macOS (`launchd`). Running the coordinator itself on Windows is planned for a later release.
+## How does Takt handle security?
 
-## How does Takt handle security and SSH keys?
-
-- `takt init` generates a dedicated Ed25519 key (`~/.ssh/takt_ed25519`) separate from your personal or hardware-backed keys, so a locked password manager never stalls your build fleet.
-- Workers run **no daemon** and open **no new network ports**. Everything travels over standard SSH (LAN, Tailscale, WireGuard, or VPN).
-- The coordinator's local API listens only on a `0600` Unix domain socket (`~/.local/state/takt/coord.sock`), never on TCP.
+- A machine joins with a one-time token from `takt join-command`. Its installer is downloaded from the coordinator over TLS pinned to the coordinator's key.
+- Workers dial out to the coordinator over that pinned TLS connection and open no ports. Takt uses no SSH and no SSH keys.
+- `takt remove` revokes a machine's token; the worker uninstalls itself when it next connects.
+- The CLI and MCP reach the coordinator through a `0600` Unix socket (`~/.local/state/takt/coord.sock`), never over TCP.
+- Secrets are sealed to the one worker that runs the job. See [Code shipping and secrets](/code-and-secrets/).
 
 ## Why Go and SQLite?
 
-Go compiles a single static binary (`CGO_ENABLED=0`) for every target OS and architecture from one machine, ships a mature SSH client (`golang.org/x/crypto/ssh`) and official MCP SDK, and pairs cleanly with pure-Go SQLite (`modernc.org/sqlite`). There is no external database server to install or maintain, and the entire codebase stays small enough to read in an afternoon.
+Go builds one static binary (`CGO_ENABLED=0`) for every OS and architecture from one machine, and has an official MCP SDK. Pure-Go SQLite (`modernc.org/sqlite`) means no database server to install or run.
 
 ## Does Takt replace a merge queue?
 
-No. Takt is the execution layer beneath your landing queue or CI scripts. Your merge queue submits batches to Takt at `ship` priority with `group_id` and `fail_fast: true`, while coding agents submit their own checks at `check` priority.
+No. Takt is the execution layer beneath your landing queue or CI scripts. Your merge queue submits batches to Takt at `P0` priority with `group_id` and `fail_fast: true`, while coding agents submit their own checks at `P1`.
