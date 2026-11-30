@@ -1335,10 +1335,10 @@ function renderEventLog(st) {
   document.getElementById('log-count').textContent = `${filtered.length} ${logFilterState === 'failed' ? 'failed' : logFilterState === 'all' ? 'recent' : logFilterState} of the last ${recent.length} jobs`;
   const tbody = document.getElementById('log-tbody');
   if (!filtered.length) {
-    tbody.innerHTML = `<tr><td colspan="8" style="color:var(--muted)">No matching jobs</td></tr>`;
+    setHTML(tbody, `<tr><td colspan="8" style="color:var(--muted)">No matching jobs</td></tr>`);
     return;
   }
-  tbody.innerHTML = filtered.map(j => {
+  setHTML(tbody, filtered.map(j => {
     const t = fmtHHMMSS(j.ended_at && !j.ended_at.startsWith('0001') ? j.ended_at : (j.started_at && !j.started_at.startsWith('0001') ? j.started_at : j.created_at));
     let dur = '-';
     if (j.started_at && !j.started_at.startsWith('0001')) {
@@ -1362,7 +1362,7 @@ function renderEventLog(st) {
       <td>${esc(peak + cpuPart)}</td>
       <td>${esc(reason)}</td>
     </tr>`;
-  }).join('');
+  }).join(''));
 }
 
 document.getElementById('log-search').addEventListener('input', () => { if (lastStatus) renderEventLog(lastStatus); });
@@ -1912,6 +1912,17 @@ function renderCompact(running, machines, nowMs) {
     </section>`;
 }
 
+// setHTML redraws el only when its content changed, and never while someone
+// has text selected inside it: live updates come several times a second, and
+// rewriting a section drops the selection, so nothing could be copied.
+function setHTML(el, html) {
+  if (!el || el.dataset.html === html) return;
+  const sel = window.getSelection();
+  if (sel && !sel.isCollapsed && sel.rangeCount && el.contains(sel.getRangeAt(0).commonAncestorContainer)) return;
+  el.innerHTML = html;
+  el.dataset.html = html;
+}
+
 function render(st) {
   lastStatus = st;
   const running = st.running || [];
@@ -1974,14 +1985,14 @@ function render(st) {
         ? `<span class="asleep-tag">asleep since ${esc(fmtHHMM(m.asleep_since))}</span><button class="wake-btn" type="button" data-wake="${esc(m.name)}">Wake</button>`
         : '';
 
-    laneEl.querySelector('.lane-head').innerHTML = `
+    setHTML(laneEl.querySelector('.lane-head'), `
       <div class="lane-id">
         <span class="dot ${dotClass}"></span>
         <span class="lane-titles">
           <span class="lane-name">${esc(machineLabel(m))}</span>
           ${offLabel ? `<span class="offline-tag">${esc(offLabel)}</span>` : ''}${stateTag}${sleepCtl(m)}${stopCtl(m)}
         </span>
-      </div>`;
+      </div>`);
 
     let readyEl = laneEl.querySelector('.ready-list');
     if (!readyEl) {
@@ -1989,7 +2000,7 @@ function render(st) {
       readyEl.className = 'ready-list';
       laneEl.querySelector('.lane-head').after(readyEl);
     }
-    readyEl.innerHTML = m.online ? (m.readiness || []).map(renderReadyItem).join('') : '';
+    setHTML(readyEl, m.online ? (m.readiness || []).map(renderReadyItem).join('') : '');
     // Rewritten only when it changes, so a selection in it (a fix being
     // copied by hand) survives the redraws.
     const powerEl = laneEl.querySelector('.power-slot');
@@ -2001,19 +2012,19 @@ function render(st) {
 
     const statsEl = laneEl.querySelector('.lane-stats');
     statsEl.style.display = m.online ? '' : 'none';
-    statsEl.innerHTML = m.online ? renderOmaStrip(m) : '';
+    setHTML(statsEl, m.online ? renderOmaStrip(m) : '');
     const drawerEl = laneEl.querySelector('.oma-drawer');
     const open = expandedStats.has(m.name);
     drawerEl.classList.toggle('open', open);
-    drawerEl.innerHTML = open ? renderOmaDrawer(m) : '';
+    setHTML(drawerEl, open ? renderOmaDrawer(m) : '');
 
     const rows = mRun.map(j => jobFacts(j, m, nowMs));
     const allocEl = laneEl.querySelector('.alloc');
     allocEl.style.display = (m.online || rows.length) ? '' : 'none';
-    allocEl.innerHTML = (m.online || rows.length) ? renderAlloc(m, rows) : '';
-    laneEl.querySelector('.jobrows').innerHTML = rows.length
+    setHTML(allocEl, (m.online || rows.length) ? renderAlloc(m, rows) : '');
+    setHTML(laneEl.querySelector('.jobrows'), rows.length
       ? rows.map(renderJobRow).join('')
-      : (m.online ? `<div class="tl-empty">${st === 'ready' ? 'Idle' : st === 'stopped' ? 'Stopped: runs nothing until someone uses it again' : 'Takes no jobs until it is ready'}</div>` : ''); // the head already says since when it is offline
+      : (m.online ? `<div class="tl-empty">${st === 'ready' ? 'Idle' : st === 'stopped' ? 'Stopped: runs nothing until someone uses it again' : 'Takes no jobs until it is ready'}</div>` : '')); // the head already says since when it is offline
   });
 
   existingLanes.forEach((el, name) => { if (!seenMachines.has(name)) el.remove(); });
@@ -2022,7 +2033,7 @@ function render(st) {
   document.getElementById('board').classList.toggle('no-queue', !queued.length);
 
   const qEl = document.getElementById('q-list');
-  qEl.innerHTML = queued.length ? queued.map(j => {
+  setHTML(qEl, queued.length ? queued.map(j => {
     const pc = prioCode[j.priority] || 'P1';
     const pcls = prioCls[j.priority] || 'p1';
     const phelp = prioHelp[j.priority] || '';
@@ -2048,7 +2059,7 @@ function render(st) {
       <span class="chain-tag">${esc(why)}</span>
       <div class="cmd-full">${esc(j.command)}</div>
     </div>`;
-  }).join('') : `<div class="tl-empty">Queue empty</div>`;
+  }).join('') : `<div class="tl-empty">Queue empty</div>`);
 
   document.querySelectorAll('.q-item[data-job-id]').forEach(el => {
     el.onclick = () => {
