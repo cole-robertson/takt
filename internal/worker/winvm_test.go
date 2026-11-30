@@ -125,7 +125,7 @@ func TestWindowsDomainXML(t *testing.T) {
 		t.Fatalf("disk %+v", disk)
 	}
 	for _, want := range []string{"cores='4'", "<loader readonly='yes' type='pflash'>/usr/share/edk2/x64/OVMF_CODE.4m.fd</loader>",
-		"<nvram>/scratch/jobs/x/vars.fd</nvram>", "hostfwd=tcp:127.0.0.1:40022-:22", "<hyperv mode='custom'>", "machine='q35'"} {
+		"<nvram>/scratch/jobs/x/vars.fd</nvram>", "hostfwd=tcp:127.0.0.1:40022-:22", "e1000e,netdev=taktnet,bus=pcie.0,addr=0x10", "<hyperv mode='custom'>", "machine='q35'"} {
 		if !strings.Contains(x, want) {
 			t.Errorf("no %q in\n%s", want, x)
 		}

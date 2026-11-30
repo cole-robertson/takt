@@ -541,6 +541,8 @@ type winDomain struct {
 // forwarded to localhost only. The clock is UTC, as is Windows' time zone
 // in the image (the answer file sets it). The NIC is an e1000e, which Windows drives
 // without extra drivers: jobs only need outbound traffic, through QEMU.
+// It sits in slot 0x10 of the root bus: left to QEMU it took slot 1,
+// which libvirt gives the VGA card.
 func (d winDomain) XML() string {
 	esc := xmlEscape
 	var b strings.Builder
@@ -624,7 +626,7 @@ func (d winDomain) XML() string {
     <qemu:arg value='-netdev'/>
     <qemu:arg value='user,id=taktnet,hostfwd=tcp:127.0.0.1:%d-:22'/>
     <qemu:arg value='-device'/>
-    <qemu:arg value='e1000e,netdev=taktnet'/>
+    <qemu:arg value='e1000e,netdev=taktnet,bus=pcie.0,addr=0x10'/>
   </qemu:commandline>
 </domain>
 `, d.SSHPort)
