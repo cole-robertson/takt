@@ -97,7 +97,7 @@ func main() {
 	case "cancel":
 		runCancel(stateDir, args)
 	case "unpin":
-		runUnpin(stateDir, args)
+		fatal(fmt.Errorf("takt unpin is gone: a --here job stays on this machine; cancel it and submit it again without --here"))
 	case "pull":
 		runPull(stateDir, args)
 	case "skill":
@@ -110,7 +110,7 @@ func main() {
 	case "status":
 		runStatus(stateDir, args)
 	case "doctor":
-		runDoctor(stateDir, args)
+		fmt.Println("takt doctor is gone: jobs run in their project's image, which brings its own tools")
 	case "protect":
 		runProtect(args)
 	case "agent":
@@ -145,7 +145,6 @@ Commands:
   takt skill install [flags]    Install the version-matched Takt skill for your coding agents
   takt logs <job-id>            Print a job's output log
   takt cancel <job-id>          Cancel a queued or running job
-  takt unpin <job-id|--all>     Move queued --here job(s) to any worker that fits
   takt status [--json]          Show fleet status, latency, and wasted machine-hours
   takt mcp                      Run the stdio MCP server
   takt join-command             Print a one-line command that joins a machine as a worker
@@ -200,7 +199,7 @@ func runProjectInit(args []string) {
 	dir := fs.String("dir", "", "Repository directory (defaults to current working directory)")
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage: takt init [--dir DIR]")
-		fmt.Fprintln(os.Stderr, "Say how Takt runs this repository: in its devcontainer or Dockerfile, or on the host.")
+		fmt.Fprintln(os.Stderr, "Say how Takt runs this repository: in its devcontainer or Dockerfile.")
 		fmt.Fprintln(os.Stderr, "For machine setup (SSH key, coordinator service, takt protect, skills), run: takt setup")
 		fs.PrintDefaults()
 	}
@@ -302,7 +301,8 @@ func runSubmit(stateDir string, args []string, block bool) {
 	if os.Getenv("TAKT_OPERATOR") == "1" {
 		pinMachine = fs.String("machine", "", "Operator only: run on this machine (Takt's own canary)")
 	}
-	hostMode := fs.Bool("host", false, "Run on a worker's host instead of the project's container")
+	// Old flags, accepted so scripts that pass them keep working.
+	hostMode := fs.Bool("host", false, "Gone: jobs run in the project's container (or use --here)")
 	afterJob := fs.String("after", "", "Start from this earlier job's result commit")
 	var inputs, artifacts, envSpecs stringListFlag
 	fs.Var(&envSpecs, "env", "Forward plain env var NAME or NAME=VALUE to the job (repeatable; secrets stay in [secrets])")
@@ -330,6 +330,9 @@ func runSubmit(stateDir string, args []string, block bool) {
 	if *forceLocal {
 		fmt.Fprintln(os.Stderr, "takt: --local is now --here")
 	}
+	if *hostMode {
+		fmt.Fprintln(os.Stderr, "takt: --host is gone and ignored: jobs run in the project's container (use --here for this machine's own services)")
+	}
 	if *features != "" {
 		for _, f := range strings.Split(*features, ",") {
 			f = strings.TrimSpace(f)
@@ -345,17 +348,9 @@ func runSubmit(stateDir string, args []string, block bool) {
 			}
 		}
 	}
-	pinSource := ""
-	switch {
-	case hasLocalFeature:
-		pinSource = "--here, set by the submitter"
-	case len(featList) > 0:
-		pinSource = "needs " + strings.Join(featList, ",") + ", set by the submitter"
-	}
 	operatorPin := ""
 	if pinMachine != nil && *pinMachine != "" {
 		operatorPin = *pinMachine
-		pinSource = "--machine " + operatorPin + " (operator)"
 	}
 
 	commandStr := joinCommandArgs(cmdParts)
@@ -373,7 +368,6 @@ func runSubmit(stateDir string, args []string, block bool) {
 		WorkDir:      *cwd,
 		Env:          resolvedEnv,
 		Kind:         effectiveKind,
-		PinSource:    pinSource,
 		Here:         hasLocalFeature,
 		PinMachine:   operatorPin,
 		Project:      project,
@@ -399,17 +393,12 @@ func runSubmit(stateDir string, args []string, block bool) {
 		},
 	}
 
-	// Ship any git repo to any eligible worker, in the project's own container
-	// by default (its Dockerfile, devcontainer or takt.toml image).
+	// Ship the git repo to any eligible worker, to run in the project's own
+	// container (its Dockerfile, devcontainer or takt.toml image) or a macOS VM.
 	client := coord.NewClient(stateDir)
-	if hasLocalFeature {
-		if w := warnLocalPin(client, *cwd, project); w != "" {
-			fmt.Fprintln(os.Stderr, w)
-		}
-	}
 	if !hasLocalFeature {
 		machines, _ := client.Machines(context.Background())
-		sealed, shipErr := coord.ShipProject(stateDir, machines, &jobReq, *hostMode)
+		sealed, shipErr := coord.ShipProject(stateDir, machines, &jobReq)
 		if shipErr != nil {
 			fatal(shipErr)
 		}
@@ -521,56 +510,6 @@ func runCancel(stateDir string, args []string) {
 		fatal(err)
 	}
 	fmt.Printf("cancelled %s\n", args[0])
-}
-
-func runUnpin(stateDir string, args []string) {
-	fs := flag.NewFlagSet("unpin", flag.ExitOnError)
-	all := fs.Bool("all", false, "Unpin all queued jobs pinned to local whose repo is a git repository")
-	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: takt unpin <job-id> | takt unpin --all")
-		fmt.Fprintln(os.Stderr, "Take --here off queued job(s) and snapshot their git repo so they can run on any eligible worker.")
-	}
-	_ = fs.Parse(args)
-	client := coord.NewClient(stateDir)
-	ctx := context.Background()
-	if *all {
-		st, err := client.Status(ctx)
-		if err != nil {
-			fatal(err)
-		}
-		unpinned := 0
-		for _, j := range st.Queued {
-			hasLocal := false
-			for _, f := range j.Needs.Features {
-				if f == "local" {
-					hasLocal = true
-					break
-				}
-			}
-			if !hasLocal {
-				continue
-			}
-			if _, err := client.Unpin(ctx, j.ID); err != nil {
-				fmt.Fprintf(os.Stderr, "skip %s: %v\n", j.ID, err)
-				continue
-			}
-			fmt.Printf("unpinned %s (%s)\n", j.ID, j.Kind)
-			unpinned++
-		}
-		fmt.Printf("unpinned %d queued job(s)\n", unpinned)
-		return
-	}
-	if fs.NArg() < 1 {
-		fs.Usage()
-		os.Exit(2)
-	}
-	for _, id := range fs.Args() {
-		j, err := client.Unpin(ctx, id)
-		if err != nil {
-			fatal(err)
-		}
-		fmt.Printf("unpinned %s (%s)\n", j.ID, j.Kind)
-	}
 }
 
 func runStatus(stateDir string, args []string) {

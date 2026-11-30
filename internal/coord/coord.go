@@ -112,7 +112,6 @@ type Coordinator struct {
 	hbState           map[string]*machineHeartbeat
 	telemetryLatest   map[string]*model.MachineTelemetry
 	telemetryHist     map[string][]model.TelemetryPoint
-	extraTools        map[string]map[string]bool // machine -> dynamically checked tool -> present
 	tickCh            chan struct{}
 	stopCh            chan struct{}
 }
@@ -162,7 +161,6 @@ func New(cfg Config) (*Coordinator, error) {
 		hbState:           map[string]*machineHeartbeat{},
 		telemetryLatest:   map[string]*model.MachineTelemetry{},
 		telemetryHist:     map[string][]model.TelemetryPoint{},
-		extraTools:        map[string]map[string]bool{},
 		tickCh:            make(chan struct{}, 1),
 		stopCh:            make(chan struct{}),
 	}
@@ -347,7 +345,7 @@ func (c *Coordinator) reapAllMachines() {
 		return // never sweep without knowing what runs
 	}
 	// Daemons a job that ended normally left behind (a shared Postgres a
-	// host-mode CI started for its siblings) live for FinishedKeep, so jobs
+	// --here CI started for its siblings) live for FinishedKeep, so jobs
 	// still using them aren't cut off; cancelled and lost jobs go at once.
 	if done, err := c.store.ListJobsEndedSince(time.Now().Add(-FinishedKeep), model.StateDone, model.StateFailed); err == nil {
 		live = append(live, done...)
@@ -463,7 +461,6 @@ func (c *Coordinator) probeAllMachines() {
 			updated.LastSuccessAt = m.LastSuccessAt
 			updated.ConsecInfra = m.ConsecInfra
 			updated.CooldownUntil = m.CooldownUntil
-			updated.WarmEnvs = m.WarmEnvs
 			updated.ShutDownAt = m.ShutDownAt
 			if updated.Power != nil && m.Power != nil && !power.PlausibleMAC(updated.Power.MAC) && power.PlausibleMAC(m.Power.MAC) {
 				// A probe taken while the machine went to sleep can report a
@@ -478,7 +475,6 @@ func (c *Coordinator) probeAllMachines() {
 			}
 			updated.Online = true
 			updated.OfflineSince = time.Time{}
-			c.mergeExtraTools(&updated)
 			_ = c.store.UpsertMachine(updated)
 			continue
 		}
@@ -560,7 +556,6 @@ func (c *Coordinator) probeRemoteMachine(m model.Machine) {
 		updated.LastSuccessAt = m.LastSuccessAt
 		updated.ConsecInfra = m.ConsecInfra
 		updated.CooldownUntil = m.CooldownUntil
-		updated.WarmEnvs = m.WarmEnvs
 		updated.ShutDownAt = m.ShutDownAt
 		if updated.Power != nil && m.Power != nil && !power.PlausibleMAC(updated.Power.MAC) && power.PlausibleMAC(m.Power.MAC) {
 			// A probe taken while the machine went to sleep can report a
@@ -573,7 +568,6 @@ func (c *Coordinator) probeRemoteMachine(m model.Machine) {
 		updated.Online = true
 		updated.OfflineSince = time.Time{}
 		updated.LastProbeAt = now
-		c.mergeExtraTools(&updated)
 		_ = c.store.UpsertMachine(updated)
 		return
 	}
@@ -654,7 +648,7 @@ func (c *Coordinator) failRunningJobsOnOfflineMachine(m model.Machine) {
 	}
 }
 
-// Submit registers a job, handling supersede, in-flight dedupe, and short-TTL pass cache.
+// Submit registers a job, handling supersede and in-flight dedupe.
 func (c *Coordinator) Submit(j model.Job) (model.Job, error) {
 	now := time.Now()
 	if j.ID == "" {
@@ -679,7 +673,7 @@ func (c *Coordinator) Submit(j model.Job) (model.Job, error) {
 		feats := strings.Join(j.Needs.Features, ",")
 		envs := strings.Join(j.Env, "\x01")
 		inputs := strings.Join(j.Inputs, "\x01")
-		sum := sha256.Sum256([]byte(j.Command + "\x00" + j.GitCommit + "\x00" + j.EnvHash + "\x00" + j.Canary + "\x00" + feats + "\x00" + envs + "\x00" + inputs))
+		sum := sha256.Sum256([]byte(j.Command + "\x00" + j.GitCommit + "\x00" + j.PrepareCmd + "\x00" + j.Canary + "\x00" + feats + "\x00" + envs + "\x00" + inputs))
 		j.DedupeKey = hex.EncodeToString(sum[:8])
 	}
 	if machines, err := c.store.ListMachines(); err == nil {
@@ -727,110 +721,8 @@ func (c *Coordinator) Submit(j model.Job) (model.Job, error) {
 	}
 	c.mu.Unlock()
 
-	if len(j.Needs.RequiredTools) > 0 {
-		c.ensureToolsChecked(j.Needs.RequiredTools)
-	}
 	c.triggerTick()
 	return j, nil
-}
-
-// toolSet turns the found tools into a present/absent map, so tools that
-// were checked and missing are remembered too.
-func toolSet(found []string) map[string]bool {
-	m := map[string]bool{}
-	for _, t := range found {
-		m[t] = true
-	}
-	return m
-}
-
-func (c *Coordinator) mergeExtraTools(m *model.Machine) {
-	c.mu.Lock()
-	extras := c.extraTools[m.Name]
-	c.mu.Unlock()
-	if len(extras) == 0 {
-		return
-	}
-	for tool, present := range extras {
-		if present && !m.HasTool(tool) {
-			m.Tools = append(m.Tools, tool)
-		}
-	}
-}
-
-// ensureToolsChecked dynamically resolves any required tools not yet known on online machines
-// via the worker's live login PATH, caching results per machine.
-func (c *Coordinator) ensureToolsChecked(required []string) {
-	if len(required) == 0 {
-		return
-	}
-	machines, err := c.store.ListMachines()
-	if err != nil {
-		return
-	}
-	var wg sync.WaitGroup
-	for _, m := range machines {
-		if !m.Online {
-			continue
-		}
-		c.mu.Lock()
-		known := c.extraTools[m.Name]
-		var toCheck []string
-		for _, tool := range required {
-			if tool == "" || m.HasTool(tool) {
-				continue
-			}
-			if known != nil {
-				if _, checked := known[tool]; checked {
-					continue
-				}
-			}
-			toCheck = append(toCheck, tool)
-		}
-		c.mu.Unlock()
-		if len(toCheck) == 0 {
-			continue
-		}
-		m := m
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			var res map[string]bool
-			if m.SSHHost == "" || m.SSHHost == "local" {
-				res = toolSet(worker.CheckTools(toCheck))
-			} else {
-				ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
-				r, err := c.remoteFor(m).CheckTools(ctx, toCheck)
-				cancel()
-				if err != nil {
-					return
-				}
-				res = toolSet(r)
-			}
-			if len(res) == 0 {
-				return
-			}
-			c.mu.Lock()
-			if c.extraTools[m.Name] == nil {
-				c.extraTools[m.Name] = map[string]bool{}
-			}
-			anyNew := false
-			for tool, present := range res {
-				c.extraTools[m.Name][tool] = present
-				if present {
-					anyNew = true
-				}
-			}
-			c.mu.Unlock()
-			if anyNew {
-				if fresh, ok, _ := c.store.GetMachine(m.Name); ok {
-					c.mergeExtraTools(&fresh)
-					_ = c.store.UpsertMachine(fresh)
-				}
-			}
-		}()
-	}
-	wg.Wait()
 }
 
 func (c *Coordinator) scheduleTick() {
@@ -1069,7 +961,6 @@ func (c *Coordinator) runJob(j model.Job, m model.Machine) {
 		BaseBranch:    j.BaseBranch,
 		ResultRef:     j.ResultRef,
 		PrepareCmd:    j.PrepareCmd,
-		EnvHash:       j.EnvHash,
 		Container:     j.Container,
 		CanaryVersion: j.Canary,
 	}
@@ -1291,11 +1182,6 @@ func (c *Coordinator) completeJobExecution(ctx context.Context, j model.Job, m m
 					break
 				}
 			}
-			if infraReason == "" {
-				if missing := detectMissingToolInLog(logText, j.Needs.RequiredTools); missing != "" {
-					infraReason = fmt.Sprintf("worker %s lacks %s", m.Name, missing)
-				}
-			}
 		}
 	}
 
@@ -1303,11 +1189,10 @@ func (c *Coordinator) completeJobExecution(ctx context.Context, j model.Job, m m
 		c.handleInfraFailure(cur, m, infraReason, res.PeakMemMB)
 		return
 	}
-	if res.PrepareSec > 0 || res.PrepareCached || res.RunSec > 0 || res.SidecarPeakMB > 0 {
+	if res.PrepareSec > 0 || res.RunSec > 0 || res.SidecarPeakMB > 0 {
 		if latest, ok, _ := c.store.GetJob(j.ID); ok {
 			latest.SidecarPeakMB = res.SidecarPeakMB
 			latest.PrepareSec = res.PrepareSec
-			latest.PrepareCached = res.PrepareCached
 			latest.RunSec = res.RunSec
 			_ = c.store.SaveJob(latest)
 		}
@@ -1497,70 +1382,6 @@ func (c *Coordinator) Cancel(jobID, reason string) error {
 	c.mu.Unlock()
 	c.triggerTick()
 	return err
-}
-
-// Unpin removes the "local" feature pin from a queued job, snapshots its git repo
-// if needed, and triggers scheduling so it can run on any eligible machine.
-func (c *Coordinator) Unpin(jobID string) (model.Job, error) {
-	c.mu.Lock()
-	j, ok, err := c.store.GetJob(jobID)
-	if err != nil || !ok {
-		c.mu.Unlock()
-		return model.Job{}, fmt.Errorf("job %s not found", jobID)
-	}
-	if j.State != model.StateQueued {
-		c.mu.Unlock()
-		return model.Job{}, fmt.Errorf("job %s is %s (only queued jobs can be unpinned)", jobID, j.State)
-	}
-	var filtered []string
-	for _, f := range j.Needs.Features {
-		if f != "local" {
-			filtered = append(filtered, f)
-		}
-	}
-	j.Needs.Features = filtered
-	j.PinSource = ""
-	j.Here = false
-	c.mu.Unlock()
-
-	if j.SnapshotRef == "" {
-		if j.WorkDir == "" {
-			return model.Job{}, fmt.Errorf("job %s has no working directory to snapshot", jobID)
-		}
-		machines, _ := c.store.ListMachines()
-		sealed, err := ShipProject(c.stateDir, machines, &j, false)
-		if err != nil {
-			return model.Job{}, err
-		}
-		if j.SnapshotRef == "" {
-			return model.Job{}, fmt.Errorf("job %s working directory %s is not a git repository", jobID, j.WorkDir)
-		}
-		if len(sealed) > 0 {
-			c.mu.Lock()
-			if err := c.keepSealedLocked(j.ID, sealed); err != nil {
-				fmt.Fprintf(os.Stderr, "takt: could not keep job %s's sealed secrets across a restart: %v\n", j.ID, err)
-			}
-			c.mu.Unlock()
-		}
-	}
-
-	c.mu.Lock()
-	cur, ok, _ := c.store.GetJob(jobID)
-	if !ok || cur.State != model.StateQueued {
-		c.mu.Unlock()
-		return model.Job{}, fmt.Errorf("job %s is no longer queued", jobID)
-	}
-	if err := c.store.SaveJob(j); err != nil {
-		c.mu.Unlock()
-		return model.Job{}, err
-	}
-	c.mu.Unlock()
-
-	if len(j.Needs.RequiredTools) > 0 {
-		c.ensureToolsChecked(j.Needs.RequiredTools)
-	}
-	c.triggerTick()
-	return j, nil
 }
 
 func (c *Coordinator) cancelLocked(jobID, reason, wasteCause string) error {
@@ -1895,10 +1716,6 @@ func (c *Coordinator) routes() http.Handler {
 	mux.HandleFunc("POST /jobs/{id}/cancel", withVersion(func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]string{"status": "cancelled"}, c.Cancel(r.PathValue("id"), "cancelled by user"))
 	}))
-	mux.HandleFunc("POST /jobs/{id}/unpin", withVersion(func(w http.ResponseWriter, r *http.Request) {
-		j, err := c.Unpin(r.PathValue("id"))
-		writeJSON(w, j, err)
-	}))
 	mux.HandleFunc("POST /groups/{id}/cancel", withVersion(func(w http.ResponseWriter, r *http.Request) {
 		jobs, _ := c.store.ListGroupJobs(r.PathValue("id"))
 		for _, j := range jobs {
@@ -1922,24 +1739,6 @@ func newJobID() string {
 	var b [4]byte
 	_, _ = rand.Read(b[:])
 	return fmt.Sprintf("%s-%s", time.Now().Format("20060102-150405"), hex.EncodeToString(b[:]))
-}
-
-func detectMissingToolInLog(logText string, required []string) string {
-	candidates := append([]string(nil), required...)
-	if len(candidates) == 0 {
-		candidates = []string{"mutool", "pdftoppm", "vips", "ffmpeg", "magick", "soffice", "tesseract", "gs"}
-	}
-	for _, tool := range candidates {
-		if tool == "" {
-			continue
-		}
-		if strings.Contains(logText, "No such file or directory - "+tool) ||
-			strings.Contains(logText, tool+": command not found") ||
-			strings.Contains(logText, tool+": not found") {
-			return tool
-		}
-	}
-	return ""
 }
 
 func explainWaitReason(

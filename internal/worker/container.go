@@ -926,7 +926,7 @@ func watchContainer(id string) *containerStats {
 			case now := <-t.C:
 				if cg == "" {
 					// The cgroup appears once the container starts; a daemon in a
-					// VM (colima) never shows one here, so fall back to docker stats.
+					// VM (a Mac's Linux VM) never shows one here, so fall back to docker stats.
 					if cg = cgroupDirFor(id); cg == "" {
 						tries++
 						if tries >= 6 {
@@ -962,7 +962,7 @@ func watchContainer(id string) *containerStats {
 	return s
 }
 
-// startDockerStats streams `docker stats` for daemons in a VM (colima).
+// startDockerStats streams `docker stats` for daemons in a VM (a Mac's Linux VM).
 func (s *containerStats) startDockerStats(id string) {
 	cmd := exec.Command(dockerBin(), "stats", "--format", "{{.MemUsage}}|{{.CPUPerc}}", id)
 	cmd.Env = dockerEnv()

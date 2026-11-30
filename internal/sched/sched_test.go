@@ -41,16 +41,16 @@ func TestPlacementSpreadsToTheMachineWithTheMostLeft(t *testing.T) {
 	}
 }
 
-func TestSpreadTiesGoToTheWarmImage(t *testing.T) {
+func TestSpreadTiesGoAwayFromTheCoordinatorsMachine(t *testing.T) {
 	now := time.Now()
 	machines := []model.Machine{
-		{Name: "a", OS: "linux", Cores: 12, MemTotalMB: 32768, MemAvailMB: 30000, Online: true},
-		{Name: "b", OS: "linux", Cores: 12, MemTotalMB: 32768, MemAvailMB: 30000, Online: true, WarmEnvs: []string{"env1"}},
+		{Name: "local", SSHHost: "local", OS: "linux", Cores: 12, MemTotalMB: 32768, MemAvailMB: 30000, Online: true},
+		{Name: "flow", OS: "linux", Cores: 12, MemTotalMB: 32768, MemAvailMB: 30000, Online: true},
 	}
-	job := model.Job{ID: "j", EnvHash: "env1", Priority: model.PriorityCheck, State: model.StateQueued, Needs: model.Needs{Cores: 2, MemMB: 2048}, CreatedAt: now}
+	job := model.Job{ID: "j", Priority: model.PriorityCheck, State: model.StateQueued, Needs: model.Needs{Cores: 2, MemMB: 2048}, CreatedAt: now}
 	actions := Plan(Snapshot{Now: now, Machines: machines, Queued: []model.Job{job}})
-	if len(actions) != 1 || actions[0].Machine != "b" {
-		t.Fatalf("expected the tie to go to b, where the image is warm, got %+v", actions)
+	if len(actions) != 1 || actions[0].Machine != "flow" {
+		t.Fatalf("expected the tie to go to flow, not the coordinator's machine, got %+v", actions)
 	}
 }
 
@@ -210,27 +210,6 @@ func TestExplainRefusalNamesRealCheck(t *testing.T) {
 	m.MemAvailMB = 3000
 	if got := ExplainRefusal(m, MachineUsage{Cores: 8, MemMB: 14336}, j, j.Needs, now); got != "2.9 GB memory free right now, needs 4 GB plus 2 GB kept for the system" {
 		t.Fatalf("expected low free RAM reason, got %q", got)
-	}
-}
-
-func TestRequiresToolBlocksPlacementWithHint(t *testing.T) {
-	now := time.Now()
-	flow := model.Machine{Name: "flow", OS: "linux", PkgManager: "pacman", Cores: 12, MemTotalMB: 32000, MemAvailMB: 26000, Online: true, Features: []string{"linux"}, Tools: []string{"vips", "chrome"}}
-	mini := model.Machine{Name: "mac-mini", OS: "darwin", PkgManager: "brew", Cores: 10, MemTotalMB: 16000, MemAvailMB: 11000, Online: true, Features: []string{"darwin"}, Tools: []string{"vips", "chrome"}}
-	chalk := model.Machine{Name: "local", OS: "linux", PkgManager: "pacman", Cores: 24, MemTotalMB: 60000, MemAvailMB: 40000, Online: true, Features: []string{"linux", "local"}, Tools: []string{"mutool", "vips", "chrome"}}
-	j := model.Job{ID: "j-req", Priority: model.PriorityCheck, State: model.StateQueued, Needs: model.Needs{Cores: 4, MemMB: 4096, RequiredTools: []string{"mutool", "vips"}}}
-
-	if MachineFitsStatic(flow, j, j.Needs, now) {
-		t.Fatalf("expected flow without mutool to be rejected")
-	}
-	if !MachineFitsStatic(chalk, j, j.Needs, now) {
-		t.Fatalf("expected local with mutool+vips to fit")
-	}
-	if reason := ExplainRefusal(flow, MachineUsage{}, j, j.Needs, now); reason != "lacks mutool (sudo pacman -S --needed mupdf-tools)" {
-		t.Fatalf("unexpected linux refusal reason: %q", reason)
-	}
-	if reason := ExplainRefusal(mini, MachineUsage{}, j, j.Needs, now); reason != "lacks mutool (brew install mupdf)" {
-		t.Fatalf("unexpected darwin refusal reason: %q", reason)
 	}
 }
 

@@ -24,7 +24,6 @@ type remote interface {
 	AttachJob(ctx context.Context, jobID string, attempt int, offset int64, out io.Writer) worker.ExecResult
 	StopJob(ctx context.Context, jobID string) error
 	ReapJobs(ctx context.Context, keep []string, grace time.Duration) (worker.ReapResult, error)
-	CheckTools(ctx context.Context, tools []string) ([]string, error)
 	// ReceiveBundle fetches a git bundle into the worker's mirror of repoID.
 	ReceiveBundle(ctx context.Context, repoID, ref string, bundle io.Reader) error
 	// CollectArtifacts returns a gzipped tar of the files matching patterns
@@ -108,19 +107,6 @@ func (r *linkRemote) ReapJobs(ctx context.Context, keep []string, grace time.Dur
 	var res worker.ReapResult
 	err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &res)
 	return res, err
-}
-
-func (r *linkRemote) CheckTools(ctx context.Context, tools []string) ([]string, error) {
-	if len(tools) == 0 {
-		return nil, nil
-	}
-	var out bytes.Buffer
-	if _, err := r.run(ctx, append([]string{"check-tools"}, tools...), nil, &out); err != nil {
-		return nil, err
-	}
-	var found []string
-	err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &found)
-	return found, err
 }
 
 func (r *linkRemote) ReceiveBundle(ctx context.Context, repoID, ref string, bundle io.Reader) error {

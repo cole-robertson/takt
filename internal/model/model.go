@@ -65,12 +65,11 @@ func (s JobState) Terminal() bool {
 
 // Needs declares what a job requires from a machine.
 type Needs struct {
-	Cores         int      `json:"cores"`
-	MemMB         int      `json:"mem_mb"`
-	GPUMemMB      int      `json:"gpu_mem_mb,omitempty"`
-	Features      []string `json:"features,omitempty"`
-	RequiredTools []string `json:"required_tools,omitempty"`
-	Exclusive     bool     `json:"exclusive,omitempty"`
+	Cores     int      `json:"cores"`
+	MemMB     int      `json:"mem_mb"`
+	GPUMemMB  int      `json:"gpu_mem_mb,omitempty"`
+	Features  []string `json:"features,omitempty"`
+	Exclusive bool     `json:"exclusive,omitempty"`
 	// Set by sched.EffectiveNeeds only: the part of MemMB the job's compose
 	// sidecars get. MemMB less this is the job container's own cap.
 	SidecarMemMB int `json:"sidecar_mem_mb,omitempty"`
@@ -99,8 +98,8 @@ type Container struct {
 	SidecarsDeclared bool `json:"sidecars_declared,omitempty"`
 }
 
-// DockerEngine is what a machine's Docker daemon offers. On macOS it is a VM
-// (colima), so its CPUs and memory are smaller than the machine's.
+// DockerEngine is what a machine's Docker daemon offers. On a Mac it is the
+// Linux VM container jobs run in, so its CPUs and memory are smaller than the machine's.
 type DockerEngine struct {
 	Platform string `json:"platform"` // e.g. linux/arm64
 	CPUs     int    `json:"cpus"`
@@ -141,11 +140,8 @@ type Machine struct {
 	GPUs          []GPU             `json:"gpus,omitempty"`
 	FreeDiskGB    int               `json:"free_disk_gb"`
 	Features      []string          `json:"features,omitempty"`
-	Tools         []string          `json:"tools,omitempty"`       // Installed CLI binaries probed on this worker
-	PkgManager    string            `json:"pkg_manager,omitempty"` // pacman | apt | dnf | brew | winget
 	Telemetry     *MachineTelemetry `json:"telemetry,omitempty"`
 	History       []TelemetryPoint  `json:"history,omitempty"`
-	WarmEnvs      []string          `json:"warm_envs,omitempty"`
 	PubKey        string            `json:"pub_key,omitempty"` // Base64 NaCl X25519 public key for sealed Takt secrets
 	Constraints   Constraints       `json:"constraints,omitempty"`
 	Online        bool              `json:"online"`
@@ -237,28 +233,6 @@ func (m Machine) HasFeature(f string) bool {
 	return false
 }
 
-func (m Machine) HasTool(tool string) bool {
-	for _, have := range m.Tools {
-		if have == tool {
-			return true
-		}
-	}
-	// Also treat probed features (e.g. chrome, ruby, node, go, docker, postgres) as available tools.
-	return m.HasFeature(tool)
-}
-
-func (m Machine) HasWarmEnv(envHash string) bool {
-	if envHash == "" {
-		return false
-	}
-	for _, e := range m.WarmEnvs {
-		if e == envHash {
-			return true
-		}
-	}
-	return false
-}
-
 // ReadyItem is something a machine still needs before it takes some jobs:
 // an image downloading, Docker not running. A blocking item keeps it from
 // the jobs it serves; others (the Xcode image while the base image is in)
@@ -339,14 +313,6 @@ func (m Machine) TotalGPUMemMB() int {
 	return total
 }
 
-// Environment defines a reusable setup per machine per file-hash version.
-type Environment struct {
-	Name           string   `json:"name"`
-	PrepareCommand string   `json:"prepare_command"`
-	Files          []string `json:"files,omitempty"`
-	VersionHash    string   `json:"version_hash"`
-}
-
 // Job is a single unit of work submitted by an agent or CLI.
 type Job struct {
 	ID            string            `json:"id"`
@@ -362,8 +328,8 @@ type Job struct {
 	BaseBranch    string            `json:"base_branch,omitempty"` // its name, e.g. main: checkouts get origin/<it>
 	ResultRef     string            `json:"result_ref,omitempty"`
 	ResultCommit  string            `json:"result_commit,omitempty"`
-	PrepareCmd    string            `json:"prepare_cmd,omitempty"`
-	Container     *Container        `json:"container,omitempty"` // Set when the job runs in a Docker container
+	PrepareCmd    string            `json:"prepare_cmd,omitempty"` // takt.toml [prepare]: runs before the job in its container or VM
+	Container     *Container        `json:"container,omitempty"`   // Set when the job runs in a Docker container
 	Inputs        []string          `json:"inputs,omitempty"`
 	Artifacts     []string          `json:"artifacts,omitempty"`
 	AfterJobID    string            `json:"after_job_id,omitempty"` // Chain: start from this job's result commit
@@ -373,15 +339,12 @@ type Job struct {
 	WaitReason    string            `json:"wait_reason,omitempty"`  // Populated live in Status() for queued jobs
 	Here          bool              `json:"here,omitempty"`         // --here: runs on the submitting machine, in its working directory as it is
 	PinMachine    string            `json:"pin_machine,omitempty"`  // operator-only: Takt's own tools (the canary) run a job on one machine
-	PinSource     string            `json:"pin_source,omitempty"`   // Why machine/feature constraints were set (e.g. "--here, set by the submitter")
 	Project       string            `json:"project,omitempty"`      // Repo or folder basename (e.g. "chatwithwork")
 	RequestedBy   string            `json:"requested_by,omitempty"` // Requesting agent/session (e.g. "Claude Code (w1:pBV)", "Antigravity")
 	SecretNames   []string          `json:"secret_names,omitempty"`
 	SealedSecrets map[string]string `json:"-"` // In-memory only: machineName -> base64 NaCl sealed box; never persisted.
 	Kind          string            `json:"kind"`
 	Needs         Needs             `json:"needs"`
-	EnvName       string            `json:"env_name,omitempty"`
-	EnvHash       string            `json:"env_hash,omitempty"`
 	Priority      Priority          `json:"priority"`
 	GroupID       string            `json:"group_id,omitempty"`
 	FailFast      bool              `json:"fail_fast,omitempty"`
@@ -409,7 +372,6 @@ type Job struct {
 	PeakCPUCores  float64           `json:"peak_cpu_cores,omitempty"`
 	ShipSec       float64           `json:"ship_sec,omitempty"`
 	PrepareSec    float64           `json:"prepare_sec,omitempty"`
-	PrepareCached bool              `json:"prepare_cached,omitempty"`
 	RunSec        float64           `json:"run_sec,omitempty"`
 	SizingHint    string            `json:"sizing_hint,omitempty"`
 	AttachedTo    string            `json:"attached_to,omitempty"`
@@ -454,14 +416,12 @@ func (j Job) UsageSummary() string {
 		dur := j.EndedAt.Sub(j.StartedAt).Seconds()
 		parts = append(parts, fmtDurShort(dur))
 	}
-	if j.ShipSec > 0 || j.PrepareSec > 0 || j.PrepareCached || j.RunSec > 0 {
+	if j.ShipSec > 0 || j.PrepareSec > 0 || j.RunSec > 0 {
 		var phases []string
 		if j.ShipSec > 0 {
 			phases = append(phases, "ship "+fmtDurShort(j.ShipSec))
 		}
-		if j.PrepareCached {
-			phases = append(phases, "prepare 0s (cached)")
-		} else if j.PrepareSec > 0 {
+		if j.PrepareSec > 0 {
 			phases = append(phases, "prepare "+fmtDurShort(j.PrepareSec))
 		}
 		if j.RunSec > 0 {

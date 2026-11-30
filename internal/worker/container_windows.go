@@ -9,7 +9,8 @@ import (
 	"takt.now/takt/internal/model"
 )
 
-// Windows workers run jobs on the host only.
+// Windows workers will run Linux containers through Docker Desktop; until
+// then they run no jobs.
 
 func ProbeDocker() *model.DockerEngine { return nil }
 

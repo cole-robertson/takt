@@ -1,6 +1,7 @@
 package coord
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -15,31 +16,35 @@ import (
 	"takt.now/takt/internal/secrets"
 )
 
-// hostFeatures are needs only a host can meet, so jobs asking for them never
-// run in a container: macOS and Xcode, Windows, and this machine's own services.
-var hostFeatures = map[string]bool{
-	"local": true, "darwin": true, "macos": true, "xcode": true, "ios-simulator": true, "windows": true,
-}
+// macFeatures are needs only a macOS VM meets: jobs asking for them run in
+// a fresh macOS VM, never in the project's container.
+var macFeatures = map[string]bool{"darwin": true, "macos": true, "xcode": true, "ios-simulator": true}
 
-// RunsOnHost reports whether a job's needs keep it out of containers.
-func RunsOnHost(features []string) bool {
+// RunsInMacVM reports whether a job's needs send it to a macOS VM.
+func RunsInMacVM(features []string) bool {
 	for _, f := range features {
-		if hostFeatures[f] {
+		if macFeatures[f] {
 			return true
 		}
 	}
 	return false
 }
 
+// ErrNoWindowsJobs refuses Windows-native jobs until Takt runs Windows VMs.
+var ErrNoWindowsJobs = errors.New("Takt doesn't run Windows-native jobs yet; cross-compile in a Linux image (cargo-xwin) instead")
+
 // ShipProject snapshots the git repository around j.WorkDir so any worker
-// can run it, and picks how it runs: in the project's own container (its
-// Dockerfile, devcontainer or takt.toml image) by default, on the host when
-// host is set, the job needs a host feature, or the project has no image.
+// can run it: in the project's own container (its Dockerfile, devcontainer
+// or takt.toml image), or in a fresh macOS VM for jobs that need macOS. A
+// job with nothing to run in (no git repository, or a project with no
+// image) runs --here instead, and Takt says so on stderr.
 // Secrets are sealed to each machine's key; sealed is nil when there are none.
-// It does nothing for a directory outside git.
-func ShipProject(stateDir string, machines []model.Machine, j *model.Job, host bool) (sealed map[string]string, err error) {
+func ShipProject(stateDir string, machines []model.Machine, j *model.Job) (sealed map[string]string, err error) {
 	if j.WorkDir == "" {
 		return nil, nil
+	}
+	if hasAny(j.Needs.Features, "windows") {
+		return nil, ErrNoWindowsJobs
 	}
 	repoRoot, rerr := gitship.RepoRoot(j.WorkDir)
 	cfg, cfgRoot, cfgErr := config.FindAndLoad(j.WorkDir)
@@ -47,15 +52,36 @@ func ShipProject(stateDir string, machines []model.Machine, j *model.Job, host b
 		fmt.Fprintf(os.Stderr, "takt: warning: failed to parse takt.toml: %v\n", cfgErr)
 		cfg = nil
 	}
+	if cfg != nil && len(cfg.Unknown) > 0 {
+		fmt.Fprintf(os.Stderr, "takt: takt.toml: ignoring %s (not a key Takt reads)\n", strings.Join(cfg.Unknown, ", "))
+	}
 	if (rerr != nil || repoRoot == "") && cfgRoot != "" {
 		repoRoot = cfgRoot
 	}
 	if repoRoot == "" {
+		runHere(j, j.WorkDir+" is not in a git repository")
 		return nil, nil
 	}
+
+	var spec *model.Container
+	if !RunsInMacVM(j.Needs.Features) {
+		image, dockerfile := "", ""
+		if cfg != nil {
+			image, dockerfile = cfg.Image, cfg.Dockerfile
+		}
+		if spec, err = container.Detect(repoRoot, image, dockerfile); err != nil {
+			return nil, err
+		}
+		if spec == nil {
+			runHere(j, filepath.Base(repoRoot)+" has no image (no .devcontainer, Dockerfile or takt.toml image)")
+			return sealSecrets(cfg, repoRoot, machines, j), nil
+		}
+	}
+
 	snapSHA, err := gitship.SnapshotCommit(repoRoot)
 	if err != nil {
-		return nil, nil
+		runHere(j, "Takt couldn't snapshot "+filepath.Base(repoRoot)+" ("+err.Error()+")")
+		return sealSecrets(cfg, repoRoot, machines, j), nil
 	}
 	if stateDir == "" {
 		stateDir = DefaultStateDir()
@@ -82,52 +108,36 @@ func ShipProject(stateDir string, machines []model.Machine, j *model.Job, host b
 		j.WorkSubdir = rel
 	}
 
-	if !host && !RunsOnHost(j.Needs.Features) {
-		image, dockerfile := "", ""
-		if cfg != nil {
-			image, dockerfile = cfg.Image, cfg.Dockerfile
+	if spec != nil {
+		if j.Needs.GPUMemMB > 0 || hasAny(j.Needs.Features, "gpu", "cuda", "nvenc") {
+			spec.GPU = true
 		}
-		spec, derr := container.Detect(repoRoot, image, dockerfile)
-		if derr != nil {
-			return nil, derr
-		}
-		if spec != nil {
-			// [prepare] runs inside the image before the job; requires only
-			// ever described a host, and an image brings its own tools.
-			if cfg != nil {
-				if j.PrepareCmd == "" {
-					j.PrepareCmd = cfg.Prepare.Command
-				}
-				if len(cfg.Requires) > 0 {
-					fmt.Fprintf(os.Stderr, "takt: %s runs in its %s, so takt.toml's requires is ignored\n", filepath.Base(repoRoot), spec.Source)
-				}
-			}
-			if j.Needs.GPUMemMB > 0 || hasAny(j.Needs.Features, "gpu", "cuda", "nvenc") {
-				spec.GPU = true
-			}
-			spec.Project = gitship.ProjectKey(repoRoot)
-			container.MeasureSidecars(repoRoot, spec)
-			j.Container = spec
-		}
+		spec.Project = gitship.ProjectKey(repoRoot)
+		container.MeasureSidecars(repoRoot, spec)
+		j.Container = spec
 	}
-	if j.Container == nil {
-		// Host mode: the machine must already have the project's tools.
-		if cfg != nil {
-			if j.PrepareCmd == "" {
-				j.PrepareCmd = cfg.Prepare.Command
-				j.EnvHash, _ = cfg.PrepareInputsHash(repoRoot)
-			}
-			j.Needs.RequiredTools = appendNew(j.Needs.RequiredTools, cfg.Requires...)
-		}
-		j.Needs.RequiredTools = appendNew(j.Needs.RequiredTools, DetectToolsFromCommand(j.Command)...)
+	// [prepare] runs before the job, in its container or macOS VM.
+	if cfg != nil && j.PrepareCmd == "" {
+		j.PrepareCmd = cfg.Prepare.Command
 	}
+	return sealSecrets(cfg, repoRoot, machines, j), nil
+}
 
+// runHere makes j a --here job, saying why: Takt has nothing else to run it in.
+func runHere(j *model.Job, why string) {
+	j.Here = true
+	fmt.Fprintf(os.Stderr, "takt: %s, so this job runs here (--here), in this checkout as it is. Add a Dockerfile with the project's tools to run it on any machine.\n", why)
+}
+
+// sealSecrets resolves the project's takt.toml secrets and seals them to
+// each machine's key, naming them on j; nil when there are none.
+func sealSecrets(cfg *config.Config, repoRoot string, machines []model.Machine, j *model.Job) map[string]string {
 	if cfg == nil {
-		return nil, nil
+		return nil
 	}
 	plain, serr := cfg.ResolveSecrets(repoRoot)
 	if serr != nil || len(plain) == 0 {
-		return nil, nil
+		return nil
 	}
 	names := make([]string, 0, len(plain))
 	for k := range plain {
@@ -135,7 +145,7 @@ func ShipProject(stateDir string, machines []model.Machine, j *model.Job, host b
 	}
 	sort.Strings(names)
 	j.SecretNames = names
-	sealed = map[string]string{}
+	sealed := map[string]string{}
 	for _, m := range machines {
 		if m.PubKey != "" {
 			if ct, err := secrets.Seal(m.PubKey, plain); err == nil && ct != "" {
@@ -143,7 +153,7 @@ func ShipProject(stateDir string, machines []model.Machine, j *model.Job, host b
 			}
 		}
 	}
-	return sealed, nil
+	return sealed
 }
 
 func hasAny(list []string, want ...string) bool {
@@ -155,34 +165,4 @@ func hasAny(list []string, want ...string) bool {
 		}
 	}
 	return false
-}
-
-func appendNew(list []string, add ...string) []string {
-	for _, a := range add {
-		if a != "" && !hasAny(list, a) {
-			list = append(list, a)
-		}
-	}
-	return list
-}
-
-// DetectToolsFromCommand names the host tools a command plainly needs, so a
-// host-mode job only goes to machines that have them.
-func DetectToolsFromCommand(cmd string) []string {
-	tokens := strings.FieldsFunc(cmd, func(r rune) bool {
-		return r == ' ' || r == '\t' || r == '\n' || r == ';' || r == '&' || r == '|' || r == '\'' || r == '"' || r == '(' || r == ')'
-	})
-	toolMap := map[string]string{
-		"cargo": "cargo", "rustc": "cargo", "nix": "nix", "nix-build": "nix", "nix-shell": "nix",
-		"go": "go", "node": "node", "npm": "node", "npx": "node", "pnpm": "node", "bun": "node",
-		"ruby": "ruby", "bundle": "ruby", "rails": "ruby", "python3": "python3", "pytest": "python3",
-		"uv": "uv", "gradle": "gradle", "xcodebuild": "xcodebuild",
-	}
-	var out []string
-	for _, tok := range tokens {
-		if tool, ok := toolMap[filepath.Base(tok)]; ok {
-			out = appendNew(out, tool)
-		}
-	}
-	return out
 }

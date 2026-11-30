@@ -4,10 +4,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
-func TestLoadAndResolveSecretsAndHash(t *testing.T) {
+func TestLoadAndResolveSecrets(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(dir, "config"), 0o755); err != nil {
 		t.Fatal(err)
@@ -39,9 +40,8 @@ API_TOKEN = { from_env = "TEST_TAKT_API_TOKEN" }
 	if root != dir || cfg == nil {
 		t.Fatalf("unexpected root=%q cfg=%v", root, cfg)
 	}
-	h1, err := cfg.PrepareInputsHash(root)
-	if err != nil || len(h1) != 16 {
-		t.Fatalf("PrepareInputsHash: %q err=%v", h1, err)
+	if cfg.Prepare.Command != "bin/setup --skip-server" || len(cfg.Unknown) != 0 {
+		t.Fatalf("prepare %q, unknown %v", cfg.Prepare.Command, cfg.Unknown)
 	}
 	sec, err := cfg.ResolveSecrets(root)
 	if err != nil {
@@ -52,15 +52,26 @@ API_TOKEN = { from_env = "TEST_TAKT_API_TOKEN" }
 	}
 }
 
-func TestUnknownKeyRejected(t *testing.T) {
+// A takt.toml with keys Takt doesn't read still loads: keys that described
+// host jobs are ignored quietly, anything else is named so the submitter
+// can say so. Neither fails a job.
+func TestUnknownAndRetiredKeysNeverFail(t *testing.T) {
 	dir := t.TempDir()
-	for _, bad := range []string{"ship_ignored = ['.env']\n", "[onto.main]\nci = 'bin/ci'\n", "[services]\npostgres = '17'\n"} {
+	for body, unknown := range map[string]string{
+		"requires = ['mutool']\n[prepare]\ncommand = 'x'\ninputs = ['Gemfile.lock']\nrequires = ['vips']\n": "",
+		"ship_ignored = ['.env']\n":     "ship_ignored",
+		"[services]\npostgres = '17'\n": "services.postgres",
+	} {
 		path := filepath.Join(dir, "takt.toml")
-		if err := os.WriteFile(path, []byte(bad), 0o644); err != nil {
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := Load(path); err == nil {
-			t.Fatalf("expected unknown key in %q to be rejected", bad)
+		cfg, err := Load(path)
+		if err != nil {
+			t.Fatalf("%q: %v", body, err)
+		}
+		if got := strings.Join(cfg.Unknown, ","); got != unknown {
+			t.Fatalf("%q: unknown %q, want %q", body, got, unknown)
 		}
 	}
 }

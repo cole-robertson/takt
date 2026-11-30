@@ -9,10 +9,10 @@ import (
 func TestLoadStaticProbeServesFreshCache(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("TAKT_PROBE_NO_CACHE", "")
-	cached := staticProbe{Key: staticProbeKey(), At: time.Now(), Features: []string{"cached-feature"}, Tools: []string{"cached-tool"}, PkgManager: "cachedpm"}
+	cached := staticProbe{Key: staticProbeKey(), At: time.Now(), Features: []string{"cached-feature"}}
 	writeStaticProbe(staticProbeCachePath(), cached)
 	got := loadStaticProbe()
-	if !reflect.DeepEqual(got.Features, cached.Features) || !reflect.DeepEqual(got.Tools, cached.Tools) || got.PkgManager != "cachedpm" {
+	if !reflect.DeepEqual(got.Features, cached.Features) {
 		t.Fatalf("expected cached static probe, got %+v", got)
 	}
 }

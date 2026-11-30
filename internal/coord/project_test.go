@@ -31,51 +31,66 @@ func gitRepo(t *testing.T, files map[string]string) string {
 	return dir
 }
 
-func TestShipProjectPicksContainerOrHost(t *testing.T) {
+func TestShipProjectPicksContainerMacVMOrHere(t *testing.T) {
 	state := t.TempDir()
 	cases := []struct {
 		name      string
 		files     map[string]string
 		features  []string
-		host      bool
 		container bool
+		here      bool
 	}{
-		{"root Dockerfile", map[string]string{"Dockerfile": "FROM alpine\n"}, nil, false, true},
-		{"no image", map[string]string{"README": "x"}, nil, false, false},
-		{"darwin stays on the host", map[string]string{"Dockerfile": "FROM alpine\n"}, []string{"darwin"}, false, false},
-		{"--host", map[string]string{"Dockerfile": "FROM alpine\n"}, nil, true, false},
-		{"takt.toml requires doesn't keep the host", map[string]string{"Dockerfile": "FROM alpine\n", "takt.toml": "requires = [\"cargo\"]\n"}, nil, false, true},
-		{"[prepare] runs in the image", map[string]string{"Dockerfile": "FROM alpine\n", "takt.toml": "[prepare]\ncommand = \"bundle install\"\n"}, nil, false, true},
-		{"takt.toml dockerfile line wins", map[string]string{"ci.Dockerfile": "FROM alpine\n", "takt.toml": "dockerfile = \"ci.Dockerfile\"\nrequires = [\"cargo\"]\n"}, nil, false, true},
-		{"devcontainer wins", map[string]string{".devcontainer/devcontainer.json": `{"image": "alpine"}`, "takt.toml": "[prepare]\ncommand = \"x\"\n"}, nil, false, true},
+		{"root Dockerfile", map[string]string{"Dockerfile": "FROM alpine\n"}, nil, true, false},
+		{"no image runs here", map[string]string{"README": "x"}, nil, false, true},
+		{"darwin runs in a macOS VM", map[string]string{"Dockerfile": "FROM alpine\n"}, []string{"darwin"}, false, false},
+		{"darwin without an image still ships", map[string]string{"README": "x"}, []string{"xcode"}, false, false},
+		{"takt.toml requires is ignored", map[string]string{"Dockerfile": "FROM alpine\n", "takt.toml": "requires = [\"cargo\"]\n"}, nil, true, false},
+		{"[prepare] runs in the image", map[string]string{"Dockerfile": "FROM alpine\n", "takt.toml": "[prepare]\ncommand = \"bundle install\"\ninputs = [\"Gemfile.lock\"]\n"}, nil, true, false},
+		{"takt.toml dockerfile line wins", map[string]string{"ci.Dockerfile": "FROM alpine\n", "takt.toml": "dockerfile = \"ci.Dockerfile\"\nrequires = [\"cargo\"]\n"}, nil, true, false},
+		{"devcontainer wins", map[string]string{".devcontainer/devcontainer.json": `{"image": "alpine"}`, "takt.toml": "[prepare]\ncommand = \"x\"\n"}, nil, true, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := gitRepo(t, tc.files)
 			j := model.Job{Command: "cargo test", WorkDir: dir, Needs: model.Needs{Features: tc.features}}
-			if _, err := ShipProject(state, nil, &j, tc.host); err != nil {
+			if _, err := ShipProject(state, nil, &j); err != nil {
 				t.Fatal(err)
 			}
-			if j.SnapshotRef == "" {
-				t.Fatal("not shipped")
+			if j.Here != tc.here {
+				t.Fatalf("here=%v want %v", j.Here, tc.here)
+			}
+			if got := j.SnapshotRef != ""; got == tc.here {
+				t.Fatalf("shipped=%v for here=%v", got, tc.here)
 			}
 			if got := j.Container != nil; got != tc.container {
 				t.Fatalf("container=%v want %v (%+v)", got, tc.container, j.Container)
 			}
-			if tc.container && len(j.Needs.RequiredTools) > 0 {
-				t.Fatalf("container job still requires host tools %v", j.Needs.RequiredTools)
-			}
-			if !tc.container && !hasAny(j.Needs.RequiredTools, "cargo") {
-				t.Fatalf("host job lost its tool check: %v", j.Needs.RequiredTools)
-			}
 		})
+	}
+}
+
+func TestShipProjectOutsideGitRunsHere(t *testing.T) {
+	j := model.Job{Command: "true", WorkDir: t.TempDir()}
+	if _, err := ShipProject(t.TempDir(), nil, &j); err != nil {
+		t.Fatal(err)
+	}
+	if !j.Here || j.SnapshotRef != "" {
+		t.Fatalf("here=%v snapshot=%q", j.Here, j.SnapshotRef)
+	}
+}
+
+func TestShipProjectRefusesWindowsJobs(t *testing.T) {
+	dir := gitRepo(t, map[string]string{"Dockerfile": "FROM alpine\n"})
+	j := model.Job{Command: "true", WorkDir: dir, Needs: model.Needs{Features: []string{"windows"}}}
+	if _, err := ShipProject(t.TempDir(), nil, &j); err != ErrNoWindowsJobs {
+		t.Fatalf("err = %v", err)
 	}
 }
 
 func TestPrepareGoesIntoTheImageJob(t *testing.T) {
 	dir := gitRepo(t, map[string]string{"Dockerfile": "FROM alpine\n", "takt.toml": "[prepare]\ncommand = \"bundle install\"\n"})
 	j := model.Job{Command: "bundle exec rspec", WorkDir: dir}
-	if _, err := ShipProject(t.TempDir(), nil, &j, false); err != nil {
+	if _, err := ShipProject(t.TempDir(), nil, &j); err != nil {
 		t.Fatal(err)
 	}
 	if j.Container == nil || j.PrepareCmd != "bundle install" {
@@ -84,7 +99,7 @@ func TestPrepareGoesIntoTheImageJob(t *testing.T) {
 }
 
 func TestTheDefaultBranchShipsWithTheSnapshot(t *testing.T) {
-	dir := gitRepo(t, map[string]string{"README": "x"})
+	dir := gitRepo(t, map[string]string{"Dockerfile": "FROM alpine\n"})
 	git := func(d string, args ...string) string {
 		t.Helper()
 		cmd := exec.Command("git", args...)
@@ -107,7 +122,7 @@ func TestTheDefaultBranchShipsWithTheSnapshot(t *testing.T) {
 
 	state := t.TempDir()
 	j := model.Job{ID: "j1", Command: "true", WorkDir: dir}
-	if _, err := ShipProject(state, nil, &j, true); err != nil {
+	if _, err := ShipProject(state, nil, &j); err != nil {
 		t.Fatal(err)
 	}
 	if j.BaseBranch != "main" || j.BaseRef == "" {

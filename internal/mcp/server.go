@@ -36,7 +36,6 @@ type SubmitInput struct {
 	TimeoutSec   int      `json:"timeout_sec,omitempty" jsonschema:"Hard timeout in seconds"`
 	Env          []string `json:"env,omitempty" jsonschema:"Plain environment variables (NAME or NAME=VALUE) to forward; secrets stay in [secrets]"`
 	Artifacts    []string `json:"artifacts,omitempty" jsonschema:"Output artifact paths or globs to copy back to work_dir after completion"`
-	Host         bool     `json:"host,omitempty" jsonschema:"Run on a worker's host instead of the project's container (default: container when the repo has a Dockerfile or devcontainer)"`
 }
 
 type WaitInput struct {
@@ -80,12 +79,6 @@ func ServeStdio(ctx context.Context, stateDir string) error {
 			effectiveKind = in.Name
 		}
 		here := in.Here || hasFeature(in.Features, "local")
-		pinSource := ""
-		if here {
-			pinSource = "here, set by the submitter"
-		} else if len(in.Features) > 0 {
-			pinSource = "needs " + strings.Join(in.Features, ",") + ", set by the submitter"
-		}
 		requester := "MCP"
 		if req != nil && req.Session != nil {
 			if params := req.Session.InitializeParams(); params != nil && params.ClientInfo != nil && params.ClientInfo.Name != "" {
@@ -102,7 +95,6 @@ func ServeStdio(ctx context.Context, stateDir string) error {
 			Env:          in.Env,
 			Artifacts:    in.Artifacts,
 			Kind:         effectiveKind,
-			PinSource:    pinSource,
 			Project:      project,
 			RequestedBy:  requester,
 			Priority:     prio,
@@ -122,7 +114,7 @@ func ServeStdio(ctx context.Context, stateDir string) error {
 		}
 		if !here {
 			machines, _ := client.Machines(ctx)
-			sealed, err := coord.ShipProject(stateDir, machines, &job, in.Host)
+			sealed, err := coord.ShipProject(stateDir, machines, &job)
 			if err != nil {
 				return nil, nil, err
 			}

@@ -90,7 +90,6 @@ func RunDetached(dir string) int {
 		writeResultFile(dir, ExecResult{ExitCode: 1, InfraError: "open output.log: " + err.Error()})
 		return 1
 	}
-	req.trackDir = dir
 	res := RunExec(context.Background(), req, logFile)
 	_ = logFile.Sync()
 	_ = logFile.Close()

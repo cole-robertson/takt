@@ -4,9 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -46,13 +44,9 @@ type ExecRequest struct {
 	BaseBranch    string           `json:"base_branch,omitempty"`
 	ResultRef     string           `json:"result_ref,omitempty"`
 	RemoteGitURL  string           `json:"remote_git_url,omitempty"`
-	PrepareCmd    string           `json:"prepare_cmd,omitempty"`
-	EnvHash       string           `json:"env_hash,omitempty"`
+	PrepareCmd    string           `json:"prepare_cmd,omitempty"` // runs before the job, in its container or VM
 	Container     *model.Container `json:"container,omitempty"`
 
-	// trackDir is the detached attempt's runtime directory, where the
-	// watcher records every process of the job's tree (never serialized).
-	trackDir string
 	// objectsDir is the mirror's objects a container checkout borrows (never serialized).
 	objectsDir string
 }
@@ -65,7 +59,6 @@ type ExecResult struct {
 	AvgCPUCores   float64 `json:"avg_cpu_cores,omitempty"`
 	PeakCPUCores  float64 `json:"peak_cpu_cores,omitempty"`
 	PrepareSec    float64 `json:"prepare_sec,omitempty"`
-	PrepareCached bool    `json:"prepare_cached,omitempty"`
 	RunSec        float64 `json:"run_sec,omitempty"`
 	InfraError    string  `json:"infra_error,omitempty"`
 	FailReason    string  `json:"fail_reason,omitempty"`
@@ -117,8 +110,6 @@ func Probe(name, sshHost string) model.Machine {
 	prof.step("static", func() {
 		sp := loadStaticProbe()
 		m.Features = append([]string(nil), sp.Features...)
-		m.Tools = append([]string(nil), sp.Tools...)
-		m.PkgManager = sp.PkgManager
 		m.Docker = sp.Docker
 		m.Power = sp.Power
 	})
@@ -203,108 +194,6 @@ func appendServiceFeatures(features []string) []string {
 	return features
 }
 
-var probedToolBinaries = []string{
-	"mutool", "pdftoppm", "pdftotext", "vips", "ffmpeg", "ffprobe", "magick", "soffice", "tesseract", "gs",
-	"gitleaks", "shellcheck", "python3", "uv", "psql", "pg_ctl", "sqlite3", "jq", "rg", "gh", "mise",
-	"git", "go", "ruby", "bundle", "node", "npm", "pnpm", "bun", "cargo", "rustc", "nix",
-	"clang", "gcc", "g++", "cmake", "make", "ninja", "pkg-config", "swift", "zig", "java",
-	"gradle", "xcodebuild", "terraform", "ansible", "ansible-playbook", "pandoc", "exiftool", "docker",
-}
-
-// CheckTools resolves arbitrary CLI command names on the worker's PATH (including
-// ~/.local/bin, mise shims, cargo, nix, homebrew, and login shell PATH) and returns
-// the subset of tools that exist.
-func CheckTools(tools []string) []string {
-	home, _ := os.UserHomeDir()
-	extraDirs := []string{
-		filepath.Join(home, ".local", "bin"),
-		filepath.Join(home, ".local", "share", "mise", "shims"),
-		filepath.Join(home, ".cargo", "bin"),
-		filepath.Join(home, ".nix-profile", "bin"),
-		"/opt/homebrew/bin",
-		"/usr/local/bin",
-		"/usr/bin",
-		"/nix/var/nix/profiles/default/bin",
-	}
-	pathEnv := strings.Join(extraDirs, string(os.PathListSeparator)) + string(os.PathListSeparator) + os.Getenv("PATH")
-	var found []string
-	seen := map[string]bool{}
-	for _, t := range tools {
-		t = strings.TrimSpace(t)
-		if t == "" || seen[t] {
-			continue
-		}
-		ok := false
-		if _, err := exec.LookPath(t); err == nil {
-			ok = true
-		} else {
-			for _, d := range extraDirs {
-				if st, err := os.Stat(filepath.Join(d, t)); err == nil && !st.IsDir() {
-					ok = true
-					break
-				}
-			}
-		}
-		if !ok && runtime.GOOS != "windows" {
-			// Fallback: ask login-like POSIX sh with enriched PATH.
-			cmd := exec.Command("sh", "-c", "command -v -- \"$1\" >/dev/null 2>&1", "_", t)
-			cmd.Env = append(os.Environ(), "PATH="+pathEnv)
-			if cmd.Run() == nil {
-				ok = true
-			}
-		}
-		if ok {
-			seen[t] = true
-			found = append(found, t)
-		}
-	}
-	return found
-}
-
-func probeTools(features []string) []string {
-	home, _ := os.UserHomeDir()
-	extraDirs := []string{
-		filepath.Join(home, ".local", "bin"),
-		filepath.Join(home, ".local", "share", "mise", "shims"),
-		filepath.Join(home, ".cargo", "bin"),
-		filepath.Join(home, ".nix-profile", "bin"),
-		"/opt/homebrew/bin",
-		"/usr/local/bin",
-		"/usr/bin",
-		"/nix/var/nix/profiles/default/bin",
-	}
-	hasBin := func(name string) bool {
-		if _, err := exec.LookPath(name); err == nil {
-			return true
-		}
-		for _, d := range extraDirs {
-			if st, err := os.Stat(filepath.Join(d, name)); err == nil && !st.IsDir() {
-				return true
-			}
-		}
-		return false
-	}
-	seen := map[string]bool{}
-	var out []string
-	add := func(name string) {
-		if !seen[name] {
-			seen[name] = true
-			out = append(out, name)
-		}
-	}
-	for _, bin := range probedToolBinaries {
-		if hasBin(bin) {
-			add(bin)
-		}
-	}
-	for _, f := range features {
-		if f == "chrome" || f == "browser" {
-			add("chrome")
-		}
-	}
-	return out
-}
-
 type redactingWriter struct {
 	dst    io.Writer
 	values []string
@@ -321,8 +210,8 @@ func (r *redactingWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// RunExec decrypts sealed secrets into memory, checks out git snapshot if present,
-// runs prepare once per (repo, envHash), executes the job, and pushes code results back.
+// RunExec decrypts sealed secrets into memory and runs the job: a shipped
+// snapshot in its project's container or a macOS VM, anything else in place.
 func RunExec(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 	if req.JobID != "" {
 		req.Env = append(req.Env, "TAKT_JOB_ID="+sanitizeUnit(req.JobID))
@@ -351,121 +240,43 @@ func RunExec(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 		wrappedOut = &redactingWriter{dst: out, values: secretVals}
 	}
 
-	var prepSec float64
-	var prepCached bool
-	var baselineStatus string
 	if req.SnapshotRef != "" && req.RepoID != "" {
 		if req.Container != nil {
 			return runContainerJob(ctx, req, wrappedOut)
 		}
-		workDir, err := gitship.WorkerCheckout("", req.RepoID, req.RemoteGitURL, req.SnapshotRef, req.JobID)
-		if err != nil {
-			return ExecResult{ExitCode: 1, InfraError: "git checkout: " + err.Error()}
+		if runtime.GOOS == "darwin" {
+			return runMacJob(ctx, req, wrappedOut)
 		}
-		if err := gitship.SetBase("", req.RepoID, req.RemoteGitURL, req.BaseRef, req.BaseBranch, workDir); err != nil {
-			fmt.Fprintf(wrappedOut, "takt: no origin/%s in this checkout: %v\n", req.BaseBranch, err)
-		}
-		req.WorkDir = workDir
-		if req.WorkSubdir != "" {
-			cleanSub := filepath.Clean(req.WorkSubdir)
-			if !filepath.IsAbs(cleanSub) && !strings.HasPrefix(cleanSub, "..") {
-				req.WorkDir = filepath.Join(workDir, cleanSub)
-			}
-		}
-		if macVMReady() {
-			return runInMacVM(ctx, req, workDir, wrappedOut)
-		}
-		// Trust all Takt snapshot worktrees in mise (snapshots come from the submitter's trusted repo).
-		worktreesDir := filepath.Join(gitship.WorkerCacheDir(), "worktrees")
-		if existing := os.Getenv("MISE_TRUSTED_CONFIG_PATHS"); existing != "" {
-			req.Env = append(req.Env, "MISE_TRUSTED_CONFIG_PATHS="+worktreesDir+string(os.PathListSeparator)+existing)
-		} else {
-			req.Env = append(req.Env, "MISE_TRUSTED_CONFIG_PATHS="+worktreesDir)
-		}
-		// If the repo pins toolchains via mise.toml / .mise.toml / .tool-versions, run `mise install`
-		// once per config hash on this worker before [prepare] and the job.
-		if miseHash := miseConfigHash(workDir); miseHash != "" {
-			if miseBin := findMiseBinary(); miseBin != "" {
-				stampDir := filepath.Join(gitship.WorkerCacheDir(), "prepared")
-				miseStamp := filepath.Join(stampDir, fmt.Sprintf("%s-mise-%s", req.RepoID, miseHash))
-				if _, err := os.Stat(miseStamp); os.IsNotExist(err) {
-					t0 := time.Now()
-					miseReq := req
-					miseReq.WorkDir = workDir
-					miseReq.JobID = req.JobID + "-mise"
-					miseReq.Command = fmt.Sprintf("%q install -y", miseBin)
-					miseRes := Exec(ctx, miseReq, wrappedOut)
-					prepSec += time.Since(t0).Seconds()
-					if miseRes.ExitCode != 0 {
-						miseRes.PrepareSec = prepSec
-						return miseRes
-					}
-					_ = os.MkdirAll(stampDir, 0o755)
-					_ = os.WriteFile(miseStamp, []byte("ok\n"), 0o644)
-				}
-			}
-		}
-		// Give Rust snapshot builds a persistent per-worker incremental target cache
-		// (using /mnt/scratch-disk when available, like mbx on chalk, otherwise ~/.cache/takt).
-		hasCargo := false
-		if _, err := os.Stat(filepath.Join(workDir, "Cargo.toml")); err == nil {
-			hasCargo = true
-		}
-		if hasCargo && !hasEnvKey(req.Env, "PATH") && !hasEnvKey(req.Env, "CARGO_TARGET_DIR") && os.Getenv("CARGO_TARGET_DIR") == "" {
-			if mbxPath := mbxHostPath(ctx, os.Getenv("PATH")); mbxPath != "" {
-				// mbx manages target/ in its shared, budgeted cache.
-				req.Env = append(req.Env, "PATH="+mbxPath)
-				hasCargo = false
-			}
-		}
-		if hasCargo && !hasEnvKey(req.Env, "CARGO_TARGET_DIR") && os.Getenv("CARGO_TARGET_DIR") == "" {
-			cargoDir := filepath.Join(gitship.WorkerCacheDir(), "cargo-target", req.RepoID)
-			if st, serr := os.Stat("/mnt/scratch-disk"); serr == nil && st.IsDir() {
-				scratchDir := filepath.Join("/mnt/scratch-disk", "takt-cargo", req.RepoID)
-				evictScratch(out)
-				if os.MkdirAll(scratchDir, 0o755) == nil {
-					cargoDir = scratchDir
-					touchCache(scratchDir)
-				}
-			}
-			_ = os.MkdirAll(cargoDir, 0o755)
-			req.Env = append(req.Env, "CARGO_TARGET_DIR="+cargoDir)
-		}
-		if req.PrepareCmd != "" {
-			stampDir := filepath.Join(gitship.WorkerCacheDir(), "prepared")
-			stampFile := filepath.Join(stampDir, fmt.Sprintf("%s-%s", req.RepoID, req.EnvHash))
-			if _, err := os.Stat(stampFile); os.IsNotExist(err) {
-				t0 := time.Now()
-				prepReq := req
-				prepReq.WorkDir = workDir
-				prepReq.JobID = req.JobID + "-prep"
-				prepReq.Command = req.PrepareCmd
-				prepRes := Exec(ctx, prepReq, wrappedOut)
-				prepSec += time.Since(t0).Seconds()
-				if prepRes.ExitCode != 0 {
-					prepRes.PrepareSec = prepSec
-					return prepRes
-				}
-				_ = os.MkdirAll(stampDir, 0o755)
-				_ = os.WriteFile(stampFile, []byte("ok\n"), 0o644)
-			} else {
-				prepCached = true
-			}
-		}
-		baselineStatus = gitship.WorktreeStatus(req.WorkDir)
+		// Takt runs a shipped job only in its project's image or a macOS VM.
+		return ExecResult{ExitCode: 1, InfraError: "no image to run this job in: Takt runs jobs in the project's container, a macOS VM, or --here"}
 	}
 
+	// In place: a --here job, or `takt run` while the coordinator is down.
 	runStart := time.Now()
 	res := Exec(ctx, req, wrappedOut)
 	res.RunSec = time.Since(runStart).Seconds()
-	res.PrepareSec = prepSec
-	res.PrepareCached = prepCached
-	if res.ExitCode == 0 && req.ResultRef != "" && req.RemoteGitURL != "" && req.WorkDir != "" {
-		if sha, err := gitship.WorkerCommitResultSince(req.WorkDir, req.RemoteGitURL, req.ResultRef, baselineStatus); err == nil && sha != "" {
-			res.ResultCommit = sha
+	return res
+}
+
+// runMacJob checks the snapshot out and runs the job in a fresh macOS VM.
+func runMacJob(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
+	if !macVMReady() {
+		return ExecResult{ExitCode: 1, InfraError: "macOS VMs aren't ready on this Mac yet"}
+	}
+	workDir, err := gitship.WorkerCheckout("", req.RepoID, req.RemoteGitURL, req.SnapshotRef, req.JobID)
+	if err != nil {
+		return ExecResult{ExitCode: 1, InfraError: "git checkout: " + err.Error()}
+	}
+	if err := gitship.SetBase("", req.RepoID, req.RemoteGitURL, req.BaseRef, req.BaseBranch, workDir); err != nil {
+		fmt.Fprintf(out, "takt: no origin/%s in this checkout: %v\n", req.BaseBranch, err)
+	}
+	req.WorkDir = workDir
+	if req.WorkSubdir != "" {
+		if sub := filepath.Clean(req.WorkSubdir); !filepath.IsAbs(sub) && !strings.HasPrefix(sub, "..") {
+			req.WorkDir = filepath.Join(workDir, sub)
 		}
 	}
-	return res
+	return runInMacVM(ctx, req, workDir, out)
 }
 
 // runContainerJob checks the snapshot out as a repository of its own and
@@ -548,52 +359,6 @@ func probeGPUs() []model.GPU {
 		})
 	}
 	return gpus
-}
-
-func findMiseBinary() string {
-	if p, err := exec.LookPath("mise"); err == nil {
-		return p
-	}
-	home, _ := os.UserHomeDir()
-	for _, cand := range []string{
-		filepath.Join(home, ".local", "bin", "mise"),
-		"/opt/homebrew/bin/mise",
-		"/usr/local/bin/mise",
-		"/usr/bin/mise",
-	} {
-		if st, err := os.Stat(cand); err == nil && !st.IsDir() {
-			return cand
-		}
-	}
-	return ""
-}
-
-func miseConfigHash(workDir string) string {
-	h := sha256.New()
-	found := false
-	for _, name := range []string{"mise.toml", ".mise.toml", ".tool-versions"} {
-		if data, err := os.ReadFile(filepath.Join(workDir, name)); err == nil {
-			found = true
-			h.Write([]byte(name))
-			h.Write([]byte{0})
-			h.Write(data)
-			h.Write([]byte{0})
-		}
-	}
-	if !found {
-		return ""
-	}
-	return hex.EncodeToString(h.Sum(nil))[:16]
-}
-
-func hasEnvKey(env []string, key string) bool {
-	prefix := key + "="
-	for _, kv := range env {
-		if strings.HasPrefix(kv, prefix) {
-			return true
-		}
-	}
-	return false
 }
 
 func formatMemCap(mb int) string {
@@ -773,10 +538,6 @@ func RunCLI(args []string) int {
 		}
 		res := Reap(keep, time.Duration(in.GraceSec)*time.Second)
 		_ = json.NewEncoder(os.Stdout).Encode(res)
-		return 0
-	case "check-tools":
-		found := CheckTools(args[1:])
-		_ = json.NewEncoder(os.Stdout).Encode(found)
 		return 0
 	case "stop":
 		if len(args) < 2 || Stop(args[1]) != nil {
