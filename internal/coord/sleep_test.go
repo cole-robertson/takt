@@ -158,3 +158,28 @@ func mustStat(t *testing.T, p string) os.FileInfo {
 	}
 	return st
 }
+
+// A Mac woken by a network packet that dozed off again shows as offline,
+// not asleep; queued work it could run wakes it anyway.
+func TestAnAutoSleepMachineThatDozedOffIsWokenForWork(t *testing.T) {
+	c, _, woke := powerCoord(t)
+	now := time.Now()
+	mac := model.Machine{Name: "mac-mini", OS: "darwin", Link: true, Online: false, Cores: 10, MemTotalMB: 16384,
+		Features: []string{"darwin", "macos-vm"}, Power: ready(), AutoSleep: true}
+	job := model.Job{ID: "j", Needs: model.Needs{Cores: 2, MemMB: 4096, Features: []string{"darwin"}}}
+	c.mu.Lock()
+	c.powerTickLocked([]model.Machine{mac}, nil, []model.Job{job}, nil, now)
+	c.mu.Unlock()
+	if got(woke) != "mac-mini" {
+		t.Fatal("a dozed-off auto-sleep Mac wasn't woken for its work")
+	}
+	// Without auto-sleep, an offline machine is just offline: never poked.
+	mac.AutoSleep = false
+	c2, _, woke2 := powerCoord(t)
+	c2.mu.Lock()
+	c2.powerTickLocked([]model.Machine{mac}, nil, []model.Job{job}, nil, now)
+	c2.mu.Unlock()
+	if got(woke2) != "" {
+		t.Fatal("an offline machine without auto-sleep was woken")
+	}
+}

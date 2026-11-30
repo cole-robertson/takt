@@ -71,6 +71,35 @@ func pauseKeepAwake() {
 
 const keepAwakePause = 3 * time.Minute
 
+// watchForWake notices that the Mac slept (the wall clock jumped while the
+// process was frozen) and makes the wake a full one. A wake by network
+// packet is a "dark wake": macOS goes back to sleep within seconds whatever
+// idle-sleep assertions are held, which dropped a job the coordinator had
+// just woken the Mac for. Declaring user activity turns it into a full wake,
+// and the keep-awake pause from Takt's own sleep no longer applies.
+func watchForWake(ctx context.Context) {
+	if runtime.GOOS != "darwin" {
+		return
+	}
+	last := time.Now().Round(0)
+	t := time.NewTicker(2 * time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		now := time.Now().Round(0) // wall clock: it keeps running while the Mac sleeps
+		if now.Sub(last) > 20*time.Second {
+			_ = os.Remove(filepath.Join(keepAwakeDir(), "paused"))
+			_ = exec.Command("caffeinate", "-u", "-t", "10").Start()
+			fmt.Fprintf(os.Stderr, "takt worker: woke after %s asleep; staying awake\n", now.Sub(last).Round(time.Second))
+		}
+		last = now
+	}
+}
+
 // keepAwake holds an idle-sleep assertion on a Mac for as long as the worker
 // runs (caffeinate -i, tied to the worker's PID), so a Mac in service never
 // dozes off between jobs; Amphetamine isn't needed. Takt's own sleep pauses it.

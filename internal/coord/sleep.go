@@ -212,8 +212,11 @@ func (c *Coordinator) powerTickLocked(machines []model.Machine, running, unplace
 		}
 	}
 	// Wake: a queued job no awake machine took this tick, that an asleep one could run.
+	// An auto-sleep machine that dropped off on its own (a Mac that went back
+	// to sleep after a network wake) counts too: it is most likely asleep.
 	for _, m := range machines {
-		if !m.Asleep() || m.Power == nil || !m.Power.Wakeable {
+		dozed := !m.Online && m.AutoSleep && !m.WaitingForLogin()
+		if !(m.Asleep() || dozed) || m.Power == nil || !m.Power.Wakeable {
 			continue
 		}
 		if t, ok := c.wokeAt[m.Name]; ok && now.Sub(t) < rewakeAfter {
