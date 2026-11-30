@@ -3,7 +3,7 @@ name: takt
 description: Run heavy builds, tests, browsers, renders, and evals through Takt across your machines instead of locally in the agent session.
 license: AGPL-3.0-only
 metadata:
-  version: "0.3.10"
+  version: "0.3.11"
 ---
 
 # Work with Takt
@@ -37,7 +37,10 @@ When the project has a `takt.yml` with `jobs:`, run them by name: `takt run test
 - A request bigger than any fitting machine runs with the most that machine can give, and the result says so.
 - A wait reason like "waits for mac to be used again" means a person stopped using that machine: wait, or tell them; never `takt use-again` (or `takt resume`) it yourself unless asked. When someone stops a machine, the jobs running there go back to the queue and run elsewhere under the same id: keep waiting on it.
 - A machine marked Interactive has someone using it: Takt keeps 2 cores and 4 GB free there and runs jobs at the lowest priority, so jobs there can be slower and a wait can say "kept for interactive use". Never turn it off (`takt machine set <m> --interactive off`) yourself unless asked.
-- What a machine runs besides containers is its owner's setting: Windows VMs (off unless turned on), and on a Mac macOS VMs and the Linux VM for containers. A wait like "needs windows: no machine has Windows VMs on" means nobody turned them on: tell the user; never `takt machine set <m> --windows on|off`, `--macos` or `--linux-vm` yourself unless asked (turning Windows VMs off deletes that machine's Windows image).
+- **Special needs: check `takt capabilities` (MCP `capabilities`) first.** For each feature it lists the machines that run it now, the ones that could after a change (with the command), and why none can. A job no machine can ever run is refused at submit with that reason.
+  - **Unavailable** (e.g. "cuda: no machine has an NVIDIA GPU"): tell the user plainly that the fleet can't run it and why; don't submit it or look for workarounds.
+  - **Possible through a setting** (Windows VMs, macOS VMs, a Mac's Linux VM; the route names `setting`): turn it on with MCP `machine_setting`, or without MCP tell the user the command (`takt machine set <m> --windows on`). The machine then gets ready by itself (a Windows image takes about an hour) and the job waits for it. Turn a setting off only when the user asks (Windows off deletes that machine's Windows image).
+  - **Possible, ask the user** (`ask_user`: a machine not used for jobs, offline, waiting for login, or needing setup): only they can change it. Ask, e.g. "laptop could run this but isn't used for jobs; can you turn it on?" (`takt use-again laptop`, or the dashboard's ⋯ menu → Run jobs here). Never use a machine again yourself.
 
 When the project has no Dockerfile or devcontainer, its jobs run `--here` and `takt run` says so: add one (the tools only, the checkout is mounted at run time) rather than install things on machines. When detection is ambiguous, `takt.yml` takes one line: `image: ci/Dockerfile` or `image: ruby:3.4`.
 

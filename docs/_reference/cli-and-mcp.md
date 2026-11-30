@@ -43,6 +43,26 @@ takt machines
 Lists every machine with its state (online, getting ready, stopped since, asleep since, offline since, waiting for login, cooldown), cores, available memory and features, plus anything it still needs and the command that fixes it.
 
 ```sh
+takt capabilities [--json]
+```
+
+What the fleet can run, by what a job can ask for: plain jobs (`any`) and each feature Takt knows (`linux`, `darwin`, `xcode`, `ios-simulator`, `windows`, `amd64`, `arm64`, `docker`, `kvm`, `browser` and the GPU capabilities). For each one:
+
+- **available**: the machines that run it now, online and ready, or asleep with auto-sleep on (Takt wakes them for the job).
+- **possible**: the machines that could once something changes, with the reason and the command: a setting (`takt machine set chalk --windows on`), a machine not used for jobs (`takt use-again laptop`, or the dashboard's ⋯ menu → Run jobs here), one offline or waiting for login, one that needs setup (the fix its note gives), or one getting ready by itself (an image downloading or building).
+- **unavailable**: why no machine ever can, e.g. `cuda: no machine has an NVIDIA GPU`.
+- **at most**: the most cores, memory and GPU memory one job asking for it gets on those machines.
+
+```text
+windows        available: win
+               possible:  chalk: Windows VMs are off; run takt machine set chalk --windows on
+               at most:   24 cores, 54 GB memory
+rocm           unavailable: no machine has an AMD GPU that ROCm supports
+```
+
+`--json` prints what the MCP `capabilities` tool returns. A job that asks for features no machine can ever have (on its own or together) is refused at submit with the reason. One that a setting would let run waits, and its wait reason names the setting and the command (`needs darwin: macOS VMs are off on mini (takt machine set mini --macos on)`).
+
+```sh
 takt sleep <machine>
 takt wake <machine>
 takt machine set <machine> --auto-sleep on|off
@@ -82,7 +102,7 @@ takt machine set <machine> --macos on|off
 takt machine set <machine> --linux-vm on|off
 ```
 
-What a machine runs besides containers: Windows VMs (Linux on x86_64 with KVM; off unless turned on), macOS VMs and the Linux VM for container jobs (a Mac; on unless turned off). Turning Windows VMs off stops a Windows image build or download there and deletes that machine's Windows image. A machine that can't have one says why. A joined machine can set its own; the coordinator's machine can set any machine's. The dashboard has the same toggles in each machine's ⋯ menu. See [What a machine runs](/machines/#what-a-machine-runs).
+What a machine runs besides containers: Windows VMs (Linux on x86_64 with KVM; off unless turned on), macOS VMs and the Linux VM for container jobs (a Mac; on unless turned off). Turning Windows VMs off stops a Windows image build or download there and deletes that machine's Windows image. A machine that can't have one says why. Agents can turn these on through the MCP `machine_setting` tool. A joined machine can set its own; the coordinator's machine can set any machine's. The dashboard has the same toggles in each machine's ⋯ menu. See [What a machine runs](/machines/#what-a-machine-runs).
 
 ```sh
 takt drain
@@ -158,6 +178,8 @@ Start the stdio MCP server with `takt mcp`. Every tool that runs work says: *Tak
 | `logs` | The last `lines` (default 100) of a job's log. |
 | `cancel` | Cancel a `job_id`, or every job in a `group_id`. |
 | `machines` | Machines with their features and live resources. |
+| `capabilities` | What the fleet can run, as `takt capabilities --json`: for each capability the machines that run it now, the ones that could after a change (with `setting` when an agent may turn it on, or `ask_user` when only the person can: a machine not used for jobs, offline, waiting for login or needing setup), and why none can. Agents check it before submitting a job with special needs. |
+| `machine_setting` | Turn a machine's `windows`, `macos` or `linux_vm` setting on or off (`machine`, `setting`, `on`). Agents turn one on when a job needs it; off only when the user asks. Whether a machine runs jobs at all, Interactive and auto-sleep stay the person's. The coordinator logs the change as `from MCP (<client> in <directory>)`, or with `TAKT_SESSION` when set. |
 | `sleep`, `wake` | Put a machine to sleep, or wake it. |
 | `protect` | Protect the calling agent session, like `takt protect --self`. |
 
