@@ -712,6 +712,66 @@ header {
   font: 500 11.5px/1.35 "JetBrains Mono", monospace;
 }
 .oma-card, .queue-col, .log-panel, .log-body { min-width: 0; max-width: 100%; }
+/* Compact view: one row per machine, then one list of every running job. */
+.compact { display: none; min-width: 0; }
+[data-view="compact"] #lanes { display: none; }
+[data-view="compact"] .compact { display: flex; flex-direction: column; gap: 16px; }
+[data-view="compact"] .board.no-queue { grid-template-columns: minmax(0, 1fr); }
+[data-view="compact"] .board.no-queue .queue-col { display: none; }
+.c-machines { display: flex; flex-direction: column; min-width: 0; }
+.c-mrow {
+  display: grid;
+  grid-template-columns: minmax(120px, 200px) minmax(0, 1fr) minmax(0, 1fr) minmax(64px, auto);
+  align-items: center;
+  gap: 6px 18px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--line);
+  min-width: 0;
+}
+.c-id { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; min-width: 0; }
+.c-name { font: 700 14px/1.2 "Space Grotesk", sans-serif; overflow-wrap: anywhere; min-width: 0; }
+.c-bar { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; align-items: center; gap: 6px; min-width: 0; }
+.c-count {
+  font: 500 11.5px/1.2 "JetBrains Mono", monospace;
+  color: var(--muted);
+  text-align: right;
+  white-space: nowrap;
+}
+.c-count strong { color: var(--text); font-weight: 600; }
+.c-away {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 0;
+  font: 500 11.5px/1.3 "JetBrains Mono", monospace;
+  color: var(--muted);
+}
+.c-away:empty { display: none; }
+.c-away-item { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; }
+.c-away-item + .c-away-item::before { content: "·"; margin: 0 6px 0 4px; }
+.c-away-item strong { color: var(--text); font-weight: 600; }
+.c-head {
+  font: 700 13px/1.15 "Space Grotesk", sans-serif;
+  text-transform: uppercase;
+  letter-spacing: .05em;
+  color: var(--muted);
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin: 0 0 8px;
+}
+.c-tag {
+  font: 500 10px/1 "JetBrains Mono", monospace;
+  color: var(--amber);
+  background: var(--amber-soft);
+  padding: 2px 5px;
+  border-radius: 4px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.c-jrow .c-who { display: none; flex: 1 1 100%; }
+.c-jrow.expanded .c-who { display: block; }
+#compact.has-hl .seg:not(.hl) { opacity: 0.3; }
 .oma-graph { max-width: 100%; }
 @media (max-width: 640px) {
   .wrap {
@@ -739,6 +799,12 @@ header {
   .oma-rings > div { transform: scale(0.88); transform-origin: center; }
   .oma-card-hdr { flex-wrap: wrap; gap: 4px 8px; }
   .lane, .alloc, .jobrows, .jrow { width: 100%; max-width: 100%; min-width: 0; }
+  .c-mrow { grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; }
+  .c-id { grid-column: 1; grid-row: 1; }
+  .c-count { grid-column: 2; grid-row: 1; }
+  .c-bar { grid-column: 1 / -1; }
+  .c-away { flex-direction: column; align-items: flex-start; }
+  .c-away-item + .c-away-item::before { display: none; }
   .alloc { grid-template-columns: 28px minmax(0, 1fr) auto; gap: 4px 6px; }
   .jrow { gap: 3px 10px; padding: 7px 9px 7px 10px; }
   .jrow-main { flex-basis: 100%; }
@@ -821,6 +887,7 @@ header {
       <span class="brand-name">takt</span>
     </div>
     <div class="hdr-right">
+      <button type="button" class="theme-btn" id="view-btn">Compact</button>
       <span class="live-pill"><span id="live-dot" class="live-dot"></span><span id="live-txt">live</span></span>
     </div>
   </header>
@@ -833,6 +900,7 @@ header {
   <div class="board" id="board">
     <svg id="chain-svg"></svg>
     <div class="lanes" id="lanes"></div>
+    <div class="compact" id="compact"></div>
     <aside class="queue-col">
       <h2 class="q-head"><span>Queue</span><span id="q-count">0</span></h2>
       <div class="q-list" id="q-list"><div class="tl-empty">Queue empty</div></div>
@@ -883,6 +951,24 @@ if (params.get('theme') === 'dark' || params.get('theme') === 'light') {
 if (params.get('log') === 'open') {
   document.getElementById('log-panel').open = true;
 }
+// Full or compact view: remembered per browser, and ?view= overrides it for one load.
+const viewKey = 'takt.view';
+let view = 'full';
+try { const v = localStorage.getItem(viewKey); if (v === 'compact' || v === 'full') view = v; } catch (_) {}
+if (params.get('view') === 'compact' || params.get('view') === 'full') view = params.get('view');
+function applyView() {
+  document.documentElement.setAttribute('data-view', view);
+  const b = document.getElementById('view-btn');
+  b.textContent = view === 'compact' ? 'Full' : 'Compact';
+  b.title = view === 'compact' ? 'Show each machine in full' : 'Show one row per machine';
+}
+applyView();
+document.getElementById('view-btn').addEventListener('click', () => {
+  view = view === 'compact' ? 'full' : 'compact';
+  try { localStorage.setItem(viewKey, view); } catch (_) {}
+  applyView();
+  if (lastStatus) render(lastStatus);
+});
 
 const prioCode = {3:'P0', 2:'P1', 1:'P2', 0:'P3'};
 const prioCls  = {3:'p0', 2:'p1', 1:'p2', 0:'p3'};
@@ -1450,7 +1536,7 @@ let hoverJob = '';
 let pinnedJob = '';
 function applyHighlight() {
   const active = hoverJob || pinnedJob;
-  document.querySelectorAll('.lane').forEach(lane => {
+  document.querySelectorAll('.lane, #compact').forEach(lane => {
     let any = false;
     lane.querySelectorAll('.seg[data-job-id], .jrow[data-job-id]').forEach(el => {
       const on = !!active && el.getAttribute('data-job-id') === active;
@@ -1460,8 +1546,8 @@ function applyHighlight() {
     lane.classList.toggle('has-hl', any);
   });
 }
-(() => {
-  const lanes = document.getElementById('lanes');
+['lanes', 'compact'].forEach(containerID => {
+  const lanes = document.getElementById(containerID);
   const jobEl = (ev) => ev.target.closest ? ev.target.closest('.seg[data-job-id], .jrow[data-job-id]') : null;
   lanes.addEventListener('mouseover', (ev) => {
     const el = jobEl(ev);
@@ -1482,7 +1568,102 @@ function applyHighlight() {
     applyHighlight();
     requestAnimationFrame(drawChains);
   });
-})();
+});
+
+// A machine's state as the dashboard shows it: the dot's colour and, when it
+// is not online, since when it is offline or waiting for login.
+function machineState(m) {
+  const offAt = !m.online ? fmtHHMM(m.offline_since) : '';
+  const waitLogin = !m.online && m.filevault && m.shut_down_at && !m.shut_down_at.startsWith('0001');
+  const asleep = m.asleep_since && !m.asleep_since.startsWith('0001');
+  const offLabel = !m.online && !asleep ? (waitLogin ? `waiting for login since ${fmtHHMM(m.shut_down_at)}` : (offAt ? `offline since ${offAt}` : 'offline')) : '';
+  const st = m.state || (m.online ? 'ready' : 'offline');
+  const dotClass = st === 'ready' ? '' : (st === 'getting ready' || st === 'needs setup') ? 'warn' : st === 'asleep' ? 'asleep' : 'offline';
+  return { offLabel, st, dotClass, waitLogin, asleep };
+}
+
+// Compact view: one row per online machine with its reservations, the asleep
+// and offline machines folded into one line, then every running job in one list.
+function renderCompact(running, machines, nowMs) {
+  const byName = new Map(machines.map(m => [m.name, m]));
+  const factsByMachine = new Map();
+  const all = running.map(j => {
+    const f = jobFacts(j, byName.get(j.machine) || {}, nowMs);
+    if (!factsByMachine.has(j.machine)) factsByMachine.set(j.machine, []);
+    factsByMachine.get(j.machine).push(f);
+    return f;
+  });
+
+  const rowsHTML = machines.filter(m => m.online).map(m => {
+    const rows = factsByMachine.get(m.name) || [];
+    const { st, dotClass } = machineState(m);
+    // Scale like renderAlloc: to the larger of capacity and reservations.
+    const resMem = rows.reduce((a, f) => a + f.mem, 0);
+    const resCores = rows.reduce((a, f) => a + f.cores, 0);
+    const memTotal = Math.max(1, m.mem_total_mb || 0, resMem);
+    const coreTotal = Math.max(1, m.cores || 0, resCores);
+    const coreSegs = rows.map(f => segHTML(f, f.cores, coreTotal, `${f.cores}c`)).join('');
+    const memSegs = rows.map(f => segHTML(f, f.mem, memTotal, fmtMem(f.mem))).join('');
+    let stateTag = '';
+    if (st === 'getting ready' || st === 'needs setup') {
+      const ready = m.readiness || [];
+      const prog = ready.find(r => r.blocking && r.percent);
+      const tip = ready.map(r => `${r.what}: ${r.detail}${r.fix ? ' (' + r.fix + ')' : ''}`).join('\n');
+      stateTag = `<span class="warn-tag" title="${esc(tip)}">${esc(st)}${prog ? ' ' + Math.round(prog.percent) + '%' : ''}</span>`;
+    }
+    const count = rows.length ? `<strong>${rows.length}</strong> ${rows.length === 1 ? 'job' : 'jobs'}` : 'Idle';
+    return `<div class="c-mrow" data-machine="${esc(m.name)}">
+      <div class="c-id"><span class="dot ${dotClass}"></span><span class="c-name">${esc(machineLabel(m))}</span>${stateTag}</div>
+      <div class="c-bar"><span class="alloc-lbl">CPU</span><div class="strip" aria-label="cores reserved by job">${coreSegs}</div><span class="alloc-cap" title="${resCores} of ${m.cores || 0} cores reserved"><strong>${resCores}</strong>/${m.cores || 0}c</span></div>
+      <div class="c-bar"><span class="alloc-lbl">MEM</span><div class="strip" aria-label="memory reserved by job">${memSegs}</div><span class="alloc-cap" title="${fmtMem(resMem)} of ${fmtMem(m.mem_total_mb)} reserved"><strong>${fmtMem(resMem)}</strong>/${fmtMem(m.mem_total_mb)}</span></div>
+      <div class="c-count">${count}</div>
+    </div>`;
+  }).join('');
+
+  const awayHTML = machines.filter(m => !m.online).map(m => {
+    const { offLabel, asleep, waitLogin, dotClass } = machineState(m);
+    const name = `<strong>${esc(machineLabel(m))}</strong>`;
+    if (asleep) {
+      return `<span class="c-away-item" data-machine="${esc(m.name)}"><span class="dot asleep"></span>${name} asleep <button class="wake-btn" type="button" data-wake="${esc(m.name)}">Wake</button></span>`;
+    }
+    return `<span class="c-away-item" data-machine="${esc(m.name)}"><span class="dot ${waitLogin ? 'warn' : dotClass}"></span>${name} ${esc(offLabel)}</span>`;
+  }).join('');
+
+  all.sort((a, b) => (b.j.priority || 0) - (a.j.priority || 0) || b.elapsed - a.elapsed);
+  const jobsHTML = all.length ? all.map(f => {
+    const j = f.j;
+    // Tags only for the exceptions: running in the live checkout, or needing a feature.
+    const tags = [];
+    if (f.where === 'here') tags.push('here');
+    ((j.needs && j.needs.features) || []).forEach(x => { if (x !== 'local' && !x.startsWith('on:') && !tags.includes(x)) tags.push(x); });
+    const who = whoLine(j);
+    const tip = `${j.command}${who ? '\nRequested by: ' + who : ''}`;
+    const exp = expandedJobs.has(j.id) ? ' expanded' : '';
+    return `<div class="jrow c-jrow ${f.pcls}${exp}" data-job-id="${esc(j.id)}" title="${esc(tip)}">
+      <div class="jrow-main">
+        <span class="prio ${f.pcls}" title="${esc(prioHelp[j.priority] || '')}">${prioCode[j.priority] || 'P1'}</span>
+        <span class="jrow-name">${esc(f.label)}</span>
+        ${tags.map(t => `<span class="c-tag">${esc(t)}</span>`).join('')}
+      </div>
+      <div class="jrow-meta">
+        <span><strong>${esc(j.machine || '')}</strong></span>
+        <span><strong>${f.cores}</strong>c</span>
+        <span><strong>${fmtMem(f.mem)}</strong></span>
+        <span>${fmtDur(f.elapsed)}</span>
+      </div>
+      ${who ? `<div class="jrow-who c-who">${esc(who)}</div>` : ''}
+      <div class="cmd-full">${esc(j.command)}</div>
+    </div>`;
+  }).join('') : `<div class="tl-empty">No jobs running</div>`;
+
+  document.getElementById('compact').innerHTML = `
+    <div class="c-machines">${rowsHTML}</div>
+    <div class="c-away">${awayHTML}</div>
+    <section>
+      <h2 class="c-head"><span>Running</span><span>${all.length}</span></h2>
+      <div class="jobrows">${jobsHTML}</div>
+    </section>`;
+}
 
 function render(st) {
   lastStatus = st;
@@ -1539,12 +1720,7 @@ function render(st) {
     }
 
     const mRun = running.filter(j => j.machine === m.name);
-    const offAt = !m.online ? fmtHHMM(m.offline_since) : '';
-    const waitLogin = !m.online && m.filevault && m.shut_down_at && !m.shut_down_at.startsWith('0001');
-    const asleep = m.asleep_since && !m.asleep_since.startsWith('0001');
-    const offLabel = !m.online && !asleep ? (waitLogin ? `waiting for login since ${fmtHHMM(m.shut_down_at)}` : (offAt ? `offline since ${offAt}` : 'offline')) : '';
-    const st = m.state || (m.online ? 'ready' : 'offline');
-    const dotClass = st === 'ready' ? '' : (st === 'getting ready' || st === 'needs setup') ? 'warn' : st === 'asleep' ? 'asleep' : 'offline';
+    const { offLabel, st, dotClass } = machineState(m);
     const stateTag = (st === 'getting ready' || st === 'needs setup')
       ? `<span class="warn-tag">${esc(st)}</span>`
       : st === 'asleep'
@@ -1587,6 +1763,8 @@ function render(st) {
 
   existingLanes.forEach((el, name) => { if (!seenMachines.has(name)) el.remove(); });
   newlyExited.forEach(x => spawnExitChip(x.machine, x.label, x.state));
+  renderCompact(running, machines, nowMs);
+  document.getElementById('board').classList.toggle('no-queue', !queued.length);
 
   const qEl = document.getElementById('q-list');
   qEl.innerHTML = queued.length ? queued.map(j => {
@@ -1637,10 +1815,11 @@ function drawChains() {
   const board = document.getElementById('board').getBoundingClientRect();
   const els = document.querySelectorAll('[data-after]:not([data-after=""])');
   let paths = `<defs><marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,1 L10,5 L0,9 z" fill="#ff5a1f"/></marker></defs>`;
+  const visible = (el) => el.getClientRects().length > 0; // the other view's rows are hidden
   els.forEach(dst => {
     const afterID = dst.getAttribute('data-after');
-    if (!afterID) return;
-    const src = document.querySelector(`.jrow[data-job-id="${CSS.escape(afterID)}"], .q-item[data-job-id="${CSS.escape(afterID)}"]`);
+    if (!afterID || !visible(dst)) return;
+    const src = [...document.querySelectorAll(`.jrow[data-job-id="${CSS.escape(afterID)}"], .q-item[data-job-id="${CSS.escape(afterID)}"]`)].find(visible);
     if (!src) return;
     const a = src.getBoundingClientRect();
     const b = dst.getBoundingClientRect();

@@ -21,7 +21,10 @@ import (
 // and an offline machine, and checks that nothing overflows sideways, no job
 // row's text is clipped, every job has a memory and a cores segment, hovering
 // a segment highlights its row, and the offline machine's figures say how old
-// they are. Set TAKT_DASHBOARD_SHOTS to a directory to also save screenshots.
+// they are. It does the same for the compact view (?view=compact): one row per
+// online machine, the asleep, offline and waiting-for-login machines on one
+// line, and every running job in one list that expands on a click. Set
+// TAKT_DASHBOARD_SHOTS to a directory to also save screenshots of both views.
 func TestDashboardMobileNoHorizontalOverflow(t *testing.T) {
 	chromeBin := ""
 	for _, b := range []string{"chromium", "google-chrome", "chromium-browser"} {
@@ -92,6 +95,12 @@ func TestDashboardMobileNoHorizontalOverflow(t *testing.T) {
 		Online: false, AsleepSince: now.Add(-20 * time.Minute), LastSuccessAt: now.Add(-21 * time.Minute),
 	}
 	_ = c.store.UpsertMachine(sleeper)
+	// A FileVault Mac that shut down: it waits for someone to log in.
+	air := model.Machine{
+		Name: "macbook-air", OS: "darwin", Arch: "arm64", Link: true, Cores: 8, MemTotalMB: 16384, MemAvailMB: 12000,
+		Online: false, FileVault: true, ShutDownAt: now.Add(-3 * time.Hour), OfflineSince: now.Add(-3 * time.Hour),
+	}
+	_ = c.store.UpsertMachine(air)
 
 	_ = c.store.SaveJob(model.Job{
 		ID: "20261129-033000-run1", Project: "chatwithwork", Kind: "Chat with Work: system tests, shard 1/2",
@@ -148,7 +157,8 @@ func TestDashboardMobileNoHorizontalOverflow(t *testing.T) {
 			width = "390"
 		}
 		theme := r.URL.Query().Get("theme")
-		src := fmt.Sprintf("/?theme=%s&expand=local,flow&log=open&nosse=1", theme)
+		view := r.URL.Query().Get("view")
+		src := fmt.Sprintf("/?theme=%s&view=%s&expand=local,flow&log=open&nosse=1", theme, view)
 		html := fmt.Sprintf(`<!doctype html><html><body style="margin:0"><iframe id="f" src="%s" style="width:%spx;height:900px;border:0"></iframe><script>
 document.getElementById('f').addEventListener('load', () => {
   setTimeout(() => {
@@ -170,6 +180,31 @@ document.getElementById('f').addEventListener('load', () => {
       hoverOK = !!row && row.classList.contains('hl') && flowLane.querySelectorAll('.jrow.hl').length === 1;
     }
     const mini = fd.querySelector('.lane[data-machine="mac-mini"] .lane-stats');
+    const compact = fd.getElementById('compact');
+    const cRow = (name) => compact.querySelector('.c-mrow[data-machine="' + name + '"]');
+    const cAway = (name) => compact.querySelector('.c-away-item[data-machine="' + name + '"]');
+    const shown = (el) => !!el && el.getClientRects().length > 0;
+    // Nothing in the compact view may reach past the viewport's right edge.
+    const outside = [];
+    compact.querySelectorAll('*').forEach(el => {
+      const r = el.getBoundingClientRect();
+      if (r.width && r.right > fw.innerWidth + 1) outside.push(el.className + ': ' + el.textContent.trim().slice(0, 40));
+    });
+    const cJobs = [...compact.querySelectorAll('.c-jrow')];
+    const tagsOf = (id) => {
+      const row = compact.querySelector('.c-jrow[data-job-id="' + id + '"]');
+      return row ? [...row.querySelectorAll('.c-tag')].map(t => t.textContent).join(',') : 'missing';
+    };
+    let expandOK = false;
+    const first = cJobs[0];
+    if (first && shown(compact)) {
+      const who = first.querySelector('.c-who');
+      const hiddenBefore = !shown(who) && !shown(first.querySelector('.cmd-full'));
+      first.dispatchEvent(new fw.MouseEvent('click', { bubbles: true }));
+      const again = compact.querySelector('.c-jrow[data-job-id="' + first.getAttribute('data-job-id') + '"]');
+      expandOK = hiddenBefore && again.classList.contains('expanded') && shown(again.querySelector('.cmd-full')) && shown(again.querySelector('.c-who'));
+      first.dispatchEvent(new fw.MouseEvent('click', { bubbles: true }));
+    }
     const res = {
       innerWidth: fw.innerWidth, scrollWidth: fd.documentElement.scrollWidth,
       clipped, rows, segs, hoverOK,
@@ -179,6 +214,19 @@ document.getElementById('f').addEventListener('load', () => {
         && !!fd.querySelector('.lane[data-machine="zenbook"] .ri-fix')
         && !!fd.querySelector('.lane[data-machine="nuc"] .dot.asleep')
         && !!fd.querySelector('.lane[data-machine="nuc"] .wake-btn'),
+      viewBtn: fd.getElementById('view-btn').textContent,
+      compactShown: shown(compact), lanesShown: shown(fd.getElementById('lanes')),
+      queueShown: shown(fd.querySelector('.queue-col')),
+      cRows: [...compact.querySelectorAll('.c-mrow')].map(r => r.getAttribute('data-machine')),
+      cFlowSegs: cRow('flow') ? cRow('flow').querySelectorAll('.seg').length : 0,
+      cFlowCount: cRow('flow') ? cRow('flow').querySelector('.c-count').textContent.trim() : '',
+      cJobs: cJobs.length, outside, expandOK,
+      cStatesOK: !!cRow('mac-studio') && !!cRow('mac-studio').querySelector('.dot.warn') && /getting ready 45%%/.test(cRow('mac-studio').textContent)
+        && !!cRow('zenbook') && /needs setup/.test(cRow('zenbook').textContent)
+        && !!cAway('nuc') && !!cAway('nuc').querySelector('.dot.asleep') && shown(cAway('nuc').querySelector('.wake-btn[data-wake="nuc"]'))
+        && !!cAway('mac-mini') && !!cAway('mac-mini').querySelector('.dot.offline') && /offline since/.test(cAway('mac-mini').textContent)
+        && !!cAway('macbook-air') && !!cAway('macbook-air').querySelector('.dot.warn') && /waiting for login since/.test(cAway('macbook-air').textContent),
+      cTags: tagsOf('20261129-033000-run1') + '|' + tagsOf('20261129-033000-flow-b'),
     };
     const el = document.createElement('pre');
     el.id = 'overflow-result';
@@ -194,86 +242,152 @@ document.getElementById('f').addEventListener('load', () => {
 	mts := httptest.NewServer(mux)
 	defer mts.Close()
 
-	for _, width := range []int{360, 390, 412, 768, 1280} {
-		for _, theme := range []string{"light", "dark"} {
-			url := fmt.Sprintf("%s/measure?w=%d&theme=%s", mts.URL, width, theme)
-			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-			out, err := exec.CommandContext(ctx, chromeBin,
-				"--headless=new", "--disable-gpu",
-				"--window-size=1440,1000",
-				"--virtual-time-budget=1200",
-				"--dump-dom", url,
-			).Output()
-			cancel()
-			if err != nil {
-				t.Fatalf("chromium %dpx %s failed: %v", width, theme, err)
-			}
-			dom := string(out)
-			start := strings.Index(dom, `<pre id="overflow-result">`)
-			if start < 0 {
-				t.Fatalf("missing overflow-result at %dpx %s", width, theme)
-			}
-			rest := dom[start+len(`<pre id="overflow-result">`):]
-			end := strings.Index(rest, `</pre>`)
-			if end < 0 {
-				t.Fatalf("unterminated overflow-result at %dpx %s", width, theme)
-			}
-			var m struct {
-				InnerWidth  int      `json:"innerWidth"`
-				ScrollWidth int      `json:"scrollWidth"`
-				Clipped     []string `json:"clipped"`
-				Rows        int      `json:"rows"`
-				Segs        int      `json:"segs"`
-				HoverOK     bool     `json:"hoverOK"`
-				StaleOK     bool     `json:"staleOK"`
-				StatesOK    bool     `json:"statesOK"`
-			}
-			if err := json.Unmarshal([]byte(strings.ReplaceAll(rest[:end], "&amp;", "&")), &m); err != nil {
-				t.Fatalf("parse overflow-result %q: %v", rest[:end], err)
-			}
-			if m.InnerWidth != width {
-				t.Fatalf("expected iframe innerWidth=%d, got %d", width, m.InnerWidth)
-			}
-			if m.ScrollWidth > m.InnerWidth {
-				t.Errorf("horizontal overflow at %dpx (%s): scrollWidth=%d > innerWidth=%d",
-					width, theme, m.ScrollWidth, m.InnerWidth)
-			}
-			if len(m.Clipped) > 0 {
-				t.Errorf("job row text clipped at %dpx (%s): %q", width, theme, m.Clipped)
-			}
-			if m.Rows != len(small) || m.Segs != 2*len(small) {
-				t.Errorf("flow at %dpx (%s): %d rows and %d segments, want %d and %d", width, theme, m.Rows, m.Segs, len(small), 2*len(small))
-			}
-			if !m.HoverOK {
-				t.Errorf("hovering a segment did not highlight just its row at %dpx (%s)", width, theme)
-			}
-			if !m.StaleOK {
-				t.Errorf("offline mac-mini still shows its last-known figures at %dpx (%s)", width, theme)
-			}
-			if !m.StatesOK {
-				t.Errorf("getting ready, needs setup or asleep isn't shown with its dot, progress, fix and Wake button at %dpx (%s)", width, theme)
-			}
-			if !t.Failed() {
-				t.Logf("%dpx %s: OK (scrollWidth=%d <= innerWidth=%d)", width, theme, m.ScrollWidth, m.InnerWidth)
+	for _, view := range []string{"full", "compact"} {
+		for _, width := range []int{360, 390, 412, 768, 1280} {
+			for _, theme := range []string{"light", "dark"} {
+				measure(t, chromeBin, mts.URL, view, width, theme, len(small))
 			}
 		}
 	}
 
 	if dir := os.Getenv("TAKT_DASHBOARD_SHOTS"); dir != "" {
-		for _, shot := range []struct {
-			name, theme string
-			w, h        int
-		}{{"desktop-light", "light", 1440, 1500}, {"desktop-dark", "dark", 1440, 1500}, {"phone-light", "light", 390, 2600}, {"phone-dark", "dark", 390, 2600}} {
-			path := filepath.Join(dir, "dashboard-"+shot.name+".png")
-			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-			err := exec.CommandContext(ctx, chromeBin, "--headless=new", "--disable-gpu", "--hide-scrollbars",
-				fmt.Sprintf("--window-size=%d,%d", shot.w, shot.h), "--virtual-time-budget=1500",
-				"--screenshot="+path, fmt.Sprintf("%s/?theme=%s&nosse=1", mts.URL, shot.theme)).Run()
-			cancel()
-			if err != nil {
-				t.Fatalf("screenshot %s: %v", shot.name, err)
+		for _, view := range []string{"full", "compact"} {
+			for _, shot := range []struct {
+				name, theme string
+				w, h        int
+			}{{"desktop-light", "light", 1280, 1500}, {"desktop-dark", "dark", 1280, 1500}, {"phone-light", "light", 390, 2600}, {"phone-dark", "dark", 390, 2600}} {
+				path := filepath.Join(dir, "dashboard-"+view+"-"+shot.name+".png")
+				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+				err := exec.CommandContext(ctx, chromeBin, "--headless=new", "--disable-gpu", "--hide-scrollbars",
+					fmt.Sprintf("--window-size=%d,%d", shot.w, shot.h), "--virtual-time-budget=1500",
+					"--screenshot="+path, fmt.Sprintf("%s/?theme=%s&view=%s&nosse=1", mts.URL, shot.theme, view)).Run()
+				cancel()
+				if err != nil {
+					t.Fatalf("screenshot %s %s: %v", view, shot.name, err)
+				}
+				t.Logf("screenshot %s", path)
 			}
-			t.Logf("screenshot %s", path)
 		}
+	}
+}
+
+// measure loads the dashboard in one view at one width and theme inside the
+// /measure page and checks what that view must show.
+func measure(t *testing.T, chromeBin, base, view string, width int, theme string, small int) {
+	t.Helper()
+	url := fmt.Sprintf("%s/measure?w=%d&theme=%s&view=%s", base, width, theme, view)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	out, err := exec.CommandContext(ctx, chromeBin,
+		"--headless=new", "--disable-gpu",
+		"--window-size=1440,1000",
+		"--virtual-time-budget=1200",
+		"--dump-dom", url,
+	).Output()
+	cancel()
+	if err != nil {
+		t.Fatalf("chromium %s %dpx %s failed: %v", view, width, theme, err)
+	}
+	dom := string(out)
+	start := strings.Index(dom, `<pre id="overflow-result">`)
+	if start < 0 {
+		t.Fatalf("missing overflow-result in %s view at %dpx %s", view, width, theme)
+	}
+	rest := dom[start+len(`<pre id="overflow-result">`):]
+	end := strings.Index(rest, `</pre>`)
+	if end < 0 {
+		t.Fatalf("unterminated overflow-result in %s view at %dpx %s", view, width, theme)
+	}
+	var m struct {
+		InnerWidth   int      `json:"innerWidth"`
+		ScrollWidth  int      `json:"scrollWidth"`
+		Clipped      []string `json:"clipped"`
+		Rows         int      `json:"rows"`
+		Segs         int      `json:"segs"`
+		HoverOK      bool     `json:"hoverOK"`
+		StaleOK      bool     `json:"staleOK"`
+		StatesOK     bool     `json:"statesOK"`
+		ViewBtn      string   `json:"viewBtn"`
+		CompactShown bool     `json:"compactShown"`
+		LanesShown   bool     `json:"lanesShown"`
+		QueueShown   bool     `json:"queueShown"`
+		CRows        []string `json:"cRows"`
+		CFlowSegs    int      `json:"cFlowSegs"`
+		CFlowCount   string   `json:"cFlowCount"`
+		CJobs        int      `json:"cJobs"`
+		Outside      []string `json:"outside"`
+		ExpandOK     bool     `json:"expandOK"`
+		CStatesOK    bool     `json:"cStatesOK"`
+		CTags        string   `json:"cTags"`
+	}
+	if err := json.Unmarshal([]byte(strings.ReplaceAll(rest[:end], "&amp;", "&")), &m); err != nil {
+		t.Fatalf("parse overflow-result %q: %v", rest[:end], err)
+	}
+	at := fmt.Sprintf("%s view at %dpx (%s)", view, width, theme)
+	failed := t.Failed()
+	if m.InnerWidth != width {
+		t.Fatalf("expected iframe innerWidth=%d, got %d", width, m.InnerWidth)
+	}
+	if m.ScrollWidth > m.InnerWidth {
+		t.Errorf("horizontal overflow in %s: scrollWidth=%d > innerWidth=%d", at, m.ScrollWidth, m.InnerWidth)
+	}
+	if len(m.Clipped) > 0 {
+		t.Errorf("job row text clipped in %s: %q", at, m.Clipped)
+	}
+	if !m.QueueShown {
+		t.Errorf("queue with a queued job is hidden in %s", at)
+	}
+
+	if view == "full" {
+		if m.ViewBtn != "Compact" || !m.LanesShown || m.CompactShown {
+			t.Errorf("full view in %s: button %q, lanes shown %v, compact shown %v", at, m.ViewBtn, m.LanesShown, m.CompactShown)
+		}
+		if m.Rows != small || m.Segs != 2*small {
+			t.Errorf("flow in %s: %d rows and %d segments, want %d and %d", at, m.Rows, m.Segs, small, 2*small)
+		}
+		if !m.HoverOK {
+			t.Errorf("hovering a segment did not highlight just its row in %s", at)
+		}
+		if !m.StaleOK {
+			t.Errorf("offline mac-mini still shows its last-known figures in %s", at)
+		}
+		if !m.StatesOK {
+			t.Errorf("getting ready, needs setup or asleep isn't shown with its dot, progress, fix and Wake button in %s", at)
+		}
+	} else {
+		if m.ViewBtn != "Full" || m.LanesShown || !m.CompactShown {
+			t.Errorf("compact view in %s: button %q, lanes shown %v, compact shown %v", at, m.ViewBtn, m.LanesShown, m.CompactShown)
+		}
+		rows := strings.Join(m.CRows, ",")
+		for _, want := range []string{"flow", "mac-studio", "zenbook"} {
+			if !strings.Contains(","+rows+",", ","+want+",") {
+				t.Errorf("compact view in %s: no row for %s in %q", at, want, rows)
+			}
+		}
+		for _, away := range []string{"mac-mini", "nuc", "macbook-air"} {
+			if strings.Contains(","+rows+",", ","+away+",") {
+				t.Errorf("compact view in %s: %s has a row, want it on the away line", at, away)
+			}
+		}
+		if m.CFlowSegs != 2*small || m.CFlowCount != fmt.Sprintf("%d jobs", small) {
+			t.Errorf("compact flow row in %s: %d segments and %q, want %d and \"%d jobs\"", at, m.CFlowSegs, m.CFlowCount, 2*small, small)
+		}
+		if m.CJobs != small+1 {
+			t.Errorf("compact job list in %s: %d jobs, want %d", at, m.CJobs, small+1)
+		}
+		if len(m.Outside) > 0 {
+			t.Errorf("compact view reaches past the right edge in %s: %q", at, m.Outside)
+		}
+		if !m.ExpandOK {
+			t.Errorf("clicking a compact job row did not show its command and requester in %s", at)
+		}
+		if !m.CStatesOK {
+			t.Errorf("compact view in %s doesn't show getting ready with progress, needs setup, asleep with Wake, offline since, or waiting for login", at)
+		}
+		if m.CTags != "here,browser|" {
+			t.Errorf("compact job tags in %s: %q, want \"here,browser|\" (exceptions only)", at, m.CTags)
+		}
+	}
+	if !failed && !t.Failed() {
+		t.Logf("%s: OK (scrollWidth=%d <= innerWidth=%d)", at, m.ScrollWidth, m.InnerWidth)
 	}
 }
