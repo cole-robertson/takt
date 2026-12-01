@@ -213,6 +213,16 @@ func runContainerInWSL(ctx context.Context, req ExecRequest, out io.Writer) Exec
 		}
 		return ExecResult{ExitCode: 1, InfraError: "Linux VM (WSL 2): " + err.Error()}
 	}
+	// WSL's clock stops while Windows sleeps: never start a job behind.
+	noteHostSkew(req.SentAt, time.Now(), out)
+	if err := syncGuestClock(ctx, wslRoot, time.Now, out); err != nil {
+		return ExecResult{ExitCode: 1, InfraError: "Linux VM (WSL 2): " + err.Error()}
+	}
+	if winBuildRunning(windowsImageDir()) {
+		// Seen: a build unpacking small packages for 2 minutes while the
+		// machine pulled its 25 GB Windows image onto the same disk.
+		fmt.Fprintln(out, "takt: this machine is getting its Windows image meanwhile (tens of GB on the same disk), so the Linux VM's disk is slower until that is done")
+	}
 	cache := paths.CacheDir()
 	mirror := req.RemoteGitURL
 	if mirror == "" {
@@ -334,6 +344,15 @@ func wslScript(ctx context.Context, user, script string) (string, int) {
 		o = append(o, []byte(err.Error())...)
 	}
 	return decodeWSLOutput(o), code
+}
+
+// wslRoot runs a script as root in the distro, for the clock (guestRun).
+func wslRoot(ctx context.Context, script string) (string, error) {
+	o, code := wslScript(ctx, "root", script)
+	if code != 0 {
+		return o, fmt.Errorf("exit %d: %s", code, strings.TrimSpace(lastLines(o, 2)))
+	}
+	return o, nil
 }
 
 func wslDockerAnswers(ctx context.Context) bool {

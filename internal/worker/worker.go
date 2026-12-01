@@ -54,6 +54,9 @@ type ExecRequest struct {
 	Project      string           `json:"project,omitempty"`
 	Artifacts    []string         `json:"artifacts,omitempty"` // globs a Windows VM job copies back before its VM goes
 	Container    *model.Container `json:"container,omitempty"`
+	// SentAt is the coordinator's clock when it sent the job: a Linux VM
+	// checks its host's clock against it (clocksync.go).
+	SentAt time.Time `json:"sent_at,omitempty"`
 	// Registry is how a job that can't use this machine's link config
 	// reaches the coordinator's registry: one on the coordinator's own
 	// machine, or in the Mac's Linux VM. Empty means the worker's link.

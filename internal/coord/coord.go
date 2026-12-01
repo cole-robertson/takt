@@ -896,6 +896,7 @@ func (c *Coordinator) runJob(j model.Job, m model.Machine) {
 	}
 	req := worker.ExecRequest{
 		JobID:         j.ID,
+		SentAt:        time.Now(),
 		Attempt:       j.Attempt(),
 		Command:       j.Command,
 		WorkDir:       j.WorkDir,
