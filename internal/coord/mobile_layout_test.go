@@ -199,7 +199,7 @@ func TestDashboardMobileNoHorizontalOverflow(t *testing.T) {
 	}{
 		{"q-s1", "takt: queue cleanup check", "Claude Code (w1:pBZ)", "/home/dev/Code/takt/.claude/worktrees/agent-ad884088a6a325bee", "agent-ad884088a6a325bee", 8, 12288},
 		{"q-s2", "Web app: system tests, shard 1/4", "Codex", "/home/dev/Work/webapp", "webapp", 6, 8192},
-		{"q-s3", "llmlib: full suite", "Claude Code (w2:aZ9)", "/home/dev/Code/llmlib", "llmlib", 8, 6144},
+		{"q-s3", "llmlib: full suite (all providers)", "Claude Code (w2:aZ9)", "/home/dev/Code/llmlib", "llmlib", 8, 6144},
 	}
 	for i, s := range shared {
 		_ = c.store.SaveJob(model.Job{
@@ -411,6 +411,7 @@ document.getElementById('f').addEventListener('load', () => {
       sharedWhyText: ['q-s1'].map(id => qRow(id) && qRow(id).querySelector('.q-why') ? qRow(id).querySelector('.q-why').textContent : '').join(),
       canary: qRow('q-canary') ? qRow('q-canary').innerText.replace(/\s+/g, ' ') : 'missing',
       worktree: qRow('q-s1') ? qRow('q-s1').innerText.replace(/\s+/g, ' ') : 'missing',
+      named: qRow('q-s3') ? qRow('q-s3').innerText : 'missing',
       q1Pills: pills(qRow('q1')),
       items: q.querySelectorAll('.q-item').length, lines: lines.length,
       tallLines: lines.filter(l => l.getBoundingClientRect().height > 30).map(l => text(l)),
@@ -589,6 +590,7 @@ type layoutResult struct {
 		RoomText      string   `json:"roomText"`
 		SharedOwnWhy  int      `json:"sharedOwnWhy"`
 		SharedWhyText string   `json:"sharedWhyText"`
+		Named         string   `json:"named"`
 		Canary        string   `json:"canary"`
 		Worktree      string   `json:"worktree"`
 		Q1Pills       string   `json:"q1Pills"`
@@ -728,6 +730,7 @@ func measure(t *testing.T, chromeBin, base, view string, width int, theme string
 	check((view == "compact" || strings.Contains(q.Worktree, "Claude · takt")) && !strings.Contains(q.Worktree, "agent-ad88") && !strings.Contains(q.Worktree, "pBZ"),
 		"worktree job %q, want Claude and the project takt, not the worktree or the pane", q.Worktree)
 	check(q.Q1Pills == "vaapi", "queued job's pills %q", q.Q1Pills)
+	check(strings.Contains(q.Named, "llmlib: full suite (all providers)"), "a job named with parentheses shows %q, want its name", q.Named)
 	if view == "compact" {
 		check(q.Lines == 5 && q.Items == 5 && len(q.TallLines) == 0, "compact queue: %d lines of %d jobs, taller than one line: %q", q.Lines, q.Items, q.TallLines)
 	} else {
