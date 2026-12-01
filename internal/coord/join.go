@@ -55,7 +55,8 @@ type joinToken struct {
 	Machine string    `json:"machine,omitempty"` // bound on first connect
 	Created time.Time `json:"created"`
 	Revoked bool      `json:"revoked,omitempty"`
-	Job     string    `json:"job,omitempty"` // a Windows job's VM: good for that one job
+	Job     string    `json:"job,omitempty"`  // a Windows job's VM: good for that one job
+	Host    string    `json:"host,omitempty"` // a Windows job's VM: the machine that runs it
 }
 
 type tokenStore struct {

@@ -108,9 +108,10 @@ type Coordinator struct {
 	held              map[string]string    // job -> why it waits for a machine being woken, from the last tick
 	wakeSince         map[string]time.Time // when Takt began waking an asleep machine for work
 	cancels           map[string]context.CancelFunc
-	runDone           map[string]chan struct{}            // job attempt -> closed when the goroutine running it returns
-	requeueing        map[string]string                   // job -> why it waits: its stopped machine is still ending its last run
-	stopFn            func(m model.Machine, jobID string) // tests replace stopping a job on a worker
+	runDone           map[string]chan struct{}                            // job attempt -> closed when the goroutine running it returns
+	requeueing        map[string]string                                   // job -> why it waits: its stopped machine is still ending its last run
+	stopFn            func(m model.Machine, jobID string)                 // tests replace stopping a job on a worker
+	stopWinVMFn       func(host model.Machine, jobID string, attempt int) // tests replace destroying a Windows job's VM
 	waiters           map[string][]chan model.Job
 	attached          map[string][]string // primaryJobID -> attachedJobIDs
 	sealedSecrets     map[string]map[string]string
@@ -289,6 +290,12 @@ func (c *Coordinator) reattachRunningJobs() {
 	reattached := map[string]bool{}
 	if running, err := c.store.ListJobsByStates(model.StateRunning); err == nil {
 		for _, j := range running {
+			if c.tokens.ephemeralJob(winVMMachine(j)) == j.ID {
+				// It ran in a Windows VM this coordinator drove: lost.
+				reattached[j.ID] = true
+				go c.lostWindowsVMAttempt(j)
+				continue
+			}
 			m, ok, _ := c.store.GetMachine(j.Machine)
 			if !ok {
 				continue
@@ -455,6 +462,9 @@ func (c *Coordinator) triggerTick() {
 func (c *Coordinator) StartLoops() {
 	c.migrateCapabilities()
 	c.reattachRunningJobs()
+	// Job VMs a restart or an attempt's end left behind go now, not at the
+	// reaper's first round.
+	go c.reconcileWindowsVMs()
 	go c.applyLocalInteractive()
 	go c.applyLocalCapabilities()
 	go func() {
@@ -481,7 +491,7 @@ func (c *Coordinator) StartLoops() {
 					return
 				case <-t.C:
 					c.reapAllMachines()
-					c.forgetFinishedVMs()
+					c.reconcileWindowsVMs()
 				}
 			}
 		}()
@@ -814,7 +824,7 @@ func (c *Coordinator) Submit(j model.Job) (model.Job, error) {
 	if dup, ok := sched.FindInFlightDuplicate(j, active); ok {
 		j.AttachedTo = dup.ID
 		j.State = dup.State
-		j.Machine = dup.Machine
+		j.Machine, j.VM = dup.Machine, dup.VM
 		j.LogPath = dup.LogPath
 		j.Reason = "attached to in-flight job " + dup.ID
 		_ = c.store.SaveJob(j)
@@ -944,6 +954,7 @@ func (c *Coordinator) scheduleTick() {
 			}
 			j.State = model.StateRunning
 			j.Machine = act.Machine
+			j.VM = sched.VMKind(machineByName[act.Machine], j)
 			j.StartedAt = now
 			_ = c.store.SaveJob(j)
 			toLaunch = append(toLaunch, struct {
@@ -1240,7 +1251,7 @@ func (c *Coordinator) attachAndFinish(j model.Job, m model.Machine, offset int64
 			if !m.Link || !strings.HasPrefix(res.InfraError, "link:") || ctx.Err() != nil || c.isStopping() {
 				break
 			}
-			fmt.Fprintf(logFile, "\ntakt: lost the link to %s; the job keeps running there, waiting for it to reconnect\n", m.Name)
+			fmt.Fprintf(logFile, "\ntakt: lost the link to %s; the job keeps running there, waiting for it to reconnect\n", c.hostOf(m).Name)
 			if !c.waitLinked(ctx, m.Name, LinkReattachWait) {
 				break
 			}
@@ -1330,6 +1341,7 @@ func (c *Coordinator) completeJobExecution(ctx context.Context, j model.Job, m m
 }
 
 func (c *Coordinator) handleMemoryCapOOM(j model.Job, m model.Machine, capMemMB, peakMemMB int, reason string) {
+	m = c.hostOf(m) // history, sizing and failures count against the physical machine
 	now := time.Now()
 	dur := now.Sub(j.StartedAt).Seconds()
 	observed := peakMemMB
@@ -1347,7 +1359,7 @@ func (c *Coordinator) handleMemoryCapOOM(j model.Job, m model.Machine, capMemMB,
 	machines, _ := c.store.ListMachines()
 	maxFit := 0
 	for _, cand := range machines {
-		if !cand.Online {
+		if !cand.Online || cand.EphemeralJob != "" {
 			continue
 		}
 		avail := cand.MemTotalMB - sched.DefaultMemHeadroomMB
@@ -1364,7 +1376,7 @@ func (c *Coordinator) handleMemoryCapOOM(j model.Job, m model.Machine, capMemMB,
 		j.Needs.MemMB = bumped
 		j.MemClampMB, j.ClampNote = 0, "" // judged again against the bigger ask
 		j.State = model.StateQueued
-		j.Machine = ""
+		j.Machine, j.VM = "", ""
 		j.PeakMemMB = observed
 		j.WasteCause = "infra"
 		j.Reason = fmt.Sprintf("retrying with %dM RAM after %s", bumped, reason)
@@ -1376,6 +1388,7 @@ func (c *Coordinator) handleMemoryCapOOM(j model.Job, m model.Machine, capMemMB,
 }
 
 func (c *Coordinator) handleInfraFailure(j model.Job, m model.Machine, reason string, peakMemMB int) {
+	m = c.hostOf(m) // history, sizing and failures count against the physical machine
 	if cur, ok, _ := c.store.GetJob(j.ID); !ok || cur.State != model.StateRunning || cur.Attempt() != j.Attempt() {
 		// Cancelled, or back in the queue because its machine was stopped:
 		// this run ending is no failure, and uses up no retry.
@@ -1410,7 +1423,7 @@ func (c *Coordinator) handleInfraFailure(j model.Job, m model.Machine, reason st
 		if hasAlternative {
 			j.Retries++
 			j.State = model.StateQueued
-			j.Machine = ""
+			j.Machine, j.VM = "", ""
 			j.Reason = "retrying elsewhere after infra failure: " + reason
 			_ = c.store.SaveJob(j)
 			c.triggerTick()
@@ -1421,6 +1434,7 @@ func (c *Coordinator) handleInfraFailure(j model.Job, m model.Machine, reason st
 }
 
 func (c *Coordinator) finishJob(jobID string, state model.JobState, exitCode, peakMemMB int, avgCores, peakCores float64, reason, wasteCause string, m model.Machine) {
+	m = c.hostOf(m) // history, sizing and failures count against the physical machine
 	if j, ok, _ := c.store.GetJob(jobID); ok {
 		_ = os.Remove(attachOffsetPath(j.LogPath)) // the job is over; nothing attaches again
 	}
@@ -1472,7 +1486,7 @@ func (c *Coordinator) finishJob(jobID string, state model.JobState, exitCode, pe
 			aj.State = state
 			aj.ExitCode = exitCode
 			aj.PeakMemMB = peakMemMB
-			aj.Machine = j.Machine
+			aj.Machine, aj.VM = j.Machine, j.VM
 			// It ran as the job it attached to: without that job's start,
 			// its duration came out as the time since year 1.
 			aj.StartedAt = j.StartedAt
@@ -1682,6 +1696,16 @@ func (c *Coordinator) Status() (model.StatusSummary, error) {
 	for i := range queued {
 		w := waitWordsFor(queued[i], ms, usageByMachine, held[queued[i].ID], history, draining, now)
 		queued[i].WaitReason, queued[i].WaitRoom, queued[i].WaitShort = w.why, w.room, w.short
+	}
+	for i, r := range running {
+		if r.VM == "" {
+			// Started before jobs recorded their VM: its machine says.
+			for _, m := range machines {
+				if m.Name == r.Machine {
+					running[i].VM = sched.VMKind(m, r)
+				}
+			}
+		}
 	}
 	events, _ := c.store.ListEvents(50)
 	if events == nil {

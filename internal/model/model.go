@@ -565,7 +565,8 @@ type Job struct {
 	TimeoutSec    int               `json:"timeout_sec,omitempty"`
 	InfraPatterns []string          `json:"infra_patterns,omitempty"`
 	State         JobState          `json:"state"`
-	Machine       string            `json:"machine,omitempty"`
+	Machine       string            `json:"machine,omitempty"` // the physical machine that runs it, never a VM in it
+	VM            string            `json:"vm,omitempty"`      // the VM it runs in on Machine ("macOS VM", "Linux VM", "Windows VM"), "" when on Machine itself
 	ExitCode      int               `json:"exit_code"`
 	Reason        string            `json:"reason,omitempty"`
 	WasteCause    string            `json:"waste_cause,omitempty"` // superseded, fail_fast, infra, cancelled
@@ -596,6 +597,15 @@ type Job struct {
 // to the queue starts a new one, so a run never shares its scope, container,
 // or worker log with the one before it.
 func (j Job) Attempt() int { return j.Retries + j.Requeues }
+
+// Where says where j runs or ran, as people read it: its machine, with the
+// VM it runs in there ("chalk (Windows VM)").
+func (j Job) Where() string {
+	if j.VM == "" || j.Machine == "" {
+		return j.Machine
+	}
+	return j.Machine + " (" + j.VM + ")"
+}
 
 // UsageSummary returns a human-readable summary of what a finished job used vs what it asked.
 func (j Job) UsageSummary() string {

@@ -1965,10 +1965,11 @@ function renderAlloc(m, rows) {
 function sizeHTML(cores, mem) {
   return `<span class="jsize"><strong>${cores}</strong> ${cores === 1 ? 'core' : 'cores'} <strong>${fmtMem(mem)}</strong></span>`;
 }
-// The features a job asked for, as pills: here first, then what its machine
-// doesn't already say (see ownFeatures).
+// The features a job asked for, as pills: the VM it runs in on its machine
+// ("Windows VM") or here first, then what its machine doesn't already say
+// (see ownFeatures).
 function featurePills(j, m, here) {
-  const tags = here ? ['here'] : [];
+  const tags = j.vm ? [j.vm] : here ? ['here'] : [];
   ownFeatures(j, m).forEach(x => { if (!tags.includes(x)) tags.push(x); });
   return tags.map(t => `<span class="pill">${esc(t)}</span>`).join('');
 }
@@ -1989,7 +1990,7 @@ function jobDetails(j, m) {
   const feats = (needs.features || []).filter(f => f !== 'local' && !f.startsWith('on:'));
   if (j.here) feats.unshift('here');
   add('Features', esc(feats.length ? feats.join(', ') : 'none'));
-  const where = j.machine ? shortMachine(m, j.machine) : (j.pin_machine ? `only ${j.pin_machine}` : '');
+  const where = j.machine ? shortMachine(m, j.machine) + (j.vm ? ` (${j.vm})` : '') : (j.pin_machine ? `only ${j.pin_machine}` : '');
   add('Machine', esc(where));
   const cores = j.reserved_cores || needs.cores || 1;
   const mem = j.reserved_mem_mb || j.mem_clamp_mb || needs.mem_mb || 512;
@@ -2102,7 +2103,7 @@ function logJobRow(j, m) {
   const meta = `<span class="st-badge ${esc(j.state)}">${esc(j.state)}</span>`
     + sizeHTML(cores, mem)
     + (dur ? `<span>${esc(dur)}</span>` : '')
-    + (j.machine ? `<span>${esc(shortMachine(m, j.machine))}</span>` : '')
+    + (j.machine ? `<span>${esc(shortMachine(m, j.machine) + (j.vm ? ` (${j.vm})` : ''))}</span>` : '')
     + `<span>${esc(fmtHHMMSS(jobAt(j)))}</span>`
     + (reason ? `<span class="jrow-why" title="${esc(reason)}">${esc(reason)}</span>` : '');
   return jobRow(j, { m, cls: 'log-row', meta });

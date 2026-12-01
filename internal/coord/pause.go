@@ -109,16 +109,7 @@ func (c *Coordinator) requeue(jobID string, m model.Machine) bool {
 		return false
 	}
 	old := j
-	j.State = model.StateQueued
-	j.Machine = ""
-	j.Requeues++
-	j.StartedAt = time.Time{}
-	j.Reason = ""
-	if j.AskedCores > 0 {
-		j.Needs.Cores, j.AskedCores = j.AskedCores, 0
-	}
-	j.MemClampMB, j.ClampNote = 0, ""
-	j.ReservedMemMB, j.ReservedCores = 0, 0
+	backToQueue(&j)
 	c.requeueing[j.ID] = "going back to the queue: Takt is stopping it on " + m.Name
 	if err := c.store.SaveJob(j); err != nil {
 		delete(c.requeueing, j.ID)
@@ -154,6 +145,21 @@ func (c *Coordinator) requeue(jobID string, m model.Machine) bool {
 		c.triggerTick()
 	}()
 	return true
+}
+
+// backToQueue makes a running job queued again as if just submitted, on a
+// new attempt, with no failure or retry counted.
+func backToQueue(j *model.Job) {
+	j.State = model.StateQueued
+	j.Machine, j.VM = "", ""
+	j.Requeues++
+	j.StartedAt = time.Time{}
+	j.Reason = ""
+	if j.AskedCores > 0 {
+		j.Needs.Cores, j.AskedCores = j.AskedCores, 0
+	}
+	j.MemClampMB, j.ClampNote = 0, ""
+	j.ReservedMemMB, j.ReservedCores = 0, 0
 }
 
 // stopAttemptOn stops a job's run on m for real (its scope, container or
@@ -214,6 +220,9 @@ func keepCoordinatorFields(updated *model.Machine, cur model.Machine) {
 	updated.AsleepSince, updated.AutoSleep, updated.PausedSince = cur.AsleepSince, cur.AutoSleep, cur.PausedSince
 	updated.Interactive, updated.InteractiveApplied = cur.Interactive, cur.InteractiveApplied
 	updated.WindowsVMs, updated.MacOSVMs, updated.LinuxVM = cur.WindowsVMs, cur.MacOSVMs, cur.LinuxVM
+	// A Windows job's own worker says nothing of its job in its probe: lose
+	// this and it shows up as a machine of its own and gets settings.
+	updated.EphemeralJob = cur.EphemeralJob
 }
 
 // PauseResult is what stop-using and use-again answer: the machine, and how
