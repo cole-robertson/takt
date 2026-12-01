@@ -617,7 +617,7 @@ for env in "${envs[@]}"; do
     darwin) feat=(--feature darwin) cmd="sh trial.sh darwin" ;;
     darwin-system) feat=(--feature darwin) cmd="sh trial-mac-system.sh" ;;
     windows) feat=(--feature windows) cmd="bash trial.sh windows-gitbash & powershell -NoProfile -ExecutionPolicy Bypass -File trial.ps1" ;;
-    windows-system) feat=(--feature windows) cmd="powershell -NoProfile -ExecutionPolicy Bypass -File trials-system-windows.ps1" ;;
+    windows-system) feat=(--feature windows-vm) cmd="powershell -NoProfile -ExecutionPolicy Bypass -File trials-system-windows.ps1" ;;
   esac
   echo "== submitting the $env trial"
   id=$(takt submit --cwd "$dir" --priority P2 --name "takt trials: first run, $env" --timeout 3600 "${feat[@]}" -- "$cmd" | awk 'NR==1 { print $1 }')
