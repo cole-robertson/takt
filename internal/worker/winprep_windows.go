@@ -64,7 +64,7 @@ func PrepareWindows(out io.Writer) (restart bool) {
 		fmt.Fprintln(out, "takt: left out: "+s)
 	}
 	if p.Restart || after.Restart {
-		fmt.Fprintln(out, "takt: restart Windows to finish: what was turned on works after it. This machine's worker starts at your next logon, checks again, and takt machines on the coordinator says what is still missing.")
+		fmt.Fprintln(out, "takt: restart Windows to finish: what was turned on works after it. This machine's worker starts at your next logon, checks again, and takt status on the coordinator says what is still missing.")
 		return true
 	}
 	return false

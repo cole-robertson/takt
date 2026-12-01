@@ -245,7 +245,7 @@ func newServer(client *coord.Client, started *build) *mcp.Server {
 		Description: "What the fleet can run. Check it before submitting a job with special needs (darwin, xcode, windows, a GPU capability such as cuda, more cores or memory than usual). For each capability: available (machines that run it now; asleep ones Takt wakes), possible (machines that could after a change, with the reason and the command), unavailable (why no machine ever can), and the most cores, memory and GPU memory one job gets. " +
 			"If a capability is unavailable, tell the user plainly that the fleet can't run that job and why; don't submit it. " +
 			"If it is possible through a setting (the route has setting), you may turn it on with machine_setting. " +
-			"If the route has ask_user (a machine not used for jobs, offline, waiting for login, or needing setup), only the person can change it: ask them, e.g. \"laptop could run this but isn't used for jobs; can you turn it on?\" (takt use-again laptop, or the dashboard's ⋯ menu → Run jobs here). Never use a machine again yourself.",
+			"If the route has ask_user (a machine not used for jobs, offline, waiting for login, or needing setup), only the person can change it: ask them, e.g. \"laptop could run this but isn't used for jobs; can you turn it on?\" (takt machine set laptop --jobs on, or the dashboard's ⋯ menu → Run jobs here). Never use a machine again yourself.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ EmptyInput) (*mcp.CallToolResult, any, error) {
 		caps, err := client.Capabilities(ctx)
 		if err != nil {
