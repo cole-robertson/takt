@@ -110,6 +110,15 @@ func gpuRuntimeReadiness(m model.Machine) (model.ReadyItem, bool) {
 }
 
 func macReadiness() []model.ReadyItem {
+	var note []model.ReadyItem
+	if item, ok := macOSVMsBlockedItem(); ok {
+		note = append(note, item)
+	}
+	items := macImageReadiness()
+	return append(items, note...)
+}
+
+func macImageReadiness() []model.ReadyItem {
 	if len(macImages()) == 0 {
 		return nil // its VMs are off: it needs nothing
 	}
