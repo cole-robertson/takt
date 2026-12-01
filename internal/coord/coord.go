@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -1438,7 +1439,10 @@ func (c *Coordinator) ServeUnix(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if sys, ok := paths.SystemInstall(); ok && filepath.Clean(c.stateDir) == filepath.Clean(sys.State) {
+	if sys, ok := paths.SystemInstall(); ok && runtime.GOOS == "windows" && filepath.Clean(c.stateDir) == filepath.Clean(sys.State) {
+		// Windows: the run folder's ACL, which the installer sets, says who
+		// gets in (peer.go's check is for Unix).
+	} else if ok && filepath.Clean(c.stateDir) == filepath.Clean(sys.State) {
 		// A system install: the people who use this machine reach it too,
 		// each let in by who they are (peer.go).
 		_ = os.Chmod(sock, 0o666)

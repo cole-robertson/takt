@@ -21,6 +21,11 @@ func runSupervise([]string) int {
 	return 2
 }
 
+func runService([]string) int {
+	fmt.Fprintln(os.Stderr, "takt worker service is what Takt's Windows services run")
+	return 2
+}
+
 func serveOS(string, <-chan struct{}) {}
 
 // errUpdateLater is installUpdate waiting for a better moment (Windows).

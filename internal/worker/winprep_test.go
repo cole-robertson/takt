@@ -63,3 +63,17 @@ func TestWindowsPrepIsIdempotentAndSkipsWhatTheHardwareCant(t *testing.T) {
 		t.Fatalf("arm64: %+v", p)
 	}
 }
+
+// A system install's service account finds nothing installed per user:
+// Git and QEMU go in for the whole machine, never for one user or Scoop.
+func TestWindowsPrepForTheWholeMachine(t *testing.T) {
+	p := planWindowsPrep(winPrepState{System: true, Arch: "amd64", Winget: true, Scoop: true,
+		WHPX: whpxHost{Known: true, FirmwareVirt: true}, WSL: wslHost{Exe: true}})
+	if len(p.User) != 0 {
+		t.Errorf("per-user steps on a system install: %s", prepWhats(p.User))
+	}
+	script := adminScript(p.Admin, `C:\t\r.txt`)
+	if !strings.Contains(script, "Git.Git --scope machine") || !strings.Contains(script, "SoftwareFreedomConservancy.QEMU") {
+		t.Errorf("admin step:\n%s", script)
+	}
+}

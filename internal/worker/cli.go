@@ -20,6 +20,8 @@ func RunCLI(args []string) int {
 		return runServe()
 	case "supervise": // what Windows' Scheduled Task runs: keeps serve running
 		return runSupervise(args[1:])
+	case "service": // what a Windows system install's services run: the same, under the SCM
+		return runService(args[1:])
 	case "ephemeral": // a Windows job's VM, serving that job only
 		return runEphemeral(args[1:])
 	case "run-detached": // a job's runner, which outlives the worker

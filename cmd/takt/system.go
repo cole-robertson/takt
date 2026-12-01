@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"takt.now/takt/internal/install"
+	"takt.now/takt/internal/model"
 	"takt.now/takt/internal/paths"
 	"takt.now/takt/internal/sysinstall"
 	"takt.now/takt/internal/worker"
@@ -161,6 +162,20 @@ func runSystem(args []string) {
 		if *person != "" && *person != "root" {
 			installSkillsFor(*person)
 		}
+	case "script":
+		// The PowerShell that installs Takt for the whole Windows machine:
+		// printed for an administrator's PowerShell to run, never written.
+		fmt.Print(install.WindowsSystemScript)
+	case "join-self":
+		// Windows' installer, once the coordinator's service runs: this
+		// machine's worker joins it over the socket.
+		sys, ok := paths.SystemInstall()
+		if !ok {
+			fatal(fmt.Errorf("Takt isn't installed for the whole machine here"))
+		}
+		if err := joinOwnWorker(sys.State); err != nil {
+			fatal(err)
+		}
 	case "add-user":
 		if len(args) != 2 {
 			fatal(fmt.Errorf("usage: sudo takt system add-user <name>"))
@@ -213,4 +228,28 @@ func systemUninstall(args []string) {
 func isTerminal() bool {
 	st, err := os.Stdin.Stat()
 	return err == nil && st.Mode()&os.ModeCharDevice != 0
+}
+
+// setupWindowsSystem is takt setup on Windows: the PowerShell line that
+// installs the coordinator and this machine's worker as Windows services,
+// for an administrator's PowerShell (takt.exe registers no service itself).
+func setupWindowsSystem(exe string) {
+	if sys, ok := paths.SystemInstall(); ok && coordinatorRuns(sys.State) {
+		fmt.Printf("\ntakt: Takt runs for the whole machine here (services takt-coordinator and takt-worker, as %s, from boot). To install this build again, run the line below as administrator.\n", sys.Account)
+	}
+	me := os.Getenv("USERDOMAIN") + `\` + os.Getenv("USERNAME")
+	fmt.Printf("\nRun Takt for the whole machine, from boot with no one logged on, as an account of its own: in PowerShell run as administrator (once), run\n\n  %s\n\n", install.WindowsSystemSetupLine(exe, model.BuildVersion, me))
+	fmt.Println("It makes the local account takt, moves your own Takt install (its Scheduled Tasks, worker key, database and caches) into %ProgramData%\\takt, and registers the services takt-coordinator and takt-worker. takt setup --user sets Takt up for you alone instead, at your logon.")
+}
+
+// uninstallWindowsSystem is takt uninstall on a Windows system install.
+func uninstallWindowsSystem(exe string) {
+	home, _ := os.UserHomeDir()
+	var skills []string
+	for _, rel := range install.SkillTargets {
+		skills = append(skills, filepath.Join(home, filepath.FromSlash(rel)))
+	}
+	fmt.Printf("In PowerShell run as administrator, run this to remove Takt from this machine:\n\n  %s\n\n", install.WindowsSystemUninstallLine(exe, skills))
+	fmt.Println("It removes Takt's services, %ProgramData%\\takt, its folder on the PATH and the account takt with its Linux VM (add -KeepAccount to keep the account). Windows features Takt's setup turned on (the Hypervisor Platform, the Virtual Machine Platform, WSL), Git for Windows and QEMU stay, as other programs may use them.")
+	fmt.Println("A coordinator forgets a machine with takt remove <machine>; this one goes offline until then.")
 }

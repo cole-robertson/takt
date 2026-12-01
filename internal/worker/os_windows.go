@@ -8,7 +8,9 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
+	"strings"
 	"syscall"
 	"time"
 	"unsafe"
@@ -16,6 +18,7 @@ import (
 	"golang.org/x/sys/windows"
 
 	"takt.now/takt/internal/model"
+	"takt.now/takt/internal/paths"
 )
 
 var (
@@ -87,6 +90,10 @@ func Exec(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 	if out == nil {
 		out = io.Discard
 	}
+	if msg := hereRefused(req.WorkDir); msg != "" {
+		fmt.Fprintln(out, "takt worker:", msg)
+		return ExecResult{ExitCode: 1, InfraError: msg}
+	}
 	if req.WorkDir != "" {
 		if st, err := os.Stat(req.WorkDir); err != nil || !st.IsDir() {
 			msg := fmt.Sprintf("working directory does not exist: %s", req.WorkDir)
@@ -108,3 +115,20 @@ func Exec(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 }
 
 func hasSystemdUser() bool { return false }
+
+// hereRefused says why a --here job in dir can't run, on a system install:
+// its worker is a service of Takt's own account, which can't act as the
+// person whose checkout it is (Windows has no sudo, and Takt keeps no one's
+// password), and must not get into their files.
+func hereRefused(dir string) string {
+	sys, ok := paths.SystemInstall()
+	if !ok {
+		return ""
+	}
+	for _, own := range []string{sys.Home, sys.Cache, sys.State} {
+		if own != "" && dir != "" && strings.HasPrefix(strings.ToLower(filepath.Clean(dir)), strings.ToLower(filepath.Clean(own))+string(filepath.Separator)) {
+			return ""
+		}
+	}
+	return HereRefusedOnWindowsSystem
+}

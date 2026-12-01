@@ -24,6 +24,9 @@ type winPrepState struct {
 	// it (power.WindowsWake's fix), one a line; "" when it needs none or
 	// none is a command (Wi-Fi only, say).
 	WakeFix string
+	// System: Takt runs for the whole machine (paths.System), as a service
+	// account: what it needs goes in for every user, never per user.
+	System bool
 }
 
 // winPrepStep is one thing the setup does.
@@ -52,7 +55,10 @@ const wingetFlags = "-e --silent --accept-package-agreements --accept-source-agr
 func planWindowsPrep(s winPrepState) winPrep {
 	var p winPrep
 	if !s.Git {
-		if s.Winget {
+		if s.Winget && s.System {
+			p.Admin = append(p.Admin, winPrepStep{What: "Git for Windows", Why: "jobs get their code with it",
+				PS: "winget install --id Git.Git --scope machine " + wingetFlags})
+		} else if s.Winget {
 			p.User = append(p.User, winPrepStep{What: "Git for Windows, for you only", Why: "jobs get their code with it",
 				Argv: append([]string{"winget", "install", "--id", "Git.Git", "--scope", "user"}, strings.Fields(wingetFlags)...)})
 		} else {
@@ -91,7 +97,7 @@ func planWHPX(p *winPrep, s winPrepState) {
 	}
 	if h.QEMU == "" {
 		switch {
-		case s.Scoop:
+		case s.Scoop && !s.System:
 			p.User = append(p.User, winPrepStep{What: "QEMU, through Scoop", Why: "it runs Windows jobs' VMs", Argv: []string{"scoop", "install", "qemu"}})
 		case s.Winget:
 			p.Admin = append(p.Admin, winPrepStep{What: "QEMU", Why: "it runs Windows jobs' VMs", PS: "winget install --id SoftwareFreedomConservancy.QEMU " + wingetFlags})

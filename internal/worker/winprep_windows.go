@@ -13,6 +13,7 @@ import (
 
 	"golang.org/x/sys/windows"
 
+	"takt.now/takt/internal/paths"
 	"takt.now/takt/internal/power"
 )
 
@@ -22,6 +23,7 @@ func readWindowsPrepState() winPrepState {
 	_, err := exec.LookPath("git")
 	s.Git = err == nil || gitBinDir() != ""
 	s.Winget, s.Scoop = s.WHPX.Winget, s.WHPX.Scoop
+	_, s.System = paths.SystemInstall()
 	if info := power.Detect(); info != nil && !info.Wakeable {
 		s.WakeFix = info.Fix
 	}

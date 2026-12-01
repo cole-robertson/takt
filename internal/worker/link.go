@@ -361,9 +361,11 @@ func runServe() int {
 		return 1 // the service manager starts a fresh worker
 	}
 	if errors.Is(err, link.ErrRevoked) {
-		if _, sys := paths.SystemInstall(); sys && runtime.GOOS != "windows" {
+		if _, sys := paths.SystemInstall(); sys {
 			// The services are an administrator's to remove (sudo takt
-			// uninstall); the worker forgets its coordinator and stays stopped.
+			// uninstall, or its elevated PowerShell on Windows); the worker
+			// forgets its coordinator and stays stopped: its supervisor sees
+			// the config gone, and the Windows service stops cleanly.
 			logf("takt worker: %s was removed from Takt; it stays stopped until it joins again (sudo takt uninstall removes Takt from this machine)", cfg.Name)
 			_ = os.Remove(linkConfigPath())
 			return sysinstall.ExitRemoved

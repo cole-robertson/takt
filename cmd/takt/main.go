@@ -320,7 +320,11 @@ func runMachineSetup(args []string) {
 		fatal(err)
 	}
 	if runtime.GOOS == "windows" {
-		setupWindows(filepath.Dir(exe))
+		if *perUser {
+			setupWindows(filepath.Dir(exe))
+		} else {
+			setupWindowsSystem(exe)
+		}
 		return
 	}
 	if !worker.HasServiceManager() && !coordinatorRuns(coord.DefaultStateDir()) {
@@ -410,6 +414,10 @@ func runUninstall(args []string) {
 		fatal(fmt.Errorf("usage: takt uninstall (removes Takt's services, files and program from this machine)"))
 	}
 	exe, _ := os.Executable()
+	if _, ok := paths.SystemInstall(); ok && runtime.GOOS == "windows" {
+		uninstallWindowsSystem(exe)
+		return
+	}
 	if runtime.GOOS == "windows" {
 		home, _ := os.UserHomeDir()
 		fmt.Printf("In PowerShell (not as administrator), run this to remove Takt from this machine:\n\n  %s\n\n", install.WindowsUninstallLine(os.Getenv("LOCALAPPDATA"), os.Getenv("APPDATA"), home))
