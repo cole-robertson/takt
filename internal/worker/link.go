@@ -151,6 +151,9 @@ func Join(cfg link.WorkerConfig) error {
 		if err := os.Rename(tmp, path); err != nil {
 			return err
 		}
+		for _, n := range sysinstall.GrantPeople(sys) { // their CLI reads it now, before group takt reaches them
+			fmt.Println("takt: note: " + n)
+		}
 		if err := sysinstall.StartWorker(); err != nil {
 			return err
 		}

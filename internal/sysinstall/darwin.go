@@ -129,6 +129,7 @@ func Install(o Options) (paths.System, Result, error) {
 	if err := writeSudoers(sys); err != nil {
 		res.Notes = append(res.Notes, err.Error())
 	}
+	res.Notes = append(res.Notes, GrantPeople(sys)...)
 	if out, err := exec.Command("fdesetup", "isactive").Output(); err == nil && strings.TrimSpace(string(out)) == "true" {
 		res.Notes = append(res.Notes, "FileVault is on: after a restart Takt starts once someone unlocks the disk at the Mac's screen (no login needed); before a planned restart, sudo fdesetup authrestart unlocks it once by itself")
 	}
@@ -203,7 +204,42 @@ func AddUser(name string) error {
 	if err := paths.WriteSystem(sys); err != nil {
 		return err
 	}
+	for _, n := range GrantPeople(sys) {
+		fmt.Fprintln(os.Stderr, "takt: note: "+n)
+	}
 	return writeSudoers(sys)
+}
+
+// GrantPeople gives each of Takt's people, by name, what group takt gives
+// them from their next login, in the sessions they have now: they write
+// the programs and the builds folder, inherited by what is made there, and
+// read the worker's config. Restarting the daemons stays an
+// administrator's (launchctl has no rule like polkit's).
+func GrantPeople(sys paths.System) (notes []string) {
+	for _, u := range sys.Users {
+		if !validName(u) || u == "root" {
+			continue
+		}
+		for _, args := range macACLArgs(sys, u) {
+			if !exists(args[len(args)-1]) {
+				continue
+			}
+			if out, err := exec.Command("chmod", args...).CombinedOutput(); err != nil {
+				notes = append(notes, fmt.Sprintf("couldn't give %s access to %s (%s): from their next login, group %s does", u, args[len(args)-1], strings.TrimSpace(string(out)), sys.Account))
+			}
+		}
+	}
+	return notes
+}
+
+// macACLArgs are chmod's arguments for person u (macOS ACL entries).
+func macACLArgs(sys paths.System, u string) [][]string {
+	write := "user:" + u + " allow list,add_file,search,add_subdirectory,delete_child,readattr,writeattr,readextattr,writeextattr,readsecurity,read,write,append,execute,delete,file_inherit,directory_inherit"
+	var out [][]string
+	for _, d := range []string{sys.Bin, filepath.Join(sys.Home, "builds")} {
+		out = append(out, []string{"-R", "+a", write, d})
+	}
+	return append(out, []string{"+a", "user:" + u + " allow read", filepath.Join(sys.State, "worker.json")})
 }
 
 // Uninstall removes the system install: daemons, rules, folders, the

@@ -66,7 +66,7 @@ users:
     shell: /bin/bash
     ssh_authorized_keys: ["$(cat "$W/key.pub")"]
 package_update: true
-packages: [curl, git, docker.io, polkitd]
+packages: [curl, git, docker.io, polkitd, acl]
 EOF
 printf 'instance-id: takt-trial\nlocal-hostname: trialbox\n' >"$W/meta-data"
 genisoimage -quiet -output "$W/seed.iso" -volid cidata -joliet -rock "$W/user-data" "$W/meta-data"
@@ -108,6 +108,12 @@ expect cache-kept-said "stays in /srv/takt-cache"
 vm cache-kept 'grep "\"cache\"" /etc/takt/system.json; stat -c "%U %n" /srv/takt-cache; test ! -e /var/cache/takt/registry && echo no-new-cache'
 expect cache-kept-in-place '"cache": "/srv/takt-cache"'
 expect cache-given-to-takt 'takt /srv/takt-cache'
+# The person deploys at once, by name (ACLs, polkit), not only through the
+# group their sessions get from their next login.
+vm operator-acls 'getfacl -p /var/lib/takt/builds /usr/local/lib/takt /var/lib/takt/state/worker.json 2>/dev/null | grep -E "^(# file|user:$(id -un))"'
+expect operator-acl-builds 'user:ann:rwx'
+expect operator-acl-config 'user:ann:r--'
+vm operator-restarts 'systemctl restart takt-worker.service && systemctl is-active takt-worker.service'
 vm services-active 'systemctl is-active takt.service takt-worker.service'
 vm worker-account 'ps -o user= -p "$(systemctl show -p MainPID --value takt-worker.service)"'
 expect worker-runs-as-takt takt

@@ -136,14 +136,13 @@ func Install(o Options) (paths.System, Result, error) {
 	if err := writeSudoers(sys); err != nil {
 		res.Notes = append(res.Notes, err.Error())
 	}
-	if _, err := os.Stat(filepath.Dir(filepath.Dir(polkitPath))); err == nil {
-		_ = os.MkdirAll(filepath.Dir(polkitPath), 0o755)
-		if err := os.WriteFile(polkitPath, []byte(PolkitRule(sys.Account)), 0o644); err != nil {
-			res.Notes = append(res.Notes, fmt.Sprintf("couldn't write %s: %v", polkitPath, err))
-		}
-	} else {
-		res.Notes = append(res.Notes, "polkit isn't installed: restarting Takt's services (a deploy does) needs sudo")
+	if err := writePolkit(sys); err != nil {
+		res.Notes = append(res.Notes, err.Error())
 	}
+
+	// The group reaches the people's sessions only from their next login:
+	// until then ACLs and the polkit rule name them, so they deploy now.
+	res.Notes = append(res.Notes, GrantPeople(sys)...)
 
 	units := map[string]string{"takt.slice": SystemSlice, "takt-worker.service": WorkerUnit(sys, uid)}
 	if coordinator {
@@ -216,7 +215,63 @@ func AddUser(name string) error {
 	if err := paths.WriteSystem(sys); err != nil {
 		return err
 	}
+	if err := writePolkit(sys); err != nil {
+		fmt.Fprintln(os.Stderr, "takt: "+err.Error())
+	}
+	for _, n := range GrantPeople(sys) {
+		fmt.Fprintln(os.Stderr, "takt: note: "+n)
+	}
 	return writeSudoers(sys)
+}
+
+// writePolkit writes the rule that lets Takt's people restart its services.
+func writePolkit(sys paths.System) error {
+	if _, err := os.Stat(filepath.Dir(filepath.Dir(polkitPath))); err != nil {
+		return errors.New("polkit isn't installed: restarting Takt's services (a deploy does) needs sudo")
+	}
+	_ = os.MkdirAll(filepath.Dir(polkitPath), 0o755)
+	if err := os.WriteFile(polkitPath, []byte(PolkitRule(sys.Account, sys.Users)), 0o644); err != nil {
+		return fmt.Errorf("couldn't write %s: %v", polkitPath, err)
+	}
+	return nil
+}
+
+// GrantPeople gives each of Takt's people, by name, what the group gives
+// them from their next login, in the sessions they have now: they write
+// the programs and the builds folder (a deploy), and read the worker's
+// config (the CLI on a machine that isn't the coordinator). ACLs, where
+// the file system has them; else they wait for that login, and it says so.
+func GrantPeople(sys paths.System) (notes []string) {
+	if _, err := exec.LookPath("setfacl"); err != nil {
+		if len(sys.Users) > 0 {
+			notes = append(notes, "setfacl isn't installed (the acl package): "+strings.Join(sys.Users, ", ")+" deploy builds and read the worker's config from their next login, through group "+sys.Account)
+		}
+		return notes
+	}
+	for _, u := range sys.Users {
+		if !validName(u) || u == "root" {
+			continue
+		}
+		for _, args := range aclArgs(sys, u) {
+			if !exists(args[len(args)-1]) {
+				continue
+			}
+			if out, err := exec.Command("setfacl", args...).CombinedOutput(); err != nil {
+				notes = append(notes, fmt.Sprintf("couldn't give %s access to %s (%s): from their next login, group %s does", u, args[len(args)-1], strings.TrimSpace(string(out)), sys.Account))
+			}
+		}
+	}
+	return notes
+}
+
+// aclArgs are setfacl's arguments for person u: the folders theirs to
+// write, now and for what is made in them later, the config theirs to read.
+func aclArgs(sys paths.System, u string) [][]string {
+	var out [][]string
+	for _, d := range []string{sys.Bin, filepath.Join(sys.Home, "builds")} {
+		out = append(out, []string{"-R", "-m", "u:" + u + ":rwX", "-m", "d:u:" + u + ":rwX", d})
+	}
+	return append(out, []string{"-m", "u:" + u + ":r", filepath.Join(sys.State, "worker.json")})
 }
 
 // Uninstall removes the system install: services, units, rules, folders,
