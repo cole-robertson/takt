@@ -9,6 +9,9 @@
 #                               install, moved in place, jobs, a reboot, the
 #                               join line, uninstall
 #   darwin                      a fresh macOS VM (--feature darwin)
+#   darwin-system               a fresh macOS VM: a per-user install moved
+#                               into the system install (LaunchDaemons as
+#                               the account takt), then uninstalled
 #   windows                     a fresh Windows VM (--feature windows): Git
 #                               Bash, then PowerShell
 #
@@ -21,7 +24,7 @@
 # exit, and is marked WARN when its output says warning, error or the like.
 # A summary table follows; every step's output is in the job logs above it.
 #
-#   script/trials [linux] [linux-system] [darwin] [windows]    (all when none is given)
+#   script/trials [linux] [linux-system] [darwin] [darwin-system] [windows]    (all when none is given)
 set -euo pipefail
 shopt -s inherit_errexit
 cd "$(dirname "$0")/.."
@@ -61,11 +64,11 @@ envs=()
 for a in "$@"; do
   case $a in
     linux) envs+=(linux-debian linux-fedora linux-system) ;;
-    linux-system | darwin | windows) envs+=("$a") ;;
-    *) echo "usage: script/trials [linux] [linux-system] [darwin] [windows]" >&2; exit 2 ;;
+    linux-system | darwin | darwin-system | windows) envs+=("$a") ;;
+    *) echo "usage: script/trials [linux] [linux-system] [darwin] [darwin-system] [windows]" >&2; exit 2 ;;
   esac
 done
-[ ${#envs[@]} -gt 0 ] || envs=(linux-debian linux-fedora linux-system darwin windows)
+[ ${#envs[@]} -gt 0 ] || envs=(linux-debian linux-fedora linux-system darwin darwin-system windows)
 
 # The version the installers fetch when told none, so the trial sets
 # nothing a new user wouldn't.
@@ -96,7 +99,7 @@ make_repo() {
       cp "$dist/rel/takt_${version}_linux_amd64.tar.gz" "$dist/rel/takt_${version}_linux_arm64.tar.gz" "$dir/dist/"
       cp "$dist/serve/serve-linux-amd64" "$dist/serve/serve-linux-arm64" "$dir/"
       ;;
-    darwin)
+    darwin | darwin-system)
       cp "$dist/rel/takt_${version}_darwin_arm64.tar.gz" "$dir/dist/"
       cp "$dist/serve/serve-darwin-arm64" "$dir/serve"
       ;;
@@ -113,9 +116,129 @@ make_repo() {
     linux-fedora) printf 'FROM fedora:latest\nRUN dnf install -y tar gzip findutils procps-ng && dnf clean all\n' >"$dir/Dockerfile" ;;
   esac
   trial_sh >"$dir/trial.sh"
+  trial_mac_system_sh >"$dir/trial-mac-system.sh"
   trial_ps1 >"$dir/trial.ps1"
   (cd "$dir" && git init -q && git add -A && git -c user.name=trial -c user.email=trial@example.invalid commit -qm trial)
   echo "$dir"
+}
+
+# --- macOS system install -----------------------------------------------
+# trial-mac-system.sh runs in a fresh macOS VM as its admin user, who has
+# passwordless sudo: a per-user install (as before), then `sudo takt setup`,
+# which moves it into the system install, checks the LaunchDaemons run as the
+# account takt with the same machine name and worker key, a --here job runs
+# as the person, a daemon restart, and `sudo takt uninstall --remove-account`
+# leaving nothing. A job's VM can't reboot, so the boot itself is untested here.
+trial_mac_system_sh() {
+  cat <<'SH'
+#!/bin/sh
+set -u
+ENVNAME=darwin-system
+cd "$(dirname "$0")"
+TRIAL=$(pwd)
+[ "$(sysctl -n kern.hv_vmm_present 2>/dev/null)" = 1 ] || { echo "trial: not in a VM; refusing" >&2; exit 2; }
+sudo -n true || { echo "trial: no passwordless sudo here" >&2; exit 2; }
+for v in $(env | sed -n 's/^\(TAKT_[A-Z_]*\)=.*/\1/p'); do unset "$v"; done
+ME=$(id -un)
+LOGS=$(mktemp -d)
+PIDS=""
+now() { perl -MTime::HiRes=time -e 'printf "%.2f\n", time'; }
+secs() { awk -v a="$1" -v b="$2" 'BEGIN { printf "%.1f", b - a }'; }
+rec() { printf 'TRIAL|%s|%s|%s|%s|%s\n' "$ENVNAME" "$1" "$2" "$3" "$4"; }
+OUT=""
+step() {
+  name=$1; shift
+  echo "== $name: $*"
+  s=$(now)
+  OUT=$("$@" 2>&1 </dev/null); RC=$?
+  e=$(now)
+  printf '%s\n' "$OUT" | sed 's/^/    | /'
+  if [ "$RC" -ne 0 ]; then rec "$name" FAIL "$(secs "$s" "$e")" "exit $RC: $(printf '%s\n' "$OUT" | tail -1 | cut -c1-140)"
+  else rec "$name" ok "$(secs "$s" "$e")" ""; fi
+}
+check() { # name, what failed, condition...
+  name=$1 why=$2; shift 2
+  if "$@" >/dev/null 2>&1; then rec "$name" ok 0 ""; else rec "$name" FAIL 0 "$why"; fi
+}
+background() { name=$1; shift; "$@" >"$LOGS/$name.log" 2>&1 </dev/null & PIDS="$PIDS $!"; }
+waitfor() { n=$1; shift; while [ "$n" -gt 0 ]; do "$@" >/dev/null 2>&1 && return 0; sleep 1; n=$((n - 1)); done; return 1; }
+
+# 1. A per-user install, as a person had it before.
+mkdir -p "$HOME/.local/bin"
+tar -xzf dist/takt_*_darwin_arm64.tar.gz -C "$LOGS"
+cp "$(find "$LOGS" -name takt -type f | head -1)" "$HOME/.local/bin/takt"
+chmod 755 "$HOME/.local/bin/takt"
+PATH="$HOME/.local/bin:$PATH"; export PATH
+step user-setup takt setup --user
+coordinator_up() { takt status; }
+if ! waitfor 20 coordinator_up; then background coordinator takt serve; fi
+waitfor 30 coordinator_up
+step user-setup-again takt setup --user
+machine_online() { takt machines 2>/dev/null | grep -v offline | grep -q '[a-z]'; }
+if ! waitfor 20 machine_online; then background worker takt worker serve; fi
+if waitfor 60 machine_online; then rec user-worker-online ok 0 ""; else rec user-worker-online FAIL 0 "the per-user worker isn't online"; fi
+NAME=$(takt machines | awk 'NR == 1 { print $1 }')
+STATE="$HOME/Library/Application Support/takt"
+[ -f "$STATE/worker.key" ] || STATE="$HOME/.local/state/takt"
+KEY_BEFORE=$(shasum -a 256 "$STATE/worker.key" | awk '{ print $1 }')
+step vms-off takt machine set "$NAME" --macos off --linux-vm off
+# What launchd would end at the move: what this trial started by hand.
+for p in $PIDS; do kill "$p" 2>/dev/null; done
+PIDS=""
+sleep 2
+
+# 2. The system install, moving the per-user one in.
+step system-setup sudo -n "$HOME/.local/bin/takt" setup
+check daemons-loaded "the LaunchDaemons aren't loaded" sh -c 'sudo launchctl print system/now.takt.worker && sudo launchctl print system/now.takt.coordinator'
+ps -axo user=,command= | grep -E '/usr/local/lib/takt/takt (serve|worker serve)' | grep -v grep | sed 's/^/    | /'
+as_takt() { ps -axo user=,command= | grep -v grep | grep -q "^takt .*/usr/local/lib/takt/takt $1"; }
+if waitfor 30 as_takt 'worker serve' && as_takt serve; then rec daemons-as-takt ok 0 ""; else rec daemons-as-takt FAIL 0 "the daemons don't run as takt"; fi
+check account-hidden "takt isn't a hidden role account" sh -c 'dscl . -read /Users/takt IsHidden | grep -q 1 && [ "$(id -u takt)" -lt 500 ]'
+check person-in-group "$ME isn't in group takt" sh -c "dseditgroup -o checkmember -m $ME takt"
+check old-agents-gone "the per-user LaunchAgents are still there" sh -c '! ls "$HOME"/Library/LaunchAgents/now.takt.* 2>/dev/null'
+check old-state-gone "the per-user state is still there" test ! -e "$STATE/worker.key"
+check cli-relinked "~/.local/bin/takt isn't a link to /usr/local/bin/takt" sh -c '[ "$(readlink "$HOME/.local/bin/takt")" = /usr/local/bin/takt ]'
+KEY_AFTER=$(sudo -n shasum -a 256 /var/db/takt/state/worker.key | awk '{ print $1 }')
+if [ -n "$KEY_BEFORE" ] && [ "$KEY_BEFORE" = "$KEY_AFTER" ]; then rec same-worker-key ok 0 ""; else rec same-worker-key FAIL 0 "the worker key changed"; fi
+same_name_online() { takt machines 2>/dev/null | awk -v n="$NAME" '$1 == n' | grep -vq offline; }
+if waitfor 90 same_name_online; then rec same-machine-online ok 0 ""; else rec same-machine-online FAIL 0 "$NAME isn't online again"; fi
+step status takt status
+step machines takt machines
+sudo -n tail -20 /var/db/takt/state/worker.log | sed 's/^/    worker.log | /'
+
+# 3. A --here job runs as the person, in their folder.
+HERE=/Users/Shared/takt-here-trial
+mkdir -p "$HERE"
+step here-job sh -c "cd $HERE && takt run --here --name 'here as the person' -- sh -c 'echo whoami=\$(id -un) pwd=\$(pwd) home=\$HOME'"
+case $OUT in *"whoami=$ME pwd=$HERE"*) rec here-as-person ok 0 "" ;; *) rec here-as-person FAIL 0 "the job didn't run as $ME in $HERE" ;; esac
+
+# 4. A restart of the worker daemon.
+step kickstart sudo -n launchctl kickstart -k system/now.takt.worker
+sleep 3
+if waitfor 60 same_name_online; then rec online-after-restart ok 0 ""; else rec online-after-restart FAIL 0 "$NAME isn't back"; fi
+step job-after-restart sh -c "cd $HERE && takt run --here --name 'after restart' -- echo after-restart-ok"
+case $OUT in *after-restart-ok*) ;; *) rec job-after-restart-output FAIL 0 "no output" ;; esac
+
+# 5. Uninstall, then nothing is left.
+step uninstall sudo -n /usr/local/bin/takt uninstall --remove-account
+sleep 2
+left=""
+for p in /Library/LaunchDaemons/now.takt.worker.plist /Library/LaunchDaemons/now.takt.coordinator.plist /var/db/takt /Library/Caches/takt \
+  /usr/local/lib/takt /usr/local/bin/takt /etc/takt /etc/sudoers.d/takt "$HOME/.local/bin/takt" "$HOME/.claude/skills/takt"; do
+  [ -e "$p" ] || [ -L "$p" ] && left="$left $p"
+done
+[ -z "$left" ] && rec leftover-files ok 0 "" || rec leftover-files FAIL 0 "$left"
+check account-gone "the account takt is still there" sh -c '! id takt'
+check group-gone "the group takt is still there" sh -c '! dscl . -read /Groups/takt'
+daemons=$(sudo -n launchctl list | awk '$3 ~ /^now\.takt\./ { print $3 }' | tr '\n' ' ')
+[ -z "$daemons" ] && rec leftover-daemons ok 0 "" || rec leftover-daemons FAIL 0 "$daemons"
+procs=$(ps -axo pid=,command= | grep -v grep | grep -E '/usr/local/lib/takt/|\.local/bin/takt ' | awk '{ print $1 }' | tr '\n' ' ')
+[ -z "$(echo $procs)" ] && rec leftover-processes ok 0 "" || rec leftover-processes FAIL 0 "pids $procs"
+rm -rf "$HERE"
+for p in $PIDS; do kill "$p" 2>/dev/null; done
+for f in "$LOGS"/*.log; do [ -f "$f" ] && { echo "-- $f"; tail -20 "$f" | sed 's/^/    | /'; }; done
+exit 0
+SH
 }
 
 # trial.sh runs in the environment, as its user would: Linux, macOS, and
@@ -474,6 +597,7 @@ for env in "${envs[@]}"; do
     linux-system) feat=(--mem 10G --cores 6) cmd="mkdir -p rel && tar -xzf dist/takt_*_linux_amd64.tar.gz -C rel && sh trials-system-linux.sh \"\$(find rel -name takt -type f | head -1)\"" ;;
     linux-*) feat=() cmd="sh trial.sh $env" ;;
     darwin) feat=(--feature darwin) cmd="sh trial.sh darwin" ;;
+    darwin-system) feat=(--feature darwin) cmd="sh trial-mac-system.sh" ;;
     windows) feat=(--feature windows) cmd="bash trial.sh windows-gitbash & powershell -NoProfile -ExecutionPolicy Bypass -File trial.ps1" ;;
   esac
   echo "== submitting the $env trial"
