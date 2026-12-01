@@ -12,12 +12,14 @@ TOKEN=''
 NAME=''
 AGENTS=''
 PER_USER=''
+WHOLE=''
 while [ $# -gt 0 ]; do
   case "$1" in
     --token) TOKEN="$2"; shift 2 ;;
     --name) NAME="$2"; shift 2 ;;
     --no-agents) AGENTS=--no-agents; shift ;;
     --user) PER_USER=1; shift ;;
+    --whole-machine) WHOLE=1; shift ;;
     *) echo "takt install: unknown option $1" >&2; exit 2 ;;
   esac
 done
@@ -56,9 +58,15 @@ esac
 # For the whole machine, where a service manager starts it at boot: the
 # worker runs as an account of its own (takt), from boot, with no one logged
 # in. That needs an administrator once; --user installs for this user alone.
+# A Mac installs for its user unless told --whole-machine: macOS VMs need a
+# logged-in session, and a Mac set up for the whole machine runs Linux
+# container jobs only.
 system=''
-if [ -z "$PER_USER" ] && { [ "$os" = darwin ] || { [ "$os" = linux ] && [ -d /run/systemd/system ]; }; }; then
+if [ -z "$PER_USER" ] && { { [ "$os" = darwin ] && [ -n "$WHOLE" ]; } || { [ "$os" = linux ] && [ -d /run/systemd/system ]; }; }; then
   system=1
+fi
+if [ "$os" = darwin ] && [ -z "$system" ] && [ -z "$PER_USER" ]; then
+  echo "takt: on a Mac Takt installs for this user, so macOS VMs run from its login; --whole-machine runs it from boot instead, for Linux container jobs only"
 fi
 if [ -n "$system" ]; then
   if [ "$(id -u)" = 0 ]; then

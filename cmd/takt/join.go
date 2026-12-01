@@ -34,6 +34,7 @@ type sshRunner struct {
 
 	noAgents bool // the install skips the coding agents there
 	perUser  bool // the install is for the login alone, not the whole machine
+	whole    bool // a Mac's install for the whole machine (Linux container jobs only), not its default per user
 
 	tunnel     bool // join through a reverse SSH tunnel from the coordinator
 	tunnelPort int
@@ -113,7 +114,7 @@ type joinPlan struct {
 
 // planJoin makes the commands for a host of kind osKind from the join
 // lines (the token is only in install).
-func planJoin(osKind string, lines coord.JoinLines, name string, noAgents, perUser bool) (joinPlan, error) {
+func planJoin(osKind string, lines coord.JoinLines, name string, noAgents, perUser, wholeMachine bool) (joinPlan, error) {
 	m := lineBase.FindStringSubmatch(lines.Sh)
 	if m == nil {
 		return joinPlan{}, errors.New("the coordinator's join line has no address in it")
@@ -145,6 +146,9 @@ func planJoin(osKind string, lines coord.JoinLines, name string, noAgents, perUs
 		}
 		if perUser {
 			p.install += " --user"
+		}
+		if wholeMachine {
+			p.install += " --whole-machine"
 		}
 	}
 	return p, nil
@@ -179,6 +183,7 @@ func runJoinHost(stateDir string, args []string) {
 	host := fs.String("host", "", "The coordinator address the host dials (a tailnet name, or a public or tunnel address)")
 	noAgents := fs.Bool("no-agents", false, "Don't install Takt's skill and MCP server for the coding agents there")
 	perUser := fs.Bool("user", false, "Install Takt there for your login alone (no administrator), instead of for the whole machine")
+	whole := fs.Bool("whole-machine", false, "On a Mac: install for the whole machine, from boot, for Linux container jobs only (a Mac installs per user by default, as macOS VMs need a login)")
 	tunnel := fs.Bool("tunnel", false, "Join it through a reverse SSH tunnel this coordinator keeps open (for a host that can't reach it: a VPS with no tailnet)")
 	tunnelPort := fs.Int("tunnel-port", 7743, "The port the tunnel listens on, on the host's 127.0.0.1")
 	fs.Usage = func() {
@@ -210,7 +215,7 @@ func runJoinHost(stateDir string, args []string) {
 	r := sshRunner{bin: bin, host: target, tty: stdinIsTerminal()}
 	client := coord.NewClient(stateDir)
 	ctx := context.Background()
-	r.noAgents, r.perUser = *noAgents, *perUser
+	r.noAgents, r.perUser, r.whole = *noAgents, *perUser, *whole
 	r.tunnel, r.tunnelPort = *tunnel, *tunnelPort
 	if *tunnel && *host != "" {
 		fatal(errors.New("--tunnel and --host both say how the host reaches the coordinator: give one"))
@@ -247,7 +252,7 @@ func joinHost(ctx context.Context, client joinClient, r sshRunner, name string, 
 	if err != nil {
 		return err
 	}
-	plan, err := planJoin(kind, probe, name, r.noAgents, r.perUser)
+	plan, err := planJoin(kind, probe, name, r.noAgents, r.perUser, r.whole)
 	if err != nil {
 		return err
 	}
@@ -275,7 +280,7 @@ func joinHost(ctx context.Context, client joinClient, r sshRunner, name string, 
 	if err != nil {
 		return err
 	}
-	if plan, err = planJoin(kind, lines, name, r.noAgents, r.perUser); err != nil {
+	if plan, err = planJoin(kind, lines, name, r.noAgents, r.perUser, r.whole); err != nil {
 		return err
 	}
 	where := "for the whole machine (sudo there asks for your password once)"

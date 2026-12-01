@@ -84,6 +84,7 @@ func runWizard(args []string) {
 	script := fs.String("script", "", "Windows: write the PowerShell that registers Takt's tasks here")
 	cont := fs.Bool("continue", false, "Windows: the second step of a new fleet, once its coordinator runs")
 	perUser := fs.Bool("user", os.Getenv("TAKT_USER") == "1", "Install for you alone (no administrator; it runs from your login, or lingering on Linux)")
+	whole := fs.Bool("whole-machine", os.Getenv("TAKT_WHOLE_MACHINE") == "1", "On a Mac: install for the whole machine, from boot, for Linux container jobs only (a Mac installs for you by default: macOS VMs run only from a login)")
 	elevated := fs.Bool("system", false, "") // the wizard again, under sudo, for the whole machine
 	_ = fs.Parse(args)
 	w := &wizard{in: bufio.NewReader(os.Stdin), out: os.Stdout, yes: *yes, name: *name, script: *script, fleet: *fleet}
@@ -95,7 +96,7 @@ func runWizard(args []string) {
 		_ = os.Remove(*script)
 	}
 	if !*cont {
-		w.system = w.wholeMachine(*perUser, *elevated, args)
+		w.system = w.wholeMachine(*perUser, *elevated, *whole, args)
 	} else {
 		_, w.system = paths.SystemInstall()
 	}
@@ -120,7 +121,7 @@ func (w *wizard) say(format string, a ...any) { fmt.Fprintf(w.out, format+"\n", 
 // only when sudo isn't there), on Windows the installer's PowerShell asks
 // for it later. perUser is --user; elevated says this is the wizard again,
 // under sudo.
-func (w *wizard) wholeMachine(perUser, elevated bool, args []string) bool {
+func (w *wizard) wholeMachine(perUser, elevated, whole bool, args []string) bool {
 	if elevated {
 		w.person = sysinstall.InvokingUser()
 		return true
@@ -145,13 +146,22 @@ func (w *wizard) wholeMachine(perUser, elevated bool, args []string) bool {
 	if coordinatorRuns(coord.DefaultStateDir()) {
 		return false
 	}
+	if runtime.GOOS == "darwin" && !whole {
+		// macOS VMs, the main reason to add a Mac, run only from a login.
+		w.say("\nOn a Mac Takt runs for you, from your login, so it runs macOS VMs; for the whole machine (from boot, no login, but Linux container jobs only) answer yes, or pass --whole-machine.")
+		if w.yes || !w.yesNo("Install Takt for the whole machine instead (no macOS VMs)?", false, "") {
+			return false
+		}
+	}
 	admin := "an administrator once (sudo asks for your password)"
 	if runtime.GOOS == "windows" {
 		admin = "an administrator once (Windows asks, in one User Account Control prompt)"
 	}
-	w.say("\nTakt runs for the whole machine: its services start when the machine does, with no one logged in, as an account of their own (takt), and jobs never run as you. That needs %s. --user installs it for you alone instead, with no administrator, running from your login.", admin)
-	if !w.yesNo("Install Takt for the whole machine?", true, "") {
-		return false
+	if runtime.GOOS != "darwin" || whole {
+		w.say("\nTakt runs for the whole machine: its services start when the machine does, with no one logged in, as an account of their own (takt), and jobs never run as you. That needs %s. --user installs it for you alone instead, with no administrator, running from your login.", admin)
+		if !w.yesNo("Install Takt for the whole machine?", true, "") {
+			return false
+		}
 	}
 	if runtime.GOOS == "windows" {
 		return true

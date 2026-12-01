@@ -31,7 +31,7 @@ On Windows without Git, in PowerShell: `irm https://takt.now/install.ps1 | iex`.
 
 The installer puts `takt` in your user's directory with no administrator (`~/.local/bin`, or `%LOCALAPPDATA%\takt\bin` on Windows) and on your PATH, then asks a few questions:
 
-1. **For the whole machine.** It says that Takt will run as a machine-level service (see [For the whole machine](#for-the-whole-machine)) and asks for an administrator once: sudo on Linux and macOS (or pkexec's password window on a Linux desktop; `takt setup` offers both), one User Account Control prompt on Windows. Answer no, or pass `--user` (`TAKT_USER=1` for `install.ps1`), to install for you alone with no administrator.
+1. **For the whole machine.** On Linux and Windows it says that Takt will run as a machine-level service (see [For the whole machine](#for-the-whole-machine)) and asks for an administrator once: sudo on Linux and macOS (or pkexec's password window on a Linux desktop; `takt setup` offers both), one User Account Control prompt on Windows. Answer no, or pass `--user` (`TAKT_USER=1` for `install.ps1`), to install for you alone with no administrator.
 2. **Join or start.** It looks for a Takt fleet on your network (the coordinator advertises itself as `_takt._tcp`) and on your tailnet, and offers to join it, to start a new fleet on this machine, or to take a join code.
 3. **Approval.** Joining shows a short code, like `K7P-4QX`. Approve it on the coordinator's dashboard (a banner says "laptop wants to join") or there with `takt approve K7P-4QX`, after checking it is the code this machine shows. Nobody joins without that, and the machine pins the coordinator's key as a join line does.
 4. **This machine.** Its name, whether it runs the fleet's jobs, auto-sleep where it can be woken, Interactive mode (on by default for laptops), and whether to teach your coding agents to use Takt (its skill and MCP server, in your own home even on a system install, see [Your coding agents](#4-your-coding-agents)). It ends with a summary and the dashboard's address.
@@ -43,6 +43,8 @@ For scripts and agents, with no questions: `curl -fsSL https://takt.now/install 
 The coordinator listens on a Unix socket for the CLI and MCP, on port 7743 for workers, and serves a live dashboard on `http://127.0.0.1:7742`. Package managers: `brew install crmne/tap/takt` on macOS, `yay -S takt-bin` on Arch, and `.deb`, `.rpm` and `.apk` packages on the [GitHub releases](https://github.com/crmne/takt/releases) page; run `takt install-wizard` after them.
 
 ### For the whole machine
+
+On a Mac Takt installs per user unless you ask for the whole machine (`--whole-machine`): macOS VMs run only from a login, and a Mac set up for the whole machine runs Linux container jobs only (see [Macs](/machines/#macs)).
 
 By default Takt runs as a machine-level service, so a machine needs no login: reboot it and Takt is on, and headless boxes and cloud VMs just work.
 
