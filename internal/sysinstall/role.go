@@ -31,6 +31,13 @@ func WorkerOf(person string) string {
 	return ""
 }
 
+// JoinsElsewhere says whether a join to url (pinned to pin) is to another
+// machine's coordinator: not a local address, nor a coordinator key kept
+// here.
+func JoinsElsewhere(url, pin string) bool {
+	return url != "" && !link.IsLocalURL(url) && !ownsPin("", pin)
+}
+
 // ownsPin says whether a coordinator key on this machine (the system
 // install's, or the person's per-user one) is the one pin names.
 func ownsPin(person, pin string) bool {

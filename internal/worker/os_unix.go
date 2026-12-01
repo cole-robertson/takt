@@ -148,18 +148,14 @@ func hasSystemdUser() bool {
 	if _, err := exec.LookPath("systemd-run"); err != nil {
 		return false
 	}
-	if _, err := os.Stat("/run/systemd/system"); err != nil {
-		return false
-	}
-	// A user manager this process can reach: a process with no login
-	// session (a job's runner in the Mac's Linux VM, run there by tart exec
-	// for a system install) has systemd but no user bus, and must not
-	// depend on one.
-	return userBusPath(os.Getenv, os.Getuid()) != ""
+	_, err := os.Stat("/run/systemd/system")
+	return err == nil
 }
 
 // userBusPath is the user manager's bus socket this process would use, or
-// "" when there is none.
+// "" when there is none: a process with no login session (a job's runner
+// in the Mac's Linux VM, which tart exec starts for a system install) has
+// systemd but no user bus, and must not depend on one.
 func userBusPath(getenv func(string) string, uid int) string {
 	var candidates []string
 	if a := getenv("DBUS_SESSION_BUS_ADDRESS"); strings.HasPrefix(a, "unix:path=") {

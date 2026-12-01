@@ -180,7 +180,7 @@ func runSystem(args []string) {
 		moved, keys, stop := prepareMove(*person, move)
 		// Without --coordinator a joined machine stays a worker, whatever its
 		// per-user install left behind.
-		sys, res, err := sysinstall.Install(sysinstall.Options{Coordinator: *coordinator, WorkerOnly: !*coordinator && (*token != "" || sysinstall.WorkerOf(*person) != ""), Person: *person, Exe: exe, Cache: *cache, Moved: moved, MovedKeys: keys, StopJobs: stop, CopyCache: *move.copyCache, Ask: askYesNo(), Out: os.Stdout})
+		sys, res, err := sysinstall.Install(sysinstall.Options{Coordinator: *coordinator, WorkerOnly: !*coordinator && (sysinstall.JoinsElsewhere(*url, *pin) || sysinstall.WorkerOf(*person) != ""), Person: *person, Exe: exe, Cache: *cache, Moved: moved, MovedKeys: keys, StopJobs: stop, CopyCache: *move.copyCache, Ask: askYesNo(), Out: os.Stdout})
 		if err != nil {
 			fatal(err)
 		}

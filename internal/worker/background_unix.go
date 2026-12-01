@@ -28,7 +28,7 @@ type background struct {
 // there is a user manager (its output goes to the journal), else a session
 // of its own. It returns the process's pid when it started one itself.
 func startBackground(b background, argv ...string) (pid int, err error) {
-	if hasSystemdUser() {
+	if hasSystemdUser() && userBusPath(os.Getenv, os.Getuid()) != "" {
 		args := []string{"--user", "--quiet", "--collect", "--unit=" + b.unit, "--slice=" + b.slice, "--description=" + b.description}
 		if b.maxSec > 0 {
 			args = append(args, fmt.Sprintf("--property=RuntimeMaxSec=%d", b.maxSec))
