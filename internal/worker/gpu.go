@@ -101,7 +101,11 @@ func (h gpuHost) detect() []hostGPU {
 		case "amd":
 			g.MemMB = int(readInt64(filepath.Join(dev, "mem_info_vram_total")) / (1 << 20))
 			g.MemUsedMB = int(readInt64(filepath.Join(dev, "mem_info_vram_used")) / (1 << 20))
-			g.UtilPct = int(readInt64(filepath.Join(dev, "gpu_busy_percent")))
+			if b, err := os.ReadFile(filepath.Join(dev, "gpu_busy_percent")); err == nil {
+				if n, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil {
+					g.UtilPct, g.UtilKnown = n, true
+				}
+			}
 			if hw, _ := filepath.Glob(filepath.Join(dev, "hwmon", "hwmon*")); len(hw) > 0 {
 				g.TempC = int(readInt64(filepath.Join(hw[0], "temp1_input")) / 1000)
 				uw := readInt64(filepath.Join(hw[0], "power1_average"))
@@ -223,13 +227,21 @@ func probeHostGPUs() []hostGPU {
 	switch runtime.GOOS {
 	case "darwin":
 		if chip := appleChip(); chip != "" {
-			return []hostGPU{{GPU: model.GPU{Vendor: "apple", Model: chip + " GPU", Shared: true}}}
+			g := hostGPU{GPU: model.GPU{Vendor: "apple", Model: chip + " GPU", Shared: true}}
+			if out, err := liveOutput("ioreg", ioregGPUArgs...); err == nil {
+				if util, used, ok := parseIORegAccelerator(string(out)); ok {
+					g.UtilPct, g.UtilKnown, g.MemUsedMB = util, true, used
+				}
+			}
+			return []hostGPU{g}
 		}
 		return nil
 	case "linux":
 		return mergeNVIDIASMI(realGPUHost().detect(), nvidiaSMI())
 	default:
-		return mergeNVIDIASMI(wmiGPUs(), nvidiaSMI()) // Windows: its own list, and nvidia-smi's
+		gpus := mergeNVIDIASMI(wmiGPUs(), nvidiaSMI()) // Windows: its own list, and nvidia-smi's
+		windowsGPULive(gpus)
+		return gpus
 	}
 }
 
@@ -324,7 +336,13 @@ func parseNVIDIASMI(out string) []smiGPU {
 		if len(parts) < 3 {
 			continue
 		}
+		utilKnown := false
+		if len(parts) > 4 {
+			_, err := strconv.ParseFloat(strings.TrimSpace(parts[4]), 64)
+			utilKnown = err == nil
+		}
 		gpus = append(gpus, smiGPU{BusID: strings.TrimSpace(parts[0]), GPU: model.GPU{
+			UtilKnown: utilKnown,
 			Vendor:    "nvidia",
 			Model:     strings.TrimSpace(parts[1]),
 			Driver:    "nvidia",

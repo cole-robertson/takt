@@ -56,6 +56,17 @@ func sysctlSwapMB() (totalMB, usedMB int, ok bool) {
 	return int(total / (1024 * 1024)), int(used / (1024 * 1024)), true
 }
 
+// sysctlMemPressure reads macOS's memory pressure level (1, 2 or 4) and
+// the share of memory the kernel counts as free.
+func sysctlMemPressure() (level, freePct int, ok bool) {
+	l, err := unix.SysctlUint32("kern.memorystatus_vm_pressure_level")
+	if err != nil {
+		return 0, 0, false
+	}
+	f, _ := unix.SysctlUint32("kern.memorystatus_level")
+	return int(l), int(f), true
+}
+
 // appleChip names an Apple Silicon Mac's chip ("Apple M4"); "" on Intel.
 func appleChip() string {
 	s, err := unix.Sysctl("machdep.cpu.brand_string")

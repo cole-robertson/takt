@@ -105,7 +105,8 @@ func ProbeWith(name, sshHost string, freshPower bool) model.Machine {
 	}
 	prof := newProbeProfiler()
 	if runtime.GOOS == "darwin" {
-		prefetchLive([][]string{append([]string{"ps"}, psSnapshotArgs...), {"vm_stat"}, {"memory_pressure"}, {"netstat", "-ibn"}})
+		prefetchLive([][]string{append([]string{"ps"}, psSnapshotArgs...), {"vm_stat"}, {"memory_pressure"}, {"netstat", "-ibn"},
+			append([]string{"ioreg"}, ioregDiskArgs...), append([]string{"ioreg"}, ioregGPUArgs...)})
 	} else if runtime.GOOS == "linux" {
 		prefetchLive([][]string{append([]string{"ps"}, psSnapshotArgs...)})
 	}

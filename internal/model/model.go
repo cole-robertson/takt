@@ -223,6 +223,17 @@ type MachineTelemetry struct {
 	Sensors      []SensorReading `json:"sensors,omitempty"`
 	TopCPU       []ProcStat      `json:"top_cpu,omitempty"`
 	TopMem       []ProcStat      `json:"top_mem,omitempty"`
+
+	// DiskIOKnown and NetKnown say the rates above were measured (over the
+	// time since the previous probe), so 0 means quiet, not unknown.
+	DiskIOKnown bool `json:"disk_io_known,omitempty"`
+	NetKnown    bool `json:"net_known,omitempty"`
+	// MemPressure is the OS's own memory pressure where there is no PSI:
+	// normal, warn or critical (macOS's pressure level; on Windows the
+	// commit charge against the commit limit). MemPressureNote says what it
+	// was read from. Linux reports PSI (MemPSIFull, Machine.MemPSI) instead.
+	MemPressure     string `json:"mem_pressure,omitempty"`
+	MemPressureNote string `json:"mem_pressure_note,omitempty"`
 }
 
 // GPU is one graphics card a machine has. Caps are the GPU capabilities
@@ -241,6 +252,10 @@ type GPU struct {
 	TempC     int      `json:"temp_c,omitempty"`
 	PowerW    int      `json:"power_w,omitempty"`
 	FanPct    int      `json:"fan_pct,omitempty"`
+
+	// UtilKnown says UtilPct was measured, so 0 means idle; without it the
+	// card's load is unknown and the dashboard shows none.
+	UtilKnown bool `json:"util_known,omitempty"`
 }
 
 // GPUCapabilities are what a job asks for to use a GPU, named by what it
