@@ -754,7 +754,17 @@ const legacyLocal = "local"
 // name, the coordinator's own worker that just joined, and attaches again
 // to the jobs that kept running there across the upgrade.
 func (c *Coordinator) adoptLegacyLocal(name string) {
-	if _, ok, _ := c.store.GetMachine(legacyLocal); !ok || name == legacyLocal {
+	if name == legacyLocal {
+		return
+	}
+	// Jobs submitted while the machine was "local" hold its secrets sealed
+	// under that name. They move before any of those jobs can start here,
+	// and also when the record moved earlier, under a coordinator that
+	// stopped before it moved them.
+	c.mu.Lock()
+	c.renameSealedLocked(legacyLocal, name)
+	c.mu.Unlock()
+	if _, ok, _ := c.store.GetMachine(legacyLocal); !ok {
 		return
 	}
 	if err := c.store.RenameMachine(legacyLocal, name); err != nil {

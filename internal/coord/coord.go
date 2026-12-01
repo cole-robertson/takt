@@ -10,10 +10,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -810,13 +812,19 @@ func (c *Coordinator) runJob(j model.Job, m model.Machine) {
 
 	c.mu.Lock()
 	var sealed string
-	if sm, ok := c.sealedSecrets[j.ID]; ok {
+	sm, kept := c.sealedSecrets[j.ID]
+	if kept {
 		sealed = sm[m.Name]
 	}
 	c.mu.Unlock()
 
 	if len(j.SecretNames) > 0 && sealed == "" {
 		msg := fmt.Sprintf("secret %s missing after coordinator restart; resubmit", strings.Join(j.SecretNames, ", "))
+		if kept {
+			// Its boxes are here, but none for this machine's key.
+			msg = fmt.Sprintf("secret %s has no copy sealed for %s (only for %s); resubmit",
+				strings.Join(j.SecretNames, ", "), m.Name, strings.Join(slices.Sorted(maps.Keys(sm)), ", "))
+		}
 		_, _ = fmt.Fprintln(logFile, "takt:", msg)
 		c.finishJob(j.ID, model.StateLost, 1, 0, 0, 0, msg, "infra", m)
 		return

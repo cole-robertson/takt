@@ -23,6 +23,43 @@ func (c *Coordinator) sealedPath(jobID string) string {
 // keepSealedLocked records a job's sealed secrets in memory and on disk.
 func (c *Coordinator) keepSealedLocked(jobID string, sealed map[string]string) error {
 	c.sealedSecrets[jobID] = sealed
+	return c.writeSealedLocked(jobID, sealed)
+}
+
+// renameSealedLocked moves the boxes sealed for machine from to machine to,
+// in memory and on disk, for every job still waiting on them. Boxes are
+// keyed by machine name, so a machine that changes its name (the
+// coordinator's own "local" becoming its worker's name) would otherwise
+// leave its queued and retried jobs with no box for it, and they would
+// fail with their secrets "missing". A box already kept under to stays.
+func (c *Coordinator) renameSealedLocked(from, to string) {
+	if from == to {
+		return
+	}
+	for id, sm := range c.sealedSecrets {
+		box, ok := sm[from]
+		if !ok {
+			continue
+		}
+		moved := make(map[string]string, len(sm))
+		for k, v := range sm {
+			if k != from {
+				moved[k] = v
+			}
+		}
+		if _, have := moved[to]; !have {
+			moved[to] = box
+		}
+		c.sealedSecrets[id] = moved
+		if err := c.writeSealedLocked(id, moved); err != nil {
+			// Kept in memory; only a restart before the job runs would lose it.
+			fmt.Fprintf(os.Stderr, "takt: could not keep job %s's sealed secrets for %s across a restart: %v\n", id, to, err)
+		}
+	}
+}
+
+// writeSealedLocked writes a job's sealed boxes to its file, atomically.
+func (c *Coordinator) writeSealedLocked(jobID string, sealed map[string]string) error {
 	if err := os.MkdirAll(c.sealedDir(), 0o700); err != nil {
 		return err
 	}
