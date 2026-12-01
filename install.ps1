@@ -70,7 +70,7 @@ Write-Host "Installed takt $Version to $(Join-Path $InstallDir 'takt.exe')"
 # takt.exe registers no Scheduled Task itself: it writes the PowerShell that
 # does, which runs here, and a new fleet takes a second step once its
 # coordinator runs (the wizard exits with 10 for it).
-$answered = $env:TAKT_JOIN -or $env:TAKT_COORDINATOR -or $env:TAKT_YES
+$answered = $env:TAKT_JOIN -or $env:TAKT_FLEET -or $env:TAKT_COORDINATOR -or $env:TAKT_YES
 if ($env:TAKT_NO_WIZARD -eq "1" -or (-not $answered -and [Console]::IsInputRedirected)) {
   Write-Host ""
   Write-Host "Next: run takt install-wizard to join a fleet or start one."

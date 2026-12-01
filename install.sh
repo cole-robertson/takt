@@ -9,6 +9,7 @@
 #   curl -fsSL https://takt.now/install | sh
 #   curl -fsSL https://takt.now/install | sh -s -- --join <code>      # from takt join-command
 #   curl -fsSL https://takt.now/install | sh -s -- --coordinator --yes  # a new fleet, defaults
+#   curl -fsSL https://takt.now/install | sh -s -- --fleet <name> --yes # join the fleet found here (approve it there)
 #   curl -fsSL https://takt.now/install | sh -s -- --no-wizard          # just install
 #   TAKT_VERSION, TAKT_RELEASE_URL, TAKT_FROM_DIR choose what to install.
 set -eu
@@ -20,10 +21,10 @@ NO_WIZARD=${TAKT_NO_WIZARD:-}
 ANSWERED=""
 while [ $# -gt 0 ]; do
   case "$1" in
-    --join | --name | --jobs | --auto-sleep | --interactive)
+    --join | --fleet | --name | --jobs | --auto-sleep | --interactive)
       [ $# -ge 2 ] || { echo "takt install: $1 needs a value" >&2; exit 2; }
       WIZARD_ARGS="$WIZARD_ARGS $1 $(sq "$2")"
-      [ "$1" = --join ] && ANSWERED=1
+      case $1 in --join | --fleet) ANSWERED=1 ;; esac
       shift 2 ;;
     --coordinator | --yes)
       WIZARD_ARGS="$WIZARD_ARGS $1"; ANSWERED=1; shift ;;
@@ -32,7 +33,7 @@ while [ $# -gt 0 ]; do
     *) echo "takt install: unknown argument $1 (--join <code>, --coordinator, --yes, --name <name>, --no-wizard)" >&2; exit 2 ;;
   esac
 done
-[ -n "${TAKT_JOIN:-}${TAKT_COORDINATOR:-}${TAKT_YES:-}" ] && ANSWERED=1
+[ -n "${TAKT_JOIN:-}${TAKT_FLEET:-}${TAKT_COORDINATOR:-}${TAKT_YES:-}" ] && ANSWERED=1
 
 case "$(uname -s)" in
   Linux) OS=linux ;;

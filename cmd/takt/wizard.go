@@ -49,6 +49,7 @@ type wizard struct {
 	out     io.Writer
 	yes     bool
 	name    string
+	fleet   string // join the found fleet by this name or address
 	script  string // Windows: where to write the PowerShell the installer runs
 	answers struct {
 		jobs, autoSleep, interactive string // "on", "off" or "" to ask
@@ -61,13 +62,14 @@ func runWizard(args []string) {
 	newFleet := fs.Bool("coordinator", os.Getenv("TAKT_COORDINATOR") == "1", "Start a new fleet on this machine")
 	yes := fs.Bool("yes", os.Getenv("TAKT_YES") == "1", "Take the defaults; ask nothing")
 	name := fs.String("name", os.Getenv("TAKT_NAME"), "This machine's name in the fleet")
+	fleet := fs.String("fleet", os.Getenv("TAKT_FLEET"), "Join the fleet found on the network with this coordinator name or address")
 	jobs := fs.String("jobs", "", "on or off: run the fleet's jobs here")
 	autoSleep := fs.String("auto-sleep", "", "on or off: sleep this machine when idle")
 	interactive := fs.String("interactive", "", "on or off: someone uses this machine, keep it responsive")
 	script := fs.String("script", "", "Windows: write the PowerShell that registers Takt's tasks here")
 	cont := fs.Bool("continue", false, "Windows: the second step of a new fleet, once its coordinator runs")
 	_ = fs.Parse(args)
-	w := &wizard{in: bufio.NewReader(os.Stdin), out: os.Stdout, yes: *yes, name: *name, script: *script}
+	w := &wizard{in: bufio.NewReader(os.Stdin), out: os.Stdout, yes: *yes, name: *name, script: *script, fleet: *fleet}
 	w.answers.jobs, w.answers.autoSleep, w.answers.interactive = *jobs, *autoSleep, *interactive
 	if *script != "" {
 		_ = os.Remove(*script)
@@ -163,6 +165,20 @@ func (w *wizard) choose(stateDir string) {
 	}
 	w.say("\nLooking for a Takt fleet on this network and your tailnet...")
 	offers := findCoordinators(3 * time.Second)
+	if w.fleet != "" {
+		var picked []offer
+		for _, o := range offers {
+			host, _, _ := net.SplitHostPort(o.addr)
+			if o.name == w.fleet || o.addr == w.fleet || host == w.fleet {
+				picked = append(picked, o)
+			}
+		}
+		if len(picked) != 1 {
+			fatal(fmt.Errorf("found no single fleet named %s here (found %d)", w.fleet, len(picked)))
+		}
+		w.joinByApproval(picked[0])
+		return
+	}
 	type option struct {
 		label string
 		run   func()
@@ -184,7 +200,7 @@ func (w *wizard) choose(stateDir string) {
 		case 1:
 			opts[0].run()
 		default:
-			fatal(errors.New("found several fleets: say which with --join <code>, or start a new one with --coordinator"))
+			fatal(errors.New("found several fleets: say which with --fleet <name>, or --join <code>, or start a new one with --coordinator"))
 		}
 		return
 	}
