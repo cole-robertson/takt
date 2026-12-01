@@ -232,7 +232,7 @@ header {
 .dot.warn { background: var(--amber); }
 .dot.asleep { background: var(--muted); }
 .dot.paused { background: var(--paused); }
-.warn-tag, .asleep-tag {
+.warn-tag, .asleep-tag, .paused-tag {
   font: 500 11px/1.15 "JetBrains Mono", monospace;
   padding: 2px 6px;
   border-radius: 4px;
@@ -240,6 +240,7 @@ header {
 }
 .warn-tag { color: var(--amber); background: var(--amber-soft); }
 .asleep-tag { color: var(--muted); background: color-mix(in srgb, var(--muted) 14%, transparent); }
+.paused-tag { color: var(--paused); background: var(--paused-soft); }
 .wake-btn {
   font: 600 10.5px/1 "JetBrains Mono", monospace;
   padding: 3px 7px;
@@ -1517,7 +1518,8 @@ const cleanName = (j) => {
   let k = (j.kind || '').replace(/['"]/g, '').trim();
   // Parentheses are normal in a name ("docs preview (port 4000)"); shell
   // syntax isn't.
-  const looksGarbage = !k || /[$<>|;&`]/.test(k) || /^\S+\(/.test(k) || /^(bash|sh|zsh|export|where|set|cd)\b/.test(k) || k.startsWith('/tmp/') || k.startsWith('/var/');
+  // "lint & security" is a name; "a && b" is a command.
+  const looksGarbage = !k || /[$<>|;`]|&&/.test(k) || /^\S+\(/.test(k) || /^(bash|sh|zsh|export|where|set|cd)\b/.test(k) || k.startsWith('/tmp/') || k.startsWith('/var/');
   if (!looksGarbage) return k;
   let raw = (j.command || k || j.id).trim();
   raw = raw.replace(/^(bash|sh|zsh)\s+(-lc|-c)\s+(['"])([\s\S]*)\3$/, '$4');
