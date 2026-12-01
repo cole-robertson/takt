@@ -57,7 +57,9 @@ func Uninstall(exe string, running func() bool) (removed, notes []string, err er
 		// Tart, when Takt's installer put it there for the Mac's VMs.
 		if target, err := os.Readlink(filepath.Join(home, ".local", "bin", "tart")); err == nil && strings.HasPrefix(target, filepath.Join(home, "Applications", "tart.app")) {
 			gone = append(gone, filepath.Join(home, ".local", "bin", "tart"), filepath.Join(home, "Applications", "tart.app"))
-			notes = append(notes, "Tart's VM images in ~/.tart stay: rm -rf ~/.tart removes them")
+			if _, err := os.Stat(filepath.Join(home, ".tart")); err == nil {
+				notes = append(notes, "Tart's VM images in ~/.tart stay: rm -rf ~/.tart removes them")
+			}
 		}
 	}
 	gone = append(gone, ownDirs(home, &notes)...)
