@@ -24,7 +24,7 @@ import (
 // exactly as given (`cmd /c` semantics), its output streamed, and its
 // memory capped by a Job Object named after the attempt, which also holds
 // every process the command starts, so a timeout or a cancel (Stop) ends
-// them all, and run below the worker's priority. The machine stays awake
+// them all; the worker runs above it. The machine stays awake
 // while it runs.
 
 func runNativeWindowsJob(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
@@ -64,10 +64,14 @@ func runNativeWindowsJob(ctx context.Context, req ExecRequest, out io.Writer) Ex
 	return res
 }
 
-// runCapped runs cmdline under cmd.exe in dir, in a Job Object called name:
-// capped at memMB, below the worker's priority (idle when someone uses the
-// machine, its Interactive mode), so a heavy build never starves the
-// worker's link. A Job Object's cap makes allocations past it fail rather
+// runCapped runs cmdline under cmd.exe in dir, in a Job Object called name,
+// capped at memMB. The job runs at normal priority, its threads free to set
+// their own (a test that raises one to above normal must read it back),
+// while the worker runs above normal, so a heavy build never starves the
+// worker's link. A Job Object priority class held every thread of the job
+// to it. In Interactive mode, the job's share of the CPU is weighted low
+// instead (CPU rate control), so the person's apps come first without
+// touching the job's priorities. A Job Object's cap makes allocations past it fail rather
 // than kill the job, which leaves a build failing in odd places (rustc
 // aborts with STATUS_STACK_BUFFER_OVERRUN); so the job is stopped the
 // moment it reaches the cap, as on Linux, and the coordinator runs it
@@ -83,11 +87,7 @@ func runCapped(ctx context.Context, name, cmdline, dir string, env []string, mem
 	}
 	defer windows.CloseHandle(job)
 	var info windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
-	info.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | windows.JOB_OBJECT_LIMIT_PRIORITY_CLASS
-	info.BasicLimitInformation.PriorityClass = windows.BELOW_NORMAL_PRIORITY_CLASS
-	if interactive {
-		info.BasicLimitInformation.PriorityClass = windows.IDLE_PRIORITY_CLASS
-	}
+	info.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
 	if memMB > 0 {
 		info.BasicLimitInformation.LimitFlags |= windows.JOB_OBJECT_LIMIT_JOB_MEMORY
 		info.JobMemoryLimit = uintptr(memMB) << 20
@@ -95,13 +95,21 @@ func runCapped(ctx context.Context, name, cmdline, dir string, env []string, mem
 	if _, err := windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info))); err != nil {
 		return ExecResult{ExitCode: 1, InfraError: "job object limits: " + err.Error()}
 	}
+	if interactive {
+		// The lowest weight (1 of 9; others run at 5): the job yields the CPU
+		// to the person's apps under contention, and uses it all when idle.
+		rate := struct{ ControlFlags, Weight uint32 }{cpuRateControlEnable | cpuRateControlWeightBased, 1}
+		if _, err := windows.SetInformationJobObject(job, jobObjectCPURateControlInformation, uintptr(unsafe.Pointer(&rate)), uint32(unsafe.Sizeof(rate))); err != nil {
+			fmt.Fprintf(out, "takt: couldn't weight the job below this machine's apps (%v); it runs at their weight\n", err)
+		}
+	}
 	capHit := watchMemoryCap(job)
 
 	cmd := exec.Command("cmd.exe")
 	// Started suspended, so nothing it starts runs before it is in the Job
 	// Object, and with no console window: the worker runs hidden.
 	cmd.SysProcAttr = &syscall.SysProcAttr{CmdLine: `cmd.exe /d /s /c "` + cmdline + `"`,
-		CreationFlags: windows.CREATE_SUSPENDED | windows.CREATE_NO_WINDOW}
+		CreationFlags: windows.CREATE_SUSPENDED | windows.CREATE_NO_WINDOW | windows.NORMAL_PRIORITY_CLASS}
 	cmd.Dir = dir
 	cmd.Env = jobEnv(os.Environ(), env)
 	w := &lockedWriter{w: out}
@@ -257,3 +265,10 @@ func keepSystemAwake() func() {
 	}()
 	return func() { close(done) }
 }
+
+// Job Object CPU rate control (JOBOBJECT_CPU_RATE_CONTROL_INFORMATION).
+const (
+	jobObjectCPURateControlInformation = 15
+	cpuRateControlEnable               = 0x1
+	cpuRateControlWeightBased          = 0x2
+)

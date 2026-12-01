@@ -463,6 +463,12 @@ func (c *Coordinator) ServeLink(ctx context.Context, addr string) error {
 	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 15 * time.Second}
 	go func() {
 		<-ctx.Done()
+		// Stopping before the links close: a job attached over one must
+		// see the coordinator going (the next one reattaches it), not a
+		// worker that vanished ("lost the link" at every deploy).
+		c.mu.Lock()
+		c.stopping = true
+		c.mu.Unlock()
 		_ = srv.Close()
 	}()
 	err = srv.Serve(tlsLn)

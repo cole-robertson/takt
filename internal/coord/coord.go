@@ -1168,7 +1168,7 @@ func (c *Coordinator) waitLinked(ctx context.Context, name string, max time.Dura
 // countingWriter counts the job's own output as it reaches the log, and
 // records how far it got (base+n) next to the log: a coordinator that
 // restarts attaches again from there. The log's size can't serve, since it
-// also holds Takt's notes ("lost the link…"), which the job never wrote.
+// also holds Takt's notes ("the link to … dropped"), which the job never wrote.
 type countingWriter struct {
 	w    io.Writer
 	n    int64
@@ -1257,7 +1257,7 @@ func (c *Coordinator) attachAndFinish(j model.Job, m model.Machine, offset int64
 			if !m.Link || !strings.HasPrefix(res.InfraError, "link:") || ctx.Err() != nil || c.isStopping() {
 				break
 			}
-			fmt.Fprintf(logFile, "\ntakt: lost the link to %s; the job keeps running there, waiting for it to reconnect\n", c.hostOf(m).Name)
+			fmt.Fprintf(logFile, "\ntakt: the link to %s dropped (its worker may be restarting to update); the job keeps running there, and its output follows once it reconnects\n", c.hostOf(m).Name)
 			if !c.waitLinked(ctx, m.Name, LinkReattachWait) {
 				break
 			}
