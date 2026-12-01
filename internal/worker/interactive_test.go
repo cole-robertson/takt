@@ -15,6 +15,9 @@ import (
 // so turning it off reaches the jobs that started in it. A job started in
 // Interactive mode also runs at nice 19.
 func TestScopeArgsLeaveInteractiveModeToTheJobsSlice(t *testing.T) {
+	old := systemdVersion
+	systemdVersion = func() int { return 252 }
+	defer func() { systemdVersion = old }()
 	req := ExecRequest{JobID: "j", Command: "make test", Cores: 4, MemMB: 2048, Priority: model.PriorityCheck}
 	got := scopeArgs(req, "takt-j-r1")
 	want := []string{"--user", "--scope", "--quiet", "--collect", "--slice=takt-jobs.slice", "--unit=takt-j-r1",
@@ -30,6 +33,27 @@ func TestScopeArgsLeaveInteractiveModeToTheJobsSlice(t *testing.T) {
 		"--", "nice", "-n", "19", "sh", "-c", "make test"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("Interactive scope %q", got)
+	}
+}
+
+// A process killed at the cap leaves the rest of the job running, where
+// systemd can say so (253 on): otherwise it stops the whole scope.
+func TestScopeArgsKeepAJobGoingAfterAnOOMKill(t *testing.T) {
+	old := systemdVersion
+	systemdVersion = func() int { return 262 }
+	defer func() { systemdVersion = old }()
+	got := strings.Join(scopeArgs(ExecRequest{JobID: "j", Command: "make test", Cores: 4, MemMB: 2048}, "takt-j-r1"), " ")
+	if !strings.Contains(got, "-p MemorySwapMax=2048M -p OOMPolicy=continue --") {
+		t.Fatalf("scope %q", got)
+	}
+	if got := strings.Join(scopeArgs(ExecRequest{JobID: "j", Command: "make test", Cores: 4}, "takt-j-r1"), " "); strings.Contains(got, "OOMPolicy") {
+		t.Fatalf("uncapped scope %q", got)
+	}
+	if v := parseSystemdVersion("systemd 262 (262.2-1-arch)\n+PAM +AUDIT\n"); v != 262 {
+		t.Fatalf("version %d", v)
+	}
+	if v := parseSystemdVersion("bash: systemd-run: not found"); v != 0 {
+		t.Fatalf("version %d", v)
 	}
 }
 

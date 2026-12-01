@@ -169,6 +169,13 @@ func scopeArgs(req ExecRequest, unit string) []string {
 	}
 	if req.MemMB > 0 {
 		args = append(args, "-p", fmt.Sprintf("MemoryMax=%dM", req.MemMB), "-p", fmt.Sprintf("MemorySwapMax=%dM", req.MemMB))
+		// systemd stops a whole scope when the kernel kills one of its
+		// processes (DefaultOOMPolicy=stop): the job's runner then fails
+		// on the SIGTERM and could never pass. The job goes on instead, and
+		// Takt counts the kills (settleOOMKills). Scopes take it from 253.
+		if systemdVersion() >= 253 {
+			args = append(args, "-p", "OOMPolicy=continue")
+		}
 	}
 	args = append(args, "--")
 	if req.Interactive {
@@ -181,8 +188,9 @@ func scopeArgs(req ExecRequest, unit string) []string {
 // a --here job, or `takt run` while the coordinator is down. Where there
 // is no systemd user session (a Mac, a container) it runs as a process
 // group of its own, with no memory cap, and says so.
-func Exec(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
-	scoped := hasSystemdUser()
+func Exec(ctx context.Context, req ExecRequest, out io.Writer) (result ExecResult) {
+	scoped := systemdScopes()
+	out = shareWriter(out) // the OOM watch writes to it too
 	if req.TimeoutSec > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, time.Duration(req.TimeoutSec)*time.Second)
@@ -261,6 +269,12 @@ func Exec(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 	if err := cmd.Start(); err != nil {
 		return ExecResult{ExitCode: 1, InfraError: err.Error()}
 	}
+	cg := ""
+	if scoped {
+		cg = cgroupPath(unit)
+	}
+	cg = jobCgroupDir(unit, cg)
+	ooms := watchOOMKills(func() string { return cg }, req.MemMB, out)
 	doneWatch := make(chan struct{})
 	var watchWG sync.WaitGroup
 	watchWG.Add(1)
@@ -275,7 +289,7 @@ func Exec(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 			case <-doneWatch:
 				return
 			case now := <-t.C:
-				if ws := cgroupWorkingSetMB(cgroupPath(unit)); ws > peakWatchMB {
+				if ws := cgroupWorkingSetMB(cg); ws > peakWatchMB {
 					peakWatchMB = ws
 				}
 				if usec := readCgroupCPUUsec(unit); usec > 0 {
@@ -295,6 +309,7 @@ func Exec(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 	err := cmd.Wait()
 	close(doneWatch)
 	watchWG.Wait()
+	kills := ooms.stop(readOOMKills(cg))
 
 	wallSec := time.Since(startTime).Seconds()
 	if wallSec < 0.05 {
@@ -315,6 +330,9 @@ func Exec(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 	} else {
 		res.PeakCPUCores = res.AvgCPUCores
 	}
+	if ctx.Err() != context.Canceled { // a stopped job's kills decide nothing
+		defer func() { settleOOMKills(&result, kills, req.MemMB, out) }()
+	}
 	if err == nil {
 		return res
 	}
@@ -327,7 +345,12 @@ func Exec(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 		res.ExitCode = exitErr.ExitCode()
 		ws, hasWS := exitErr.Sys().(syscall.WaitStatus)
 		sigKill := (hasWS && ws.Signaled() && ws.Signal() == syscall.SIGKILL) || res.ExitCode == 137 || res.ExitCode == -1
-		if req.MemMB > 0 && ctx.Err() == nil && (readCgroupOOMKills(unit) > 0 || (sigKill && (res.PeakMemMB == 0 || res.PeakMemMB >= req.MemMB*85/100))) {
+		if kills > 0 {
+			return res // settleOOMKills makes it a cap hit
+		}
+		// Killed near its cap with no kill counted (the cgroup went before
+		// its count was read): the cap all the same.
+		if req.MemMB > 0 && ctx.Err() == nil && sigKill && (res.PeakMemMB == 0 || res.PeakMemMB >= req.MemMB*85/100) {
 			msg := fmt.Sprintf("killed: memory cap %s reached", formatMemCap(req.MemMB))
 			res.ExitCode = 137
 			res.FailReason = msg
@@ -346,6 +369,35 @@ func Exec(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 	return res
 }
 
+// systemdScopes says whether jobs here run in systemd scopes; tests replace it.
+var systemdScopes = hasSystemdUser
+
+// systemdVersion is this machine's systemd version (0 when unknown), read
+// once from systemd-run; tests replace it.
+var systemdVersion = sync.OnceValue(func() int {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "systemd-run", "--version").Output()
+	if err != nil {
+		return 0
+	}
+	return parseSystemdVersion(string(out))
+})
+
+// parseSystemdVersion reads "systemd 262 (262.2-1-arch)" into 262.
+func parseSystemdVersion(out string) int {
+	f := strings.Fields(out)
+	if len(f) < 2 || f[0] != "systemd" {
+		return 0
+	}
+	n, _ := strconv.Atoi(f[1])
+	return n
+}
+
+// jobCgroupDir is the cgroup an Exec job in unit runs in, given its systemd
+// scope's (scoped, "" without one); tests point it at a fake tree.
+var jobCgroupDir = func(unit, scoped string) string { return scoped }
+
 func cgroupPath(unit string) string {
 	uid := os.Getuid()
 	return fmt.Sprintf("/sys/fs/cgroup/user.slice/user-%d.slice/user@%d.service/takt.slice/takt-jobs.slice/%s.scope", uid, uid, unit)
@@ -354,6 +406,9 @@ func cgroupPath(unit string) string {
 // cgroupWorkingSetMB is a cgroup's memory minus its inactive file cache,
 // the memory it can't give back (what docker stats reports as usage).
 func cgroupWorkingSetMB(dir string) int {
+	if dir == "" {
+		return 0
+	}
 	cur, err := os.ReadFile(filepath.Join(dir, "memory.current"))
 	if err != nil {
 		return 0
@@ -380,22 +435,6 @@ func readCgroupPeakMB(unit string) int {
 	}
 	b, _ := strconv.ParseInt(strings.TrimSpace(string(data)), 10, 64)
 	return int(b / (1024 * 1024))
-}
-
-func readCgroupOOMKills(unit string) int {
-	data, err := os.ReadFile(filepath.Join(cgroupPath(unit), "memory.events"))
-	if err != nil {
-		return 0
-	}
-	for _, line := range strings.Split(string(data), "\n") {
-		fields := strings.Fields(line)
-		if len(fields) == 2 && (fields[0] == "oom_kill" || fields[0] == "oom_group_kill") {
-			if n, err := strconv.Atoi(fields[1]); err == nil && n > 0 {
-				return n
-			}
-		}
-	}
-	return 0
 }
 
 func readCgroupCPUUsec(unit string) int64 {

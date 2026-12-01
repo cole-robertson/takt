@@ -1,0 +1,170 @@
+package worker
+
+import (
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+// The kernel can kill some of a job's processes at its memory cap and
+// leave the rest running: a test runner loses two workers, a browser loses
+// a renderer, and the job goes on to fail as if its code were wrong (or
+// even passes). Only the main process dying showed as a cap hit, so Takt
+// neither said so nor retried with more memory. The job's cgroup counts
+// every such kill in memory.events; oomWatch follows that count while the
+// job runs, says so in its log as it happens, and settleOOMKills decides
+// what the count means for the job's result.
+
+// oomPollInterval is how often a running job's memory.events is read.
+// A cgroup is removed as soon as its last process exits, so this is also
+// how late a kill just before the end can be seen.
+var oomPollInterval = 500 * time.Millisecond
+
+// readOOMKills is how many processes in the cgroup at dir the kernel has
+// killed at a memory limit, from its memory.events (0 when unreadable).
+func readOOMKills(dir string) int {
+	if dir == "" {
+		return 0
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "memory.events"))
+	if err != nil {
+		return 0
+	}
+	kills := 0
+	for _, line := range strings.Split(string(data), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 2 && (fields[0] == "oom_kill" || fields[0] == "oom_group_kill") {
+			if n, err := strconv.Atoi(fields[1]); err == nil && n > kills {
+				kills = n
+			}
+		}
+	}
+	return kills
+}
+
+// oomKillsSentence says how many processes were killed at the cap, for
+// the job's log: "2 processes in this job were killed at its memory cap (4G)".
+func oomKillsSentence(kills, memMB int) string {
+	what := fmt.Sprintf("%d processes in this job were", kills)
+	if kills == 1 {
+		what = "1 process in this job was"
+	}
+	if memMB <= 0 {
+		return what + " killed at its memory cap"
+	}
+	return fmt.Sprintf("%s killed at its memory cap (%s)", what, formatMemCap(memMB))
+}
+
+// oomWatch follows a running job's OOM kill count and writes a line to its
+// log each time it grows.
+type oomWatch struct {
+	mu    sync.Mutex
+	kills int
+	memMB int
+	out   io.Writer
+	done  chan struct{}
+	wg    sync.WaitGroup
+}
+
+// watchOOMKills reads the count from the cgroup dir() names, every
+// oomPollInterval until stop. dir may return "" until the cgroup exists.
+func watchOOMKills(dir func() string, memMB int, out io.Writer) *oomWatch {
+	w := &oomWatch{memMB: memMB, out: out, done: make(chan struct{})}
+	w.wg.Add(1)
+	go func() {
+		defer w.wg.Done()
+		t := time.NewTicker(oomPollInterval)
+		defer t.Stop()
+		cg := ""
+		for {
+			select {
+			case <-w.done:
+				return
+			case <-t.C:
+				if cg == "" {
+					if cg = dir(); cg == "" {
+						continue
+					}
+				}
+				w.observe(readOOMKills(cg))
+			}
+		}
+	}()
+	return w
+}
+
+// observe records a count read from memory.events, and says so in the
+// job's log when it grew.
+func (w *oomWatch) observe(kills int) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if kills <= w.kills {
+		return
+	}
+	w.kills = kills
+	if w.out != nil {
+		fmt.Fprintf(w.out, "\ntakt: %s\n", oomKillsSentence(kills, w.memMB))
+	}
+}
+
+// stop ends the watch, takes a last reading (the cgroup may already be
+// gone; then the count stands as last read), and returns the count.
+func (w *oomWatch) stop(last int) int {
+	close(w.done)
+	w.wg.Wait()
+	w.observe(last)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.kills
+}
+
+// settleOOMKills applies a job's OOM kill count to its result. A job that
+// failed with processes killed at its cap failed because of the cap,
+// timed out included (a runner waits on a worker that is gone): it ends
+// as a cap hit, which the coordinator retries once with more memory. A job
+// that passed anyway stays passed; the coordinator records its run as at
+// the cap, so the next one gets more.
+func settleOOMKills(res *ExecResult, kills, memMB int, out io.Writer) {
+	if kills <= 0 || memMB <= 0 {
+		return
+	}
+	res.OOMKills = kills
+	if strings.HasPrefix(res.FailReason, "killed: memory cap ") {
+		return
+	}
+	if res.ExitCode == 0 && res.InfraError == "" {
+		if out != nil {
+			fmt.Fprintf(out, "\ntakt: the job passed, but %s; its next run gets more memory\n", oomKillsSentence(kills, memMB))
+		}
+		return
+	}
+	res.ExitCode = 137
+	res.InfraError = ""
+	if res.PeakMemMB < memMB {
+		res.PeakMemMB = memMB // the kernel only kills at the cap
+	}
+	killed := fmt.Sprintf("%d processes killed", kills)
+	if kills == 1 {
+		killed = "1 process killed"
+	}
+	res.FailReason = fmt.Sprintf("killed: memory cap %s reached (%s)", formatMemCap(memMB), killed)
+	if out != nil {
+		fmt.Fprintf(out, "\ntakt: %s\n", res.FailReason)
+	}
+}
+
+// shareWriter makes out safe for the OOM watch to write to beside the
+// job's own output. A file stays as it is: a child writes to it directly
+// (no pipe for Wait to drain), and each write lands whole.
+func shareWriter(out io.Writer) io.Writer {
+	switch out.(type) {
+	case nil, *os.File, *lockedWriter:
+		return out
+	}
+	return &lockedWriter{w: out}
+}

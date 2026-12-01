@@ -235,8 +235,11 @@ func EffectiveNeeds(j model.Job, history map[string]model.HistoryStats) model.Ne
 		// Use learned size for admission when ask exceeds learned p95 by >2x (or >=3 runs)
 		// so blanket over-asks don't strand free RAM; worker cgroup cap stays at the asked limit.
 		n.MemMB = learnedMem
-	} else if maxMem > n.MemMB {
-		n.MemMB = maxMem
+	} else if maxMem > 0 && maxMem >= n.MemMB {
+		// A run used all it asked or more: it was at its cap (a run with
+		// processes killed there is recorded at it), so give it the margin
+		// above that, not the same cap again.
+		n.MemMB = max(learnedMem, maxMem)
 	}
 	// A Windows VM holds the memory it is started with, which is what the
 	// job asked and at least what Windows 11 needs; history can't size it

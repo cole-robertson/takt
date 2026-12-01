@@ -1056,15 +1056,17 @@ func (c *Coordinator) completeJobExecution(ctx context.Context, j model.Job, m m
 		c.handleInfraFailure(cur, m, res.InfraError, res.PeakMemMB)
 		return
 	}
-	if res.PrepareSec > 0 || res.CheckoutSec > 0 || res.RunSec > 0 || res.SidecarPeakMB > 0 {
+	if res.PrepareSec > 0 || res.CheckoutSec > 0 || res.RunSec > 0 || res.SidecarPeakMB > 0 || res.OOMKills != cur.OOMKills {
 		if latest, ok, _ := c.store.GetJob(j.ID); ok {
 			latest.SidecarPeakMB = res.SidecarPeakMB
 			latest.PrepareSec = res.PrepareSec
 			latest.CheckoutSec = res.CheckoutSec
 			latest.RunSec = res.RunSec
+			latest.OOMKills = res.OOMKills
 			_ = c.store.SaveJob(latest)
 		}
 	}
+	cur.OOMKills = res.OOMKills
 	if res.ExitCode == 0 {
 		if len(j.Artifacts) > 0 {
 			if collected, aerr := c.collectArtifacts(ctx, m, j); aerr != nil {
@@ -1073,7 +1075,14 @@ func (c *Coordinator) completeJobExecution(ctx context.Context, j model.Job, m m
 				_, _ = fmt.Fprintf(logFile, "\ntakt: collected %d artifact(s): %s\n", len(collected), strings.Join(collected, ", "))
 			}
 		}
-		c.finishJob(j.ID, model.StateDone, 0, res.PeakMemMB, res.AvgCPUCores, res.PeakCPUCores, "", "", m)
+		peak := res.PeakMemMB
+		if res.OOMKills > 0 && capMem > peak {
+			// It passed with processes killed at its cap: it needed the
+			// cap and more, so its run teaches sizing that, and the next
+			// one gets more.
+			peak = capMem
+		}
+		c.finishJob(j.ID, model.StateDone, 0, peak, res.AvgCPUCores, res.PeakCPUCores, "", "", m)
 		return
 	}
 	if strings.HasPrefix(res.FailReason, "killed: memory cap ") {

@@ -75,6 +75,9 @@ type ExecResult struct {
 	RunSec        float64 `json:"run_sec,omitempty"`
 	InfraError    string  `json:"infra_error,omitempty"`
 	FailReason    string  `json:"fail_reason,omitempty"`
+	// OOMKills is how many of the job's processes the kernel killed at its
+	// memory cap while the job went on (memory.events' oom_kill).
+	OOMKills int `json:"oom_kills,omitempty"`
 }
 
 // homeDiskGB is the free and total gigabytes of the disk the home

@@ -670,6 +670,7 @@ type Job struct {
 	TriedAt       time.Time         `json:"tried_at,omitempty"` // when the last of TriedMachines failed it
 	PeakMemMB     int               `json:"peak_mem_mb,omitempty"`
 	SidecarPeakMB int               `json:"sidecar_peak_mb,omitempty"` // compose sidecars' measured peak, summed
+	OOMKills      int               `json:"oom_kills,omitempty"`       // its processes the kernel killed at its memory cap while it went on
 	ReservedMemMB int               `json:"reserved_mem_mb,omitempty"`
 	ReservedCores int               `json:"reserved_cores,omitempty"`
 	MemClampMB    int               `json:"mem_clamp_mb,omitempty"` // Memory it runs with because no eligible machine could give what it asked
@@ -733,6 +734,15 @@ func (j Job) Deadline() time.Time {
 // UsageSummary returns a human-readable summary of what a finished job used vs what it asked.
 func (j Job) UsageSummary() string {
 	var parts []string
+	// Kills at the cap that the reason doesn't already name: a job that
+	// passed with some of its processes killed.
+	if j.OOMKills > 0 && !strings.Contains(j.Reason, "memory cap") {
+		if j.OOMKills == 1 {
+			parts = append(parts, "1 process killed at its memory cap")
+		} else {
+			parts = append(parts, fmt.Sprintf("%d processes killed at its memory cap", j.OOMKills))
+		}
+	}
 	if j.PeakMemMB > 0 {
 		if j.Needs.MemMB > 0 {
 			if j.ReservedMemMB > 0 && j.ReservedMemMB < j.Needs.MemMB {
