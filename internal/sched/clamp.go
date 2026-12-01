@@ -98,47 +98,53 @@ func ClampNeeds(machines []model.Machine, used map[string]Usage, j model.Job, n 
 	return n, note
 }
 
-// SystemReserveMB is the memory a machine always keeps for its own system
-// (desktop, agents, services): 10% of its RAM, between 2 GB and 8 GB.
-func SystemReserveMB(m model.Machine) int {
-	r := m.MemTotalMB / 10
-	if r < 2048 {
-		r = 2048
+// MemMaxMB is the most memory m will ever give one job like j, by the
+// accounting placement uses and the dashboard shows (memory reserved of
+// its RAM): its RAM less the memory admission keeps really free there
+// (Interactive mode's, else the system's headroom), or its Docker VM's
+// memory for a container job in one. why words that limit for people.
+func MemMaxMB(m model.Machine, j model.Job) (mb int, why string) {
+	if InDockerVM(m, j) && m.Docker.MemMB > 0 {
+		return m.Docker.MemMB, fmt.Sprintf("the memory of its Linux VM, which container jobs run in (%s of its RAM)", fmtGB(m.MemTotalMB))
 	}
-	if r > 8192 {
-		r = 8192
+	kept := "kept free for the system"
+	if m.InteractiveMode() {
+		kept = "kept free for interactive use"
 	}
-	return r
+	h := memHeadroomMB(m)
+	return m.MemTotalMB - h, fmt.Sprintf("its %s of RAM less the %s Takt %s", fmtGB(m.MemTotalMB), fmtGB(h), kept)
 }
 
 // MemLimit is the most memory any machine that could run j will ever give
-// it, online or not: its RAM less SystemReserveMB, or its Docker VM's memory.
-// ok is false when no known machine could run j at all.
-func MemLimit(machines []model.Machine, j model.Job) (limitMB int, on string, ok bool) {
+// it, online or not (MemMaxMB), on which machine, and why that much. ok is
+// false when no known machine could run j at all.
+func MemLimit(machines []model.Machine, j model.Job) (limitMB int, on, why string, ok bool) {
 	for _, m := range machines {
 		if m.MemTotalMB <= 0 || !FeaturesFit(m, j.Needs) || !fitsDocker(m, j, model.Needs{}) {
 			continue
 		}
-		usable := m.MemTotalMB - SystemReserveMB(m)
-		if InDockerVM(m, j) {
-			usable = m.Docker.MemMB
-		}
-		if usable > limitMB {
-			limitMB, on, ok = usable, m.Name, true
+		if usable, w := MemMaxMB(m, j); usable > limitMB || !ok {
+			limitMB, on, why, ok = usable, m.Name, w, true
 		}
 	}
-	return limitMB, on, ok
+	return limitMB, on, why, ok
 }
 
 // RefuseOversized says why j can never run, or "": it asks for more memory
-// than any machine that could run it will ever have.
+// than any machine that could run it will ever have. Its numbers are the
+// ones placement and the dashboard use, and it says which limit binds.
 func RefuseOversized(machines []model.Machine, j model.Job) string {
 	asked := j.Needs.MemMB
-	limit, on, ok := MemLimit(machines, j)
+	limit, on, why, ok := MemLimit(machines, j)
 	if asked <= 0 || !ok || asked <= limit {
 		return ""
 	}
-	gb := func(mb int) string { return fmt.Sprintf("%.1f GB", float64(mb)/1024) }
-	return fmt.Sprintf("%s asked, but no machine that can run this job ever has that much: the most is %s on %s (its RAM less what the system keeps). Ask for at most %dG, or leave --mem out to size it from history",
-		gb(asked), gb(limit), on, limit/1024)
+	now := ""
+	for _, m := range machines {
+		if m.Name == on && m.Online && m.MemAvailMB > 0 && !InDockerVM(m, j) {
+			now = fmt.Sprintf(" (right now %s of it is free)", fmtGB(m.MemAvailMB))
+		}
+	}
+	return fmt.Sprintf("%s asked, but no machine that can run this job ever has that much: the most one job gets is %s on %s, %s%s. Ask for at most %dM, or leave --mem out to size it from history",
+		fmtGB(asked), fmtGB(limit), on, why, now, limit)
 }

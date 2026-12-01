@@ -61,7 +61,7 @@ func TestContainerJobsRunInAWindowsMachinesLinuxVM(t *testing.T) {
 	if why := explainRefusal(win, Usage{}, big, big.Needs, now); !strings.Contains(why, "Linux VM has 16 GB memory") {
 		t.Fatalf("%q", why)
 	}
-	if lim, _, ok := MemLimit([]model.Machine{win}, big); !ok || lim != 16384 {
+	if lim, _, _, ok := MemLimit([]model.Machine{win}, big); !ok || lim != 16384 {
 		t.Fatalf("MemLimit %d %v", lim, ok)
 	}
 }
