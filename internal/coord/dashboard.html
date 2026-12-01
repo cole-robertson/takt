@@ -2332,6 +2332,16 @@ function renderCompact(running, machines, nowMs) {
 // is full) say it once at the top; each job then says only its own short
 // reason, and its details the full one. In the compact view each job is one
 // line.
+// besidesRoom is what a job waiting for the shared room says about the
+// other machines it could use, which the banner leaves out: "mac-mini:
+// Linux VM has 8 GB memory (needs 14 GB)", so an idle machine that can't
+// take the job doesn't look like one that should.
+function besidesRoom(j, room) {
+  const inRoom = new Set(room.split(' · ').map(p => p.split(':')[0]));
+  const rest = String(j.wait_reason || '').split(' · ').filter(p => p.includes(':') && !inRoom.has(p.split(':')[0]));
+  if (!rest.length) return '';
+  return rest[0] + (rest.length > 1 ? ` · ${rest.length - 1} more` : '');
+}
 function renderQueue(queued, nowMs) {
   const byRoom = new Map();
   queued.forEach(j => { if (j.wait_room) byRoom.set(j.wait_room, (byRoom.get(j.wait_room) || 0) + 1); });
@@ -2347,7 +2357,7 @@ function renderQueue(queued, nowMs) {
     const mem = (j.needs && j.needs.mem_mb) || 512;
     const waited = j.created_at ? Math.max(0, (nowMs - Date.parse(j.created_at)) / 1000) : 0;
     const why = j.wait_short || j.wait_reason || (j.after_job_id ? ('after ' + j.after_job_id.slice(-8)) : 'waiting');
-    const own = shared && j.wait_room === shared ? '' : why;
+    const own = shared && j.wait_room === shared ? besidesRoom(j, shared) : why;
     const whyHTML = own ? `<span class="q-why" title="${esc(j.wait_reason || own)}">${esc(own)}</span>` : '';
     if (compact) {
       const exp = expandedJobs.has(j.id);
