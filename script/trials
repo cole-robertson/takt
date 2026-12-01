@@ -211,6 +211,12 @@ HERE=/Users/Shared/takt-here-trial
 mkdir -p "$HERE"
 step here-job sh -c "cd $HERE && takt run --here --name 'here as the person' -- sh -c 'echo whoami=\$(id -un) pwd=\$(pwd) home=\$HOME'"
 case $OUT in *"whoami=$ME pwd=$HERE"*) rec here-as-person ok 0 "" ;; *) rec here-as-person FAIL 0 "the job didn't run as $ME in $HERE" ;; esac
+# Cancelling one stops it, though it runs as the person.
+ID=$(cd "$HERE" && takt submit --here --name 'here to cancel' -- sleep 4242 | awk 'NR == 1 { print $1 }')
+sleeping() { ps -axo user=,command= | grep -v grep | grep -q "^$ME .*sleep 4242"; }
+if waitfor 30 sleeping; then rec here-running ok 0 ""; else rec here-running FAIL 0 "the job to cancel didn't start"; fi
+step here-cancel takt cancel "$ID"
+if waitfor 15 sh -c "! ps -axo command= | grep -v grep | grep -q 'sleep 4242'"; then rec here-cancelled ok 0 ""; else rec here-cancelled FAIL 0 "the cancelled job still runs"; fi
 
 # 4. A restart of the worker daemon.
 step kickstart sudo -n launchctl kickstart -k system/now.takt.worker

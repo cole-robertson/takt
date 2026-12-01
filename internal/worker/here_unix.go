@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -75,4 +76,30 @@ func shellArgv(command, runAs, dir string) []string {
 	// -n: never ask for a password (the installer's rule lets the worker
 	// in); -E keeps the job's environment, -H gives it their HOME.
 	return []string{"sudo", "-n", "-E", "-H", "-u", runAs, "--", "sh", "-c", hereShell, "sh", command, dir}
+}
+
+// signalAsOwners sends sig to the processes (negative: process groups) the
+// worker may not signal itself, as their owners, when the install lets the
+// worker act as them (its people). Root's (sudo itself) end with their child.
+func signalAsOwners(targets []int, sig syscall.Signal) {
+	sys, ok := paths.SystemInstall()
+	if !ok || len(targets) == 0 {
+		return
+	}
+	byOwner := map[string][]string{}
+	for _, t := range targets {
+		pid := t
+		if pid < 0 {
+			pid = -pid
+		}
+		out, err := exec.Command("ps", "-o", "user=", "-p", strconv.Itoa(pid)).Output()
+		owner := strings.TrimSpace(string(out))
+		if err != nil || owner == "" || !slices.Contains(sys.Users, owner) {
+			continue
+		}
+		byOwner[owner] = append(byOwner[owner], strconv.Itoa(t)) // -pgid for a group
+	}
+	for owner, args := range byOwner {
+		_ = exec.Command("sudo", append([]string{"-n", "-u", owner, "--", "kill", "-" + strconv.Itoa(int(sig)), "--"}, args...)...).Run()
+	}
 }
