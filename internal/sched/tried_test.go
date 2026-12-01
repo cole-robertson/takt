@@ -10,7 +10,7 @@ import (
 // A job keeps off a machine it failed on only for a while: long enough for
 // another machine to take it, never so long that it waits for good while
 // that machine idles (jobs whose builds a worker update killed waited on
-// an idle flow while chalk was at its two Windows VMs).
+// an idle flow while tower was at its two Windows VMs).
 func TestATriedMachineIsAvoidedOnlyForAWhile(t *testing.T) {
 	now := time.Now()
 	flow := winHost("flow", "windows", "windows-vm", model.WindowsSetupFeature)

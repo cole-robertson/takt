@@ -11,7 +11,7 @@ import (
 func TestVMKind(t *testing.T) {
 	linux := model.Machine{Name: "workstation", OS: "linux", Docker: &model.DockerEngine{}}
 	mac := model.Machine{Name: "mac", OS: "darwin", Docker: &model.DockerEngine{}}
-	native := model.Machine{Name: "zenbook-windows", OS: "windows"}
+	native := model.Machine{Name: "winlaptop", OS: "windows"}
 	win := model.Job{SnapshotRef: "abc", Needs: model.Needs{Features: []string{"windows"}}}
 	macJob := model.Job{SnapshotRef: "abc", Needs: model.Needs{Features: []string{"darwin"}}}
 	container := model.Job{SnapshotRef: "abc", Container: &model.Container{}}

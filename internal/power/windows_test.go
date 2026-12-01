@@ -5,20 +5,20 @@ import (
 	"testing"
 )
 
-// zenbook-windows, 2026-12-01 (read-only): on a Realtek USB Ethernet
+// winlaptop, 2026-12-01 (read-only): on a Realtek USB Ethernet
 // adapter that powercfg arms to wake the computer, with Wake on Magic Packet
 // off and Modern Standby as its only sleep, the network off in standby.
 var (
-	zenbookEthernet = WindowsAdapter{Name: "Ethernet", Description: "Realtek Gaming USB 2.5GbE Family Controller"}
+	laptopEthernet = WindowsAdapter{Name: "Ethernet", Description: "Realtek Gaming USB 2.5GbE Family Controller"}
 	zenbookArmed    = "USB4 Root Router (1.0)\r\nUSB4 Root Router (1.0) (001)\r\nRealtek Gaming USB 2.5GbE Family Controller\r\n"
-	zenbookPower    = WindowsPower{Armed: zenbookArmed, ArmedRead: true, MagicPacket: "Disabled", CapsRead: true, ModernStandby: true, StandbyNetwork: 0}
+	laptopPower    = WindowsPower{Armed: zenbookArmed, ArmedRead: true, MagicPacket: "Disabled", CapsRead: true, ModernStandby: true, StandbyNetwork: 0}
 )
 
 // Takt puts a Windows machine to sleep only where it has S3: Modern
-// Standby can't be started by a program (zenbook-windows stayed up when
+// Standby can't be started by a program (winlaptop stayed up when
 // asked), so a Modern-Standby-only machine says it can't auto-sleep.
 func TestWindowsWake(t *testing.T) {
-	ready := zenbookPower
+	ready := laptopPower
 	ready.MagicPacket, ready.StandbyNetwork = "Enabled", 1
 	s3 := WindowsPower{Armed: zenbookArmed, ArmedRead: true, MagicPacket: "Enabled", CapsRead: true, S3: true, StandbyNetwork: -1}
 	cases := []struct {
@@ -32,19 +32,19 @@ func TestWindowsWake(t *testing.T) {
 	}{
 		{"wifi", WindowsAdapter{Name: "Wi-Fi", Description: "MediaTek Wi-Fi 7 MT7925", Wireless: true}, ready, false, []string{"over Wi-Fi (Wi-Fi)"}, []string{"Ethernet"}, false},
 		{"no network", WindowsAdapter{}, ready, false, []string{"isn't connected"}, []string{"Ethernet"}, false},
-		{"zenbook as it is", zenbookEthernet, zenbookPower, false,
+		{"ultrabook as it is", laptopEthernet, laptopPower, false,
 			[]string{"Wake on Magic Packet is off on Ethernet", "Modern Standby with the network off", "needs an administrator"},
 			[]string{"Enable-NetAdapterPowerManagement -Name 'Ethernet' -WakeOnMagicPacket", "CONNECTIVITYINSTANDBY 1", "powercfg /setactive SCHEME_CURRENT"}, false},
-		{"not armed", zenbookEthernet, func() WindowsPower { p := ready; p.Armed = "HID Keyboard Device\r\n"; return p }(), false,
+		{"not armed", laptopEthernet, func() WindowsPower { p := ready; p.Armed = "HID Keyboard Device\r\n"; return p }(), false,
 			[]string{"isn't allowed to wake"}, []string{`powercfg /deviceenablewake "Realtek Gaming USB 2.5GbE Family Controller"`}, false},
-		{"armed list unreadable", zenbookEthernet, func() WindowsPower { p := ready; p.ArmedRead = false; return p }(), false, []string{"didn't say"}, []string{"none known"}, false},
-		{"no magic packets", zenbookEthernet, func() WindowsPower { p := ready; p.MagicPacket = "Unsupported"; return p }(), false, []string{"can't wake on a magic packet"}, []string{"supports Wake-on-LAN"}, false},
-		{"modern standby, network on", zenbookEthernet, ready, true, nil, nil, false},
-		{"modern standby, managed by Windows", zenbookEthernet, func() WindowsPower { p := ready; p.StandbyNetwork = 2; return p }(), true, nil, nil, false},
-		{"magic packet setting unreadable", zenbookEthernet, func() WindowsPower { p := ready; p.MagicPacket = ""; return p }(), true, nil, nil, false},
-		{"S3 desktop", zenbookEthernet, s3, true, nil, nil, true},
-		{"no sleep state", zenbookEthernet, func() WindowsPower { p := s3; p.S3 = false; return p }(), true, nil, nil, false},
-		{"sleep states unreadable", zenbookEthernet, func() WindowsPower { p := s3; p.CapsRead = false; return p }(), true, nil, nil, false},
+		{"armed list unreadable", laptopEthernet, func() WindowsPower { p := ready; p.ArmedRead = false; return p }(), false, []string{"didn't say"}, []string{"none known"}, false},
+		{"no magic packets", laptopEthernet, func() WindowsPower { p := ready; p.MagicPacket = "Unsupported"; return p }(), false, []string{"can't wake on a magic packet"}, []string{"supports Wake-on-LAN"}, false},
+		{"modern standby, network on", laptopEthernet, ready, true, nil, nil, false},
+		{"modern standby, managed by Windows", laptopEthernet, func() WindowsPower { p := ready; p.StandbyNetwork = 2; return p }(), true, nil, nil, false},
+		{"magic packet setting unreadable", laptopEthernet, func() WindowsPower { p := ready; p.MagicPacket = ""; return p }(), true, nil, nil, false},
+		{"S3 desktop", laptopEthernet, s3, true, nil, nil, true},
+		{"no sleep state", laptopEthernet, func() WindowsPower { p := s3; p.S3 = false; return p }(), true, nil, nil, false},
+		{"sleep states unreadable", laptopEthernet, func() WindowsPower { p := s3; p.CapsRead = false; return p }(), true, nil, nil, false},
 	}
 	for _, c := range cases {
 		info := &Info{}
@@ -77,7 +77,7 @@ func TestWindowsWake(t *testing.T) {
 	}
 }
 
-// zenbook-windows' Ethernet adapter has *WakeOnMagicPacket "0", its Wi-Fi
+// winlaptop' Ethernet adapter has *WakeOnMagicPacket "0", its Wi-Fi
 // card "1"; a driver without the setting says nothing.
 func TestRegistryMagicPacket(t *testing.T) {
 	if RegistryMagicPacket("0", true) != "Disabled" || RegistryMagicPacket("1", true) != "Enabled" || RegistryMagicPacket("", false) != "" {
@@ -89,12 +89,12 @@ func TestRegistryMagicPacket(t *testing.T) {
 // can auto-sleep it when that timer is set, and says to set it when it is
 // "never" (or couldn't be read).
 func TestModernStandbySleepsByItsOwnTimer(t *testing.T) {
-	p := zenbookPower
-	p.MagicPacket, p.StandbyNetwork = "Enabled", 1 // with Carmine's fixes applied
+	p := laptopPower
+	p.MagicPacket, p.StandbyNetwork = "Enabled", 1 // with the fixes applied
 
 	p.IdleSleepSec = 1800
 	info := &Info{}
-	WindowsWake(info, zenbookEthernet, p)
+	WindowsWake(info, laptopEthernet, p)
 	if !info.Ready() || !info.SleepsItself || info.IdleSleepMin != 30 {
 		t.Fatalf("%+v", info)
 	}
@@ -102,7 +102,7 @@ func TestModernStandbySleepsByItsOwnTimer(t *testing.T) {
 	for sec, want := range map[int]string{0: "set to never when plugged in", -1: "couldn't read that timer"} {
 		p.IdleSleepSec = sec
 		info := &Info{}
-		WindowsWake(info, zenbookEthernet, p)
+		WindowsWake(info, laptopEthernet, p)
 		if !info.Wakeable || info.CanSuspend || info.SleepsItself || info.Ready() {
 			t.Fatalf("%d: %+v", sec, info)
 		}

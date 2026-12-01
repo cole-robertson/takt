@@ -701,7 +701,7 @@ type Job struct {
 func (j Job) Attempt() int { return j.Retries + j.Requeues }
 
 // Where says where j runs or ran, as people read it: its machine, with the
-// VM it runs in there ("chalk (Windows VM)").
+// VM it runs in there ("tower (Windows VM)").
 func (j Job) Where() string {
 	if j.VM == "" || j.Machine == "" {
 		return j.Machine

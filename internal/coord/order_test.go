@@ -26,7 +26,7 @@ func TestTheMachineOrderIsKeptOnTheCoordinator(t *testing.T) {
 	for _, m := range []model.Machine{
 		{Name: "flow", Online: true, Cores: 12},
 		{Name: "mini", Online: true, Cores: 10},
-		{Name: "zenbook", Online: false, OfflineSince: now},
+		{Name: "ultrabook", Online: false, OfflineSince: now},
 		{Name: "nuc", AsleepSince: now},
 		{Name: "win-job-vm", Online: true, EphemeralJob: "j1"},
 	} {
@@ -63,7 +63,7 @@ func TestTheMachineOrderIsKeptOnTheCoordinator(t *testing.T) {
 		return strings.Join(ns, ","), strings.Join(st.Order, ",")
 	}
 
-	if got, order := statusNames(); got != "local,flow,mini,nuc,zenbook" || order != "" {
+	if got, order := statusNames(); got != "local,flow,mini,nuc,ultrabook" || order != "" {
 		t.Fatalf("before any order: %s (order %q)", got, order)
 	}
 	if code, _ := post(`{"names":["mini","flow"]}`, false); code != http.StatusForbidden {
@@ -76,11 +76,11 @@ func TestTheMachineOrderIsKeptOnTheCoordinator(t *testing.T) {
 		t.Fatalf("only unknown names: %d", code)
 	}
 	// Unknown names, a job's own VM and a second mention are left out.
-	code, body := post(`{"names":["zenbook","mini","ghost","win-job-vm","flow","mini"]}`, true)
-	if code != 200 || body != `{"order":["zenbook","mini","flow"]}` {
+	code, body := post(`{"names":["ultrabook","mini","ghost","win-job-vm","flow","mini"]}`, true)
+	if code != 200 || body != `{"order":["ultrabook","mini","flow"]}` {
 		t.Fatalf("set order: %d %s", code, body)
 	}
-	if got, order := statusNames(); got != "mini,flow,local,nuc,zenbook" || order != "zenbook,mini,flow" {
+	if got, order := statusNames(); got != "mini,flow,local,nuc,ultrabook" || order != "ultrabook,mini,flow" {
 		t.Fatalf("status after the order: %s (order %q)", got, order)
 	}
 	// The dashboard reads it from /api/status.
@@ -93,7 +93,7 @@ func TestTheMachineOrderIsKeptOnTheCoordinator(t *testing.T) {
 	}
 	_ = json.NewDecoder(resp.Body).Decode(&st)
 	resp.Body.Close()
-	if strings.Join(st.Order, ",") != "zenbook,mini,flow" {
+	if strings.Join(st.Order, ",") != "ultrabook,mini,flow" {
 		t.Fatalf("/api/status order %q", st.Order)
 	}
 	// takt machines lists them the same way.
@@ -109,22 +109,22 @@ func TestTheMachineOrderIsKeptOnTheCoordinator(t *testing.T) {
 			got = append(got, m.Name)
 		}
 	}
-	if strings.Join(got, ",") != "mini,flow,local,nuc,zenbook" {
+	if strings.Join(got, ",") != "mini,flow,local,nuc,ultrabook" {
 		t.Fatalf("GET /machines: %v", got)
 	}
-	// mini goes offline: it moves to the last group, ahead of zenbook as
+	// mini goes offline: it moves to the last group, ahead of ultrabook as
 	// placed, and the others stay where they were.
 	mini, _, _ := c.store.GetMachine("mini")
 	mini.Online, mini.OfflineSince = false, now
 	_ = c.store.UpsertMachine(mini)
-	if got, _ := statusNames(); got != "flow,local,nuc,zenbook,mini" {
+	if got, _ := statusNames(); got != "flow,local,nuc,ultrabook,mini" {
 		t.Fatalf("after mini went offline: %s", got)
 	}
 	// A removed machine drops out of the order.
-	if err := c.RemoveMachine("zenbook"); err != nil {
+	if err := c.RemoveMachine("ultrabook"); err != nil {
 		t.Fatal(err)
 	}
 	if stored, _ := c.store.MachineOrder(); strings.Join(stored, ",") != "mini,flow" {
-		t.Fatalf("stored order after removing zenbook: %v", stored)
+		t.Fatalf("stored order after removing ultrabook: %v", stored)
 	}
 }

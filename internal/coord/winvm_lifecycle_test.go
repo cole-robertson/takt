@@ -114,11 +114,11 @@ func TestReconcileEndsVMsOfOldAttempts(t *testing.T) {
 	c := leaseCoordinator(t)
 	var stops vmStops
 	c.stopWinVMFn = stops.stop
-	_ = c.store.UpsertMachine(model.Machine{Name: "zenbook-windows", Online: true, OS: "windows"})
+	_ = c.store.UpsertMachine(model.Machine{Name: "winlaptop", Online: true, OS: "windows"})
 
 	retried := winJob("20261201-010502-fc078545", 0, "workstation")
 	oldVM := startVM(t, c, retried, "workstation")
-	retried.Retries, retried.Machine, retried.VM = 1, "zenbook-windows", ""
+	retried.Retries, retried.Machine, retried.VM = 1, "winlaptop", ""
 	running := winJob("20261201-020000-aaaaaaaa", 0, "gpubox")
 	curVM := startVM(t, c, running, "gpubox")
 	done := winJob("20261201-030000-bbbbbbbb", 0, "workstation")

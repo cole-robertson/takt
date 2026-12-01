@@ -62,7 +62,7 @@ func TestDarwinPressure(t *testing.T) {
 }
 
 func TestWindowsPressure(t *testing.T) {
-	// zenbook-windows: \Memory\Committed Bytes and \Memory\Commit Limit.
+	// winlaptop: \Memory\Committed Bytes and \Memory\Commit Limit.
 	level, note := windowsPressure(17012199424, 35561254912)
 	if level != "normal" || note != "commit charge 47% of its limit (15.8 GB of 33.1 GB)" {
 		t.Fatalf("%q %q", level, note)
@@ -129,7 +129,7 @@ func TestGPUEngineLoad(t *testing.T) {
 	if len(before) < 40 {
 		t.Fatalf("fixture has %d engine instances", len(before))
 	}
-	// The zenbook was idle: nothing moved in 4.4 s, so every adapter with
+	// The ultrabook was idle: nothing moved in 4.4 s, so every adapter with
 	// engines that ran at all is known and at 0%.
 	load := gpuEngineLoad(before, before, 4.4e7)
 	if load[0x12d03] != 0 || load[0x14dca] != 0 || len(load) != 2 {
@@ -161,7 +161,7 @@ func TestGPUEngineLoad(t *testing.T) {
 	}
 }
 
-// The zenbook's Radeon 890M as Windows lists it (Win32_VideoController and
+// The ultrabook's Radeon 890M as Windows lists it (Win32_VideoController and
 // the DirectX registry), with the counters above.
 func TestWindowsGPULive(t *testing.T) {
 	_, mem := readGPUFixture(t)
@@ -204,7 +204,7 @@ func TestWindowsGPULive(t *testing.T) {
 }
 
 func TestWindowsNetBytes(t *testing.T) {
-	// zenbook-windows' interfaces: its USB Ethernet card, the filter drivers
+	// winlaptop' interfaces: its USB Ethernet card, the filter drivers
 	// stacked on it (the same bytes again), a disconnected Wi-Fi card,
 	// loopback and a Hyper-V switch.
 	rows := []winIface{

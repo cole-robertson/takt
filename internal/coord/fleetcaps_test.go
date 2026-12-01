@@ -21,7 +21,7 @@ func mixedFleet() []model.Machine {
 		return &model.DockerEngine{Platform: "linux/amd64", CPUs: 24, MemMB: 60000}
 	}
 	return []model.Machine{
-		{Name: "chalk", OS: "linux", Arch: "amd64", Online: true, Cores: 24, MemTotalMB: 61440, WindowsVMs: &off, Docker: docker(),
+		{Name: "tower", OS: "linux", Arch: "amd64", Online: true, Cores: 24, MemTotalMB: 61440, WindowsVMs: &off, Docker: docker(),
 			Features: []string{"linux", "amd64", "kvm", "docker", "browser"}},
 		{Name: "flow", OS: "linux", Arch: "amd64", Online: true, Cores: 12, MemTotalMB: 32768, Docker: &model.DockerEngine{Platform: "linux/amd64", GPU: true},
 			GPUs:     []model.GPU{{Vendor: "nvidia", Model: "RTX 3090", Caps: []string{"cuda", "nvenc", "vulkan"}, MemMB: 24576}},
@@ -32,7 +32,7 @@ func mixedFleet() []model.Machine {
 			Features: []string{"darwin", "arm64", "linux-vm", "docker"}},
 		{Name: "win", OS: "windows", Arch: "amd64", Online: true, Cores: 8, MemTotalMB: 16384,
 			Features: []string{"windows", "amd64", "git"}},
-		{Name: "zenbook", OS: "linux", Arch: "amd64", AsleepSince: time.Now(), AutoSleep: true, Cores: 8, MemTotalMB: 16384, Docker: docker(),
+		{Name: "ultrabook", OS: "linux", Arch: "amd64", AsleepSince: time.Now(), AutoSleep: true, Cores: 8, MemTotalMB: 16384, Docker: docker(),
 			Power: &power.Info{Wakeable: true, CanSuspend: true}, Features: []string{"linux", "amd64", "docker"}},
 		{Name: "laptop", OS: "linux", Arch: "amd64", Online: true, PausedSince: time.Now(), Cores: 16, MemTotalMB: 32768, Docker: docker(),
 			Features: []string{"linux", "amd64", "docker", "browser"}},
@@ -76,12 +76,12 @@ func TestFleetCapabilitiesAcrossAMixedFleet(t *testing.T) {
 	fc := Capabilities(mixedFleet())
 
 	any := capNamed(t, fc, "any")
-	if got := availableNames(any); got != "chalk,flow,mini,zenbook" {
+	if got := availableNames(any); got != "tower,flow,mini,ultrabook" {
 		t.Errorf("plain jobs run on %q", got)
 	}
 	for _, m := range any.Available {
-		if m.Machine == "zenbook" && m.State != "asleep, Takt wakes it" {
-			t.Errorf("zenbook is asleep and wakeable: %q", m.State)
+		if m.Machine == "ultrabook" && m.State != "asleep, Takt wakes it" {
+			t.Errorf("ultrabook is asleep and wakeable: %q", m.State)
 		}
 	}
 	if r := routeOn(any, "laptop"); r == nil || r.Reason != "not used for jobs" || !r.AskUser || r.Setting != "" ||
@@ -110,8 +110,8 @@ func TestFleetCapabilitiesAcrossAMixedFleet(t *testing.T) {
 	if availableNames(win) != "win" {
 		t.Errorf("windows runs now on %q", availableNames(win))
 	}
-	if r := routeOn(win, "chalk"); r == nil || r.Setting != "windows" || r.Command != "takt machine set chalk --windows on" || r.Reason != "Windows VMs are off" || r.AskUser {
-		t.Errorf("chalk could run Windows VMs: %+v", r)
+	if r := routeOn(win, "tower"); r == nil || r.Setting != "windows" || r.Command != "takt machine set tower --windows on" || r.Reason != "Windows VMs are off" || r.AskUser {
+		t.Errorf("tower could run Windows VMs: %+v", r)
 	}
 	if routeOn(win, "flow") != nil {
 		t.Error("flow has no KVM: it never runs Windows VMs")
@@ -124,7 +124,7 @@ func TestFleetCapabilitiesAcrossAMixedFleet(t *testing.T) {
 			t.Errorf("%s: %+v", name, c)
 		}
 	}
-	if b := capNamed(t, fc, "browser"); availableNames(b) != "chalk" || routeOn(b, "laptop") == nil {
+	if b := capNamed(t, fc, "browser"); availableNames(b) != "tower" || routeOn(b, "laptop") == nil {
 		t.Errorf("browser: %+v", b)
 	}
 	if arm := capNamed(t, fc, "arm64"); availableNames(arm) != "mini" || routeOn(arm, "old") == nil {
@@ -135,9 +135,9 @@ func TestFleetCapabilitiesAcrossAMixedFleet(t *testing.T) {
 	for _, want := range []string{
 		"cuda           available: flow\n",
 		"rocm           unavailable: no machine has an AMD GPU that ROCm supports\n",
-		"possible:  chalk: Windows VMs are off; run takt machine set chalk --windows on\n",
+		"possible:  tower: Windows VMs are off; run takt machine set tower --windows on\n",
 		"possible:  laptop: not used for jobs; run takt use-again laptop",
-		"zenbook (asleep, Takt wakes it)",
+		"ultrabook (asleep, Takt wakes it)",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("table lacks %q:\n%s", want, out)
@@ -248,7 +248,7 @@ func TestWaitReasonNamesTheSetting(t *testing.T) {
 	}
 	j.Needs.Features = []string{"windows"}
 	why = explainWaitReason(j, ms, nil, "", nil, false, time.Now())
-	if why != "needs windows: Windows VMs are off on chalk (takt machine set chalk --windows on)" {
+	if why != "needs windows: Windows VMs are off on tower (takt machine set tower --windows on)" {
 		t.Errorf("windows waits: %q", why)
 	}
 }

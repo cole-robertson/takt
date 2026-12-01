@@ -113,7 +113,7 @@ func TestWinSetupScript(t *testing.T) {
 
 func TestSetupProgress(t *testing.T) {
 	var out bytes.Buffer
-	p := newSetupProgress(&out, "building chalk's Windows image for ruby_llm", []string{"winget install ruby", "gem install bundler\nmore"}, 0)
+	p := newSetupProgress(&out, "building tower's Windows image for ruby_llm", []string{"winget install ruby", "gem install bundler\nmore"}, 0)
 	_, _ = p.Write([]byte("##takt-setup-step 1\r\nFound Ruby\r\n##takt-se"))
 	_, _ = p.Write([]byte("tup-step 2\r\nERROR: no network"))
 	step, tail := p.done()
@@ -121,9 +121,9 @@ func TestSetupProgress(t *testing.T) {
 		t.Fatalf("step %d tail %q", step, tail)
 	}
 	for _, want := range []string{
-		"takt: building chalk's Windows image for ruby_llm (setup step 1 of 2): winget install ruby\n",
+		"takt: building tower's Windows image for ruby_llm (setup step 1 of 2): winget install ruby\n",
 		"Found Ruby\r\n",
-		"takt: building chalk's Windows image for ruby_llm (setup step 2 of 2): gem install bundler\n",
+		"takt: building tower's Windows image for ruby_llm (setup step 2 of 2): gem install bundler\n",
 	} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("no %q in\n%s", want, out.String())
@@ -211,7 +211,7 @@ func TestWinProjectImageBuildsOnceAndRemembersFailures(t *testing.T) {
 	h := newProjectHarness(t)
 	h.reply.Share = true
 	base := testBase(t.TempDir(), time.Now().Add(-24*time.Hour))
-	spec := winProjectSpec{Project: "ruby_llm", Host: "chalk", Setup: "winget install ruby\ngem install bundler", Env: []string{"A=1"}, Cores: 2, MemMB: 4096}
+	spec := winProjectSpec{Project: "ruby_llm", Host: "tower", Setup: "winget install ruby\ngem install bundler", Env: []string{"A=1"}, Cores: 2, MemMB: 4096}
 	ctx := context.Background()
 
 	var log bytes.Buffer
@@ -227,7 +227,7 @@ func TestWinProjectImageBuildsOnceAndRemembersFailures(t *testing.T) {
 	if _, err := os.Stat(img.Disk); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(log.String(), "building chalk's Windows image for ruby_llm (setup step 2 of 2): gem install bundler") {
+	if !strings.Contains(log.String(), "building tower's Windows image for ruby_llm (setup step 2 of 2): gem install bundler") {
 		t.Fatalf("log:\n%s", log.String())
 	}
 	if !reflect.DeepEqual(h.shared, []string{key}) {
@@ -237,7 +237,7 @@ func TestWinProjectImageBuildsOnceAndRemembersFailures(t *testing.T) {
 	// Again: no VM, at once.
 	log.Reset()
 	img2, sec, err := ensureWinProjectImage(ctx, h.root, base, spec, &log)
-	if err != nil || len(h.boots) != 1 || img2.Disk != img.Disk || sec != 0 || !strings.Contains(log.String(), "using chalk's Windows image for ruby_llm") {
+	if err != nil || len(h.boots) != 1 || img2.Disk != img.Disk || sec != 0 || !strings.Contains(log.String(), "using tower's Windows image for ruby_llm") {
 		t.Fatalf("reuse: %v boots %d sec %v\n%s", err, len(h.boots), sec, log.String())
 	}
 

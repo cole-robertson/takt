@@ -7,7 +7,7 @@ import (
 	"takt.now/takt/internal/model"
 )
 
-// chalk at 02:00 on 1 Dec showed 27 of 24 cores reserved. Every job running
+// tower at 02:00 on 1 Dec showed 27 of 24 cores reserved. Every job running
 // there, the two in Windows VMs included, counts against it; the --here jobs
 // past 24 came in through CPU overcommit (up to 2x the cores while measured
 // CPU leaves room for the job), never past a skipped fit check.
@@ -38,7 +38,7 @@ func TestJobsInAHostsWindowsVMsAndHereJobsCountOnTheHost(t *testing.T) {
 		t.Fatalf("23 of 24 cores reserved at 80%% CPU, yet %+v", acts)
 	}
 	// With the CPU mostly idle (the zapfast VM installing build tools) it
-	// overcommits to 26 of 24, on chalk, as the docs say.
+	// overcommits to 26 of 24, on tower, as the docs say.
 	acts := plan(40)
 	if len(acts) != 1 || acts[0].Kind != ActionStart || acts[0].Machine != "local" || acts[0].GrantedCores != 3 {
 		t.Fatalf("got %+v, want the job overcommitting local", acts)

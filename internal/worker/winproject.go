@@ -274,7 +274,7 @@ func winSetupScript(steps, env []string) string {
 // the step a failure happened in and the output's last lines.
 type setupProgress struct {
 	out   io.Writer
-	label string // "building chalk's Windows image for ruby_llm"
+	label string // "building tower's Windows image for ruby_llm"
 	steps []string
 	every time.Duration
 

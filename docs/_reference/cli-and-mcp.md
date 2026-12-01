@@ -55,13 +55,13 @@ takt capabilities [--json]
 What the fleet can run, by what a job can ask for: plain jobs (`any`) and each feature Takt knows (`linux`, `darwin`, `xcode`, `ios-simulator`, `windows`, `amd64`, `arm64`, `docker`, `kvm`, `browser` and the GPU capabilities). For each one:
 
 - **available**: the machines that run it now, online and ready, or asleep with auto-sleep on (Takt wakes them for the job).
-- **possible**: the machines that could once something changes, with the reason and the command: a setting (`takt machine set chalk --windows on`), a machine not used for jobs (`takt use-again laptop`, or the dashboard's ⋯ menu → Run jobs here), one offline or waiting for login, one that needs setup (the fix its note gives), or one getting ready by itself (an image downloading or building).
+- **possible**: the machines that could once something changes, with the reason and the command: a setting (`takt machine set workstation --windows on`), a machine not used for jobs (`takt use-again laptop`, or the dashboard's ⋯ menu → Run jobs here), one offline or waiting for login, one that needs setup (the fix its note gives), or one getting ready by itself (an image downloading or building).
 - **unavailable**: why no machine ever can, e.g. `cuda: no machine has an NVIDIA GPU`.
 - **at most**: the most cores, memory and GPU memory one job asking for it gets on those machines.
 
 ```text
 windows        available: win
-               possible:  chalk: Windows VMs are off; run takt machine set chalk --windows on
+               possible:  workstation: Windows VMs are off; run takt machine set workstation --windows on
                at most:   24 cores, 54 GB memory
 rocm           unavailable: no machine has an AMD GPU that ROCm supports
 ```
