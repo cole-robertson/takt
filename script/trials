@@ -12,7 +12,7 @@
 #   darwin-system               a fresh macOS VM: a per-user install moved
 #                               into the system install (LaunchDaemons as
 #                               the account takt), then uninstalled
-#   windows                     a fresh Windows VM (--feature windows): Git
+#   windows                     a fresh Windows VM (--feature windows-vm): Git
 #                               Bash, then PowerShell
 #   windows-system              a fresh Windows VM: a per-user install moved
 #                               into Windows services as their own account,
@@ -371,7 +371,7 @@ step version takt version
 # This trial is the per-user install (the darwin-system and linux-system
 # trials cover the whole-machine one): a Mac would otherwise default to it.
 SETUP_FLAGS=""
-[ "$OS" = darwin ] && SETUP_FLAGS=--user
+case $OS in darwin | windows) SETUP_FLAGS=--user ;; esac
 step setup takt setup $SETUP_FLAGS
 SETUP_OUT=$OUT
 coordinator_up() { takt status >/dev/null 2>&1; }
@@ -564,7 +564,7 @@ Start-Sleep 2
 Step 'install' { $env:TAKT_RELEASE_URL = "http://127.0.0.1:$port"; Invoke-RestMethod "http://127.0.0.1:$port/install.ps1" | Invoke-Expression; Remove-Item env:TAKT_RELEASE_URL }
 $bin = Join-Path $env:LOCALAPPDATA 'takt\bin'
 Step 'version' { takt version }
-Step 'setup' { takt setup }
+Step 'setup' { takt setup --user }
 $line = ($Out -split "`r?`n" | Where-Object { $_ -match '^\s+\$u = ' } | Select-Object -First 1)
 if ($line) { Step 'coordinator-task' { Invoke-Expression $line.Trim() } } else { Rec 'coordinator-task' 'FAIL' 0 'takt setup printed no PowerShell line' }
 if (-not (WaitFor 15 { CoordinatorUp })) {
@@ -572,7 +572,7 @@ if (-not (WaitFor 15 { CoordinatorUp })) {
   $started += Start-Process -PassThru -WindowStyle Hidden -FilePath (Join-Path $bin 'takt-worker.exe') -ArgumentList 'worker', 'supervise', 'coordinator'
 }
 if (WaitFor 30 { CoordinatorUp }) { Rec 'coordinator-up' 'ok' 0 '' } else { Rec 'coordinator-up' 'FAIL' 0 "takt status can't reach the coordinator" }
-Step 'setup-again' { takt setup }
+Step 'setup-again' { takt setup --user }
 $line = ($Out -split "`r?`n" | Where-Object { $_ -match "^\s+\`$u = .*'takt-worker'" } | Select-Object -First 1)
 if ($line) {
   Step 'worker-task' { Invoke-Expression $line.Trim() }
@@ -616,7 +616,7 @@ for env in "${envs[@]}"; do
     linux-*) feat=() cmd="sh trial.sh $env" ;;
     darwin) feat=(--feature darwin) cmd="sh trial.sh darwin" ;;
     darwin-system) feat=(--feature darwin) cmd="sh trial-mac-system.sh" ;;
-    windows) feat=(--feature windows) cmd="bash trial.sh windows-gitbash & powershell -NoProfile -ExecutionPolicy Bypass -File trial.ps1" ;;
+    windows) feat=(--feature windows-vm) cmd="bash trial.sh windows-gitbash & powershell -NoProfile -ExecutionPolicy Bypass -File trial.ps1" ;;
     windows-system) feat=(--feature windows-vm) cmd="powershell -NoProfile -ExecutionPolicy Bypass -File trials-system-windows.ps1" ;;
   esac
   echo "== submitting the $env trial"
