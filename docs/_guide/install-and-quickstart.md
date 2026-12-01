@@ -9,9 +9,9 @@ description: Install the coordinator, join your other machines with one line, an
 
 Takt is one static Go binary. One machine runs the coordinator; every other machine runs a worker that dials in to it. The coordinator runs on Linux, macOS or Windows.
 
-## 1. Install the coordinator
+## 1. Install Takt on each machine
 
-On Linux, every machine that runs jobs needs Docker with Compose and buildx that your user can use, and the coordinator's machine runs jobs too. Install it first, so Takt's services start with the `docker` group:
+On Linux, a machine that runs jobs needs Docker with Compose and buildx that your user can use. Install it first, so Takt's services start with the `docker` group:
 
 ```sh
 sudo pacman -S --needed docker docker-compose docker-buildx   # Arch
@@ -21,42 +21,33 @@ sudo systemctl enable --now docker
 sudo usermod -aG docker $USER   # then log out and back in
 ```
 
-Then install Takt, on any of the three (on Windows in Git Bash):
+Then, on Linux, macOS, or Windows in Git Bash:
 
 ```sh
 curl -fsSL https://takt.now/install | sh
-takt setup
 ```
 
-The installer puts `takt` in your user's directory with no administrator, `~/.local/bin` on Linux and macOS and `%LOCALAPPDATA%\takt\bin` on Windows, and on your PATH (on Windows in your user's PATH, for every new window). On Windows without Git, `irm https://takt.now/install.ps1 | iex` in PowerShell does the same. `takt setup`:
+On Windows without Git, in PowerShell: `irm https://takt.now/install.ps1 | iex`.
 
-1. installs and starts the coordinator as a user service (`systemd --user` on Linux, `launchd` on macOS); on Linux it turns on lingering (`loginctl enable-linger`), so the coordinator keeps running after you log out and starts at boot,
-2. on Linux, writes and starts the `takt.slice` systemd user slices that keep agent sessions safe from jobs, and says what this machine can't apply (for example systemd-oomd not running) with the command that fixes it (see [protecting agent sessions](/machines/#protecting-agent-sessions)),
-3. installs the Takt skill for your coding agents,
-4. prints the commands that add Takt's MCP server to Claude Code and Codex,
-5. joins this machine's own worker to the coordinator, over loopback, so this machine runs jobs like every other.
+The installer puts `takt` in your user's directory with no administrator (`~/.local/bin`, or `%LOCALAPPDATA%\takt\bin` on Windows) and on your PATH, then asks a few questions:
 
-On Windows, `takt.exe` never registers a program to run at logon itself (Windows Defender treats that as malware), so `takt setup` prints the PowerShell line that starts the coordinator at each logon as a Scheduled Task of yours; run it in a PowerShell that isn't elevated, then run `takt setup` again, and it prints the line for this machine's worker the same way. Both tasks run `takt-worker.exe`, Takt's windowless build, which keeps `takt serve` (or the worker) running with no window; the coordinator logs to `%LOCALAPPDATA%\takt\state\coordinator.log`. On Linux without a systemd user manager (a container, or WSL without systemd) nothing would start a service, so `takt setup` says to run `takt serve` yourself and keep it running (under your init system, or in tmux), then to run `takt setup` again, which joins this machine and says to keep `takt worker serve` running the same way. On a Mac, the coordinator is a launchd agent, `takt setup` installs Tart for this user as the join line does, and this Mac's worker runs its jobs in Tart VMs like any Mac's. A `--here` job runs in place on any OS; where there is no systemd user session (a Mac, a container) it runs as a plain process with no memory cap, and says so.
+1. **Join or start.** It looks for a Takt fleet on your network (the coordinator advertises itself as `_takt._tcp`) and on your tailnet, and offers to join it, to start a new fleet on this machine, or to take a join code.
+2. **Approval.** Joining shows a short code, like `K7P-4QX`. Approve it on the coordinator's dashboard (a banner says "laptop wants to join") or there with `takt approve K7P-4QX`, after checking it is the code this machine shows. Nobody joins without that, and the machine pins the coordinator's key as a join line does.
+3. **This machine.** Its name, whether it runs the fleet's jobs, auto-sleep where it can be woken, and Interactive mode (on by default for laptops). It ends with a summary and the dashboard's address.
 
-The coordinator listens on a Unix socket for the CLI and MCP (Windows has them too), on port 7743 for workers, and serves a live dashboard on `http://127.0.0.1:7742`. The CLI and MCP reach it through that socket on the coordinator's machine, and over port 7743 with the worker's token on every machine that has joined.
+Starting a new fleet makes this machine the coordinator: a user service (`systemd --user` with lingering on Linux, `launchd` on macOS, a Scheduled Task on Windows), the `takt.slice` slices that keep agent sessions safe from jobs on Linux, the agent skill, and this machine's own worker. On a Mac it installs Tart. On Windows it also installs what Windows jobs and VMs need, with one administrator step it explains first (see [Windows](/machines/#a-windows-machine-of-your-own)). On Linux without a systemd user manager (a container, or WSL without systemd) it says to keep `takt serve` running yourself, then to run `takt setup` again.
 
-Package managers: `brew install crmne/tap/takt` on macOS, `yay -S takt-bin` on Arch, and `.deb`, `.rpm` and `.apk` packages on the [GitHub releases](https://github.com/crmne/takt/releases) page.
+For scripts and agents, with no questions: `curl -fsSL https://takt.now/install | sh -s -- --coordinator --yes` starts a fleet, and `sh -s -- --join <code>` joins with the code `takt join-command` prints on the coordinator (Windows: `$env:TAKT_JOIN = '<code>'` before `irm ... | iex`). `takt join-command` also prints a one-line installer that joins a headless or cloud machine over ssh.
 
-## 2. Join your other machines
+The coordinator listens on a Unix socket for the CLI and MCP, on port 7743 for workers, and serves a live dashboard on `http://127.0.0.1:7742`. Package managers: `brew install crmne/tap/takt` on macOS, `yay -S takt-bin` on Arch, and `.deb`, `.rpm` and `.apk` packages on the [GitHub releases](https://github.com/crmne/takt/releases) page; run `takt install-wizard` after them.
 
-On the coordinator:
-
-```sh
-takt join-command
-```
-
-Run the line it prints on each machine you want to add, in a terminal there or over ssh (`ssh gpubox.local '<line>'`). The machine installs `takt` from the coordinator (which fetches the build for another OS or architecture from its own release the first time one joins), starts its worker and dials in. Then check the fleet:
+## 2. Check the fleet
 
 ```sh
 takt status
 ```
 
-A Linux machine needs Docker before it joins, as in step 1; if it joined without, `takt status` names what's missing and the command that fixes it. A Mac needs nothing: the installer adds Tart, and the Mac downloads its VM images by itself. See [Machines](/machines/) for networks, removing a machine, and sleep and wake.
+It lists every machine and what each still needs, with the command that fixes it. See [Machines](/machines/) for networks, removing a machine, and sleep and wake.
 
 ## 3. Run jobs
 

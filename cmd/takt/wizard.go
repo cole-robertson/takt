@@ -1,0 +1,536 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"crypto/tls"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"takt.now/takt/internal/coord"
+	"takt.now/takt/internal/discover"
+	"takt.now/takt/internal/install"
+	"takt.now/takt/internal/link"
+	"takt.now/takt/internal/power"
+	"takt.now/takt/internal/worker"
+)
+
+// The installer's wizard: what `curl -fsSL https://takt.now/install | sh`
+// (and install.ps1) run once takt is installed, on the terminal. It finds a
+// coordinator on the local network or the tailnet and offers to join its
+// fleet (the coordinator approves the machine by a short code), or starts
+// a new fleet on this machine, asks the few things that matter with good
+// defaults, and ends with a summary. Flags and TAKT_ variables answer it
+// for agents and scripts: --join <code>, --coordinator, --yes, --name.
+//
+// takt.exe registers no Scheduled Task itself (install/windows.go): on
+// Windows the wizard writes the PowerShell its installer runs (--script),
+// and a new fleet takes two steps, the coordinator's task first, then
+// --continue for this machine's worker; exit code 10 asks for the second.
+
+const wizardContinue = 10
+
+type wizard struct {
+	in      *bufio.Reader
+	out     io.Writer
+	yes     bool
+	name    string
+	script  string // Windows: where to write the PowerShell the installer runs
+	answers struct {
+		jobs, autoSleep, interactive string // "on", "off" or "" to ask
+	}
+}
+
+func runWizard(args []string) {
+	fs := flag.NewFlagSet("install-wizard", flag.ExitOnError)
+	join := fs.String("join", os.Getenv("TAKT_JOIN"), "Join with this join code (takt join-command prints one)")
+	newFleet := fs.Bool("coordinator", os.Getenv("TAKT_COORDINATOR") == "1", "Start a new fleet on this machine")
+	yes := fs.Bool("yes", os.Getenv("TAKT_YES") == "1", "Take the defaults; ask nothing")
+	name := fs.String("name", os.Getenv("TAKT_NAME"), "This machine's name in the fleet")
+	jobs := fs.String("jobs", "", "on or off: run the fleet's jobs here")
+	autoSleep := fs.String("auto-sleep", "", "on or off: sleep this machine when idle")
+	interactive := fs.String("interactive", "", "on or off: someone uses this machine, keep it responsive")
+	script := fs.String("script", "", "Windows: write the PowerShell that registers Takt's tasks here")
+	cont := fs.Bool("continue", false, "Windows: the second step of a new fleet, once its coordinator runs")
+	_ = fs.Parse(args)
+	w := &wizard{in: bufio.NewReader(os.Stdin), out: os.Stdout, yes: *yes, name: *name, script: *script}
+	w.answers.jobs, w.answers.autoSleep, w.answers.interactive = *jobs, *autoSleep, *interactive
+	if *script != "" {
+		_ = os.Remove(*script)
+	}
+	stateDir := coord.DefaultStateDir()
+	switch {
+	case *cont:
+		w.finishNewFleet(stateDir)
+	case *join != "":
+		w.joinWithCode(*join)
+	case *newFleet:
+		w.startNewFleet(stateDir)
+	default:
+		w.choose(stateDir)
+	}
+}
+
+func (w *wizard) say(format string, a ...any) { fmt.Fprintf(w.out, format+"\n", a...) }
+
+// ask asks a question with a default, which --yes or an empty answer takes.
+func (w *wizard) ask(q, def string) string {
+	if w.yes {
+		return def
+	}
+	fmt.Fprintf(w.out, "%s [%s]: ", q, def)
+	line, err := w.in.ReadString('\n')
+	if err != nil && line == "" {
+		w.say("")
+		return def
+	}
+	if line = strings.TrimSpace(line); line == "" {
+		return def
+	}
+	return line
+}
+
+func (w *wizard) yesNo(q string, def bool, preset string) bool {
+	switch preset {
+	case "on":
+		return true
+	case "off":
+		return false
+	}
+	d := "y/N"
+	if def {
+		d = "Y/n"
+	}
+	a := strings.ToLower(w.ask(q, d))
+	if a == strings.ToLower(d) {
+		return def
+	}
+	return strings.HasPrefix(a, "y")
+}
+
+var badNameChars = regexp.MustCompile(`[^a-z0-9-]+`)
+
+func cleanName(s string) string {
+	s = strings.Trim(badNameChars.ReplaceAllString(strings.ToLower(s), "-"), "-")
+	if len(s) > 63 {
+		s = s[:63]
+	}
+	if s == "" || s == "local" {
+		s = "machine"
+	}
+	return s
+}
+
+func (w *wizard) machineName() string {
+	def := cleanName(w.name)
+	if w.name == "" {
+		def = cleanName(worker.DefaultMachineName())
+	}
+	if w.name != "" {
+		return def
+	}
+	return cleanName(w.ask("This machine's name in the fleet", def))
+}
+
+// offer is a coordinator the wizard found.
+type offer struct {
+	name, addr, pin, via string
+}
+
+// choose finds coordinators and asks what to do.
+func (w *wizard) choose(stateDir string) {
+	if coordinatorRuns(stateDir) {
+		w.say("takt: this machine runs a coordinator already: takt status shows its fleet")
+		return
+	}
+	if _, err := os.Stat(worker.LinkConfigPath()); err == nil {
+		w.say("takt: this machine is in a fleet already (%s); takt status shows it", worker.LinkConfigPath())
+		return
+	}
+	w.say("\nLooking for a Takt fleet on this network and your tailnet...")
+	offers := findCoordinators(3 * time.Second)
+	type option struct {
+		label string
+		run   func()
+	}
+	var opts []option
+	for _, o := range offers {
+		o := o
+		opts = append(opts, option{fmt.Sprintf("Join the fleet on %s (%s, %s)", o.name, o.addr, o.via), func() { w.joinByApproval(o) }})
+	}
+	opts = append(opts,
+		option{"Start a new fleet on this machine (it runs the coordinator)", func() { w.startNewFleet(stateDir) }},
+		option{"Paste a join code (takt join-command prints one on the coordinator)", func() {
+			w.joinWithCode(w.ask("Join code", ""))
+		}})
+	if w.yes {
+		switch len(offers) {
+		case 0:
+			opts[0].run()
+		case 1:
+			opts[0].run()
+		default:
+			fatal(errors.New("found several fleets: say which with --join <code>, or start a new one with --coordinator"))
+		}
+		return
+	}
+	if len(offers) == 0 {
+		w.say("No fleet found here.")
+	}
+	w.say("")
+	for i, o := range opts {
+		w.say("  %d) %s", i+1, o.label)
+	}
+	for {
+		a := w.ask("Choose", "1")
+		n, err := strconv.Atoi(a)
+		if err == nil && n >= 1 && n <= len(opts) {
+			opts[n-1].run()
+			return
+		}
+		w.say("Type a number from 1 to %d.", len(opts))
+	}
+}
+
+// findCoordinators browses the local network (DNS-SD) and the tailnet's
+// peers for coordinators, and reads each one's key over TLS.
+func findCoordinators(wait time.Duration) []offer {
+	ctx, cancel := context.WithTimeout(context.Background(), wait+2*time.Second)
+	defer cancel()
+	var mu sync.Mutex
+	var out []offer
+	seen := map[string]bool{}
+	add := func(o offer) {
+		mu.Lock()
+		defer mu.Unlock()
+		if seen[o.pin] {
+			return
+		}
+		seen[o.pin] = true
+		out = append(out, o)
+	}
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		found, _ := discover.Browse(ctx, wait)
+		for _, f := range found {
+			for _, a := range f.Addrs {
+				addr := net.JoinHostPort(a, strconv.Itoa(f.Port))
+				pin, name, err := probeCoordinator(ctx, addr)
+				if err != nil || (f.TXT["pin"] != "" && f.TXT["pin"] != pin) {
+					continue // not the coordinator it said it was
+				}
+				add(offer{name: name, addr: addr, pin: pin, via: "this network"})
+				break
+			}
+		}
+	}()
+	for _, ip := range tailnetPeers(ctx) {
+		ip := ip
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			addr := net.JoinHostPort(ip, "7743")
+			if pin, name, err := probeCoordinator(ctx, addr); err == nil {
+				add(offer{name: name, addr: addr, pin: pin, via: "tailnet"})
+			}
+		}()
+	}
+	wg.Wait()
+	return out
+}
+
+// probeCoordinator reads addr's key pin over TLS and its name.
+func probeCoordinator(ctx context.Context, addr string) (pin, name string, err error) {
+	d := &tls.Dialer{NetDialer: &net.Dialer{Timeout: 2 * time.Second}, Config: &tls.Config{InsecureSkipVerify: true}} // the pin is read here, then checked on every call
+	conn, err := d.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return "", "", err
+	}
+	certs := conn.(*tls.Conn).ConnectionState().PeerCertificates
+	conn.Close()
+	if len(certs) == 0 {
+		return "", "", errors.New("no certificate")
+	}
+	pin = link.PinOf(certs[0])
+	var info struct{ Name string }
+	if err := pinnedJSON(ctx, pin, "GET", "https://"+addr+"/discover", nil, &info); err != nil {
+		return "", "", err
+	}
+	return pin, info.Name, nil
+}
+
+// tailnetPeers are the tailnet's online peers' addresses, when Tailscale
+// runs here.
+func tailnetPeers(ctx context.Context) []string {
+	cmd := exec.CommandContext(ctx, "tailscale", "status", "--json")
+	raw, err := cmd.Output()
+	if err != nil {
+		return nil
+	}
+	var st struct {
+		Peer map[string]struct {
+			TailscaleIPs []string
+			Online       bool
+		}
+	}
+	if json.Unmarshal(raw, &st) != nil {
+		return nil
+	}
+	var out []string
+	for _, p := range st.Peer {
+		if p.Online && len(p.TailscaleIPs) > 0 && len(out) < 64 {
+			out = append(out, p.TailscaleIPs[0])
+		}
+	}
+	return out
+}
+
+func pinnedJSON(ctx context.Context, pin, method, url string, in, out any) error {
+	var body io.Reader
+	if in != nil {
+		b, _ := json.Marshal(in)
+		body = strings.NewReader(string(b))
+	}
+	req, err := http.NewRequestWithContext(ctx, method, url, body)
+	if err != nil {
+		return err
+	}
+	resp, err := (&http.Client{Timeout: 10 * time.Second, Transport: link.PinnedTransport(pin)}).Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 1000))
+		return errors.New(strings.TrimSpace(string(msg)))
+	}
+	return json.NewDecoder(resp.Body).Decode(out)
+}
+
+// settings asks what matters for this machine, with defaults that fit it.
+func (w *wizard) settings(coordinatorHere bool) (jobs, autoSleep bool, interactive *bool) {
+	jobs = w.yesNo("Run the fleet's jobs on this machine?", true, w.answers.jobs)
+	if !coordinatorHere {
+		if p := power.Detect(); p != nil && p.Ready() {
+			autoSleep = w.yesNo("Let Takt put it to sleep when idle and wake it for work?", false, w.answers.autoSleep)
+		}
+	}
+	laptop := worker.IsLaptop()
+	in := w.yesNo("Do you use this machine yourself (Takt keeps it responsive)?", laptop, w.answers.interactive)
+	if in != laptop || w.answers.interactive != "" {
+		interactive = &in
+	}
+	return jobs, autoSleep, interactive
+}
+
+// joinByApproval asks the coordinator in o to let this machine join, and
+// waits for someone to approve it there by its code.
+func (w *wizard) joinByApproval(o offer) {
+	name := w.machineName()
+	jobs, autoSleep, interactive := w.settings(false)
+	req := coord.PairRequest{Machine: name, OS: runtime.GOOS, Arch: runtime.GOARCH, RunJobs: jobs, AutoSleep: autoSleep, Interactive: interactive}
+	var asked struct{ ID, Code, Coordinator string }
+	ctx := context.Background()
+	if err := pinnedJSON(ctx, o.pin, "POST", "https://"+o.addr+"/pair", req, &asked); err != nil {
+		fatal(fmt.Errorf("asking %s to join: %v", o.name, err))
+	}
+	code := coord.PairCode(o.pin, asked.ID)
+	if code != asked.Code {
+		fatal(fmt.Errorf("%s answered with another key than it showed; not joining", o.name))
+	}
+	w.say("\nApprove %s on %s with this code: %s", name, o.name, code)
+	w.say("  on %s's dashboard (http://127.0.0.1:7742 there), or there: takt approve %s", o.name, code)
+	w.say("Waiting for approval (Ctrl-C stops)...")
+	deadline := time.Now().Add(coord.PairWait)
+	for time.Now().Before(deadline) {
+		var a struct {
+			State string
+			Token string
+			URLs  []string
+		}
+		if err := pinnedJSON(ctx, o.pin, "GET", "https://"+o.addr+"/pair/"+asked.ID, nil, &a); err != nil {
+			time.Sleep(2 * time.Second)
+			continue
+		}
+		switch a.State {
+		case "approved":
+			urls := append([]string{"https://" + o.addr}, a.URLs...)
+			w.join(link.WorkerConfig{URL: urls[0], URLs: urls, Token: a.Token, Pin: o.pin, Name: name}, o.name)
+			w.summary(name, o.name, jobs, autoSleep, interactive)
+			return
+		case "denied":
+			fatal(fmt.Errorf("%s denied this machine", o.name))
+		case "expired":
+			fatal(errors.New("the request expired; run the installer again"))
+		}
+		time.Sleep(2 * time.Second)
+	}
+	fatal(errors.New("nobody approved it in time; run the installer again"))
+}
+
+// joinWithCode joins with a join code from takt join-command.
+func (w *wizard) joinWithCode(code string) {
+	cfg, err := coord.ParseJoinCode(code)
+	if err != nil {
+		fatal(err)
+	}
+	cfg.Name = w.machineName()
+	w.join(cfg, "the coordinator")
+	w.say("\ntakt: %s is in the fleet. Its settings are on the coordinator: takt machine set %s ... there, or the dashboard's ⋯ menu.", cfg.Name, cfg.Name)
+	w.windowsWorkerTask()
+}
+
+// join makes this machine a worker of cfg's coordinator.
+func (w *wizard) join(cfg link.WorkerConfig, coordinator string) {
+	cfg.VMsByDefault = runtime.GOOS == "windows"
+	if err := worker.Join(cfg); err != nil {
+		fatal(err)
+	}
+	if hint := worker.ContainersSetupHint(); hint != "" {
+		w.say("%s", hint)
+	}
+	if runtime.GOOS == "windows" {
+		w.say("\nWhat this machine's jobs and VMs need:")
+		worker.PrepareWindows(w.out)
+		w.windowsWorkerTask()
+	}
+}
+
+// startNewFleet makes this machine the coordinator.
+func (w *wizard) startNewFleet(stateDir string) {
+	exe, _ := os.Executable()
+	if err := install.Init(exe); err != nil {
+		fatal(err)
+	}
+	if runtime.GOOS == "windows" {
+		if !coordinatorRuns(stateDir) {
+			w.writeScript(install.WindowsCoordinatorTask(filepath.Dir(exe)), "worker supervise coordinator", "takt.exe status")
+			os.Exit(wizardContinue) // the installer runs the script, then --continue
+		}
+	} else if !worker.HasServiceManager() && !coordinatorRuns(stateDir) {
+		w.say("\nThis machine has no systemd user manager (a container, say), so nothing starts the coordinator: run takt serve, keep it running, then run takt setup again.")
+		return
+	}
+	w.finishNewFleet(stateDir)
+}
+
+// finishNewFleet joins this machine's own worker to the coordinator that
+// now runs here, and applies the answers.
+func (w *wizard) finishNewFleet(stateDir string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	for !coordinatorRuns(stateDir) && ctx.Err() == nil {
+		time.Sleep(time.Second)
+	}
+	cancel()
+	name := cleanName(worker.DefaultMachineName())
+	if w.name != "" {
+		name = cleanName(w.name)
+	}
+	jobs, _, interactive := w.settings(true)
+	if err := joinOwnWorkerAs(stateDir, name); err != nil {
+		fatal(fmt.Errorf("this machine's worker didn't join: %v (run takt setup again once the coordinator is up)", err))
+	}
+	client := coord.NewClient(stateDir)
+	bg := context.Background()
+	if interactive != nil {
+		_ = client.SetInteractive(bg, name, *interactive)
+	}
+	if !jobs {
+		_, _ = client.SetPaused(bg, name, true)
+	}
+	if runtime.GOOS == "windows" {
+		w.say("\nWhat this machine's jobs and VMs need:")
+		worker.PrepareWindows(w.out)
+		w.windowsWorkerTask()
+	} else if hint := worker.ContainersSetupHint(); hint != "" {
+		w.say("%s", hint)
+	}
+	w.summary(name, "", jobs, false, interactive)
+	w.say("Other machines join by running the same installer there; it finds this fleet and asks you to approve them here (takt approve, or the dashboard). Headless ones: takt join-command.")
+}
+
+// windowsWorkerTask has the installer register this machine's worker task.
+func (w *wizard) windowsWorkerTask() {
+	if runtime.GOOS != "windows" {
+		return
+	}
+	exe, _ := os.Executable()
+	w.writeScript(install.WindowsWorkerTask(filepath.Dir(exe)), "worker supervise", "")
+}
+
+// writeScript writes, for the installer, the PowerShell that registers a
+// task and starts it; where no one is logged on to start an at-logon task
+// (over SSH), it starts what the task runs at once.
+func (w *wizard) writeScript(taskLine, superviseArgs, checkCmd string) {
+	if w.script == "" {
+		w.say("\nIn PowerShell (not as administrator), run:\n\n  %s\n", taskLine)
+		return
+	}
+	exe, _ := os.Executable()
+	dir := filepath.Dir(exe)
+	q := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
+	args := strings.Fields(superviseArgs)
+	for i := range args {
+		args[i] = q(args[i])
+	}
+	check := "$up = $false"
+	if checkCmd != "" {
+		check = "& " + q(filepath.Join(dir, "takt.exe")) + " status *> $null; $up = ($LASTEXITCODE -eq 0)"
+	} else {
+		check = "$up = [bool](Get-CimInstance Win32_Process -Filter \"Name='takt-worker.exe'\" | Where-Object { $_.CommandLine -match 'supervise$' })"
+	}
+	s := taskLine + "\r\nStart-Sleep -Seconds 5\r\n" + check + "\r\n" +
+		"if (-not $up) { Start-Process -WindowStyle Hidden -FilePath " + q(filepath.Join(dir, "takt-worker.exe")) + " -ArgumentList " + strings.Join(args, ",") + " }\r\n"
+	f, err := os.OpenFile(w.script, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		fatal(err)
+	}
+	defer f.Close()
+	_, _ = f.WriteString(s)
+}
+
+func onOff(b bool) string {
+	if b {
+		return "on"
+	}
+	return "off"
+}
+
+func (w *wizard) summary(name, coordinator string, jobs, autoSleep bool, interactive *bool) {
+	in := "as Takt decides (on for laptops)"
+	if interactive != nil {
+		in = onOff(*interactive)
+	}
+	w.say("\n────────────────────────────────────────")
+	w.say("  Takt is set up on %s.", name)
+	if coordinator == "" {
+		w.say("  Fleet:        a new one; this machine runs its coordinator")
+		w.say("  Dashboard:    http://127.0.0.1:7742")
+	} else {
+		w.say("  Fleet:        %s's", coordinator)
+		w.say("  Dashboard:    http://127.0.0.1:7742 on %s", coordinator)
+	}
+	w.say("  Runs jobs:    %s", onOff(jobs))
+	if coordinator != "" {
+		w.say("  Auto-sleep:   %s", onOff(autoSleep))
+	}
+	w.say("  Interactive:  %s", in)
+	w.say("  Try it:       takt run -- echo hello")
+	w.say("────────────────────────────────────────")
+}

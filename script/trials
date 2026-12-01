@@ -463,7 +463,7 @@ for env in "${envs[@]}"; do
   case $env in
     linux-*) feat=() cmd="sh trial.sh $env" ;;
     darwin) feat=(--feature darwin) cmd="sh trial.sh darwin" ;;
-    windows) feat=(--feature windows-vm) # a fresh VM, never a Windows machine of the fleet cmd="bash trial.sh windows-gitbash & powershell -NoProfile -ExecutionPolicy Bypass -File trial.ps1" ;;
+    windows) feat=(--feature windows-vm) cmd="bash trial.sh windows-gitbash & powershell -NoProfile -ExecutionPolicy Bypass -File trial.ps1" ;; # windows-vm: a fresh VM, never a Windows machine of the fleet
   esac
   echo "== submitting the $env trial"
   # submit: the fleet's own takt may be older than --detach (run --detach after this deploy).

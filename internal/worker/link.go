@@ -31,6 +31,9 @@ import (
 const serviceName = "takt-worker"
 const launchdLabel = "now.takt.worker"
 
+// LinkConfigPath is where a joined machine keeps its worker config.
+func LinkConfigPath() string { return linkConfigPath() }
+
 func linkConfigPath() string {
 	dir, err := os.UserConfigDir()
 	if err != nil {

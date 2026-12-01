@@ -959,6 +959,12 @@ html.m-dragging, html.m-dragging * { cursor: grabbing !important; }
 }
 .drop-ind.on { display: block; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.pairs { margin: 0 0 12px; display: grid; gap: 8px; }
+.pair-row { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; justify-content: space-between; padding: 10px 14px; border: 1px solid var(--accent); border-radius: 10px; }
+.pair-code { font-weight: 700; letter-spacing: .08em; }
+.pair-btns { display: flex; gap: 8px; }
+.pair-btns button { font: inherit; padding: 4px 12px; border-radius: 8px; border: 1px solid var(--muted); background: transparent; color: inherit; cursor: pointer; }
+.pair-btns button[data-decision="approve"] { border-color: var(--accent); color: var(--accent-text); }
 </style>
 </head>
 <body>
@@ -984,6 +990,8 @@ html.m-dragging, html.m-dragging * { cursor: grabbing !important; }
       <span class="live-pill"><span id="live-dot" class="live-dot"></span><span id="live-txt">live</span></span>
     </div>
   </header>
+
+  <div class="pairs" id="pairs" hidden></div>
 
   <div class="summary-line">
     <span id="summary-left">Loading fleet...</span>
@@ -2613,8 +2621,27 @@ function moveSmoothly(before, items) {
 }
 const rectsOf = (els) => new Map([...els].map(el => [el.dataset.machine, el.getBoundingClientRect()]));
 
+// Machines asking to join through the installer: approve or deny each,
+// after checking the code matches the one on that machine's screen.
+function renderPairs(pairs) {
+  const el = document.getElementById('pairs');
+  el.hidden = !pairs.length;
+  el.innerHTML = pairs.map(p => `<div class="pair-row"><span><strong>${esc(p.machine)}</strong>${p.from ? ` (${esc(p.from)})` : ''} wants to join, code <code class="pair-code">${esc(p.code)}</code>: approve only if that machine shows the same code</span>` +
+    `<span class="pair-btns"><button type="button" data-pair="${esc(p.code)}" data-decision="approve">Approve</button><button type="button" data-pair="${esc(p.code)}" data-decision="deny">Deny</button></span></div>`).join('');
+}
+document.addEventListener('click', async (e) => {
+  const b = e.target.closest('button[data-pair]');
+  if (!b) return;
+  b.disabled = true;
+  try {
+    const res = await fetch(`/api/pairs/${encodeURIComponent(b.dataset.pair)}/${b.dataset.decision}`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Takt': '1' }, body: '{}' });
+    if (!res.ok) alert((await res.json().catch(() => ({}))).error || 'that didn\'t work');
+  } finally { b.disabled = false; }
+});
+
 function render(st) {
   lastStatus = st;
+  renderPairs(st.pairs || []);
   // While a machine is dragged nothing moves under it: the next status
   // after the drop draws everything.
   if (drag && drag.started) return;

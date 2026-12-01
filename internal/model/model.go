@@ -851,6 +851,18 @@ type StatusSummary struct {
 	// dashboard, first to last; Machines come in it, within their group
 	// (see SortMachines).
 	Order []string `json:"order"`
+	// Pairs are machines asking to join through the installer, waiting
+	// for someone to approve them with their code.
+	Pairs []PairPending `json:"pairs,omitempty"`
+}
+
+// PairPending is a machine asking to join, as status shows it.
+type PairPending struct {
+	Code    string    `json:"code"`
+	Machine string    `json:"machine"`
+	OS      string    `json:"os,omitempty"`
+	From    string    `json:"from,omitempty"`
+	At      time.Time `json:"at"`
 }
 
 // Event is one line of the dashboard's event log: a machine's background
