@@ -80,7 +80,7 @@ jobs:
       - name: Build snapshot DEB, RPM, AUR, and Homebrew packages
         run: |
           script/release-build 0.0.0 dist
-          script/release-archive dist/takt_0.0.0_linux_*/ dist/takt_0.0.0_darwin_*/
+          script/release-archive dist/takt_0.0.0_*/
           native-packages validate
           native-packages --config native-packages.preview.yaml validate
           native-packages build --version 0.0.0 --output dist/snapshot-packages --target linux-amd64 --target linux-arm64
