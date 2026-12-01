@@ -719,7 +719,7 @@ type Job struct {
 	Reason        string            `json:"reason,omitempty"`
 	WasteCause    string            `json:"waste_cause,omitempty"` // superseded, fail_fast, infra, cancelled
 	Retries       int               `json:"retries"`
-	Requeues      int               `json:"requeues,omitempty"`    // times it went back to the queue because its machine was stopped
+	Requeues      int               `json:"requeues,omitempty"`    // times it went back to the queue because its machine was stopped, or its link failed as it was starting
 	AskedCores    int               `json:"asked_cores,omitempty"` // the cores it asked for, when a machine granted fewer
 	TriedMachines []string          `json:"tried_machines,omitempty"`
 	TriedAt       time.Time         `json:"tried_at,omitempty"` // when the last of TriedMachines failed it
@@ -750,6 +750,13 @@ type Job struct {
 	CreatedAt  time.Time `json:"created_at"`
 	StartedAt  time.Time `json:"started_at"`
 	EndedAt    time.Time `json:"ended_at"`
+
+	// LinkWait is the machine whose link failed as the job was starting
+	// there: back in the queue, it waits for that machine to reconnect.
+	// LinkRequeues counts those trips since LinkFailedSince, the first.
+	LinkWait        string    `json:"link_wait,omitempty"`
+	LinkRequeues    int       `json:"link_requeues,omitempty"`
+	LinkFailedSince time.Time `json:"link_failed_since,omitempty"`
 }
 
 // Attempt numbers one run of the job: each infra retry and each trip back
