@@ -2338,7 +2338,10 @@ function renderCompact(running, machines, nowMs) {
 // take the job doesn't look like one that should.
 function besidesRoom(j, room) {
   const inRoom = new Set(room.split(' · ').map(p => p.split(':')[0]));
-  const rest = String(j.wait_reason || '').split(' · ').filter(p => p.includes(':') && !inRoom.has(p.split(':')[0]));
+  // Machines that are away say so on their own card; only the ones up and
+  // still unable to take it need saying here.
+  const away = /: (offline|stopped|asleep|not used|waiting for login|getting ready)/;
+  const rest = String(j.wait_reason || '').split(' · ').filter(p => p.includes(':') && !inRoom.has(p.split(':')[0]) && !away.test(p));
   if (!rest.length) return '';
   return rest[0] + (rest.length > 1 ? ` · ${rest.length - 1} more` : '');
 }

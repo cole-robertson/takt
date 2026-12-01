@@ -408,6 +408,7 @@ document.getElementById('f').addEventListener('load', () => {
     res.queue = {
       rooms: rooms.length, roomText: text(rooms[0]),
       sharedOwnWhy: ['q-s1', 'q-s2', 'q-s3'].filter(id => qRow(id) && shown(qRow(id).querySelector('.q-why'))).length,
+      sharedWhyText: ['q-s1'].map(id => qRow(id) && qRow(id).querySelector('.q-why') ? qRow(id).querySelector('.q-why').textContent : '').join(),
       canary: qRow('q-canary') ? qRow('q-canary').innerText.replace(/\s+/g, ' ') : 'missing',
       worktree: qRow('q-s1') ? qRow('q-s1').innerText.replace(/\s+/g, ' ') : 'missing',
       q1Pills: pills(qRow('q1')),
@@ -584,15 +585,16 @@ type layoutResult struct {
 	StaleOK bool     `json:"staleOK"`
 	HoverOK bool     `json:"hoverOK"`
 	Queue   struct {
-		Rooms        int      `json:"rooms"`
-		RoomText     string   `json:"roomText"`
-		SharedOwnWhy int      `json:"sharedOwnWhy"`
-		Canary       string   `json:"canary"`
-		Worktree     string   `json:"worktree"`
-		Q1Pills      string   `json:"q1Pills"`
-		Items        int      `json:"items"`
-		Lines        int      `json:"lines"`
-		TallLines    []string `json:"tallLines"`
+		Rooms         int      `json:"rooms"`
+		RoomText      string   `json:"roomText"`
+		SharedOwnWhy  int      `json:"sharedOwnWhy"`
+		SharedWhyText string   `json:"sharedWhyText"`
+		Canary        string   `json:"canary"`
+		Worktree      string   `json:"worktree"`
+		Q1Pills       string   `json:"q1Pills"`
+		Items         int      `json:"items"`
+		Lines         int      `json:"lines"`
+		TallLines     []string `json:"tallLines"`
 	} `json:"queue"`
 	Log struct {
 		JobPills string `json:"jobPills"`
@@ -716,7 +718,10 @@ func measure(t *testing.T, chromeBin, base, view string, width int, theme string
 	q := m.Queue
 	check(q.Rooms == 1 && strings.HasPrefix(q.RoomText, "Waiting for room: tower: 0 of 4 cores free") && strings.Contains(q.RoomText, "gpu-box: 2 of 12 cores free"),
 		"%d shared lines, %q, want one naming tower and gpu-box", q.Rooms, q.RoomText)
-	check(q.SharedOwnWhy == 0, "%d jobs waiting for the shared room repeat it", q.SharedOwnWhy)
+	// Each says only what the banner leaves out: the machine that is up but
+	// can't take it, never the room again.
+	check(!strings.Contains(q.SharedWhyText, "cores free") && strings.HasPrefix(q.SharedWhyText, "laptop: no Docker daemon"),
+		"a job waiting for the shared room says %q, want only what else stops it", q.SharedWhyText)
 	check(strings.Count(q.Canary, "gpu-box") == 1 && strings.Contains(q.Canary, "waits for gpu-box") && !strings.Contains(q.Canary, "cores free"),
 		"canary's row %q, want only \"waits for gpu-box\"", q.Canary)
 	// The compact queue line leaves who asked to the details.
