@@ -46,6 +46,7 @@ func computeStaticProbe() staticProbe {
 	if docker != nil {
 		features = append(features, "docker")
 	}
+	features = appendHostFeatures(features)
 	return staticProbe{Features: features, Docker: docker}
 }
 
