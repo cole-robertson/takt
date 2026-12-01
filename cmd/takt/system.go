@@ -102,7 +102,7 @@ func systemSetup(noAgents bool, cache string, move moveFlags, args []string) {
 	exe, _ := os.Executable()
 	person := sysinstall.InvokingUser()
 	moved, keys, stop := prepareMove(person, move)
-	sys, res, err := sysinstall.Install(sysinstall.Options{Coordinator: true, Person: person, Exe: exe, Cache: cache, Moved: moved, MovedKeys: keys, StopJobs: stop, Out: os.Stdout})
+	sys, res, err := sysinstall.Install(sysinstall.Options{Coordinator: true, Person: person, Exe: exe, Cache: cache, Moved: moved, MovedKeys: keys, StopJobs: stop, CopyCache: *move.copyCache, Ask: askYesNo(), Out: os.Stdout})
 	if err != nil {
 		fatal(err)
 	}
@@ -167,7 +167,7 @@ func runSystem(args []string) {
 		}
 		exe, _ := os.Executable()
 		moved, keys, stop := prepareMove(*person, move)
-		sys, res, err := sysinstall.Install(sysinstall.Options{Coordinator: *coordinator, Person: *person, Exe: exe, Cache: *cache, Moved: moved, MovedKeys: keys, StopJobs: stop, Out: os.Stdout})
+		sys, res, err := sysinstall.Install(sysinstall.Options{Coordinator: *coordinator, Person: *person, Exe: exe, Cache: *cache, Moved: moved, MovedKeys: keys, StopJobs: stop, CopyCache: *move.copyCache, Ask: askYesNo(), Out: os.Stdout})
 		if err != nil {
 			fatal(err)
 		}

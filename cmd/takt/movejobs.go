@@ -28,14 +28,16 @@ import (
 
 // moveFlags are takt setup's and takt system install's flags for it.
 type moveFlags struct {
-	running *string
-	wait    *time.Duration
+	running   *string
+	wait      *time.Duration
+	copyCache *bool
 }
 
 func addMoveFlags(fs *flag.FlagSet) moveFlags {
 	return moveFlags{
-		running: fs.String("running", "", "Jobs still running in your per-user install after --wait: requeue (stop them, they run again after the move), leave (they run on outside Takt), or wait (longer); asked on a terminal, else requeue"),
-		wait:    fs.Duration("wait", 10*time.Minute, "How long the move waits for jobs running in your per-user install to finish"),
+		running:   fs.String("running", "", "Jobs still running in your per-user install after --wait: requeue (stop them, they run again after the move), leave (they run on outside Takt), or wait (longer); asked on a terminal, else requeue"),
+		wait:      fs.Duration("wait", 10*time.Minute, "How long the move waits for jobs running in your per-user install to finish"),
+		copyCache: fs.Bool("copy-cache", false, "Copy your per-user install's cache when it can be neither moved nor copied by reflinks (another file system), without asking"),
 	}
 }
 
@@ -145,4 +147,16 @@ func drainPersonCoordinator(person string) (stop func()) {
 func exists(p string) bool {
 	_, err := os.Stat(p)
 	return err == nil
+}
+
+// askYesNo asks the person on the terminal, or is nil without one.
+func askYesNo() func(string) bool {
+	if !isTerminal() {
+		return nil
+	}
+	return func(q string) bool {
+		fmt.Print(q + " [y/N] ")
+		line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+		return strings.HasPrefix(strings.ToLower(strings.TrimSpace(line)), "y")
+	}
 }

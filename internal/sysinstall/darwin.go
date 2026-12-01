@@ -556,13 +556,16 @@ func migrateMac(o Options, sys *paths.System, uid, gid int) (migration, error) {
 	if o.Cache == "" && keepCacheInPlace(overrides["TAKT_CACHE_DIR"], home) {
 		sys.Cache = overrides["TAKT_CACHE_DIR"]
 		m.notes = append(m.notes, cacheNote(sys.Cache))
-	} else if oldCache := filepath.Join(home, "Library", "Caches", "takt"); exists(oldCache) && isEmptyDir(sys.Cache) {
-		_ = os.Remove(sys.Cache)
-		_ = os.MkdirAll(filepath.Dir(sys.Cache), 0o755)
-		if err := os.Rename(oldCache, sys.Cache); err == nil {
-			m.moved = append(m.moved, oldCache+" -> "+sys.Cache)
+	} else if oldCache := filepath.Join(home, "Library", "Caches", "takt"); exists(oldCache) {
+		if !isEmptyDir(sys.Cache) {
+			m.notes = append(m.notes, fmt.Sprintf("%s stays where it is: %s has a cache already", oldCache, sys.Cache))
 		} else {
-			m.notes = append(m.notes, fmt.Sprintf("%s stays where it is (%v): Takt rebuilds what it needs in %s; delete the old one when you like", oldCache, err, sys.Cache))
+			cache, said, err := moveCache(oldCache, sys.Cache, home, o.CopyCache, realCacheOps(o.Ask))
+			if err != nil {
+				return m, err
+			}
+			sys.Cache = cache
+			m.notes = append(m.notes, said...)
 		}
 	}
 

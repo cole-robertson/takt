@@ -27,14 +27,16 @@ import (
 
 // Options say what to install.
 type Options struct {
-	Coordinator bool        // run the coordinator here too (takt setup)
-	Person      string      // who ran the installer (InvokingUser: sudo or pkexec); "" or root for none
-	Cache       string      // the cache dir to use (takt setup --cache); "" keeps the install's, or the person's own
-	Moved       []MovedJob  // what became of the jobs that ran in the per-user install during the move
-	MovedKeys   []string    // their runtime directories' names
-	StopJobs    []PersonJob // the ones to stop, once the per-user services are (else they'd see them die and give up on them)
-	Exe         string      // the takt program to install: the running one
-	Out         io.Writer   // what the installer says
+	Coordinator bool              // run the coordinator here too (takt setup)
+	Person      string            // who ran the installer (InvokingUser: sudo or pkexec); "" or root for none
+	Cache       string            // the cache dir to use (takt setup --cache); "" keeps the install's, or the person's own
+	CopyCache   bool              // copy the person's cache when nothing faster can (takt setup --copy-cache)
+	Ask         func(string) bool // asks the person yes or no; nil where no one can answer
+	Moved       []MovedJob        // what became of the jobs that ran in the per-user install during the move
+	MovedKeys   []string          // their runtime directories' names
+	StopJobs    []PersonJob       // the ones to stop, once the per-user services are (else they'd see them die and give up on them)
+	Exe         string            // the takt program to install: the running one
+	Out         io.Writer         // what the installer says
 }
 
 // MovedJob is what became of a job that ran in the person's per-user install
