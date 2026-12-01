@@ -117,6 +117,24 @@ func refusalWords(j model.Job, n model.Needs, machines []model.MachineStatus, us
 				}
 			}
 		}
+		// Only a machine Takt gave up waking could run it: say that, not
+		// "waking" it or "no online machine".
+		var wontWake []string
+		for _, m := range machines {
+			if m.WontWake() && !m.Online && sched.FeaturesFit(m.Machine, n) {
+				wontWake = append(wontWake, machineLabelFor(m.Machine))
+			}
+		}
+		if len(wontWake) > 0 {
+			why := "can't be woken by Wake-on-LAN (it didn't come back after " + fmt.Sprint(model.MaxWakeTries) + " tries); it takes jobs once it connects again"
+			if len(wontWake) > 1 {
+				why = "can't be woken by Wake-on-LAN (none came back after " + fmt.Sprint(model.MaxWakeTries) + " tries); they take jobs once one connects again"
+			}
+			return waitWords{
+				why:   withNeeds("waits for "+joinOr(wontWake)+": "+why, "; "),
+				short: withNeeds(joinOr(wontWake)+" won't wake", " · "),
+			}
+		}
 		short := "no machine online"
 		if needs != "" {
 			short = needs
@@ -202,6 +220,8 @@ func shortState(r sched.Refusal) string {
 	switch {
 	case strings.HasPrefix(s, "asleep"):
 		return "asleep"
+	case strings.HasPrefix(s, "can't be woken"):
+		return "won't wake"
 	case strings.HasPrefix(s, "stopped"):
 		return "stopped"
 	case s == "offline":

@@ -124,18 +124,22 @@ type Machine struct {
 	// a system unit, a Windows service), from boot with no one logged in. A
 	// FileVault Mac then needs only its disk unlocked, not a login.
 	SystemService bool        `json:"system_service,omitempty"`
-	Power         *power.Info `json:"power,omitempty"`          // whether it can sleep and be woken over the network
-	AsleepSince   time.Time   `json:"asleep_since,omitempty"`   // Takt put it to sleep; a magic packet wakes it
-	Readiness     []ReadyItem `json:"readiness,omitempty"`      // what it still needs before it takes some or all jobs
-	EphemeralJob  string      `json:"ephemeral_job,omitempty"`  // a Windows job's VM: it runs that job only, and goes with it
-	State         string      `json:"state,omitempty"`          // filled in for status: see MachineState
-	AutoSleep     bool        `json:"auto_sleep,omitempty"`     // sleep it when idle, wake it when work needs it
-	Interactive   *bool       `json:"interactive,omitempty"`    // someone uses it: keep it responsive (nil: never set, see InteractiveMode)
-	Laptop        bool        `json:"laptop,omitempty"`         // it has a battery: Interactive mode is on unless someone turned it off
-	Headless      bool        `json:"headless,omitempty"`       // nobody sits at it (a cloud VM, a server with no display and nobody logged in at it): no desktop advice
-	VMDisks       []VMDisk    `json:"vm_disks,omitempty"`       // the disks of the VMs Takt runs jobs in here, as last read
-	WindowsVMs    *bool       `json:"windows_vms,omitempty"`    // it runs Windows jobs in VMs (nil: never set, off)
-	VMsByDefault  bool        `json:"vms_by_default,omitempty"` // a Windows machine whose setup installed what its VMs need: they turn on once it can run them
+	Power         *power.Info `json:"power,omitempty"`        // whether it can sleep and be woken over the network
+	AsleepSince   time.Time   `json:"asleep_since,omitempty"` // Takt put it to sleep; a magic packet wakes it
+	// WakeFailures counts the wakes in a row it didn't come back from. At
+	// MaxWakeTries Takt stops sending it wake packets (see WontWake) until
+	// it connects again by itself.
+	WakeFailures int         `json:"wake_failures,omitempty"`
+	Readiness    []ReadyItem `json:"readiness,omitempty"`      // what it still needs before it takes some or all jobs
+	EphemeralJob string      `json:"ephemeral_job,omitempty"`  // a Windows job's VM: it runs that job only, and goes with it
+	State        string      `json:"state,omitempty"`          // filled in for status: see MachineState
+	AutoSleep    bool        `json:"auto_sleep,omitempty"`     // sleep it when idle, wake it when work needs it
+	Interactive  *bool       `json:"interactive,omitempty"`    // someone uses it: keep it responsive (nil: never set, see InteractiveMode)
+	Laptop       bool        `json:"laptop,omitempty"`         // it has a battery: Interactive mode is on unless someone turned it off
+	Headless     bool        `json:"headless,omitempty"`       // nobody sits at it (a cloud VM, a server with no display and nobody logged in at it): no desktop advice
+	VMDisks      []VMDisk    `json:"vm_disks,omitempty"`       // the disks of the VMs Takt runs jobs in here, as last read
+	WindowsVMs   *bool       `json:"windows_vms,omitempty"`    // it runs Windows jobs in VMs (nil: never set, off)
+	VMsByDefault bool        `json:"vms_by_default,omitempty"` // a Windows machine whose setup installed what its VMs need: they turn on once it can run them
 	// WindowsVMHost is what a Windows machine lacks to run Windows VMs
 	// itself (QEMU on the Windows Hypervisor Platform): nil from a worker
 	// too old to say, or a machine that isn't Windows.
@@ -452,6 +456,20 @@ func (m Machine) MachineState() string {
 		return StateGettingReady
 	}
 	return StateReady
+}
+
+// MaxWakeTries is how many wakes in a row a machine may miss before Takt
+// stops trying: a Windows laptop in Modern Standby ignores the magic packet
+// on its USB network adapter, and every try kept its jobs "waking" it.
+const MaxWakeTries = 3
+
+// WontWake says whether m missed MaxWakeTries wakes in a row: Takt sends it
+// no more wake packets until it connects again by itself.
+func (m Machine) WontWake() bool { return m.WakeFailures >= MaxWakeTries }
+
+// WontWakeWhy says so in words, for logs and wait reasons.
+func (m Machine) WontWakeWhy() string {
+	return fmt.Sprintf("can't be woken by Wake-on-LAN (it didn't come back after %d tries)", m.WakeFailures)
 }
 
 // Asleep says whether Takt put m to sleep and it hasn't woken since.

@@ -99,8 +99,11 @@ type Coordinator struct {
 	sleepFn           func(name string) error // tests replace Sleep and Wake in the power tick
 	wakeFn            func(ctx context.Context, name string) (time.Duration, error)
 	mu                sync.Mutex
-	held              map[string]string    // job -> why it waits for a machine being woken, from the last tick
-	wakeSince         map[string]time.Time // when Takt began waking an asleep machine for work
+	held              map[string]string               // job -> why it waits for a machine being woken, from the last tick
+	wakeSince         map[string]time.Time            // when Takt began waking an asleep machine for work
+	wokeFor           map[string]map[string]time.Time // machine -> queued job Takt woke it for -> when
+	connectedAt       map[string]time.Time            // when a machine's worker last dialed in
+	sawFresh          map[string]bool                 // a scheduling pass ran with the probe from after it dialed in
 	cancels           map[string]context.CancelFunc
 	runDone           map[string]chan struct{}                            // job attempt -> closed when the goroutine running it returns
 	requeueing        map[string]string                                   // job -> why it waits: its stopped machine is still ending its last run
@@ -821,6 +824,7 @@ func (c *Coordinator) scheduleTick() {
 	started := map[string]bool{}
 	for _, l := range toLaunch {
 		started[l.job.ID] = true
+		running = append(running, l.job) // its machine is busy from this tick on
 	}
 	var unplaced []model.Job
 	for _, j := range realQueued {
