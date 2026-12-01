@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"takt.now/takt/internal/install"
@@ -212,6 +213,22 @@ func runSystem(args []string) {
 		if err := joinOwnWorker(sys.State); err != nil {
 			fatal(err)
 		}
+	case "user-services":
+		// Run as the person (sudo takt setup --user on a Mac set up for the
+		// whole machine does): their per-user services, with the worker
+		// config moved back already.
+		fs := flag.NewFlagSet("system user-services", flag.ExitOnError)
+		withCoordinator := fs.Bool("coordinator", false, "Install the coordinator's service too")
+		_ = fs.Parse(args[1:])
+		exe, _ := os.Executable()
+		if *withCoordinator {
+			if _, err := install.InitWith(exe, false); err != nil {
+				fatal(err)
+			}
+		}
+		if err := worker.InstallService(); err != nil {
+			fatal(err)
+		}
 	case "add-user":
 		if len(args) != 2 {
 			fatal(fmt.Errorf("usage: sudo takt system add-user <name>"))
@@ -298,4 +315,39 @@ func uninstallWindowsSystem(exe string) {
 	fmt.Printf("In PowerShell run as administrator, run this to remove Takt from this machine:\n\n  %s\n\n", install.WindowsSystemUninstallLine(exe, skills))
 	fmt.Println("It removes Takt's services, %ProgramData%\\takt, its folder on the PATH and the account takt with its Linux VM (add -KeepAccount to keep the account). Windows features Takt's setup turned on (the Hypervisor Platform, the Virtual Machine Platform, WSL), Git for Windows and QEMU stay, as other programs may use them.")
 	fmt.Println("A coordinator forgets a machine with takt remove <machine>; this one goes offline until then.")
+}
+
+// moveToUser is sudo takt setup --user on a Mac set up for the whole
+// machine: it moves the system install back to the person's per-user one
+// (macOS VMs run only from a login), keeping the worker's identity,
+// settings and caches, then installs the person's LaunchAgents as them.
+func moveToUser(noAgents bool, args []string) {
+	if os.Geteuid() != 0 {
+		fmt.Println("takt: moving this Mac's Takt from the whole machine back to you; that needs an administrator once (sudo)")
+		asAdmin(append([]string{"setup"}, args...))
+		fatal(sysinstall.ErrNeedAdmin)
+	}
+	person := sysinstall.InvokingUser()
+	hadCoordinator, err := sysinstall.MoveToUser(person, func(s string) { fmt.Println("takt: " + s) })
+	if err != nil {
+		fatal(err)
+	}
+	home, uid, _, err := sysinstall.LookupPerson(person)
+	if err != nil {
+		fatal(err)
+	}
+	prog := filepath.Join(home, ".local", "bin", "takt")
+	sub := []string{"asuser", strconv.Itoa(uid), "sudo", "-u", person, "-H", prog, "system", "user-services"}
+	if hadCoordinator {
+		sub = append(sub, "--coordinator")
+	}
+	cmd := exec.Command("launchctl", sub...)
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	if err := cmd.Run(); err != nil {
+		fatal(fmt.Errorf("installing %s's LaunchAgents: %v (as %s, run: takt system user-services)", person, err, person))
+	}
+	if !noAgents {
+		teachAgentsAs(person, prog, os.Stdout)
+	}
+	fmt.Printf("takt: this Mac's Takt runs for %s now, from their login, with its worker's name, key, settings and caches; macOS VMs run again\n", person)
 }

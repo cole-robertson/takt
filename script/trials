@@ -199,7 +199,7 @@ PIDS=""
 sleep 2
 
 # 2. The system install, moving the per-user one in.
-step system-setup sudo -n "$HOME/.local/bin/takt" setup
+step system-setup sudo -n "$HOME/.local/bin/takt" setup --whole-machine
 check daemons-loaded "the LaunchDaemons aren't loaded" sh -c 'sudo launchctl print system/now.takt.worker && sudo launchctl print system/now.takt.coordinator'
 ps -axo user=,command= | grep -E '/usr/local/lib/takt/takt (serve|worker serve)' | grep -v grep | sed 's/^/    | /'
 as_takt() { ps -axo user=,command= | grep -v grep | grep -q "^takt .*/usr/local/lib/takt/takt $1"; }
@@ -256,19 +256,49 @@ procs=$(ps -axo pid=,command= | grep -v grep | grep -E '/usr/local/lib/takt/|\.l
 [ -z "$(echo $procs)" ] && rec leftover-processes ok 0 "" || rec leftover-processes FAIL 0 "pids $procs"
 
 # 6. The one-line installer on a Mac with nothing of Takt's, as an agent
-# runs it: its wizard installs for the whole machine (sudo once) and
-# starts a fleet whose daemons run as takt.
+# runs it: on a Mac its wizard installs for the person (macOS VMs need a
+# login), and says how to choose the whole machine instead.
 step wizard-install env TAKT_FROM_DIR="$(pwd)/dist" sh dist/install.sh --coordinator --yes
-case $OUT in *"for the whole machine"*"the account takt, from boot"*) rec wizard-explains-and-summary ok 0 "" ;; *) rec wizard-explains-and-summary FAIL 0 "no explanation or summary of the whole-machine install" ;; esac
-PATH="/usr/local/bin:$PATH"; export PATH
+case $OUT in *"On a Mac Takt runs for you"*"Runs as:      you"*) rec wizard-per-user-by-default ok 0 "" ;; *) rec wizard-per-user-by-default FAIL 0 "the wizard didn't install per user, or didn't say why" ;; esac
+check wizard-no-daemons "the wizard installed LaunchDaemons" sh -c '! ls /Library/LaunchDaemons/now.takt.* 2>/dev/null && ! id takt'
+PATH="$HOME/.local/bin:$PATH"; export PATH
+coordinator_up() { takt status; }
+if ! waitfor 20 coordinator_up; then background coordinator takt serve; fi
+waitfor 30 coordinator_up
 NAME=$(takt machines 2>/dev/null | awk 'NR == 1 { print $1 }')
+machine_online() { takt machines 2>/dev/null | grep -v offline | grep -q '[a-z]'; }
+if ! waitfor 20 machine_online; then background worker takt worker serve; fi
 [ -n "$NAME" ] && takt machine set "$NAME" --macos off --linux-vm off >/dev/null 2>&1
-check wizard-daemons-as-takt "the worker daemon doesn't run as takt" sh -c 'ps -axo user=,command= | grep "/usr/local/lib/takt/takt worker serve" | grep -v grep | grep -q "^takt "'
+STATE="$HOME/Library/Application Support/takt"
+KEY_BEFORE=$(shasum -a 256 "$STATE/worker.key" | awk '{ print $1 }')
+
+# 7. To the whole machine and back: sudo takt setup --whole-machine moves
+# it in, sudo takt setup --user moves it back, keeping the worker's key,
+# name and settings, with no daemons or takt account left.
+for p in $PIDS; do kill "$p" 2>/dev/null; done
+PIDS=""
+sleep 2
+step whole-machine sudo -n "$HOME/.local/bin/takt" setup --whole-machine
+check whole-machine-daemons "the LaunchDaemons aren't there" sh -c 'ls /Library/LaunchDaemons/now.takt.worker.plist'
+step back-to-user sudo -n /usr/local/bin/takt setup --user
+check back-no-daemons "the LaunchDaemons stay" sh -c '! ls /Library/LaunchDaemons/now.takt.* 2>/dev/null'
+check back-account-gone "the account takt stays" sh -c '! id takt'
+check back-agents "the per-user LaunchAgents aren't there" sh -c 'ls "$HOME/Library/LaunchAgents/now.takt.worker.plist" "$HOME/Library/LaunchAgents/now.takt.coordinator.plist"'
+check back-program "~/.local/bin/takt isn't a program of its own" sh -c '[ -f "$HOME/.local/bin/takt" ] && [ ! -L "$HOME/.local/bin/takt" ]'
+KEY_BACK=$(shasum -a 256 "$STATE/worker.key" 2>/dev/null | awk '{ print $1 }')
+if [ -n "$KEY_BEFORE" ] && [ "$KEY_BEFORE" = "$KEY_BACK" ]; then rec back-same-worker-key ok 0 ""; else rec back-same-worker-key FAIL 0 "the worker key changed or is gone"; fi
+if ! waitfor 20 coordinator_up; then background coordinator takt serve; fi
+waitfor 30 coordinator_up
+same_name_online() { takt machines 2>/dev/null | awk -v n="$NAME" '$1 == n' | grep -vq offline; }
+if ! waitfor 20 same_name_online; then background worker takt worker serve; fi
+if waitfor 90 same_name_online; then rec back-same-machine-online ok 0 ""; else rec back-same-machine-online FAIL 0 "$NAME isn't online again"; fi
 waitfor 60 sh -c "cd $HERE && takt run --here --name 'worker back' -- true" || true
-step wizard-here-job sh -c "cd $HERE && takt run --here --name 'after the wizard' -- sh -c 'echo wizard-user=\$(id -un)'"
-case $OUT in *"wizard-user=$ME"*) rec wizard-here-as-person ok 0 "" ;; *) rec wizard-here-as-person FAIL 0 "the job didn't run as $ME" ;; esac
-step wizard-uninstall sudo -n /usr/local/bin/takt uninstall --remove-account
-check wizard-nothing-left "the wizard's install left something" sh -c '! ls /Library/LaunchDaemons/now.takt.* /var/db/takt /etc/takt 2>/dev/null && ! id takt'
+step back-here-job sh -c "cd $HERE && takt run --here --name 'back per user' -- sh -c 'echo back-user=\$(id -un)'"
+case $OUT in *"back-user=$ME"*) rec back-here-as-person ok 0 "" ;; *) rec back-here-as-person FAIL 0 "the job didn't run as $ME" ;; esac
+for p in $PIDS; do kill "$p" 2>/dev/null; done
+PIDS=""
+step back-uninstall takt uninstall
+check back-nothing-left "something of Takt's is left" sh -c '! ls "$HOME/Library/LaunchAgents"/now.takt.* /Library/LaunchDaemons/now.takt.* /var/db/takt /etc/takt "$STATE" 2>/dev/null'
 rm -rf "$HERE"
 for p in $PIDS; do kill "$p" 2>/dev/null; done
 for f in "$LOGS"/*.log; do [ -f "$f" ] && { echo "-- $f"; tail -20 "$f" | sed 's/^/    | /'; }; done
@@ -391,7 +421,11 @@ fi
 # curl -fsSL https://takt.now/install | sh -s -- --coordinator --yes
 # This trial is the per-user install (--user): the *-system trials cover
 # the whole-machine one, the default where a service manager runs.
-install() { curl -fsSL "http://127.0.0.1:$PORT/install.sh" | TAKT_RELEASE_URL="http://127.0.0.1:$PORT" sh -s -- --coordinator --yes --user; }
+# A Mac installs per user by default (macOS VMs need a login): its trial
+# takes the default.
+USERFLAG=--user
+[ "$OS" = darwin ] && USERFLAG=
+install() { curl -fsSL "http://127.0.0.1:$PORT/install.sh" | TAKT_RELEASE_URL="http://127.0.0.1:$PORT" sh -s -- --coordinator --yes $USERFLAG; }
 step install install
 SETUP_OUT=$OUT
 case $OS in

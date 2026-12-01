@@ -13,6 +13,7 @@
 #   curl -fsSL https://takt.now/install | sh -s -- --coordinator --yes  # a new fleet, defaults
 #   curl -fsSL https://takt.now/install | sh -s -- --fleet <name> --yes # join the fleet found here (approve it there)
 #   curl -fsSL https://takt.now/install | sh -s -- --user ...           # for you alone, no administrator
+#   curl -fsSL https://takt.now/install | sh -s -- --whole-machine ...  # a Mac for the whole machine (Linux jobs only)
 #   curl -fsSL https://takt.now/install | sh -s -- --no-wizard          # just install
 #   --no-agents: don't install Takt's skill and MCP server for this machine's coding agents
 #   TAKT_VERSION, TAKT_RELEASE_URL, TAKT_FROM_DIR choose what to install.
@@ -30,13 +31,13 @@ while [ $# -gt 0 ]; do
       WIZARD_ARGS="$WIZARD_ARGS $1 $(sq "$2")"
       case $1 in --join | --fleet) ANSWERED=1 ;; esac
       shift 2 ;;
-    --user)
-      WIZARD_ARGS="$WIZARD_ARGS --user"; shift ;;
+    --user | --whole-machine)
+      WIZARD_ARGS="$WIZARD_ARGS $1"; shift ;;
     --coordinator | --yes | --no-agents)
       WIZARD_ARGS="$WIZARD_ARGS $1"; ANSWERED=1; shift ;;
     --no-wizard) NO_WIZARD=1; shift ;;
     coordinator) WIZARD_ARGS="$WIZARD_ARGS --coordinator"; ANSWERED=1; shift ;; # an older spelling
-    *) echo "takt install: unknown argument $1 (--join <code>, --coordinator, --yes, --name <name>, --user, --no-wizard)" >&2; exit 2 ;;
+    *) echo "takt install: unknown argument $1 (--join <code>, --coordinator, --yes, --name <name>, --user, --whole-machine, --no-wizard)" >&2; exit 2 ;;
   esac
 done
 [ -n "${TAKT_JOIN:-}${TAKT_FLEET:-}${TAKT_COORDINATOR:-}${TAKT_YES:-}" ] && ANSWERED=1

@@ -209,6 +209,10 @@ WantedBy=default.target
 `, exe, home, home)
 }
 
+// InstallService installs and starts this user's worker service (its
+// config written already): a Mac moving back from the system install.
+func InstallService() error { return installService() }
+
 func installService() error {
 	exe, err := os.Executable()
 	if err != nil {

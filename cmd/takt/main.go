@@ -351,6 +351,7 @@ func runMachineSetup(args []string) {
 		fmt.Fprintln(os.Stderr, "usage: takt setup [--user] [--no-agents]")
 		fmt.Fprintln(os.Stderr, "Set up this machine as the coordinator: the coordinator service and this machine's worker, the takt protect slices (Linux), and Takt's skill and MCP server for your coding agents.")
 		fmt.Fprintln(os.Stderr, "By default Takt runs for the whole machine, from boot, as an account of its own (sudo once); --user sets it up for you alone.")
+		fmt.Fprintln(os.Stderr, "On a Mac it sets Takt up for you (per user) by default, as macOS VMs run only from a login; --whole-machine runs it from boot instead, for Linux container jobs only. sudo takt setup --user moves a Mac set up for the whole machine back to you, keeping its worker, settings and caches.")
 		if w := sysinstall.WorkerOf(os.Getenv("USER")); w != "" {
 			fmt.Fprintf(os.Stderr, "This machine is a worker of %s: takt setup moves its worker to the system install and runs no coordinator here (--coordinator would).\n", w)
 		}
@@ -361,10 +362,19 @@ func runMachineSetup(args []string) {
 	cache := fs.String("cache", "", "For the whole machine: keep Takt's cache (images, build caches, VM images) in this folder, on a disk of your choice")
 	move := addMoveFlags(fs)
 	asCoordinator := fs.Bool("coordinator", false, "Run a coordinator here even though this machine's worker belongs to another machine's fleet (a joined machine otherwise stays a worker)")
+	whole := fs.Bool("whole-machine", false, "On a Mac: set Takt up for the whole machine, from boot, for Linux container jobs only (a Mac is set up per user by default: macOS VMs run only from a login)")
 	_ = fs.Parse(args)
-	if !*perUser && sysinstall.Supported() == nil {
+	_, systemInstalled := paths.SystemInstall()
+	if *perUser && systemInstalled && runtime.GOOS == "darwin" {
+		moveToUser(*noAgents, args) // back from the system install, keeping the worker
+		return
+	}
+	if !*perUser && sysinstall.Supported() == nil && (runtime.GOOS != "darwin" || *whole || systemInstalled) {
 		systemSetup(*noAgents, *asCoordinator, *cache, move, args)
 		return
+	}
+	if runtime.GOOS == "darwin" && !*perUser {
+		fmt.Println("takt: setting Takt up for you on this Mac (per user), so macOS VMs run from your login; takt setup --whole-machine runs it from boot instead, for Linux container jobs only")
 	}
 	exe, _ := os.Executable()
 	if _, err := install.InitWith(exe, !*noAgents); err != nil {
