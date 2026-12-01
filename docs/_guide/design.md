@@ -29,7 +29,7 @@ A Mac runs container jobs in one Linux VM that starts on demand; a Windows machi
 
 Jobs run as a non-root user: the devcontainer's `remoteUser`, else the image's `USER`, else the submitter's uid mapped into the container.
 
-`--here` is the one way out of isolation. It runs on the submitting machine, in the checkout as it is, in one systemd scope capped at the job's memory. It is for that machine's running services and attached devices only.
+`--here` is the one way out of isolation. It runs on the submitting machine, in the checkout as it is, in one systemd scope capped at the job's memory (where there is no systemd user session, a Mac or a container, as a plain process group with no cap). It is for that machine's running services and attached devices only.
 
 ## Scheduling
 

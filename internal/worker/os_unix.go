@@ -178,17 +178,11 @@ func scopeArgs(req ExecRequest, unit string) []string {
 }
 
 // Exec runs a command in place, in one systemd scope capped at req.MemMB:
-// a --here job, or `takt run` while the coordinator is down. Only Linux
-// with a systemd user session runs jobs this way; everywhere else jobs run
-// in containers or VMs.
+// a --here job, or `takt run` while the coordinator is down. Where there
+// is no systemd user session (a Mac, a container) it runs as a process
+// group of its own, with no memory cap, and says so.
 func Exec(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
-	if !hasSystemdUser() {
-		msg := "jobs run in place (--here) only on Linux with a systemd user session"
-		if out != nil {
-			fmt.Fprintln(out, "takt:", msg)
-		}
-		return ExecResult{ExitCode: 1, InfraError: msg}
-	}
+	scoped := hasSystemdUser()
 	if req.TimeoutSec > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, time.Duration(req.TimeoutSec)*time.Second)
@@ -196,14 +190,27 @@ func Exec(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 	}
 
 	unit := "takt-" + AttemptKey(req.JobID, req.Attempt)
-	prepareJobSlices(req.Interactive)
 	if req.PrepareCmd != "" { // Takt sends none for --here; a job that has one runs it first
 		if out != nil {
 			fmt.Fprintf(out, "takt: preparing: %s\n", req.PrepareCmd)
 		}
 		req.Command = posixPrepared(req.PrepareCmd, req.Command)
 	}
-	cmd := exec.CommandContext(ctx, "systemd-run", scopeArgs(req, unit)...)
+	var cmd *exec.Cmd
+	if scoped {
+		prepareJobSlices(req.Interactive)
+		cmd = exec.CommandContext(ctx, "systemd-run", scopeArgs(req, unit)...)
+	} else {
+		if req.MemMB > 0 && out != nil {
+			fmt.Fprintf(out, "takt: running here as a plain process, with no %s memory cap (no systemd user session on this machine)\n", formatMemCap(req.MemMB))
+		}
+		argv := []string{"sh", "-c", req.Command}
+		if req.Interactive {
+			argv = append([]string{"nice", "-n", "19"}, argv...)
+		}
+		cmd = exec.CommandContext(ctx, argv[0], argv[1:]...)
+		cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) } // the whole group
+	}
 
 	if req.WorkDir != "" {
 		st, err := os.Stat(req.WorkDir)
