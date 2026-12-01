@@ -103,7 +103,9 @@ func TestDashboardMobileNoHorizontalOverflow(t *testing.T) {
 	studio := model.Machine{
 		Name: "mac-studio", OS: "darwin", Arch: "arm64", Cores: 12, MemTotalMB: 32768, MemAvailMB: 28000,
 		Online: true, LastProbeAt: now,
-		Power: &power.Info{CanSuspend: true, Reason: "it reaches the LAN through a USB adapter", Fix: "plug the cable into the built-in port"},
+		// Its Linux VM's disk is nearly full: the row says so.
+		VMDisks: []model.VMDisk{{Name: "Linux VM", FreeBytes: 3 << 30, SizeBytes: 108 << 30, At: now}},
+		Power:   &power.Info{CanSuspend: true, Reason: "it reaches the LAN through a USB adapter", Fix: "plug the cable into the built-in port"},
 		Readiness: []model.ReadyItem{
 			{What: "macOS image", Detail: "downloading 45% of 27.1 GB", Percent: 45, Blocking: true},
 			{What: "macOS Xcode image", Detail: "waiting to download"},
@@ -329,6 +331,10 @@ document.getElementById('f').addEventListener('load', () => {
       })(),
       keepOK: !!scope('laptop') && !!scope('laptop').querySelector('.strip .keep') && !scope('gpu-box').querySelector('.strip .keep'),
       powerOK: cardOK(scope('thinkpad'), head('thinkpad')),
+      vmDiskOK: (() => {
+        const tag = head('mac-studio') && head('mac-studio').querySelector('.vm-disk-tag');
+        return shown(tag) && tag.textContent === 'Linux VM 2%% free' && !head('gpu-box').querySelector('.vm-disk-tag');
+      })(),
       vmOK: (() => {
         const s = scope('vps'), card = s && s.querySelector('.power-card');
         const items = card ? [...card.querySelectorAll('.pc-item')] : [];
@@ -583,6 +589,7 @@ type layoutResult struct {
 	KeepOK       bool   `json:"keepOK"`
 	PowerOK      bool   `json:"powerOK"`
 	VMOK         bool   `json:"vmOK"`
+	VMDiskOK     bool   `json:"vmDiskOK"`
 	Stats        string `json:"stats"`
 	StatesOK     bool   `json:"statesOK"`
 	GPURows      int    `json:"gpuRows"`
@@ -705,6 +712,7 @@ func measure(t *testing.T, chromeBin, base, view string, width int, theme string
 	check(m.PausedOK, "stopped thinkpad has no paused dot, says \"stopped since\", or shows jobs")
 	check(m.KeepOK, "the laptop's strips don't hatch what Interactive mode keeps, or gpu-box's do")
 	check(m.PowerOK, "thinkpad's Can't auto-sleep card isn't under its head with both problems, their fixes, Copy and Check again")
+	check(m.VMDiskOK, "mac-studio's row doesn't say \"Linux VM 2%% free\", or gpu-box's says something")
 	check(m.VMOK, "vps's card doesn't say only that a cloud VM can't be woken by Wake-on-LAN, or offers a fix, Check again or Interactive setup")
 	check(m.StatesOK, "getting ready, needs setup, asleep, offline since or waiting for login isn't shown")
 	check(m.HoverOK, "hovering a segment didn't highlight just its row")

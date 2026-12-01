@@ -129,6 +129,7 @@ type Machine struct {
 	Interactive  *bool       `json:"interactive,omitempty"`    // someone uses it: keep it responsive (nil: never set, see InteractiveMode)
 	Laptop       bool        `json:"laptop,omitempty"`         // it has a battery: Interactive mode is on unless someone turned it off
 	Headless     bool        `json:"headless,omitempty"`       // nobody sits at it (a cloud VM, a server with no display and nobody logged in at it): no desktop advice
+	VMDisks      []VMDisk    `json:"vm_disks,omitempty"`       // the disks of the VMs Takt runs jobs in here, as last read
 	WindowsVMs   *bool       `json:"windows_vms,omitempty"`    // it runs Windows jobs in VMs (nil: never set, off)
 	VMsByDefault bool        `json:"vms_by_default,omitempty"` // a Windows machine whose setup installed what its VMs need: they turn on once it can run them
 	// WindowsVMHost is what a Windows machine lacks to run Windows VMs
@@ -376,6 +377,24 @@ type ReadyItem struct {
 	Percent  int    `json:"percent,omitempty"` // download progress, 0-100
 	Blocking bool   `json:"blocking,omitempty"`
 	Info     bool   `json:"info,omitempty"` // nothing waits for it: the machine takes every job, and the note says what works less well until someone runs Fix
+}
+
+// VMDisk is the disk of a VM Takt owns and runs jobs in on a machine (a
+// Mac's Linux VM, a Windows machine's WSL 2 distro): its Docker's free
+// space and size, as last read (the VM may be stopped since).
+type VMDisk struct {
+	Name      string    `json:"name"` // "Linux VM"
+	FreeBytes uint64    `json:"free_bytes"`
+	SizeBytes uint64    `json:"size_bytes"`
+	At        time.Time `json:"at"`
+}
+
+// FreePercent is how much of the disk is free, rounded down.
+func (d VMDisk) FreePercent() int {
+	if d.SizeBytes == 0 {
+		return 100
+	}
+	return int(d.FreeBytes * 100 / d.SizeBytes)
 }
 
 // Machine states, as takt status and the dashboard show them.

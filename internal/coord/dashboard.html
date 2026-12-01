@@ -1430,6 +1430,16 @@ function menuBtn(m) {
   return `<button class="wake-btn menu-btn" type="button" data-menu="${esc(m.name)}" aria-expanded="${open}" aria-haspopup="true" aria-label="${esc(`Settings for ${machineLabel(m)}`)}" title="Run jobs here, and what it runs">⋯</button>`;
 }
 // A machine with Run jobs here off says so on its row, so it shows at a glance.
+// A VM Takt owns (a Mac's Linux VM, a Windows machine's WSL distro) with
+// less than 15% of its disk free says so on the machine's row: a full one
+// fails every container job there. Its note in the machine's card says
+// how to give it more room.
+const vmDiskShortPct = 15;
+function vmDiskPct(d) { return d.size_bytes ? Math.floor(d.free_bytes * 100 / d.size_bytes) : 100; }
+function vmDiskTag(m) {
+  return (m.vm_disks || []).filter(d => vmDiskPct(d) < vmDiskShortPct).map(d =>
+    `<span class="warn-tag vm-disk-tag" title="${esc(`${d.name}: ${fmtMem(Math.round(d.free_bytes / 1048576))} of ${fmtMem(Math.round(d.size_bytes / 1048576))} free at ${fmtHHMM(d.at)}`)}">${esc(d.name)} ${vmDiskPct(d)}% free</span>`).join('');
+}
 function notUsedTag(m) {
   return `<span class="paused-tag" title="${esc(`Not used since ${fmtHHMM(m.paused_since)}: Takt runs nothing here. Turn Run jobs here on in its ⋯ menu`)}">not used</span>`;
 }
@@ -1832,6 +1842,15 @@ function renderOmaStrip(m) {
       ${disk ? svgMirrorGraph(dskR, dskW, 'var(--oma-s3)', 'var(--oma-s4)', { width: 36, height: 22, floor: 1024 * 512 }) : ''}
       <span class="oma-fig"><strong>${m.free_disk_gb||0}G free</strong>${disk ? `<span class="sub">R ${fmtRate(t.disk_read_bps)} · W ${fmtRate(t.disk_write_bps)}</span>` : ''}</span>
     </span>`;
+  (m.vm_disks || []).forEach(d => {
+    const pct = vmDiskPct(d);
+    html += `
+    <span class="oma-sep"></span>
+    <span class="oma-mod" title="${esc(`${d.name}'s disk: ${fmtMem(Math.round(d.free_bytes / 1048576))} of ${fmtMem(Math.round(d.size_bytes / 1048576))} free at ${fmtHHMM(d.at)}`)}">
+      ${stackLbl('VM')}
+      <span class="oma-fig${pct < vmDiskShortPct ? ' warn' : ''}"><strong>${pct}% free</strong><span class="sub">${esc(d.name)}</span></span>
+    </span>`;
+  });
   if (netKnown(t)) html += `
     <span class="oma-sep"></span>
     <span class="oma-mod" title="Network: up ${fmtRate(t.net_tx_bps)} / down ${fmtRate(t.net_rx_bps)}">
@@ -2277,7 +2296,7 @@ function renderCompact(running, machines, nowMs) {
     const count = rows.length ? `<strong>${rows.length}</strong> ${rows.length === 1 ? 'job' : 'jobs'}` : (st === 'stopped' ? 'No jobs' : 'Idle');
     const card = powerCardHTML(m);
     const menu = menuHTML(m);
-    const usedTag = machineState(m).paused ? notUsedTag(m) : '';
+    const usedTag = (machineState(m).paused ? notUsedTag(m) : '') + vmDiskTag(m);
     return `<div class="c-mrow" data-machine="${esc(m.name)}" data-group="${machineGroup(m)}" tabindex="0" aria-label="${esc(machineLabel(m))}: Alt+Up or Alt+Down moves it">
       <div class="c-id"><span class="dot ${dotClass}"></span><span class="c-name">${esc(machineLabel(m))}</span>${stateTag}${usedTag}${machineCtls(m)}</div>
       <div class="c-bar"><span class="alloc-lbl">CPU</span><div class="strip" aria-label="cores reserved by job">${a.coreSegs}</div><span class="alloc-cap" title="${a.resCores} of ${m.cores || 0} cores reserved${a.resCores > (m.cores || 0) ? '. ' + overcommitNote : ''}"><strong>${a.resCores}</strong>/${m.cores || 0}</span></div>
@@ -2684,7 +2703,7 @@ function render(st) {
       : st === 'asleep'
         ? `<span class="asleep-tag">asleep since ${esc(fmtHHMM(m.asleep_since))}</span>`
         : '';
-    const usedTag = machineState(m).paused ? notUsedTag(m) : '';
+    const usedTag = (machineState(m).paused ? notUsedTag(m) : '') + vmDiskTag(m);
 
     setHTML(laneEl.querySelector('.lane-head'), `
       <div class="lane-id">
