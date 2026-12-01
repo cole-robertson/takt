@@ -142,7 +142,7 @@ if (-not $machine -or -not (Test-Path "$personBin\takt.exe")) {
 
 # 2. takt setup prints the administrator's line; the administrator runs it.
 Step 'setup-prints-line' { & "$personBin\takt.exe" setup }
-Check 'setup-line' ($Out -match 'Install-TaktSystem -Coordinator') 'takt setup printed no Install-TaktSystem line'
+Check 'setup-line' ($Out -match 'Install-TaktSystem -(Coordinator|WorkerOnly) ') 'takt setup printed no Install-TaktSystem line'
 $version = (& "$personBin\takt.exe" version).Trim()
 Step 'system-install' {
   (& "$personBin\takt.exe" system script) -join [Environment]::NewLine | Invoke-Expression
