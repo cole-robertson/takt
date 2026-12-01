@@ -292,6 +292,9 @@ func Refuse(m model.Machine, u MachineUsage, j model.Job, n model.Needs, now tim
 		return Refusal{State: "no git snapshot (local checkout only)"}
 	}
 	for _, req := range n.Features {
+		if req == WindowsNative {
+			continue // a placement rule, not a feature (windowsPlacementRefusal)
+		}
 		if !m.HasFeature(req) {
 			if why := GPUCapMissing(m, req); why != "" {
 				return Refusal{State: "needs " + model.GPUCapability(req) + ": " + why}
@@ -332,6 +335,9 @@ func Refuse(m model.Machine, u MachineUsage, j model.Job, n model.Needs, now tim
 		return Refusal{State: "runs no Windows VMs"}
 	}
 	if why := nativeWindowsRefusal(m, j); why != "" {
+		return Refusal{State: why}
+	}
+	if why := windowsPlacementRefusal(m, j); why != "" {
 		return Refusal{State: why}
 	}
 	if InWindowsVM(m, j) && u.WinJobs >= MaxWindowsVMs {
@@ -603,6 +609,9 @@ func RunsKind(m model.Machine, j model.Job, n model.Needs) bool {
 	if NativeWindows(m) && !j.Here && !IsWindowsVMJob(j) {
 		return false // a Windows machine runs Windows jobs only
 	}
+	if windowsPlacementRefusal(m, j) != "" {
+		return false // a declared project's jobs in VMs, windows-native on Windows machines
+	}
 	if j.Container != nil && (m.Docker == nil || (j.Container.GPU && !m.HasFeature("cuda"))) {
 		return false
 	}
@@ -646,6 +655,9 @@ func asksForMac(n model.Needs) bool {
 // featuresFit says whether m has every feature n needs and refuses none of them.
 func featuresFit(m model.Machine, n model.Needs) bool {
 	for _, req := range n.Features {
+		if req == WindowsNative {
+			continue // a placement rule, not a feature (windowsPlacementRefusal)
+		}
 		if takesOnlyMacJobs(m) && macVMFeatures[req] {
 			if (req == "xcode" || req == "ios-simulator") && !m.HasFeature("macos-vm-xcode") {
 				return false // only the base image is here so far
@@ -684,7 +696,7 @@ func IsWindowsVMJob(j model.Job) bool {
 		return false
 	}
 	for _, f := range j.Needs.Features {
-		if f == "windows" || f == "windows-vm" {
+		if f == "windows" || f == "windows-vm" || f == WindowsNative {
 			return true
 		}
 	}

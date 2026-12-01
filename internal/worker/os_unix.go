@@ -323,6 +323,12 @@ func Exec(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 
 	unit := fmt.Sprintf("takt-%s-r%d", sanitizeUnit(req.JobID), req.Attempt)
 	prepareJobSlices(req.Interactive)
+	if req.PrepareCmd != "" { // Takt sends none for --here; a job that has one runs it first
+		if out != nil {
+			fmt.Fprintf(out, "takt: preparing: %s\n", req.PrepareCmd)
+		}
+		req.Command = posixPrepared(req.PrepareCmd, req.Command)
+	}
 	cmd := exec.CommandContext(ctx, "systemd-run", scopeArgs(req, unit)...)
 
 	if req.WorkDir != "" {

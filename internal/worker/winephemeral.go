@@ -30,17 +30,41 @@ import (
 // Takt's own Windows code. The host's SSH runner (winvm.go) is the fallback
 // for a coordinator without a Windows build.
 
-// StartWindowsVM boots the VM for a Windows job, with its join disc.
-func StartWindowsVM(ctx context.Context, spec WinVMStart, log io.Writer) error {
+// StartWindowsVM boots the VM for a Windows job, with its join disc: from
+// the project's own image when its takt.yml declares one, built here first
+// when it isn't yet (winproject.go). A *WinSetupError means the project's
+// setup failed.
+func StartWindowsVM(ctx context.Context, spec WinVMStart, log io.Writer) (WinVMStarted, error) {
+	var started WinVMStarted
 	if !windowsVMsWanted() {
-		return errors.New("Windows VMs run only on Linux x86_64 machines with KVM")
+		return started, errors.New("Windows VMs run only on Linux x86_64 machines with KVM")
 	}
 	dir := windowsImageDir()
 	img := currentWindowsImage(dir)
 	if !img.usable() {
-		return errors.New("this machine's Windows image isn't ready")
+		return started, errors.New("this machine's Windows image isn't ready")
 	}
 	markUsed(filepath.Join(dir, "last-used"))
+	from := "the image built " + img.BuiltAt.Local().Format("2 Jan")
+	if spec.Declared() {
+		host := spec.Host
+		if host == "" {
+			host = tidyMachineName()
+		}
+		pimg, sec, err := ensureWinProjectImage(ctx, dir, *img, winProjectSpec{Project: spec.Project, Setup: spec.Setup, Env: spec.Env, Host: host, Cores: spec.Cores, MemMB: spec.MemMB}, log)
+		started.SetupSec = sec
+		if err != nil {
+			return started, err
+		}
+		img = &pimg
+		from = "the Windows image for " + spec.Project
+	}
+	err := startJobVM(ctx, spec, dir, *img, from, log)
+	return started, err
+}
+
+// startJobVM boots a job's VM from img with its join disc.
+func startJobVM(ctx context.Context, spec WinVMStart, dir string, img winImage, from string, log io.Writer) error {
 	if spec.Cores < 2 {
 		spec.Cores = 2
 	}
@@ -89,7 +113,7 @@ func StartWindowsVM(ctx context.Context, spec WinVMStart, log io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("join disc: %w", err)
 	}
-	fmt.Fprintf(log, "takt: starting a Windows VM (%d cores, %s) from the image built %s\n", spec.Cores, formatMemCap(spec.MemMB), img.BuiltAt.Local().Format("2 Jan"))
+	fmt.Fprintf(log, "takt: starting a Windows VM (%d cores, %s) from %s\n", spec.Cores, formatMemCap(spec.MemMB), from)
 	// The job's runtime directory names its coordinator, as a runner's
 	// does: the reaper destroys the VM only for that coordinator.
 	rt := JobRuntimeDir(spec.JobID, spec.Attempt)
@@ -101,7 +125,7 @@ func StartWindowsVM(ctx context.Context, spec WinVMStart, log io.Writer) error {
 		return err
 	}
 	prepareJobSlices(spec.Interactive)
-	if _, err := startWinVM(ctx, *img, name, vmDir, spec.Cores, spec.MemMB, []string{disc}); err != nil {
+	if _, err := startWinVM(ctx, img, name, vmDir, spec.Cores, spec.MemMB, []string{disc}); err != nil {
 		_ = os.Remove(disc)
 		_ = os.RemoveAll(rt)
 		return err
@@ -168,10 +192,20 @@ func runWindowsVMCLI(args []string) int {
 			fmt.Fprintln(os.Stderr, "takt worker windows-vm start: the spec on stdin:", err)
 			return 2
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute+WinSetupBudget(spec))
 		defer cancel()
-		if err := StartWindowsVM(ctx, spec, os.Stdout); err != nil {
+		started, err := StartWindowsVM(ctx, spec, os.Stdout)
+		raw, _ := json.Marshal(started)
+		fmt.Fprintf(os.Stderr, "%s%s\n", WinVMStartedPrefix, raw)
+		if err != nil {
 			fmt.Fprintln(os.Stderr, "takt worker windows-vm start:", err)
+			var se *WinSetupError
+			if errors.As(err, &se) {
+				if se.Cached {
+					return WinSetupCachedExitCode
+				}
+				return WinSetupExitCode
+			}
 			return 1
 		}
 		return 0

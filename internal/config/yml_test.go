@@ -153,7 +153,7 @@ func TestLoadYAMLErrorsNameFileLineAndKey(t *testing.T) {
 		"secrets:\n  A: { from_env: X, from_file: y }\n":         "takt.yml:2: secrets.A: set from_env or from_file, not both",
 		"secrets:\n  A: ''\n":                                    "takt.yml:2: secrets.A: is empty",
 		"jobs:\n  test:\n    run: x\n   mem: 1G\n":               "takt.yml: line ",
-		"- just\n- a list\n":                                     "takt.yml:1: expected keys (image, prepare, secrets, jobs) at the top",
+		"- just\n- a list\n":                                     "takt.yml:1: expected keys (image, prepare, secrets, windows, jobs) at the top",
 		"jobs:\n  test:\n    run: x\n    env: [A=1]\n":           "takt.yml:4: jobs.test.env: expected NAME: value pairs",
 		"jobs:\n  test:\n    run: x\n    here: sometimes\n":      "takt.yml:4: jobs.test.here: expected true or false",
 		"secrets:\n  A: { from_vault: x }\n":                     `takt.yml:2: secrets.A: unknown key "from_vault"`,
@@ -264,5 +264,53 @@ func TestApplyNamedJobFlagsWin(t *testing.T) {
 	if flags.Kind != "my name" || flags.Needs.Cores != 8 || flags.Needs.MemMB != 6144 || flags.TimeoutSec != 60 ||
 		!reflect.DeepEqual(flags.Env, []string{"A=1", "B=2", "A=9"}) || !reflect.DeepEqual(flags.Needs.Features, []string{"gpu", "arm64"}) {
 		t.Fatalf("flags should win: %+v", flags)
+	}
+}
+
+// windows: says what a project's Windows jobs need: a PowerShell setup
+// script, kept as written (one step a line), and variables for its jobs.
+// takt.toml has no such key: a [windows] table there is an unknown key.
+func TestLoadYAMLWindows(t *testing.T) {
+	dir := writeFiles(t, map[string]string{"takt.yml": `
+windows:
+  setup: |
+    winget install --id RubyInstallerTeam.RubyWithDevKit.3.4 -e --silent
+    gem install bundler
+  env:
+    VCPKG_INSTALLATION_ROOT: C:\vcpkg
+  cache: C:\x
+`})
+	cfg, _, err := FindAndLoad(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := WindowsConfig{
+		Setup: "winget install --id RubyInstallerTeam.RubyWithDevKit.3.4 -e --silent\ngem install bundler",
+		Env:   map[string]string{"VCPKG_INSTALLATION_ROOT": `C:\vcpkg`},
+	}
+	if !reflect.DeepEqual(cfg.Windows, want) || !cfg.Windows.Declared() {
+		t.Fatalf("windows\n got %+v\nwant %+v", cfg.Windows, want)
+	}
+	if len(cfg.Warnings) != 1 || !strings.Contains(cfg.Warnings[0], "windows.cache") {
+		t.Fatalf("warnings %v", cfg.Warnings)
+	}
+
+	for body, wantErr := range map[string]string{
+		"windows: winget install x\n":         "takt.yml:1: windows: expected setup and env",
+		"windows:\n  setup: [a, b]\n":         "takt.yml:2: windows.setup: expected a PowerShell script",
+		"windows:\n  env:\n    PATH: C:\\x\n": "windows.env: PATH can't be set here",
+		"windows:\n  env:\n    'MY VAR': x\n": `windows.env: "MY VAR" is not a variable name`,
+		"windows:\n  env: [A]\n":              "windows.env: expected NAME: value pairs",
+	} {
+		dir := writeFiles(t, map[string]string{"takt.yml": body})
+		if _, _, err := FindAndLoad(dir); err == nil || !strings.Contains(err.Error(), wantErr) {
+			t.Errorf("%q:\n got %v\nwant %q", body, err, wantErr)
+		}
+	}
+
+	dir = writeFiles(t, map[string]string{"takt.toml": "[windows]\nsetup = \"winget install x\"\n"})
+	cfg, _, err = FindAndLoad(dir)
+	if err != nil || cfg.Windows.Declared() || len(cfg.Unknown) == 0 {
+		t.Fatalf("takt.toml windows: %+v %v", cfg, err)
 	}
 }

@@ -165,7 +165,8 @@ func (c *Coordinator) runWindowsVMJob(ctx context.Context, j model.Job, host mod
 		return false
 	}
 	spec := worker.WinVMStart{Machine: name, JobID: j.ID, Attempt: j.Attempt(), Cores: req.Cores, MemMB: req.MemMB,
-		URLs: c.vmLinkURLs(host), Pin: c.linkPin, Token: token, Interactive: req.Interactive, Owner: c.id}
+		URLs: c.vmLinkURLs(host), Pin: c.linkPin, Token: token, Interactive: req.Interactive, Owner: c.id,
+		Setup: j.WindowsSetup, Env: j.WindowsEnv, Project: j.Project, Host: host.Name}
 	start := time.Now()
 	// However the attempt ends (done, failed, cancelled, retried, sent back
 	// to the queue), its VM goes and its worker is forgotten. A coordinator
@@ -178,11 +179,21 @@ func (c *Coordinator) runWindowsVMJob(ctx context.Context, j model.Job, host mod
 		}
 		c.endWindowsVM(name, host.Name, j.ID, j.Attempt())
 	}
+	// Building the project's Windows image, which the first job of a
+	// project on a host waits for, isn't the job's time: its timeout
+	// counts from when its VM starts.
+	budget := worker.WinSetupBudget(spec)
+	if budget > 0 {
+		j = c.setSetupSec(j, budget.Seconds())
+	}
+	var started worker.WinVMStarted
+	var setupErr *worker.WinSetupError
 	if host.SSHHost == "local" {
 		spec.BinaryPath = binary
-		sctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
-		err = worker.StartWindowsVM(sctx, spec, logFile)
+		sctx, cancel := context.WithTimeout(ctx, 5*time.Minute+budget)
+		started, err = worker.StartWindowsVM(sctx, spec, logFile)
 		cancel()
+		errors.As(err, &setupErr)
 	} else {
 		body, _ := json.Marshal(spec)
 		var stderr bytes.Buffer
@@ -190,11 +201,33 @@ func (c *Coordinator) runWindowsVMJob(ctx context.Context, j model.Job, host mod
 		code, err = c.hub.Exec(ctx, host.Name, []string{"windows-vm", "start"}, bytes.NewReader(body), logFile, &stderr)
 		if err != nil && strings.Contains(err.Error(), "refused") {
 			c.tokens.drop(name)
+			if budget > 0 {
+				c.setSetupSec(j, 0)
+			}
 			return false // a worker from before ephemeral VMs: its SSH runner takes the job
 		}
+		started = parseWinVMStarted(stderr.String())
 		if err == nil && code != 0 {
-			err = errors.New(strings.TrimSpace(lastLines(stderr.String(), 3)))
+			err = errors.New(strings.TrimSpace(lastLines(withoutStartedLine(stderr.String()), 3)))
+			if code == worker.WinSetupExitCode || code == worker.WinSetupCachedExitCode {
+				msg := strings.TrimPrefix(err.Error(), "takt worker windows-vm start: ")
+				setupErr = &worker.WinSetupError{Cached: code == worker.WinSetupCachedExitCode, Project: j.Project}
+				err = errors.New(msg)
+			}
 		}
+	}
+	if budget > 0 {
+		j = c.setSetupSec(j, started.SetupSec)
+	}
+	if setupErr != nil {
+		cleanup()
+		reason := err.Error()
+		if !setupErr.Cached {
+			_, _ = c.addEvent(host.Name, WorkerEvent{Kind: "windows-setup", Text: fmt.Sprintf(
+				"%s on %s; its Windows jobs fail until takt.yml's windows or the Windows image changes (the log is job %s's)", reason, host.Name, j.ID)})
+		}
+		c.finishJob(j.ID, model.StateFailed, 1, 0, 0, 0, reason, "", host)
+		return true
 	}
 	if err != nil {
 		cleanup()
@@ -236,6 +269,41 @@ func (c *Coordinator) runWindowsVMJob(ctx context.Context, j model.Job, host mod
 	_ = logFile.Close()
 	c.attachAndFinish(j, vm, 0, capMem)
 	return true
+}
+
+// setSetupSec records how long j's project image took to build (or may
+// take, while it builds), which its timeout doesn't count, and returns j
+// with it.
+func (c *Coordinator) setSetupSec(j model.Job, sec float64) model.Job {
+	j.SetupSec = sec
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if cur, ok, _ := c.store.GetJob(j.ID); ok && cur.State == model.StateRunning && cur.Attempt() == j.Attempt() {
+		cur.SetupSec = sec
+		_ = c.store.SaveJob(cur)
+	}
+	return j
+}
+
+// parseWinVMStarted reads what `takt worker windows-vm start` reported.
+func parseWinVMStarted(stderr string) worker.WinVMStarted {
+	var s worker.WinVMStarted
+	for _, l := range strings.Split(stderr, "\n") {
+		if raw, ok := strings.CutPrefix(strings.TrimSpace(l), worker.WinVMStartedPrefix); ok {
+			_ = json.Unmarshal([]byte(raw), &s)
+		}
+	}
+	return s
+}
+
+func withoutStartedLine(stderr string) string {
+	var keep []string
+	for _, l := range strings.Split(stderr, "\n") {
+		if !strings.HasPrefix(strings.TrimSpace(l), worker.WinVMStartedPrefix) {
+			keep = append(keep, l)
+		}
+	}
+	return strings.Join(keep, "\n")
 }
 
 // stopWindowsVM has host destroy the VM of a job's attempt and delete its
@@ -461,8 +529,39 @@ func (c *Coordinator) windowsImageLease(from string, req worker.WinLeaseRequest,
 	case "ready":
 		_ = c.store.DismissEventsOf(from, "image")
 		return worker.WinLeaseReply{Action: "ok"}
+	case "project":
+		// A project's Windows image: pull it when another host shared it,
+		// else build it, and share it after when another host could use it.
+		if req.Key == "" {
+			return worker.WinLeaseReply{Action: "build"}
+		}
+		if c.registry != nil && c.registry.HasTag(worker.WinProjectRepo(req.Project), worker.WinProjectTag(req.Key, req.Arch)) {
+			return reply(worker.WinLeaseReply{Action: "pull", Tag: worker.WinProjectTag(req.Key, req.Arch)})
+		}
+		return worker.WinLeaseReply{Action: "build", Share: c.registry != nil && c.windowsVMHosts(from) > 0}
+	case "project-share":
+		switch {
+		case c.registry == nil:
+			return worker.WinLeaseReply{Action: "ok", Why: "the coordinator has no registry"}
+		case !c.registry.Fits(uint64(max(req.Size, 0))):
+			return worker.WinLeaseReply{Action: "ok", Why: "its registry's disk would go under its free-space reserve"}
+		}
+		return reply(worker.WinLeaseReply{Action: "ok", Share: true})
 	}
 	return worker.WinLeaseReply{Action: "ok"}
+}
+
+// windowsVMHosts counts the machines other than from that have Windows
+// VMs on: the hosts a project's Windows image is worth sharing with.
+func (c *Coordinator) windowsVMHosts(from string) int {
+	ms, _ := c.store.ListMachines()
+	n := 0
+	for _, m := range ms {
+		if m.Name != from && m.EphemeralJob == "" && m.WindowsVMsOn() && !m.Paused() {
+			n++
+		}
+	}
+	return n
 }
 
 // --- Events -------------------------------------------------------------

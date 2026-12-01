@@ -263,6 +263,9 @@ func spawnWindowsImageJob(dir string, args ...string) error {
 	cmdArgs := append([]string{"worker", "windows-image"}, args...)
 	if hasSystemdUser() {
 		unit := "takt-windows-image-" + args[0]
+		if args[0] == "share-project" && len(args) > 1 {
+			unit += "-" + sanitizeUnit(args[1]) // one a project image
+		}
 		sr := []string{"--user", "--quiet", "--collect",
 			"--unit=" + unit, "--slice=takt-jobs.slice",
 			"--property=RuntimeMaxSec=14400",
@@ -336,6 +339,13 @@ func removeWindowsImageIn(dir string) []string {
 					_, _ = virsh(ctx, "destroy", n)
 					lines = append(lines, "stopped "+n)
 				}
+			}
+		}
+		projects, _ := os.ReadDir(winProjectsDir(dir))
+		for _, e := range projects {
+			if n := winSetupPrefix + e.Name(); running[n] {
+				_, _ = virsh(ctx, "destroy", n)
+				lines = append(lines, "stopped "+n)
 			}
 		}
 		jobs, _ := os.ReadDir(filepath.Join(dir, "jobs"))

@@ -788,7 +788,11 @@ func (c *Coordinator) Submit(j model.Job) (model.Job, error) {
 	if j.DedupeKey == "" && j.Command != "" && j.GitCommit != "" {
 		feats := strings.Join(j.Needs.Features, ",")
 		envs := strings.Join(j.Env, "\x01")
-		sum := sha256.Sum256([]byte(j.Command + "\x00" + j.GitCommit + "\x00" + j.PrepareCmd + "\x00" + j.Canary + "\x00" + feats + "\x00" + envs))
+		key := j.Command + "\x00" + j.GitCommit + "\x00" + j.PrepareCmd + "\x00" + j.Canary + "\x00" + feats + "\x00" + envs
+		if j.WindowsDeclared() { // another Windows image is another run
+			key += "\x00" + j.WindowsSetup + "\x00" + strings.Join(j.WindowsEnv, "\x01")
+		}
+		sum := sha256.Sum256([]byte(key))
 		j.DedupeKey = hex.EncodeToString(sum[:8])
 	}
 	if machines, err := c.store.ListMachines(); err == nil {
@@ -863,7 +867,7 @@ func (c *Coordinator) scheduleTick() {
 	// Enforce timeouts from original StartedAt and drop running non-detached orphans across restarts.
 	var activeRunning []model.Job
 	for _, r := range running {
-		if r.TimeoutSec > 0 && !r.StartedAt.IsZero() && time.Since(r.StartedAt) > time.Duration(r.TimeoutSec)*time.Second {
+		if d := r.Deadline(); !d.IsZero() && time.Now().After(d) {
 			c.cancelLocked(r.ID, fmt.Sprintf("timeout after %ds", r.TimeoutSec), "infra")
 			continue
 		}
@@ -1073,6 +1077,9 @@ func (c *Coordinator) runJob(j model.Job, m model.Machine) {
 		BaseRef:       j.BaseRef,
 		BaseBranch:    j.BaseBranch,
 		PrepareCmd:    j.PrepareCmd,
+		WindowsSetup:  j.WindowsSetup,
+		WindowsEnv:    j.WindowsEnv,
+		Project:       j.Project,
 		Artifacts:     j.Artifacts,
 		Container:     j.Container,
 		CanaryVersion: j.Canary,
@@ -1199,8 +1206,7 @@ func (c *Coordinator) attachAndFinish(j model.Job, m model.Machine, offset int64
 	defer c.trackRun(j)()
 	var ctx context.Context
 	var cancel context.CancelFunc
-	if j.TimeoutSec > 0 && !j.StartedAt.IsZero() {
-		deadline := j.StartedAt.Add(time.Duration(j.TimeoutSec) * time.Second)
+	if deadline := j.Deadline(); !deadline.IsZero() {
 		if time.Now().After(deadline) {
 			c.stopOnWorker(m, j.ID)
 			c.finishJob(j.ID, model.StateFailed, 124, 0, 0, 0, fmt.Sprintf("timeout after %ds", j.TimeoutSec), "infra", m)
@@ -2199,6 +2205,12 @@ func shortRefusals(j model.Job, n model.Needs, machines []model.MachineStatus, u
 // featuresMatch says whether m has every feature asked for and denies none.
 func featuresMatch(m model.Machine, features []string) bool {
 	for _, req := range features {
+		if req == sched.WindowsNative {
+			if !sched.NativeWindows(m) {
+				return false
+			}
+			continue
+		}
 		if !m.HasFeature(req) {
 			return false
 		}
@@ -2270,7 +2282,7 @@ func explainRefusalsWhy(j model.Job, n model.Needs, machines []model.MachineStat
 		if why, ok := sched.GPUCapWait(all, n.Features); ok {
 			return why, ""
 		}
-		if why, ok := sched.WindowsVMWait(all, n.Features); ok {
+		if why, ok := sched.WindowsWait(all, j, n.Features); ok {
 			return why, ""
 		}
 		if len(n.Features) > 0 {

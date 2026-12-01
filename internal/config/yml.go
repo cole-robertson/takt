@@ -60,7 +60,7 @@ func LoadYAML(path string) (*Config, error) {
 		return cfg, nil
 	}
 	if root.Kind != yaml.MappingNode {
-		return nil, p.errf(root, "", "expected keys (image, prepare, secrets, jobs) at the top")
+		return nil, p.errf(root, "", "expected keys (image, prepare, secrets, windows, jobs) at the top")
 	}
 	for i := 0; i+1 < len(root.Content); i += 2 {
 		k, v := root.Content[i], root.Content[i+1]
@@ -83,6 +83,10 @@ func LoadYAML(path string) (*Config, error) {
 			}
 		case "jobs":
 			if cfg.Jobs, err = p.jobs(v); err != nil {
+				return nil, err
+			}
+		case "windows":
+			if cfg.Windows, err = p.windows(v); err != nil {
 				return nil, err
 			}
 		default:
@@ -236,6 +240,47 @@ func (p *ymlParser) secrets(n *yaml.Node, key string) (map[string]SecretSource, 
 	}
 	return out, nil
 }
+
+// windows takes setup (a PowerShell script, usually a | block) and env.
+func (p *ymlParser) windows(n *yaml.Node) (WindowsConfig, error) {
+	var w WindowsConfig
+	if isNull(n) {
+		return w, nil
+	}
+	if n.Kind != yaml.MappingNode {
+		return w, p.errf(n, "windows", "expected setup and env")
+	}
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		k, v := n.Content[i], n.Content[i+1]
+		key := "windows." + k.Value
+		switch k.Value {
+		case "setup":
+			if !isNull(v) && v.Kind != yaml.ScalarNode {
+				return w, p.errf(v, key, "expected a PowerShell script (setup: | with one command per line)")
+			}
+			w.Setup = strings.TrimSpace(v.Value)
+		case "env":
+			env, err := p.env(v, key)
+			if err != nil {
+				return w, err
+			}
+			for name := range env {
+				if !envNameRe.MatchString(name) {
+					return w, p.errf(v, key, "%q is not a variable name (letters, digits and _)", name)
+				}
+				if strings.EqualFold(name, "PATH") {
+					return w, p.errf(v, key, "PATH can't be set here; add to it in setup, which keeps what installers put on it")
+				}
+			}
+			w.Env = env
+		default:
+			p.unknown(key)
+		}
+	}
+	return w, nil
+}
+
+var envNameRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 func (p *ymlParser) jobs(n *yaml.Node) (map[string]Job, error) {
 	if isNull(n) {

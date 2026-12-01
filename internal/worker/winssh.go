@@ -334,7 +334,7 @@ func winJobScript(env []string, sub, prepare, cmdline string) string {
 	if prepare != "" {
 		fmt.Fprintf(&b, "$env:TAKT_PREPARE = %s\n", psQuote(prepare))
 		b.WriteString("cmd.exe --% /d /s /c \"%TAKT_PREPARE%\"\n")
-		b.WriteString("if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }\n")
+		b.WriteString("if ($LASTEXITCODE -ne 0) { Write-Output \"takt: prepare failed (exit $LASTEXITCODE)\"; exit $LASTEXITCODE }\n")
 	}
 	fmt.Fprintf(&b, "$env:TAKT_COMMAND = %s\n", psQuote(cmdline))
 	b.WriteString("cmd.exe --% /d /s /c \"%TAKT_COMMAND%\"\n")

@@ -45,6 +45,7 @@ const (
 	winJobPrefix   = "takt-winvm-"
 	winBuildPrefix = "takt-winbuild-" // the image build's VM
 	winCheckPrefix = "takt-wincheck-" // the build's test boot
+	winSetupPrefix = "takt-winsetup-" // a project image's setup VM
 
 	// winImageFormat changes when an image built by an older Takt can't
 	// serve jobs any more; such an image is rebuilt. 2: Windows 11 Pro, with
@@ -93,9 +94,17 @@ type winImage struct {
 	BootSec float64   `json:"boot_sec,omitempty"` // a clone's boot until SSH answers
 
 	Dir string `json:"-"`
+	// Disk is a project's image on this one (winproject.go): a qcow2
+	// overlay of its disk that job VMs boot from instead.
+	Disk string `json:"-"`
 }
 
-func (w winImage) disk() string { return filepath.Join(w.Dir, "disk.qcow2") }
+func (w winImage) disk() string {
+	if w.Disk != "" {
+		return w.Disk
+	}
+	return filepath.Join(w.Dir, "disk.qcow2")
+}
 func (w winImage) vars() string { return filepath.Join(w.Dir, "vars.fd") }
 func (w winImage) key() string  { return filepath.Join(w.Dir, "id_ed25519") }
 
@@ -620,6 +629,13 @@ type winVM struct {
 // dir. Its scope is in takt-jobs.slice, whose weights carry Interactive mode.
 // cdroms are discs it gets (a job's join disc).
 func startWinVM(ctx context.Context, img winImage, name, dir string, cores, memMB int, cdroms []string) (*winVM, error) {
+	return bootWinVM(ctx, img, name, dir, filepath.Join(dir, "disk.qcow2"), "unsafe", cores, memMB, cdroms)
+}
+
+// bootWinVM is startWinVM with the overlay at overlay (outside dir when it
+// should outlive the VM, as a project image's does) and the disk cache
+// given: "unsafe" for a job's throwaway disk, "writeback" for one kept.
+func bootWinVM(ctx context.Context, img winImage, name, dir, overlay, cache string, cores, memMB int, cdroms []string) (*winVM, error) {
 	ensureLibvirtSession()
 	_, _ = virsh(context.Background(), "destroy", name) // left by an earlier try
 	_ = os.RemoveAll(dir)
@@ -627,7 +643,6 @@ func startWinVM(ctx context.Context, img winImage, name, dir string, cores, memM
 		return nil, err
 	}
 	vm := &winVM{name: name, dir: dir}
-	overlay := filepath.Join(dir, "disk.qcow2")
 	if out, err := exec.CommandContext(ctx, "qemu-img", overlayArgs(img.disk(), overlay)...).CombinedOutput(); err != nil {
 		vm.stop()
 		return nil, fmt.Errorf("qemu-img: %v: %s", err, strings.TrimSpace(string(out)))
@@ -644,7 +659,7 @@ func startWinVM(ctx context.Context, img winImage, name, dir string, cores, memM
 			vm.stop()
 			return nil, err
 		}
-		d := winDomain{Name: name, Cores: cores, MemMB: memMB, Disk: overlay, DiskCache: "unsafe", Code: img.Code, Vars: vars, SSHPort: port, CDROMs: cdroms, DiskFirst: true}
+		d := winDomain{Name: name, Cores: cores, MemMB: memMB, Disk: overlay, DiskCache: cache, Code: img.Code, Vars: vars, SSHPort: port, CDROMs: cdroms, DiskFirst: true}
 		xmlPath := filepath.Join(dir, "domain.xml")
 		if err := os.WriteFile(xmlPath, []byte(d.XML()), 0o600); err != nil {
 			vm.stop()
@@ -699,6 +714,18 @@ func runWindowsJob(ctx context.Context, req ExecRequest, out io.Writer) ExecResu
 		return ExecResult{ExitCode: 1, InfraError: "this machine's Windows image isn't ready"}
 	}
 	markUsed(filepath.Join(dir, "last-used"))
+	if req.WindowsSetup != "" || len(req.WindowsEnv) > 0 {
+		pimg, _, err := ensureWinProjectImage(ctx, dir, *img, winProjectSpec{Project: req.Project, Setup: req.WindowsSetup, Env: req.WindowsEnv,
+			Host: tidyMachineName(), Cores: req.Cores, MemMB: req.MemMB}, out)
+		var se *WinSetupError
+		if errors.As(err, &se) {
+			return ExecResult{ExitCode: 1, FailReason: se.Error()}
+		}
+		if err != nil {
+			return ExecResult{ExitCode: 1, InfraError: "the project's Windows image: " + err.Error()}
+		}
+		img = &pimg
+	}
 	checkout, _, err := gitship.WorkerClone("", req.RepoID, req.RemoteGitURL, req.SnapshotRef, req.JobID)
 	if err != nil {
 		return ExecResult{ExitCode: 1, InfraError: "git checkout: " + err.Error()}

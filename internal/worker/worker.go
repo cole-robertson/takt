@@ -42,18 +42,23 @@ type ExecRequest struct {
 	Priority     model.Priority `json:"priority"`
 	// Interactive: someone uses this machine (its Interactive mode), so the job runs
 	// at the lowest CPU and IO priority and never slows them down.
-	Interactive   bool             `json:"interactive,omitempty"`
-	TimeoutSec    int              `json:"timeout_sec,omitempty"`
-	Env           []string         `json:"env,omitempty"`
-	SealedSecrets string           `json:"sealed_secrets,omitempty"` // NaCl sealed box to this worker's PubKey
-	RepoID        string           `json:"repo_id,omitempty"`
-	SnapshotRef   string           `json:"snapshot_ref,omitempty"`
-	BaseRef       string           `json:"base_ref,omitempty"`
-	BaseBranch    string           `json:"base_branch,omitempty"`
-	RemoteGitURL  string           `json:"remote_git_url,omitempty"`
-	PrepareCmd    string           `json:"prepare_cmd,omitempty"` // runs before the job, in its container or VM
-	Artifacts     []string         `json:"artifacts,omitempty"`   // globs a Windows VM job copies back before its VM goes
-	Container     *model.Container `json:"container,omitempty"`
+	Interactive   bool     `json:"interactive,omitempty"`
+	TimeoutSec    int      `json:"timeout_sec,omitempty"`
+	Env           []string `json:"env,omitempty"`
+	SealedSecrets string   `json:"sealed_secrets,omitempty"` // NaCl sealed box to this worker's PubKey
+	RepoID        string   `json:"repo_id,omitempty"`
+	SnapshotRef   string   `json:"snapshot_ref,omitempty"`
+	BaseRef       string   `json:"base_ref,omitempty"`
+	BaseBranch    string   `json:"base_branch,omitempty"`
+	RemoteGitURL  string   `json:"remote_git_url,omitempty"`
+	PrepareCmd    string   `json:"prepare_cmd,omitempty"` // runs before the job, in its container or VM
+	// What the project's Windows jobs need (takt.yml windows), for a
+	// Windows VM: it boots from the project's own image (winproject.go).
+	WindowsSetup string           `json:"windows_setup,omitempty"`
+	WindowsEnv   []string         `json:"windows_env,omitempty"`
+	Project      string           `json:"project,omitempty"`
+	Artifacts    []string         `json:"artifacts,omitempty"` // globs a Windows VM job copies back before its VM goes
+	Container    *model.Container `json:"container,omitempty"`
 	// Registry is how a job that can't use this machine's link config
 	// reaches the coordinator's registry: one on the coordinator's own
 	// machine, or in the Mac's Linux VM. Empty means the worker's link.
@@ -272,7 +277,15 @@ func RunExec(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 	if len(secretVals) > 0 && out != nil {
 		wrappedOut = &redactingWriter{dst: out, values: secretVals}
 	}
+	if req.PrepareCmd != "" && wrappedOut != nil {
+		watch := &prepareWatch{w: wrappedOut}
+		return watch.verdict(runExec(ctx, req, watch))
+	}
+	return runExec(ctx, req, wrappedOut)
+}
 
+// runExec is RunExec once the secrets are open: it picks the runner.
+func runExec(ctx context.Context, req ExecRequest, wrappedOut io.Writer) ExecResult {
 	if req.SnapshotRef != "" && req.RepoID != "" {
 		if req.Container != nil {
 			return runContainerJob(ctx, req, wrappedOut)

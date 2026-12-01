@@ -22,6 +22,9 @@ type Config struct {
 	// Jobs are takt.yml's named jobs, run with `takt run <name>`.
 	Jobs map[string]Job `toml:"-"`
 
+	// Windows is what the project's Windows jobs need (takt.yml only).
+	Windows WindowsConfig `toml:"-"`
+
 	// Files names the config files read, takt.yml first.
 	Files []string `toml:"-"`
 
@@ -39,6 +42,18 @@ type Config struct {
 type PrepareConfig struct {
 	Command string `toml:"command"`
 }
+
+// WindowsConfig is takt.yml's windows: what the project's Windows jobs
+// need. Setup is a PowerShell script Takt runs once in a fresh Windows VM
+// to make the project's Windows image; Env are variables every job in that
+// image gets (and the setup's steps too).
+type WindowsConfig struct {
+	Setup string
+	Env   map[string]string
+}
+
+// Declared says whether the project declares what its Windows jobs need.
+func (w WindowsConfig) Declared() bool { return w.Setup != "" || len(w.Env) > 0 }
 
 // retiredKeys described host jobs, which Takt no longer runs; takt.toml
 // files that still set them keep working.

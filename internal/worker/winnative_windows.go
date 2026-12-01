@@ -43,6 +43,18 @@ func runNativeWindowsJob(ctx context.Context, req ExecRequest, out io.Writer) Ex
 	fmt.Fprintf(out, "takt: running on Windows (%s)\n", formatMemCap(req.MemMB))
 	defer keepSystemAwake()()
 	runStart := time.Now()
+	if req.PrepareCmd != "" {
+		// Prepare runs first, as cmd.exe runs it; the job runs only if it passes.
+		fmt.Fprintf(out, "takt: preparing: %s\n", req.PrepareCmd)
+		pres := runCapped(ctx, jobObjectName(req.JobID, req.Attempt)+"-prepare", winCommandLine(req.PrepareCmd), dir, req.Env, req.MemMB, out)
+		if pres.ExitCode != 0 || pres.InfraError != "" {
+			if pres.InfraError == "" && pres.FailReason == "" {
+				fmt.Fprintln(out, prepareFailedLine(pres.ExitCode))
+			}
+			pres.PrepareSec, pres.RunSec = prepSec, time.Since(runStart).Seconds()
+			return pres
+		}
+	}
 	res := runCapped(ctx, jobObjectName(req.JobID, req.Attempt), winCommandLine(req.Command), dir, req.Env, req.MemMB, out)
 	res.PrepareSec, res.RunSec = prepSec, time.Since(runStart).Seconds()
 	return res

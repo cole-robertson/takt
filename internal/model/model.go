@@ -548,10 +548,12 @@ type Job struct {
 	GitCommit     string            `json:"git_commit,omitempty"`
 	RepoID        string            `json:"repo_id,omitempty"`
 	SnapshotRef   string            `json:"snapshot_ref,omitempty"`
-	BaseRef       string            `json:"base_ref,omitempty"`    // the default branch's commit, shipped beside the snapshot
-	BaseBranch    string            `json:"base_branch,omitempty"` // its name, e.g. main: checkouts get origin/<it>
-	PrepareCmd    string            `json:"prepare_cmd,omitempty"` // takt.yml prepare (or takt.toml [prepare]): runs before the job in its container or VM
-	Container     *Container        `json:"container,omitempty"`   // Set when the job runs in a Docker container
+	BaseRef       string            `json:"base_ref,omitempty"`      // the default branch's commit, shipped beside the snapshot
+	BaseBranch    string            `json:"base_branch,omitempty"`   // its name, e.g. main: checkouts get origin/<it>
+	PrepareCmd    string            `json:"prepare_cmd,omitempty"`   // takt.yml prepare (or takt.toml [prepare]): runs before the job in its container or VM
+	WindowsSetup  string            `json:"windows_setup,omitempty"` // takt.yml windows.setup: what the project's Windows image gets
+	WindowsEnv    []string          `json:"windows_env,omitempty"`   // takt.yml windows.env, as sorted NAME=value
+	Container     *Container        `json:"container,omitempty"`     // Set when the job runs in a Docker container
 	Artifacts     []string          `json:"artifacts,omitempty"`
 	Detached      bool              `json:"detached,omitempty"` // True for `takt submit`; false for waiting `takt run`
 	Canary        string            `json:"canary,omitempty"`   // run with this staged takt build (deploy canary)
@@ -599,13 +601,17 @@ type Job struct {
 	PeakCPUCores  float64           `json:"peak_cpu_cores,omitempty"`
 	ShipSec       float64           `json:"ship_sec,omitempty"`
 	PrepareSec    float64           `json:"prepare_sec,omitempty"`
-	RunSec        float64           `json:"run_sec,omitempty"`
-	SizingHint    string            `json:"sizing_hint,omitempty"`
-	AttachedTo    string            `json:"attached_to,omitempty"`
-	LogPath       string            `json:"log_path,omitempty"`
-	CreatedAt     time.Time         `json:"created_at"`
-	StartedAt     time.Time         `json:"started_at"`
-	EndedAt       time.Time         `json:"ended_at"`
+	// SetupSec is how long building the project's Windows image took (or,
+	// while it builds, the most it may take): the job's timeout doesn't
+	// count it.
+	SetupSec   float64   `json:"setup_sec,omitempty"`
+	RunSec     float64   `json:"run_sec,omitempty"`
+	SizingHint string    `json:"sizing_hint,omitempty"`
+	AttachedTo string    `json:"attached_to,omitempty"`
+	LogPath    string    `json:"log_path,omitempty"`
+	CreatedAt  time.Time `json:"created_at"`
+	StartedAt  time.Time `json:"started_at"`
+	EndedAt    time.Time `json:"ended_at"`
 }
 
 // Attempt numbers one run of the job: each infra retry and each trip back
@@ -620,6 +626,20 @@ func (j Job) Where() string {
 		return j.Machine
 	}
 	return j.Machine + " (" + j.VM + ")"
+}
+
+// WindowsDeclared says whether the job's project declares what its Windows
+// jobs need (takt.yml windows.setup or windows.env): such jobs run in a VM
+// from the project's own Windows image.
+func (j Job) WindowsDeclared() bool { return j.WindowsSetup != "" || len(j.WindowsEnv) > 0 }
+
+// Deadline is when the job times out: TimeoutSec after it started, not
+// counting the build of its project's Windows image. Zero means never.
+func (j Job) Deadline() time.Time {
+	if j.TimeoutSec <= 0 || j.StartedAt.IsZero() {
+		return time.Time{}
+	}
+	return j.StartedAt.Add(time.Duration(j.TimeoutSec)*time.Second + time.Duration(j.SetupSec*float64(time.Second)))
 }
 
 // UsageSummary returns a human-readable summary of what a finished job used vs what it asked.
@@ -657,8 +677,11 @@ func (j Job) UsageSummary() string {
 		dur := j.EndedAt.Sub(j.StartedAt).Seconds()
 		parts = append(parts, fmtDurShort(dur))
 	}
-	if j.ShipSec > 0 || j.PrepareSec > 0 || j.RunSec > 0 {
+	if j.ShipSec > 0 || j.SetupSec > 0 || j.PrepareSec > 0 || j.RunSec > 0 {
 		var phases []string
+		if j.SetupSec > 0 && !j.EndedAt.IsZero() {
+			phases = append(phases, "Windows image "+fmtDurShort(j.SetupSec))
+		}
 		if j.ShipSec > 0 {
 			phases = append(phases, "ship "+fmtDurShort(j.ShipSec))
 		}

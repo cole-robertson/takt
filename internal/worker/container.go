@@ -834,7 +834,7 @@ func runInContainer(ctx context.Context, req ExecRequest, repoRoot string, out i
 		// takt.toml's [prepare] runs in the container first, in the job's
 		// directory with its environment; the job runs only if it succeeds.
 		fmt.Fprintf(out, "takt: preparing: %s\n", req.PrepareCmd)
-		command = "(\n" + req.PrepareCmd + "\n) || { rc=$?; echo \"takt: prepare failed (exit $rc)\" >&2; exit $rc; }\n" + req.Command
+		command = posixPrepared(req.PrepareCmd, req.Command)
 	}
 	args = append(args, image, "sh", "-c", command)
 

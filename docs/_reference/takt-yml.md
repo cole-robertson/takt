@@ -67,8 +67,9 @@ Flags given on the command line win over the job's keys: `--mem`, `--cores`, `--
 | Key | Description |
 | :--- | :--- |
 | `image` | The image Linux jobs run in: an image (`ruby:3.4`, `ghcr.io/owner/ci:latest`), a Dockerfile path (`ci/Dockerfile`), or `.devcontainer`. Leave it out and Takt detects the `.devcontainer`, else a root `Dockerfile`. |
-| `prepare` | A command run before each job, where the job runs: inside its image or its macOS VM, never for `--here` or in a Windows VM. A failing prepare fails the job. |
+| `prepare` | A command run before each job, where the job runs: inside its image or its macOS VM, never for `--here` or in a Windows VM. It stops at its first failing command, and the job fails with "prepare failed (exit N)" without running. |
 | `secrets` | Secrets every job gets, as environment variables. See [Secrets](#secrets). |
+| `windows` | What the project's Windows jobs need: `setup`, a PowerShell script, and `env`. See [Windows jobs](#windows-jobs). |
 | `jobs` | Named jobs. Each is a command (`lint: bin/rubocop`) or a set of the keys below. |
 
 ## Job keys
@@ -88,6 +89,50 @@ Flags given on the command line win over the job's keys: `--mem`, `--cores`, `--
 | `artifacts` | Paths or globs copied back to the working directory after the job, one or a list. |
 
 Job names take letters, digits and `_ . : -`, starting with a letter or digit.
+
+## Windows jobs
+
+For Windows jobs, declare what they need in `takt.yml` under `windows`: Takt installs it once into the project's own Windows image, and every Windows job of the project starts from a fresh copy of it, the way a CI image has a project's tools.
+
+```yaml
+windows:
+  setup: |
+    winget install --id RubyInstallerTeam.RubyWithDevKit.3.4 -e --silent --accept-package-agreements --accept-source-agreements
+    gem install bundler
+  env:
+    RUBYOPT: -W0
+jobs:
+  test-windows:
+    run: bundle install && bundle exec rspec
+    runs-on: windows
+```
+
+| Key | Description |
+| :--- | :--- |
+| `setup` | A PowerShell script, one step a line (a step goes on over the next lines while a bracket or a here-string is open, or the line ends with `` ` ``, `|` or `,`). The steps run in order as the VM's administrator, in one PowerShell session: variables carry over, and `PATH` is read again from the registry after each step, so what one step installs is on the `PATH` of the next. A step fails when it throws or when its last program exits non-zero; the setup stops there. `winget` works as in a desktop session. |
+| `env` | Variables, `NAME: value`, set for the whole machine in the image: every job of the project has them, and so do the setup's steps. `PATH` is refused; add to it in `setup`, which keeps what installers put there. |
+
+- **When it is built:** the first Windows job of the project on a KVM host builds the image and waits for it, saying how far it is in its log: "building workstation's Windows image for ruby_llm (setup step 2 of 3): gem install bundler", and every 5 minutes on a long step. The job's timeout counts from when its own VM starts, never the build, which may take up to two hours. Later jobs start from the image at once. The setup VM gets 8 GB of memory when the host has it to spare, and the build needs 40 GB free in Takt's cache directory.
+- **What keys it:** a hash of `setup`, `env` and the fleet's Windows base image. Change any of them and the next job builds a new image; nothing else does, so a setup that installs "the latest" of something keeps the version it got until then.
+- **Sharing:** when more than one machine has Windows VMs on, the host that built it pushes it, compressed, to the coordinator's registry (when the registry's disk stays above its free-space reserve), and the other hosts download it instead of building it.
+- **A failing setup** fails the job with the setup's output in its log, and adds a line to the dashboard's event log. It isn't run again until `setup`, `env` or the base image changes: later jobs fail at once with the same log.
+- **Where they run:** the project's Windows jobs run only in VMs from its image, never on a Windows machine of the fleet that happens to have the tools (a job that passed there could fail in the VM). `--feature windows-native` (or `runs-on: windows-native`) runs a job on a Windows machine instead, as it is, without the setup.
+- **Cleanup:** an image unused for 30 days goes, and so does one made on a base image that was replaced, as the [disk policy](/machines/#disk) says.
+
+Build Tools for C and C++ (MSVC, for Rust and native extensions) install the same way. Rust finds them by itself; `cl` and `link` on `PATH` need Visual Studio's environment, which a last step can copy into the machine's:
+
+```yaml
+windows:
+  setup: |
+    winget install --id Microsoft.VisualStudio.2022.BuildTools -e --silent --accept-package-agreements --accept-source-agreements --override "--quiet --wait --norestart --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
+    git clone --depth 1 https://github.com/microsoft/vcpkg C:\vcpkg
+    C:\vcpkg\bootstrap-vcpkg.bat -disableMetrics
+    C:\vcpkg\vcpkg install glew:x64-windows-static
+    $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
+    cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object { if ($_ -match '^(PATH|INCLUDE|LIB|LIBPATH)=(.*)$') { [Environment]::SetEnvironmentVariable($Matches[1], $Matches[2], 'Machine') } }
+  env:
+    VCPKG_INSTALLATION_ROOT: C:\vcpkg
+```
 
 ## Secrets
 
@@ -114,7 +159,7 @@ takt: takt.yml:4: jobs.ios.runs-on: on:build-mac names a machine; say what the j
 
 ## `takt.toml`
 
-Projects with a [`takt.toml`](/takt-toml/) keep working unchanged. When a project has both, `takt.yml` wins key by key and `takt.toml` fills in the rest: the image (its `image` or `dockerfile`, as one choice), `[prepare]`, and each secret `takt.yml` doesn't name. Named jobs live only in `takt.yml`. Moving over is a few lines:
+Projects with a [`takt.toml`](/takt-toml/) keep working unchanged. When a project has both, `takt.yml` wins key by key and `takt.toml` fills in the rest: the image (its `image` or `dockerfile`, as one choice), `[prepare]`, and each secret `takt.yml` doesn't name. Named jobs and `windows` live only in `takt.yml`. Moving over is a few lines:
 
 ```toml
 dockerfile = "ci/Dockerfile"

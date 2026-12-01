@@ -37,6 +37,8 @@ type winImageConfig struct {
 	Architecture string   `json:"architecture"`
 	OS           string   `json:"os"`
 	Image        winImage `json:"image"`
+	// Project is set for a project's image: an overlay of Image's disk.
+	Project *winProjectImage `json:"project,omitempty"`
 }
 
 type ociDescriptor struct {
@@ -94,14 +96,14 @@ func (p *progressReader) Read(b []byte) (int, error) {
 
 // pushBlob uploads a file to base's registry (monolithic upload), unless
 // it is there already.
-func pushBlob(ctx context.Context, base, path, digest string, size int64, tell func(done, total int64)) error {
-	if resp, err := regDo(ctx, "HEAD", base+"/v2/"+WinImageRepo+"/blobs/"+digest, nil, 0, ""); err == nil {
+func pushBlob(ctx context.Context, base, repo, path, digest string, size int64, tell func(done, total int64)) error {
+	if resp, err := regDo(ctx, "HEAD", base+"/v2/"+repo+"/blobs/"+digest, nil, 0, ""); err == nil {
 		resp.Body.Close()
 		if resp.StatusCode == http.StatusOK {
 			return nil
 		}
 	}
-	resp, err := regDo(ctx, "POST", base+"/v2/"+WinImageRepo+"/blobs/uploads/", nil, 0, "")
+	resp, err := regDo(ctx, "POST", base+"/v2/"+repo+"/blobs/uploads/", nil, 0, "")
 	if err != nil {
 		return err
 	}
@@ -152,8 +154,20 @@ func regDo(ctx context.Context, method, url string, body io.Reader, size int64, 
 // pushWindowsImage uploads the image in dir (its disk already compressed
 // into share/) to base's registry under tag.
 func pushWindowsImage(ctx context.Context, base string, img winImage, shareDir, tag string, tell func(done, total int64)) error {
-	arch := strings.TrimPrefix(tag[strings.LastIndex(tag, "-"):], "-")
-	cfg, _ := json.Marshal(winImageConfig{Architecture: arch, OS: "windows", Image: img})
+	paths := map[string]string{}
+	for _, t := range winShareFiles {
+		paths[t] = filepath.Join(img.Dir, t)
+	}
+	paths["disk.qcow2"] = filepath.Join(shareDir, "disk.qcow2")
+	return pushWinArtifact(ctx, base, WinImageRepo, tag, winImageConfig{Image: img}, winShareFiles, paths, shareDir, tell)
+}
+
+// pushWinArtifact uploads files (titles, in order, from paths) and cfg as
+// tag of repo; the config file is written to shareDir first.
+func pushWinArtifact(ctx context.Context, base, repo, tag string, c winImageConfig, titles []string, paths map[string]string, shareDir string, tell func(done, total int64)) error {
+	c.Architecture = strings.TrimPrefix(tag[strings.LastIndex(tag, "-"):], "-")
+	c.OS = "windows"
+	cfg, _ := json.Marshal(c)
 	cfgPath := filepath.Join(shareDir, "config.json")
 	if err := os.WriteFile(cfgPath, cfg, 0o600); err != nil {
 		return err
@@ -164,11 +178,8 @@ func pushWindowsImage(ctx context.Context, base string, img winImage, shareDir, 
 	}
 	var files []file
 	var total, sent int64
-	for _, t := range winShareFiles {
-		p := filepath.Join(img.Dir, t)
-		if t == "disk.qcow2" {
-			p = filepath.Join(shareDir, t)
-		}
+	for _, t := range titles {
+		p := paths[t]
 		d, n, err := fileSHA256(p)
 		if err != nil {
 			return err
@@ -178,7 +189,7 @@ func pushWindowsImage(ctx context.Context, base string, img winImage, shareDir, 
 	}
 	m := ociManifest{SchemaVersion: 2, MediaType: ociManifestType, ArtifactType: winArtifactType}
 	for _, f := range files {
-		if err := pushBlob(ctx, base, f.path, f.digest, f.size, func(done, _ int64) {
+		if err := pushBlob(ctx, base, repo, f.path, f.digest, f.size, func(done, _ int64) {
 			if tell != nil {
 				tell(sent+done, total)
 			}
@@ -192,12 +203,12 @@ func pushWindowsImage(ctx context.Context, base string, img winImage, shareDir, 
 	if err != nil {
 		return err
 	}
-	if err := pushBlob(ctx, base, cfgPath, cd, cn, nil); err != nil {
+	if err := pushBlob(ctx, base, repo, cfgPath, cd, cn, nil); err != nil {
 		return err
 	}
 	m.Config = ociDescriptor{MediaType: winConfigType, Digest: cd, Size: cn}
 	body, _ := json.Marshal(m)
-	resp, err := regDo(ctx, "PUT", base+"/v2/"+WinImageRepo+"/manifests/"+tag, bytes.NewReader(body), int64(len(body)), ociManifestType)
+	resp, err := regDo(ctx, "PUT", base+"/v2/"+repo+"/manifests/"+tag, bytes.NewReader(body), int64(len(body)), ociManifestType)
 	if err != nil {
 		return err
 	}
@@ -213,8 +224,21 @@ func pushWindowsImage(ctx context.Context, base string, img winImage, shareDir, 
 // files as the artifact names them (the disk still compressed) and the
 // image's config.
 func pullWindowsImage(ctx context.Context, base, tag, vdir string, tell func(done, total int64)) (winImage, error) {
-	var img winImage
-	resp, err := regDo(ctx, "GET", base+"/v2/"+WinImageRepo+"/manifests/"+tag, nil, 0, "")
+	cfg, err := pullWinArtifact(ctx, base, WinImageRepo, tag, vdir, tell)
+	if err != nil {
+		return winImage{}, err
+	}
+	_ = os.Chmod(filepath.Join(vdir, "id_ed25519"), 0o600)
+	img := cfg.Image
+	img.Dir = vdir
+	return img, nil
+}
+
+// pullWinArtifact fetches tag of repo into vdir (the disk as
+// disk-shared.qcow2) and returns its config.
+func pullWinArtifact(ctx context.Context, base, repo, tag, vdir string, tell func(done, total int64)) (winImageConfig, error) {
+	var img winImageConfig
+	resp, err := regDo(ctx, "GET", base+"/v2/"+repo+"/manifests/"+tag, nil, 0, "")
 	if err != nil {
 		return img, err
 	}
@@ -228,7 +252,7 @@ func pullWindowsImage(ctx context.Context, base, tag, vdir string, tell func(don
 		return img, fmt.Errorf("%s isn't a Windows image", tag)
 	}
 	cfgPath := filepath.Join(vdir, "config.json")
-	if err := fetchBlob(ctx, base, m.Config, cfgPath, nil); err != nil {
+	if err := fetchBlob(ctx, base, repo, m.Config, cfgPath, nil); err != nil {
 		return img, err
 	}
 	var cfg winImageConfig
@@ -249,7 +273,7 @@ func pullWindowsImage(ctx context.Context, base, tag, vdir string, tell func(don
 			dst = filepath.Join(vdir, "disk-shared.qcow2")
 		}
 		base0 := got
-		if err := fetchBlob(ctx, base, l, dst, func(done, _ int64) {
+		if err := fetchBlob(ctx, base, repo, l, dst, func(done, _ int64) {
 			if tell != nil {
 				tell(base0+done, total)
 			}
@@ -258,15 +282,12 @@ func pullWindowsImage(ctx context.Context, base, tag, vdir string, tell func(don
 		}
 		got += l.Size
 	}
-	_ = os.Chmod(filepath.Join(vdir, "id_ed25519"), 0o600)
-	img = cfg.Image
-	img.Dir = vdir
-	return img, nil
+	return cfg, nil
 }
 
 // fetchBlob downloads one blob to dst and checks its digest.
-func fetchBlob(ctx context.Context, base string, d ociDescriptor, dst string, tell func(done, total int64)) error {
-	resp, err := regDo(ctx, "GET", base+"/v2/"+WinImageRepo+"/blobs/"+d.Digest, nil, 0, "")
+func fetchBlob(ctx context.Context, base, repo string, d ociDescriptor, dst string, tell func(done, total int64)) error {
+	resp, err := regDo(ctx, "GET", base+"/v2/"+repo+"/blobs/"+d.Digest, nil, 0, "")
 	if err != nil {
 		return err
 	}
