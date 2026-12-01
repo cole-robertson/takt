@@ -54,6 +54,10 @@ func PrepareWindows(out io.Writer) (restart bool) {
 	}
 	after := planWindowsPrep(readWindowsPrepState())
 	for _, st := range append(after.User, after.Admin...) {
+		if p.Restart {
+			fmt.Fprintf(out, "takt: not there until Windows restarts, or failed above: %s (%s)\n", st.What, st.Why)
+			continue
+		}
 		fmt.Fprintf(out, "takt: still missing: %s (%s)\n", st.What, st.Why)
 	}
 	for _, s := range after.Skip {
