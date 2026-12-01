@@ -3,7 +3,11 @@
 package worker
 
 import (
+	"bytes"
+	"context"
+	"os"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -54,6 +58,37 @@ func TestScopeArgsKeepAJobGoingAfterAnOOMKill(t *testing.T) {
 	}
 	if v := parseSystemdVersion("bash: systemd-run: not found"); v != 0 {
 		t.Fatalf("version %d", v)
+	}
+}
+
+// systemd-run (254 on) expands "$" in a scope's command itself; the job's
+// shell must get it as written.
+func TestScopeCommandKeepsDollarsForTheShell(t *testing.T) {
+	old := systemdVersion
+	defer func() { systemdVersion = old }()
+	systemdVersion = func() int { return 262 }
+	if got := scopeCommand(`echo ${#x} $1 $$`); got != `echo $${#x} $$1 $$$$` {
+		t.Fatalf("262: %q", got)
+	}
+	systemdVersion = func() int { return 253 }
+	if got := scopeCommand(`echo ${#x} $1 $$`); got != `echo ${#x} $1 $$` {
+		t.Fatalf("253: %q", got)
+	}
+}
+
+func TestExecPassesDollarsToTheShellUnderSystemd(t *testing.T) {
+	if !hasSystemdUser() {
+		t.Skip("jobs run in scopes only under systemd")
+	}
+	var out bytes.Buffer
+	res := Exec(context.Background(), ExecRequest{JobID: "dollar-test", WorkDir: t.TempDir(), MemMB: 256,
+		Command: `set -- one; x=abcd; echo "len=${#x} first=$1 pid=$$ home=$HOME"`}, &out)
+	if res.ExitCode != 0 {
+		t.Fatalf("got %+v: %s", res, out.String())
+	}
+	home, _ := os.UserHomeDir()
+	if !regexp.MustCompile(`len=4 first=one pid=[0-9]+ home=` + regexp.QuoteMeta(home) + `\n`).MatchString(out.String()) {
+		t.Fatalf("the shell didn't get the command as written: %q", out.String())
 	}
 }
 

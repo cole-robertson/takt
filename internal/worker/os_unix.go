@@ -181,7 +181,20 @@ func scopeArgs(req ExecRequest, unit string) []string {
 	if req.Interactive {
 		args = append(args, "nice", "-n", "19")
 	}
-	return append(args, "sh", "-c", req.Command)
+	return append(args, "sh", "-c", scopeCommand(req.Command))
+}
+
+// scopeCommand is a job's command as systemd-run passes it on. From 254
+// systemd-run --scope expands "${VAR}" and "$VAR" in it itself, against its
+// own environment: `${#x}` failed outright and `$HOME` lost to the
+// shell. "$$" is how systemd says "$", so every "$" is doubled. Before 254
+// a scope's command was passed on as it is, and doubling it would turn
+// "$x" into the shell's PID followed by "x".
+func scopeCommand(command string) string {
+	if systemdVersion() < 254 {
+		return command
+	}
+	return strings.ReplaceAll(command, "$", "$$")
 }
 
 // Exec runs a command in place, in one systemd scope capped at req.MemMB:
