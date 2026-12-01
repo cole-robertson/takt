@@ -12,6 +12,8 @@
 #   4. a reboot: the worker is up before anyone logs in
 #   5. the join line, for the whole machine (sudo), and takt remove
 #   6. takt uninstall leaves nothing
+#   7. the one-line installer's wizard installs for the whole machine by
+#      default (sudo once), and its uninstall leaves nothing
 #
 # $1 is the takt program for linux/amd64.
 set -u
@@ -114,6 +116,11 @@ vm status "$P takt status"
 # 3. Jobs: --here as the person, in their checkout; a container job as takt.
 vm here-job "$P cd ~/proj && takt run --here --name 'here as the person' -- sh -c 'echo here-user=\$(id -un) here-home=\$HOME'"
 expect here-job-as-person "here-user=ann"
+# One process of a --here job killed at its cap while the job goes on: the
+# worker finds the job's cgroup in the takt account's user manager.
+vm here-partial-oom "$P cd ~/proj && takt run --here --mem 128M --name 'partial oom' -- sh -c 'head -c 600M /dev/zero | tail -n 1 >/dev/null; echo partial-oom-survived'"
+expect here-oom-seen "killed at its memory cap"
+expect here-oom-job-went-on "partial-oom-survived"
 TAKT_UID=$(q 'id -u takt')
 vm container-job "$P mkdir -p ~/cproj && cd ~/cproj && git init -q 2>/dev/null; printf 'FROM debian:stable-slim\n' >Dockerfile && git add -A && git -c user.name=t -c user.email=t@example.invalid commit -qm c 2>/dev/null; takt run --name 'container as takt' --timeout 1800 -- sh -c 'echo container-uid=\$(id -u)'"
 expect container-job-as-takt "container-uid=$TAKT_UID"
@@ -149,6 +156,24 @@ fi
 vm uninstall "$P takt uninstall --remove-account"
 vm leftovers 'for p in /etc/takt /var/lib/takt /var/cache/takt /usr/local/lib/takt /usr/local/bin/takt /etc/sudoers.d/takt /etc/polkit-1/rules.d/50-takt.rules /etc/systemd/system/takt.service /etc/systemd/system/takt-worker.service /etc/systemd/system/takt.slice ~/.local/bin/takt; do [ -e "$p" ] || [ -L "$p" ] && echo "left: $p"; done; id takt 2>/dev/null && echo "left: the account"; pgrep -u takt >/dev/null 2>&1 && echo "left: processes of takt"; systemctl list-unit-files "takt*" --no-legend; true'
 case $OUT in *left:* | *takt*) rec nothing-left FAIL 0 "$(printf '%s' "$OUT" | tr '\n' ' ' | cut -c1-140)" ;; *) rec nothing-left ok 0 "" ;; esac
+
+# 7. The one-line installer on a machine with nothing of Takt's, as an agent
+# runs it (--coordinator --yes): its wizard says it installs for the whole
+# machine, asks for sudo once (passwordless here) and starts a fleet whose
+# services run as takt.
+mkdir -p "$W/rel" && cp dist/install.sh dist/takt_*_linux_amd64.tar.gz "$W/rel/"
+scp -r $(echo "$SSHOPTS" | sed 's/-p /-P /') "$W/rel" ann@127.0.0.1:/tmp/ >/dev/null
+vm wizard-install 'TAKT_FROM_DIR=/tmp/rel sh /tmp/rel/install.sh --coordinator --yes'
+expect wizard-explains "for the whole machine"
+expect wizard-summary "the account takt, from boot"
+vm wizard-services 'systemctl is-active takt.service takt-worker.service; ps -o user= -p "$(systemctl show -p MainPID --value takt-worker.service)"'
+expect wizard-worker-as-takt "takt"
+if waitfor 90 q "$P takt status | grep trialbox | grep -vq offline"; then rec wizard-machine-online ok 0 ""; else rec wizard-machine-online FAIL 0 "trialbox isn't online"; fi
+vm wizard-here-job "$P cd ~/proj && takt run --here --name 'after the wizard' -- sh -c 'echo wizard-user=\$(id -un)'"
+expect wizard-here-as-person "wizard-user=ann"
+vm wizard-uninstall "$P takt uninstall --remove-account"
+vm wizard-leftovers 'for p in /etc/takt /var/lib/takt /usr/local/lib/takt /etc/systemd/system/takt-worker.service; do [ -e "$p" ] && echo "left: $p"; done; id takt 2>/dev/null && echo "left: the account"; true'
+case $OUT in *left:*) rec wizard-nothing-left FAIL 0 "$(printf '%s' "$OUT" | tr '\n' ' ' | cut -c1-140)" ;; *) rec wizard-nothing-left ok 0 "" ;; esac
 
 kill "$(cat "$W/qemu.pid")" 2>/dev/null
 exit 0

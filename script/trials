@@ -254,6 +254,21 @@ daemons=$(sudo -n launchctl list | awk '$3 ~ /^now\.takt\./ { print $3 }' | tr '
 [ -z "$daemons" ] && rec leftover-daemons ok 0 "" || rec leftover-daemons FAIL 0 "$daemons"
 procs=$(ps -axo pid=,command= | grep -v grep | grep -E '/usr/local/lib/takt/|\.local/bin/takt ' | awk '{ print $1 }' | tr '\n' ' ')
 [ -z "$(echo $procs)" ] && rec leftover-processes ok 0 "" || rec leftover-processes FAIL 0 "pids $procs"
+
+# 6. The one-line installer on a Mac with nothing of Takt's, as an agent
+# runs it: its wizard installs for the whole machine (sudo once) and
+# starts a fleet whose daemons run as takt.
+step wizard-install env TAKT_FROM_DIR="$(pwd)/dist" sh dist/install.sh --coordinator --yes
+case $OUT in *"for the whole machine"*"the account takt, from boot"*) rec wizard-explains-and-summary ok 0 "" ;; *) rec wizard-explains-and-summary FAIL 0 "no explanation or summary of the whole-machine install" ;; esac
+PATH="/usr/local/bin:$PATH"; export PATH
+NAME=$(takt machines 2>/dev/null | awk 'NR == 1 { print $1 }')
+[ -n "$NAME" ] && takt machine set "$NAME" --macos off --linux-vm off >/dev/null 2>&1
+check wizard-daemons-as-takt "the worker daemon doesn't run as takt" sh -c 'ps -axo user=,command= | grep "/usr/local/lib/takt/takt worker serve" | grep -v grep | grep -q "^takt "'
+waitfor 60 sh -c "cd $HERE && takt run --here --name 'worker back' -- true" || true
+step wizard-here-job sh -c "cd $HERE && takt run --here --name 'after the wizard' -- sh -c 'echo wizard-user=\$(id -un)'"
+case $OUT in *"wizard-user=$ME"*) rec wizard-here-as-person ok 0 "" ;; *) rec wizard-here-as-person FAIL 0 "the job didn't run as $ME" ;; esac
+step wizard-uninstall sudo -n /usr/local/bin/takt uninstall --remove-account
+check wizard-nothing-left "the wizard's install left something" sh -c '! ls /Library/LaunchDaemons/now.takt.* /var/db/takt /etc/takt 2>/dev/null && ! id takt'
 rm -rf "$HERE"
 for p in $PIDS; do kill "$p" 2>/dev/null; done
 for f in "$LOGS"/*.log; do [ -f "$f" ] && { echo "-- $f"; tail -20 "$f" | sed 's/^/    | /'; }; done
@@ -364,7 +379,9 @@ waitfor 10 curl -fsS "http://127.0.0.1:$PORT/install.sh" || rec serve FAIL 0 "th
 
 # 2. Install and start a fleet, in one command, as an agent would:
 # curl -fsSL https://takt.now/install | sh -s -- --coordinator --yes
-install() { curl -fsSL "http://127.0.0.1:$PORT/install.sh" | TAKT_RELEASE_URL="http://127.0.0.1:$PORT" sh -s -- --coordinator --yes; }
+# This trial is the per-user install (--user): the *-system trials cover
+# the whole-machine one, the default where a service manager runs.
+install() { curl -fsSL "http://127.0.0.1:$PORT/install.sh" | TAKT_RELEASE_URL="http://127.0.0.1:$PORT" sh -s -- --coordinator --yes --user; }
 step install install
 SETUP_OUT=$OUT
 case $OS in
@@ -571,7 +588,7 @@ Start-Sleep 2
 # irm https://takt.now/install.ps1 | iex, starting a new fleet with no
 # questions, as an agent would: the wizard writes the PowerShell that
 # registers the tasks and the installer runs it, in two steps.
-Step 'install' { $env:TAKT_RELEASE_URL = "http://127.0.0.1:$port"; $env:TAKT_COORDINATOR = '1'; $env:TAKT_YES = '1'; Invoke-RestMethod "http://127.0.0.1:$port/install.ps1" | Invoke-Expression; Remove-Item env:TAKT_RELEASE_URL, env:TAKT_COORDINATOR, env:TAKT_YES }
+Step 'install' { $env:TAKT_RELEASE_URL = "http://127.0.0.1:$port"; $env:TAKT_COORDINATOR = '1'; $env:TAKT_YES = '1'; $env:TAKT_USER = '1'; Invoke-RestMethod "http://127.0.0.1:$port/install.ps1" | Invoke-Expression; Remove-Item env:TAKT_RELEASE_URL, env:TAKT_COORDINATOR, env:TAKT_YES, env:TAKT_USER }
 $bin = Join-Path $env:LOCALAPPDATA 'takt\bin'
 if ($Out -match 'Takt is set up on') { Rec 'summary' 'ok' 0 '' } else { Rec 'summary' 'FAIL' 0 'the wizard printed no summary' }
 Step 'version' { takt version }

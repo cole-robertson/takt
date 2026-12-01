@@ -230,6 +230,22 @@ if ($mp -match 'ProgramData\\takt') { $left += 'machine PATH' }
 if (@(Get-Process -Name takt, takt-worker -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$env:ProgramData\takt\*" }).Count -gt 0) { $left += 'processes' }
 Check 'nothing-left' ($left.Count -eq 0) ($left -join ', ')
 
+# 9. The one-line installer on a machine with nothing of Takt's, as an
+# agent runs it (irm .../install.ps1 | iex with TAKT_COORDINATOR and
+# TAKT_YES): its wizard installs Windows services for the whole machine.
+$env:TAKT_RELEASE_URL = "http://127.0.0.1:$port"; $env:TAKT_COORDINATOR = '1'; $env:TAKT_YES = '1'; $env:TAKT_SYSTEM_ACCOUNT = $account
+Step 'wizard-install' { Invoke-RestMethod "http://127.0.0.1:$port/install.ps1" | Invoke-Expression }
+Remove-Item env:TAKT_RELEASE_URL, env:TAKT_COORDINATOR, env:TAKT_YES, env:TAKT_SYSTEM_ACCOUNT
+Check 'wizard-explains-and-summary' ($Out -match 'for the whole machine' -and $Out -match 'the account \S+, from boot') 'no explanation or summary of the whole-machine install'
+$svc = Get-CimInstance Win32_Service -Filter "Name='takt-worker'"
+Check 'wizard-service-as-account' ($svc.StartName -eq ".\$account" -and $svc.State -eq 'Running') "takt-worker: $($svc.StartName), $($svc.State)"
+$takt = "$env:ProgramData\takt\bin\takt.exe"
+Check 'wizard-machine-online' (WaitFor 90 { ((& $takt status 2>$null | Out-String -Width 4096) -split "`n" | Where-Object { $_ -match '^  \S' -and $_ -notmatch 'offline|Here \(|queued|here ' }).Count -gt 0 }) 'no machine online after the wizard'
+Step 'wizard-uninstall-prints-line' { & $takt uninstall }
+$line = ($Out -split "`r?`n" | Where-Object { $_ -match 'Uninstall-TaktSystem' } | Select-Object -First 1)
+if ($line) { Set-Location $env:TEMP; Step 'wizard-uninstall' { Invoke-Expression $line.Trim() } } else { Rec 'wizard-uninstall' 'FAIL' 0 'takt uninstall printed no line' }
+Check 'wizard-nothing-left' (-not (Get-Service -Name takt-worker -ErrorAction SilentlyContinue) -and -not (Test-Path "$env:ProgramData\takt")) 'the wizard install left services or files'
+
 Stop-Process -Id $serve.Id -Force -ErrorAction SilentlyContinue
 Remove-LocalUser -Name $person -ErrorAction SilentlyContinue
 Write-Host 'trial: a reboot test is not possible in a job VM (the job ends with it); the services are automatic (delayed) and ran in session 0 with no one logged on'

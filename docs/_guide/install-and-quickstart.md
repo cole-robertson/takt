@@ -31,15 +31,17 @@ On Windows without Git, in PowerShell: `irm https://takt.now/install.ps1 | iex`.
 
 The installer puts `takt` in your user's directory with no administrator (`~/.local/bin`, or `%LOCALAPPDATA%\takt\bin` on Windows) and on your PATH, then asks a few questions:
 
-1. **Join or start.** It looks for a Takt fleet on your network (the coordinator advertises itself as `_takt._tcp`) and on your tailnet, and offers to join it, to start a new fleet on this machine, or to take a join code.
-2. **Approval.** Joining shows a short code, like `K7P-4QX`. Approve it on the coordinator's dashboard (a banner says "laptop wants to join") or there with `takt approve K7P-4QX`, after checking it is the code this machine shows. Nobody joins without that, and the machine pins the coordinator's key as a join line does.
-3. **This machine.** Its name, whether it runs the fleet's jobs, auto-sleep where it can be woken, and Interactive mode (on by default for laptops). It ends with a summary and the dashboard's address.
+1. **For the whole machine.** It says that Takt will run as a machine-level service (see [For the whole machine](#for-the-whole-machine)) and asks for an administrator once: sudo on Linux and macOS, one User Account Control prompt on Windows. Answer no, or pass `--user` (`TAKT_USER=1` for `install.ps1`), to install for you alone with no administrator.
+2. **Join or start.** It looks for a Takt fleet on your network (the coordinator advertises itself as `_takt._tcp`) and on your tailnet, and offers to join it, to start a new fleet on this machine, or to take a join code.
+3. **Approval.** Joining shows a short code, like `K7P-4QX`. Approve it on the coordinator's dashboard (a banner says "laptop wants to join") or there with `takt approve K7P-4QX`, after checking it is the code this machine shows. Nobody joins without that, and the machine pins the coordinator's key as a join line does.
+4. **This machine.** Its name, whether it runs the fleet's jobs, auto-sleep where it can be woken, and Interactive mode (on by default for laptops). It ends with a summary and the dashboard's address.
 
-Starting a new fleet makes this machine the coordinator: a user service (`systemd --user` with lingering on Linux, `launchd` on macOS, a Scheduled Task on Windows), the `takt.slice` slices that keep agent sessions safe from jobs on Linux, the agent skill, and this machine's own worker. On a Mac it installs Tart. On Windows it also installs what Windows jobs and VMs need, with one administrator step it explains first (see [Windows](/machines/#a-windows-machine-of-your-own)). On Linux without a systemd user manager (a container, or WSL without systemd) it says to keep `takt serve` running yourself, then to run `takt setup` again.
+Starting a new fleet makes this machine the coordinator: system services that start at boot (with `--user`, a user service: `systemd --user` with lingering on Linux, `launchd` on macOS, a Scheduled Task on Windows), the `takt.slice` slices that keep agent sessions safe from jobs on Linux, the agent skill, and this machine's own worker. On a Mac it installs Tart. On Windows it also installs what Windows jobs and VMs need, with one administrator step it explains first (see [Windows](/machines/#a-windows-machine-of-your-own)). On Linux without a systemd user manager (a container, or WSL without systemd) it says to keep `takt serve` running yourself, then to run `takt setup` again.
 
 For scripts and agents, with no questions: `curl -fsSL https://takt.now/install | sh -s -- --coordinator --yes` starts a fleet, and `sh -s -- --join <code>` joins with the code `takt join-command` prints on the coordinator (Windows: `$env:TAKT_JOIN = '<code>'` before `irm ... | iex`). `takt join-command` also prints a one-line installer that joins a headless or cloud machine over ssh.
 
 The coordinator listens on a Unix socket for the CLI and MCP, on port 7743 for workers, and serves a live dashboard on `http://127.0.0.1:7742`. Package managers: `brew install crmne/tap/takt` on macOS, `yay -S takt-bin` on Arch, and `.deb`, `.rpm` and `.apk` packages on the [GitHub releases](https://github.com/crmne/takt/releases) page; run `takt install-wizard` after them.
+
 ### For the whole machine
 
 By default Takt runs as a machine-level service, so a machine needs no login: reboot it and Takt is on, and headless boxes and cloud VMs just work.
@@ -47,12 +49,10 @@ By default Takt runs as a machine-level service, so a machine needs no login: re
 - A system account `takt` runs the services and the jobs, and owns Takt's state (`/var/lib/takt/state`), caches (`/var/cache/takt`) and programs (`/usr/local/lib/takt`, with `/usr/local/bin/takt` pointing there). Jobs never run as you, so a job can't read your home.
 - You (the person who ran the installer) are in the group `takt`. Your agents reach the coordinator over its socket as before; it lets you in by who you are, so even sessions started before the install work. A `--here` job runs as you, in your checkout (the installer adds a sudo rule for exactly that). Add someone else with `sudo takt system add-user <name>`.
 - On Linux, `takt.service` and `takt-worker.service` are system units in `takt.slice`. The jobs' own scopes and libvirt's session for Windows VMs live in the `takt` account's user manager, which runs from boot (it lingers), in its `takt-jobs.slice`; container jobs run in `takt-containers.slice`. Your agent sessions stay in your `takt-agents.slice`.
-- An existing per-user install of yours moves in place: its services stop and go, and its worker key, token, machine name, settings, the coordinator's database, the caches (when on the same disk) and the builds the coordinator serves move to the system folders. Let running jobs finish first (`takt drain`): a job that runs during the move loses its result.
+- An existing per-user install of yours stays as it is when the installer runs again; `sudo takt setup` (on Windows, the line `takt setup` prints) moves it in place: its services stop and go, and its worker key, token, machine name, settings, the coordinator's database, the caches (when on the same disk) and the builds the coordinator serves move to the system folders. Let running jobs finish first (`takt drain`): a job that runs during the move loses its result.
 - Updates work as before: the `takt` account owns its programs and replaces them with an atomic rename. Members of the group `takt` may deploy builds and restart Takt's services without a password.
 
-Without an administrator, `takt setup --user` (and `--user` at the end of the join line) sets Takt up for you alone, as before: user services with lingering on Linux, a launchd agent on macOS, Scheduled Tasks on Windows. Those start only once you have logged in (Linux: at boot, through lingering).
-
-## 2. Join your other machines
+Without an administrator, `--user` (on the installer, `takt setup` or the join line) sets Takt up for you alone, as before: user services with lingering on Linux, a launchd agent on macOS, Scheduled Tasks on Windows. Those start only once you have logged in (Linux: at boot, through lingering). A container without systemd gets that per-user install by itself.
 
 ## 2. Check the fleet
 

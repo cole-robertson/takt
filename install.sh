@@ -3,13 +3,16 @@
 # into your user's directory, with no administrator, and put it on your
 # PATH; then a short wizard on the terminal joins this machine to a fleet
 # it finds on the network (the fleet approves it by a code), or starts a
-# new fleet here.
+# new fleet here. The wizard installs Takt for the whole machine (its
+# services start at boot, as an account of their own), asking for an
+# administrator once; --user keeps it for you alone, with no administrator.
 #
 # Usage:
 #   curl -fsSL https://takt.now/install | sh
 #   curl -fsSL https://takt.now/install | sh -s -- --join <code>      # from takt join-command
 #   curl -fsSL https://takt.now/install | sh -s -- --coordinator --yes  # a new fleet, defaults
 #   curl -fsSL https://takt.now/install | sh -s -- --fleet <name> --yes # join the fleet found here (approve it there)
+#   curl -fsSL https://takt.now/install | sh -s -- --user ...           # for you alone, no administrator
 #   curl -fsSL https://takt.now/install | sh -s -- --no-wizard          # just install
 #   TAKT_VERSION, TAKT_RELEASE_URL, TAKT_FROM_DIR choose what to install.
 set -eu
@@ -26,11 +29,13 @@ while [ $# -gt 0 ]; do
       WIZARD_ARGS="$WIZARD_ARGS $1 $(sq "$2")"
       case $1 in --join | --fleet) ANSWERED=1 ;; esac
       shift 2 ;;
+    --user)
+      WIZARD_ARGS="$WIZARD_ARGS --user"; shift ;;
     --coordinator | --yes)
       WIZARD_ARGS="$WIZARD_ARGS $1"; ANSWERED=1; shift ;;
     --no-wizard) NO_WIZARD=1; shift ;;
     coordinator) WIZARD_ARGS="$WIZARD_ARGS --coordinator"; ANSWERED=1; shift ;; # an older spelling
-    *) echo "takt install: unknown argument $1 (--join <code>, --coordinator, --yes, --name <name>, --no-wizard)" >&2; exit 2 ;;
+    *) echo "takt install: unknown argument $1 (--join <code>, --coordinator, --yes, --name <name>, --user, --no-wizard)" >&2; exit 2 ;;
   esac
 done
 [ -n "${TAKT_JOIN:-}${TAKT_FLEET:-}${TAKT_COORDINATOR:-}${TAKT_YES:-}" ] && ANSWERED=1

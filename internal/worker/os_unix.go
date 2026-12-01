@@ -296,7 +296,7 @@ func Exec(ctx context.Context, req ExecRequest, out io.Writer) (result ExecResul
 	}
 	cg := ""
 	if scoped {
-		cg = cgroupPath(unit)
+		cg = scopeCgroup(unit)
 	}
 	cg = jobCgroupDir(unit, cg)
 	ooms := watchOOMKills(func() string { return cg }, req.MemMB, out)
@@ -423,6 +423,24 @@ func parseSystemdVersion(out string) int {
 // scope's (scoped, "" without one); tests point it at a fake tree.
 var jobCgroupDir = func(unit, scoped string) string { return scoped }
 
+// scopeCgroup is the cgroup of the scope unit, in the user manager the
+// worker starts its scopes in: its own, or, on a system install, the takt
+// account's (the worker runs as that account, with its runtime directory),
+// as the manager itself says once the scope is up; cgroupPath's layout
+// when it can't tell yet.
+func scopeCgroup(unit string) string {
+	for i := 0; i < 10; i++ {
+		out, err := exec.Command("systemctl", "--user", "show", "-p", "ControlGroup", "--value", unit+".scope").Output()
+		if cg := strings.TrimSpace(string(out)); err == nil && strings.HasPrefix(cg, "/") {
+			return filepath.Join("/sys/fs/cgroup", cg)
+		}
+		time.Sleep(50 * time.Millisecond) // systemd-run is still making it
+	}
+	return cgroupPath(unit)
+}
+
+// cgroupPath is where the scope unit's cgroup is in this user's manager,
+// which is the takt account's on a system install (the worker's uid).
 func cgroupPath(unit string) string {
 	uid := os.Getuid()
 	return fmt.Sprintf("/sys/fs/cgroup/user.slice/user-%d.slice/user@%d.service/takt.slice/takt-jobs.slice/%s.scope", uid, uid, unit)
