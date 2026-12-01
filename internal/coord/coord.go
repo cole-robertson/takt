@@ -10,11 +10,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -110,6 +112,8 @@ type Coordinator struct {
 	interactiveFn     func(ctx context.Context, m model.Machine, on bool) error // tests replace applying Interactive mode on a machine
 	capabilitiesFn    func(ctx context.Context, m model.Machine, caps worker.Capabilities) error
 	draining          bool
+	pairs             pairings // machines asking to join through the installer (pair.go)
+	drainGen          int      // which drain draining belongs to, so an old one's timer lifts nothing newer
 	stopping          bool
 	startedAt         time.Time
 	reapInterval      time.Duration
@@ -588,12 +592,26 @@ func (c *Coordinator) Submit(j model.Job) (model.Job, error) {
 		j.DedupeKey = hex.EncodeToString(sum[:8])
 	}
 	if machines, err := c.store.ListMachines(); err == nil {
+		if err := refusePin(machines, j); err != nil {
+			return j, err
+		}
 		// A job nothing can ever run is refused, not queued forever.
 		if why := RefuseImpossible(machines, j); why != "" {
 			return j, errors.New(why)
 		}
 		if why := sched.RefuseOversized(machines, j); why != "" {
 			return j, errors.New(why)
+		}
+		// Nor one whose secrets no machine that can run it can open.
+		if len(j.SecretNames) > 0 && !j.Here {
+			probe := j
+			probe.SealedFor = slices.Sorted(maps.Keys(j.SealedSecrets))
+			if probe.SealedFor == nil {
+				probe.SealedFor = []string{}
+			}
+			if why := unsealedWhy(machines, probe, true); why != "" {
+				return j, errors.New(why)
+			}
 		}
 	}
 	j.CreatedAt = now
@@ -705,6 +723,20 @@ func (c *Coordinator) scheduleTick() {
 		realQueued = append(realQueued, j)
 	}
 
+	// A job with secrets runs only where a box of them was sealed to; when
+	// none of those machines can ever run it, it fails now, not waits.
+	c.sealedForLocked(realQueued)
+	placeable := realQueued[:0]
+	for _, j := range realQueued {
+		_, kept := c.sealedSecrets[j.ID]
+		if why := unsealedWhy(machines, j, kept); why != "" {
+			c.failUnplaceableLocked(j, why)
+			continue
+		}
+		placeable = append(placeable, j)
+	}
+	realQueued = placeable
+
 	now := time.Now()
 	actions := sched.Plan(sched.Snapshot{
 		Now:        now,
@@ -811,13 +843,19 @@ func (c *Coordinator) runJob(j model.Job, m model.Machine) {
 
 	c.mu.Lock()
 	var sealed string
-	if sm, ok := c.sealedSecrets[j.ID]; ok {
+	sm, kept := c.sealedSecrets[j.ID]
+	if kept {
 		sealed = sm[m.Name]
 	}
 	c.mu.Unlock()
 
 	if len(j.SecretNames) > 0 && sealed == "" {
 		msg := fmt.Sprintf("secret %s missing after coordinator restart; resubmit", strings.Join(j.SecretNames, ", "))
+		if kept {
+			// Its boxes are here, but none for this machine's key.
+			msg = fmt.Sprintf("secret %s has no copy sealed for %s (only for %s); resubmit",
+				strings.Join(j.SecretNames, ", "), m.Name, strings.Join(slices.Sorted(maps.Keys(sm)), ", "))
+		}
 		_, _ = fmt.Fprintln(logFile, "takt:", msg)
 		c.finishJob(j.ID, model.StateLost, 1, 0, 0, 0, msg, "infra", m)
 		return
@@ -1057,15 +1095,17 @@ func (c *Coordinator) completeJobExecution(ctx context.Context, j model.Job, m m
 		c.handleInfraFailure(cur, m, res.InfraError, res.PeakMemMB)
 		return
 	}
-	if res.PrepareSec > 0 || res.CheckoutSec > 0 || res.RunSec > 0 || res.SidecarPeakMB > 0 {
+	if res.PrepareSec > 0 || res.CheckoutSec > 0 || res.RunSec > 0 || res.SidecarPeakMB > 0 || res.OOMKills != cur.OOMKills {
 		if latest, ok, _ := c.store.GetJob(j.ID); ok {
 			latest.SidecarPeakMB = res.SidecarPeakMB
 			latest.PrepareSec = res.PrepareSec
 			latest.CheckoutSec = res.CheckoutSec
 			latest.RunSec = res.RunSec
+			latest.OOMKills = res.OOMKills
 			_ = c.store.SaveJob(latest)
 		}
 	}
+	cur.OOMKills = res.OOMKills
 	if res.ExitCode == 0 {
 		if len(j.Artifacts) > 0 {
 			if collected, aerr := c.collectArtifacts(ctx, m, j); aerr != nil {
@@ -1074,7 +1114,14 @@ func (c *Coordinator) completeJobExecution(ctx context.Context, j model.Job, m m
 				_, _ = fmt.Fprintf(logFile, "\ntakt: collected %d artifact(s): %s\n", len(collected), strings.Join(collected, ", "))
 			}
 		}
-		c.finishJob(j.ID, model.StateDone, 0, res.PeakMemMB, res.AvgCPUCores, res.PeakCPUCores, "", "", m)
+		peak := res.PeakMemMB
+		if res.OOMKills > 0 && capMem > peak {
+			// It passed with processes killed at its cap: it needed the
+			// cap and more, so its run teaches sizing that, and the next
+			// one gets more.
+			peak = capMem
+		}
+		c.finishJob(j.ID, model.StateDone, 0, peak, res.AvgCPUCores, res.PeakCPUCores, "", "", m)
 		return
 	}
 	if strings.HasPrefix(res.FailReason, "killed: memory cap ") {
@@ -1153,8 +1200,12 @@ func (c *Coordinator) handleInfraFailure(j model.Job, m model.Machine, reason st
 		hasAlternative := false
 		if machines, merr := c.store.ListMachines(); merr == nil {
 			n := sched.EffectiveNeeds(j, nil)
+			c.mu.Lock()
+			probe := []model.Job{j} // only where a box of its secrets is
+			c.sealedForLocked(probe)
+			c.mu.Unlock()
 			for _, cand := range machines {
-				if sched.MachineFitsStatic(cand, j, n, now) {
+				if sched.MachineFitsStatic(cand, probe[0], n, now) {
 					hasAlternative = true
 					break
 				}
@@ -1353,6 +1404,7 @@ func (c *Coordinator) Status() (model.StatusSummary, error) {
 	p50, p90, waste, dedupeHits, _ := c.store.ComputeMetrics(time.Now().Add(-24 * time.Hour))
 
 	c.mu.Lock()
+	c.sealedForLocked(queued) // their wait reasons name machines without their secrets
 	draining := c.draining
 	held := make(map[string]string, len(c.held))
 	for k, v := range c.held {
@@ -1427,6 +1479,7 @@ func (c *Coordinator) Status() (model.StatusSummary, error) {
 		WasteHours:         waste,
 		DedupeHits:         dedupeHits,
 		Events:             events,
+		Pairs:              pairsForStatus(c.PendingPairs()),
 	}, nil
 }
 
@@ -1542,7 +1595,7 @@ func (c *Coordinator) addRoutes(mux *http.ServeMux, remote bool) {
 				name = from
 			}
 			if name == "" {
-				http.Error(w, "name the machine (takt stop-using <machine>)", 400)
+				http.Error(w, "name the machine (takt machine set <machine> --jobs off)", 400)
 				return
 			}
 			if !onlyItself(w, r, name) {
@@ -1562,8 +1615,39 @@ func (c *Coordinator) addRoutes(mux *http.ServeMux, remote bool) {
 		writeJSON(w, ms, err)
 	}))
 	mux.HandleFunc("POST /join-command", withVersion(admin(func(w http.ResponseWriter, r *http.Request) {
-		lines, err := c.JoinCommand()
-		writeJSON(w, map[string]any{"line": lines.Sh, "windows_line": lines.PowerShell, "hosts": linkHosts()}, err)
+		var opts JoinOptions
+		if r.ContentLength != 0 {
+			if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&opts); err != nil && !errors.Is(err, io.EOF) {
+				http.Error(w, err.Error(), 400)
+				return
+			}
+		}
+		lines, err := c.JoinCommand(opts)
+		// not_used and host echo what the line does, so a client can tell
+		// a coordinator from before them, which ignores both.
+		writeJSON(w, map[string]any{"line": lines.Sh, "windows_line": lines.PowerShell, "hosts": joinHosts(opts), "not_used": opts.NotUsed, "host": opts.Host}, err)
+	})))
+	// Machines asking to join through the installer: list them, and approve
+	// or deny one by its code (takt approve, takt deny).
+	mux.HandleFunc("GET /pairs", withVersion(admin(func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, c.PendingPairs(), nil)
+	})))
+	mux.HandleFunc("POST /pairs/{code}/{decision}", withVersion(admin(func(w http.ResponseWriter, r *http.Request) {
+		d := r.PathValue("decision")
+		if d != "approve" && d != "deny" {
+			http.NotFound(w, r)
+			return
+		}
+		out, err := c.DecidePair(r.PathValue("code"), d == "approve")
+		writeJSON(w, out, err)
+	})))
+	mux.HandleFunc("POST /join-code", withVersion(admin(func(w http.ResponseWriter, r *http.Request) {
+		var opts JoinOptions
+		if r.ContentLength != 0 {
+			_ = json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&opts)
+		}
+		code, err := c.JoinCode(opts)
+		writeJSON(w, map[string]string{"code": code}, err)
 	})))
 	mux.HandleFunc("POST /join-self", withVersion(admin(func(w http.ResponseWriter, r *http.Request) {
 		cfg, err := c.joinSelf(r.URL.Query().Get("name"))
@@ -1638,20 +1722,33 @@ func (c *Coordinator) addRoutes(mux *http.ServeMux, remote bool) {
 	mux.HandleFunc("POST /drain", withVersion(admin(func(w http.ResponseWriter, r *http.Request) {
 		c.mu.Lock()
 		c.draining = true
+		c.drainGen++
+		gen := c.drainGen
 		c.mu.Unlock()
-		// Wait until all running jobs finish (or client disconnects).
+		// Wait until all running jobs finish. Someone who gives up waiting
+		// (the client went away) gets the queue back at once; once drained,
+		// a restart is expected within DrainHold, else jobs start again.
 		for {
 			running, _ := c.store.ListJobsByStates(model.StateRunning)
 			if len(running) == 0 {
+				go c.liftDrainAfter(gen, DrainHold)
 				writeJSON(w, map[string]string{"status": "drained"}, nil)
 				return
 			}
 			select {
 			case <-r.Context().Done():
+				c.liftDrain(gen, "the drain was given up before it finished")
 				return
 			case <-time.After(1 * time.Second):
 			}
 		}
+	})))
+	mux.HandleFunc("POST /drain/cancel", withVersion(admin(func(w http.ResponseWriter, r *http.Request) {
+		c.mu.Lock()
+		gen := c.drainGen
+		c.mu.Unlock()
+		c.liftDrain(gen, "takt drain --cancel")
+		writeJSON(w, map[string]string{"status": "running"}, nil)
 	})))
 	mux.HandleFunc("GET /jobs/{id}/wait", withVersion(func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
@@ -1722,4 +1819,32 @@ func newJobID() string {
 	var b [4]byte
 	_, _ = rand.Read(b[:])
 	return fmt.Sprintf("%s-%s", time.Now().Format("20060102-150405"), hex.EncodeToString(b[:]))
+}
+
+// DrainHold is how long a drained coordinator waits for the restart it was
+// drained for before it starts jobs again by itself: a drain nothing
+// followed (a deploy that stopped at its canary) must not hold the queue.
+var DrainHold = 10 * time.Minute
+
+func (c *Coordinator) liftDrainAfter(gen int, d time.Duration) {
+	select {
+	case <-c.stopCh:
+	case <-time.After(d):
+		c.liftDrain(gen, fmt.Sprintf("no restart came within %s of the drain", d))
+	}
+}
+
+// liftDrain lets the coordinator start jobs again, when drain gen is still
+// the current one.
+func (c *Coordinator) liftDrain(gen int, why string) {
+	c.mu.Lock()
+	lift := c.draining && c.drainGen == gen
+	if lift {
+		c.draining = false
+	}
+	c.mu.Unlock()
+	if lift {
+		fmt.Fprintf(os.Stderr, "takt: starting jobs again (%s)\n", why)
+		c.triggerTick()
+	}
 }

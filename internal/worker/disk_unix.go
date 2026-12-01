@@ -5,7 +5,6 @@ package worker
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -14,11 +13,13 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
+	"takt.now/takt/internal/model"
 	"takt.now/takt/internal/paths"
 )
 
@@ -355,20 +356,117 @@ func isTaktVolume(v dVolume) bool {
 
 func (e *tidyEnv) steps() []tidyStep {
 	var steps []tidyStep
+	if e.docker != nil && e.ownedVM {
+		// In a VM Takt owns, the build cache is Takt's too, and the most
+		// expendable: it goes first, by the rules, not as a last resort.
+		steps = append(steps, tidyStep{"build cache", e.vmBuildCacheItems})
+	}
 	if e.docker != nil {
 		steps = append(steps,
 			tidyStep{"images", e.imageItems},
 			tidyStep{"containers", e.containerItems},
 			tidyStep{"volumes", e.orphanVolumeItems})
 	}
+	if e.docker != nil && e.ownedVM {
+		steps = append(steps, tidyStep{"other images", e.vmOtherImageItems}, tidyStep{"other volumes", e.vmOtherVolumeItems})
+	}
 	steps = append(steps, tidyStep{"checkouts", e.checkoutItems}, tidyStep{"caches", e.cacheItems})
 	if e.vmImages != nil {
 		steps = append(steps, tidyStep{"VM images", func(ctx context.Context) []tidyItem { return e.vmImages(e, ctx) }})
 	}
-	if e.docker != nil {
+	if e.docker != nil && !e.ownedVM {
 		steps = append(steps, tidyStep{"build cache", e.buildCacheItems}) // the last resort
 	}
 	return steps
+}
+
+// vmBuildCacheItems: in a VM Takt owns, build cache unused for
+// buildCacheMaxAge goes on every pass, and under pressure what no build
+// used for recentlyUsed goes too.
+func (e *tidyEnv) vmBuildCacheItems(context.Context) []tidyItem {
+	prune := func(age time.Duration) func(context.Context) error {
+		return func(ctx context.Context) error { return e.docker.PruneBuildCache(ctx, age) }
+	}
+	return []tidyItem{
+		{what: "build cache unused for 7 days", kind: tidyVMBuildCache, disk: e.dockerDisk, expired: true, remove: prune(buildCacheMaxAge)},
+		{what: "build cache unused for 3 hours", kind: tidyVMBuildCache, disk: e.dockerDisk, used: e.now.Add(-recentlyUsed), remove: prune(recentlyUsed)},
+	}
+}
+
+// vmOtherImageItems: in a VM Takt owns, the images no job made by name
+// (the bases builds pulled) are Takt's too. Untagged ones no container uses
+// go on every pass; tagged ones only under pressure, least recently
+// pulled first (Docker keeps no last use, and a base's creation date is
+// its publisher's, not when it came here).
+func (e *tidyEnv) vmOtherImageItems(ctx context.Context) []tidyItem {
+	imgs, err := e.docker.Images(ctx)
+	if err != nil {
+		return nil
+	}
+	ctrs, err := e.docker.Containers(ctx)
+	if err != nil {
+		return nil
+	}
+	used := map[string]bool{}
+	for _, c := range ctrs {
+		used[c.ImageID] = true
+	}
+	var out []tidyItem
+	for _, im := range imgs {
+		if used[im.ID] || im.Labels["takt.repo"] != "" || im.Labels["takt.user-of"] != "" || slices.ContainsFunc(im.Tags, isTaktImageRef) {
+			continue
+		}
+		when := latest(im.LastTag, im.Created, lastUsed(imageUseMarker(e.root, im.ID)))
+		if e.now.Sub(when) < recentlyUsed {
+			continue
+		}
+		if len(im.Tags) == 0 {
+			id := im.ID
+			out = append(out, tidyItem{what: "untagged image " + shortID(id), kind: tidyImages, disk: e.dockerDisk, used: when, expired: true,
+				remove: func(ctx context.Context) error { return e.docker.RemoveImage(ctx, id) }})
+			continue
+		}
+		for _, ref := range im.Tags {
+			ref := ref
+			out = append(out, tidyItem{what: "image " + ref, kind: tidyImages, disk: e.dockerDisk, used: when,
+				remove: func(ctx context.Context) error { return e.docker.RemoveImage(ctx, ref) }})
+		}
+	}
+	return out
+}
+
+var anonymousVolumeRe = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// vmOtherVolumeItems: in a VM Takt owns, volumes no container mounts that
+// aren't one of Takt's by name. An anonymous one (a container's VOLUME left
+// behind) goes after orphanGrace; a named one after projectCacheMaxAge, or
+// sooner under pressure.
+func (e *tidyEnv) vmOtherVolumeItems(ctx context.Context) []tidyItem {
+	vols, err := e.docker.Volumes(ctx)
+	if err != nil {
+		return nil
+	}
+	ctrs, err := e.docker.Containers(ctx)
+	if err != nil {
+		return nil
+	}
+	mounted := mountedVolumes(ctrs)
+	var out []tidyItem
+	for _, v := range vols {
+		if mounted[v.Name] || isTaktVolume(v) {
+			continue
+		}
+		age := e.now.Sub(v.Created)
+		anon := anonymousVolumeRe.MatchString(v.Name)
+		if (anon && age < orphanGrace) || (!anon && age < recentlyUsed) {
+			continue
+		}
+		name := v.Name
+		out = append(out, tidyItem{what: "volume " + name, kind: tidyOrphans, disk: e.dockerDisk, used: v.Created,
+			expired: anon || age > projectCacheMaxAge,
+			remove:  func(ctx context.Context) error { return e.docker.RemoveVolume(ctx, name) }})
+	}
+	return out
 }
 
 // buildCacheItems: Docker's build cache is shared with every build on the
@@ -768,7 +866,7 @@ func neededTartImages() []string {
 // (its Docker and caches) by the same rules, when the VM is running; it
 // never starts it. Tests replace it.
 var linuxVMTidy = func(ctx context.Context) (string, error) {
-	if !linuxVMRunning() || !linuxVMAnswers(ctx) {
+	if !linuxVMRunning(ctx) {
 		return "", errVMNotRunning
 	}
 	// A pass counts as a job, so the idle check leaves the VM up meanwhile.
@@ -780,12 +878,41 @@ var linuxVMTidy = func(ctx context.Context) (string, error) {
 		_ = os.Remove(mark)
 		touchLinuxVMActive()
 	}()
-	cmd := exec.CommandContext(ctx, tartBin(), "exec", LinuxVMName, vmTaktBin, "worker", "tidy-disk")
+	cmd := exec.CommandContext(ctx, tartBin(), "exec", LinuxVMName, vmTaktBin, "worker", "tidy-disk", "--vm")
 	out, err := cmd.Output()
 	return string(out), err
 }
 
-var errVMNotRunning = errors.New("the Linux VM isn't running")
+// linuxVMRunning says whether the Mac's Linux VM is up and answers.
+func linuxVMRunning(ctx context.Context) bool {
+	return linuxVMProcessUp() && linuxVMAnswers(ctx)
+}
+
+// readVMDiskNow reads the Mac's Linux VM's Docker disk, when it runs.
+func readVMDiskNow(ctx context.Context) (free, size uint64, err error) {
+	if runtime.GOOS != "darwin" || tartBin() == "" || !linuxVMRunning(ctx) {
+		return 0, 0, errVMNotRunning
+	}
+	out, err := vmExec(ctx, LinuxVMName, vmDFCommand)
+	if err != nil {
+		return 0, 0, err
+	}
+	free, size, ok := parseDF(out)
+	if !ok {
+		return 0, 0, fmt.Errorf("df said %q", lastLines(out, 1))
+	}
+	return free, size, nil
+}
+
+// vmDiskGrowFix says how to give the Mac's Linux VM a bigger disk. Takt
+// does it by itself when the VM next starts while the Mac has room
+// (growLinuxVMDisk); this is the command for when it hasn't.
+func vmDiskGrowFix(d model.VMDisk) string {
+	if runtime.GOOS != "darwin" {
+		return ""
+	}
+	return fmt.Sprintf("tart stop %s; tart set %s --disk-size %d", LinuxVMName, LinuxVMName, grownDiskGB(int((d.SizeBytes+(1<<30)-1)>>30)))
+}
 
 // tidyElsewhere tidies what this machine runs jobs in besides itself: a
 // Mac's Linux VM.
@@ -798,36 +925,27 @@ func tidyElsewhere(ctx context.Context, log io.Writer) tidyReport {
 
 // dockerDiskShort says whether Docker's disk has less than keepFreePercent free.
 func dockerDiskShort(ctx context.Context) bool {
+	free, size, ok := dockerDiskSpace(ctx)
+	return ok && free*100 < size*keepFreePercent
+}
+
+// dockerDiskSpace is the free and total bytes of Docker's disk, on Linux.
+func dockerDiskSpace(ctx context.Context) (free, size uint64, ok bool) {
 	if runtime.GOOS != "linux" {
-		return false
+		return 0, 0, false
 	}
 	dir, err := docker(ctx, "info", "--format", "{{.DockerRootDir}}")
 	if err != nil {
-		return false
+		return 0, 0, false
 	}
-	free, size, _, ok := statDisk(strings.TrimSpace(dir))
-	return ok && free*100 < size*keepFreePercent
+	free, size, _, ok = statDisk(strings.TrimSpace(dir))
+	return free, size, ok
 }
 
 // tidyInLinuxVM runs the VM's pass and reads what it freed.
 func tidyInLinuxVM(ctx context.Context, log io.Writer) tidyReport {
 	out, err := linuxVMTidy(ctx)
-	if err != nil {
-		if !errors.Is(err, errVMNotRunning) {
-			fmt.Fprintf(log, "takt: couldn't tidy the Linux VM's disk: %s\n", lastLines(err.Error(), 1))
-		}
-		return tidyReport{}
-	}
-	var rep tidyReport
-	lines := strings.Split(strings.TrimSpace(out), "\n")
-	if json.Unmarshal([]byte(lines[len(lines)-1]), &rep) != nil {
-		fmt.Fprintln(log, "takt: the Linux VM's takt didn't say what it freed")
-		return tidyReport{}
-	}
-	if t := rep.total(); t > 0 {
-		fmt.Fprintf(log, "takt: freed %d MB in the Linux VM\n", t>>20)
-	}
-	return rep
+	return readVMTidy(out, err, log)
 }
 
 // --- Passes -----------------------------------------------------------------
@@ -837,7 +955,7 @@ func tidyInLinuxVM(ctx context.Context, log io.Writer) tidyReport {
 // cache dir and `docker system df`), which the hourly pass does.
 func newTidyEnv(ctx context.Context, root string, measure bool) *tidyEnv {
 	disks := diskSet{}
-	e := &tidyEnv{now: time.Now(), root: root, jobs: filepath.Dir(JobRuntimeDir("job", 0)), cacheDisk: disks.at("the cache disk", root)}
+	e := &tidyEnv{now: time.Now(), root: root, jobs: filepath.Dir(JobRuntimeDir("job", 0)), cacheDisk: disks.at("the cache disk", root), ownedVM: ownedVM}
 	if runtime.GOOS == "linux" {
 		if dir, err := docker(ctx, "info", "--format", "{{.DockerRootDir}}"); err == nil {
 			e.docker = dockerCLI{}

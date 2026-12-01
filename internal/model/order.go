@@ -21,7 +21,7 @@ func MachineGroup(state string) int {
 	return 4
 }
 
-// SortMachines puts machines in the order takt status, takt machines and
+// SortMachines puts machines in the order takt status and
 // the dashboard list them: by group, then in order, the order someone set
 // by dragging them on the dashboard. Machines order doesn't name come after
 // the ones it does, the coordinator's own machine first, then by name.

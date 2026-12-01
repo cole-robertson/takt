@@ -1,20 +1,39 @@
 #!/usr/bin/env sh
 # Install takt on Linux, macOS or Windows (in Git Bash), amd64 or arm64,
 # into your user's directory, with no administrator, and put it on your
-# PATH. Then run takt setup on the machine that will run the coordinator;
-# other machines join with the line takt join-command prints there.
+# PATH; then a short wizard on the terminal joins this machine to a fleet
+# it finds on the network (the fleet approves it by a code), or starts a
+# new fleet here.
 #
 # Usage:
 #   curl -fsSL https://takt.now/install | sh
-#   curl -fsSL https://takt.now/install | TAKT_VERSION=0.1.0 sh
-#   curl -fsSL https://takt.now/install | TAKT_RELEASE_URL=http://mirror/takt sh
-#   TAKT_FROM_DIR=./dist sh install.sh
+#   curl -fsSL https://takt.now/install | sh -s -- --join <code>      # from takt join-command
+#   curl -fsSL https://takt.now/install | sh -s -- --coordinator --yes  # a new fleet, defaults
+#   curl -fsSL https://takt.now/install | sh -s -- --fleet <name> --yes # join the fleet found here (approve it there)
+#   curl -fsSL https://takt.now/install | sh -s -- --no-wizard          # just install
+#   TAKT_VERSION, TAKT_RELEASE_URL, TAKT_FROM_DIR choose what to install.
 set -eu
 
-case "${1:-}" in
-  ""|coordinator) ;;
-  *) echo "takt install: unknown argument $1 (usage: sh install.sh)" >&2; exit 2 ;;
-esac
+# sq quotes a value for the shell, for the wizard's command line.
+sq() { printf "'%s'" "$(printf %s "$1" | sed "s/'/'\\\\''/g")"; }
+WIZARD_ARGS=""
+NO_WIZARD=${TAKT_NO_WIZARD:-}
+ANSWERED=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --join | --fleet | --name | --jobs | --auto-sleep | --interactive)
+      [ $# -ge 2 ] || { echo "takt install: $1 needs a value" >&2; exit 2; }
+      WIZARD_ARGS="$WIZARD_ARGS $1 $(sq "$2")"
+      case $1 in --join | --fleet) ANSWERED=1 ;; esac
+      shift 2 ;;
+    --coordinator | --yes)
+      WIZARD_ARGS="$WIZARD_ARGS $1"; ANSWERED=1; shift ;;
+    --no-wizard) NO_WIZARD=1; shift ;;
+    coordinator) WIZARD_ARGS="$WIZARD_ARGS --coordinator"; ANSWERED=1; shift ;; # an older spelling
+    *) echo "takt install: unknown argument $1 (--join <code>, --coordinator, --yes, --name <name>, --no-wizard)" >&2; exit 2 ;;
+  esac
+done
+[ -n "${TAKT_JOIN:-}${TAKT_FLEET:-}${TAKT_COORDINATOR:-}${TAKT_YES:-}" ] && ANSWERED=1
 
 case "$(uname -s)" in
   Linux) OS=linux ;;
@@ -122,11 +141,39 @@ case ":${PATH}:" in
     ;;
 esac
 
-# The installer only installs the program: setting up the coordinator
-# (services, slices, skills) is takt setup's job, and you decide which
-# machine runs it.
-echo ""
-echo "Next:"
-echo "  On the machine that will run the coordinator: ${TAKT} setup"
-echo "  To join this machine to a coordinator instead: run takt join-command there,"
-echo "  then run the line it prints here."
+# The wizard: join a fleet or start one. It reads the terminal even when
+# this script comes through a pipe; with no terminal (an agent, a script)
+# it runs only when told what to do (--join, --coordinator, --yes).
+BIN="${INSTALL_DIR}/${EXE}"
+run_wizard() {
+  if [ -n "$ANSWERED" ]; then
+    eval "\"\$BIN\" install-wizard $WIZARD_ARGS \"\$@\"" </dev/null
+  else
+    eval "\"\$BIN\" install-wizard $WIZARD_ARGS \"\$@\"" </dev/tty
+  fi
+}
+if [ -n "$NO_WIZARD" ] || { [ -z "$ANSWERED" ] && ! (: </dev/tty) 2>/dev/null; }; then
+  echo ""
+  echo "Next: run ${TAKT} install-wizard on a terminal to join a fleet or start one;"
+  echo "or, from an agent: curl -fsSL https://takt.now/install | sh -s -- --join <code> (takt join-command prints one)."
+  exit 0
+fi
+if [ "$OS" = windows ]; then
+  # takt.exe registers no Scheduled Task itself: it writes the PowerShell
+  # that does, and a new fleet takes a second step once its coordinator runs.
+  SCRIPT="$TMPDIR/tasks.ps1"
+  set +e
+  run_wizard --script "$(cygpath -w "$SCRIPT")"
+  rc=$?
+  set -e
+  [ -s "$SCRIPT" ] && powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$SCRIPT")"
+  if [ "$rc" = 10 ]; then
+    rm -f "$SCRIPT"
+    run_wizard --continue --script "$(cygpath -w "$SCRIPT")"
+    [ -s "$SCRIPT" ] && powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$SCRIPT")"
+  elif [ "$rc" != 0 ]; then
+    exit "$rc"
+  fi
+  exit 0
+fi
+run_wizard

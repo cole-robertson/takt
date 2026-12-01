@@ -24,7 +24,9 @@ import (
 //     Sleep's place while asleep), Interactive, then the ⋯ menu button; "Can't
 //     auto-sleep" as a small label that opens a card with each fix, Copy and
 //     Check again; none of the sleep controls on the coordinator's machine;
-//     a machine not used says "not used" on its row, never "stopped since"
+//     a machine not used says "not used" on its row, never "stopped since";
+//     a cloud VM's card says only that Wake-on-LAN can't wake it, with no
+//     fix and no Check again, and it shows no Interactive setup note
 //   - the ⋯ menu under the machine's head: Run jobs here, Containers, and
 //     only the VM settings the machine can have, as toggles
 //     where the machine can't have them; a toggle asks the coordinator,
@@ -101,7 +103,9 @@ func TestDashboardMobileNoHorizontalOverflow(t *testing.T) {
 	studio := model.Machine{
 		Name: "mac-studio", OS: "darwin", Arch: "arm64", Cores: 12, MemTotalMB: 32768, MemAvailMB: 28000,
 		Online: true, LastProbeAt: now,
-		Power: &power.Info{CanSuspend: true, Reason: "it reaches the LAN through a USB adapter", Fix: "plug the cable into the built-in port"},
+		// Its Linux VM's disk is nearly full: the row says so.
+		VMDisks: []model.VMDisk{{Name: "Linux VM", FreeBytes: 3 << 30, SizeBytes: 108 << 30, At: now}},
+		Power:   &power.Info{CanSuspend: true, Reason: "it reaches the LAN through a USB adapter", Fix: "plug the cable into the built-in port"},
 		Readiness: []model.ReadyItem{
 			{What: "macOS image", Detail: "downloading 45% of 27.1 GB", Percent: 45, Blocking: true},
 			{What: "macOS Xcode image", Detail: "waiting to download"},
@@ -141,6 +145,14 @@ func TestDashboardMobileNoHorizontalOverflow(t *testing.T) {
 			SuspendFix: power.PolkitSuspendRule("dev")},
 	}
 	_ = c.store.UpsertMachine(thinkpad)
+	// A cloud VM that joined not used: nobody sits at it and no magic
+	// packet wakes it, so it gets none of the desktop advice.
+	_ = c.store.UpsertMachine(model.Machine{
+		Name: "vps", OS: "linux", Arch: "amd64", Cores: 2, MemTotalMB: 3789, MemAvailMB: 3300, PausedSince: now.Add(-5 * time.Minute),
+		Online: true, LastProbeAt: now, Headless: true, Features: []string{"linux", "amd64", "docker"},
+		Docker: &model.DockerEngine{Platform: "linux/amd64", CPUs: 2, MemMB: 3789, Compose: true},
+		Power:  &power.Info{Virtual: "kvm", Reason: power.CloudVMReason},
+	})
 
 	_ = c.store.SaveJob(model.Job{
 		ID: "20261129-033000-run1", Project: "webapp", Kind: "Web app: system tests, shard 1/2",
@@ -245,7 +257,7 @@ func TestDashboardMobileNoHorizontalOverflow(t *testing.T) {
 		}
 		theme := r.URL.Query().Get("theme")
 		view := r.URL.Query().Get("view")
-		src := fmt.Sprintf("/?theme=%s&view=%s&expand=local,gpu-box&log=open&nosse=1&power=thinkpad&menu=gpu-box", theme, view)
+		src := fmt.Sprintf("/?theme=%s&view=%s&expand=local,gpu-box&log=open&nosse=1&power=thinkpad,vps&menu=gpu-box", theme, view)
 		html := fmt.Sprintf(`<!doctype html><html><body style="margin:0"><iframe id="f" src="%s" style="width:%spx;height:900px;border:0"></iframe><script>
 document.getElementById('f').addEventListener('load', () => {
   setTimeout(async () => {
@@ -319,6 +331,17 @@ document.getElementById('f').addEventListener('load', () => {
       })(),
       keepOK: !!scope('laptop') && !!scope('laptop').querySelector('.strip .keep') && !scope('gpu-box').querySelector('.strip .keep'),
       powerOK: cardOK(scope('thinkpad'), head('thinkpad')),
+      vmDiskOK: (() => {
+        const tag = head('mac-studio') && head('mac-studio').querySelector('.vm-disk-tag');
+        return shown(tag) && tag.textContent === 'Linux VM 2%% free' && !head('gpu-box').querySelector('.vm-disk-tag');
+      })(),
+      vmOK: (() => {
+        const s = scope('vps'), card = s && s.querySelector('.power-card');
+        const items = card ? [...card.querySelectorAll('.pc-item')] : [];
+        return shown(card) && items.length === 1 && /A cloud VM can't be woken by Wake-on-LAN\./.test(items[0].textContent)
+          && !card.querySelector('pre') && !card.querySelector('[data-check-again]')
+          && !/setup-interactive/.test(s.textContent);
+      })(),
       stats: gpuStats ? text(gpuStats) : 'missing',
       statesOK: !!scope('mac-studio').querySelector('.dot.warn') && /45%%/.test(scope('mac-studio').textContent)
         && /needs setup|Docker/.test(scope('laptop').textContent)
@@ -565,6 +588,8 @@ type layoutResult struct {
 	PausedOK     bool   `json:"pausedOK"`
 	KeepOK       bool   `json:"keepOK"`
 	PowerOK      bool   `json:"powerOK"`
+	VMOK         bool   `json:"vmOK"`
+	VMDiskOK     bool   `json:"vmDiskOK"`
 	Stats        string `json:"stats"`
 	StatesOK     bool   `json:"statesOK"`
 	GPURows      int    `json:"gpuRows"`
@@ -687,6 +712,8 @@ func measure(t *testing.T, chromeBin, base, view string, width int, theme string
 	check(m.PausedOK, "stopped thinkpad has no paused dot, says \"stopped since\", or shows jobs")
 	check(m.KeepOK, "the laptop's strips don't hatch what Interactive mode keeps, or gpu-box's do")
 	check(m.PowerOK, "thinkpad's Can't auto-sleep card isn't under its head with both problems, their fixes, Copy and Check again")
+	check(m.VMDiskOK, "mac-studio's row doesn't say \"Linux VM 2%% free\", or gpu-box's says something")
+	check(m.VMOK, "vps's card doesn't say only that a cloud VM can't be woken by Wake-on-LAN, or offers a fix, Check again or Interactive setup")
 	check(m.StatesOK, "getting ready, needs setup, asleep, offline since or waiting for login isn't shown")
 	check(m.HoverOK, "hovering a segment didn't highlight just its row")
 

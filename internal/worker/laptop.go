@@ -18,6 +18,9 @@ var (
 // shows a laptop's battery as /sys/class/power_supply/BAT*; macOS lists an
 // InternalBattery in pmset (Apple Silicon model names like Mac14,2 don't say
 // MacBook). The answer doesn't change while the worker runs.
+// IsLaptop is isLaptop, for the installer's wizard.
+func IsLaptop() bool { return isLaptop() }
+
 func isLaptop() bool {
 	laptopOnce.Do(func() {
 		switch runtime.GOOS {

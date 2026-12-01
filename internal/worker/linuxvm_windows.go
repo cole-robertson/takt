@@ -459,3 +459,49 @@ func stopWSLJob(jobID string) {
 	}
 	_, _ = wslRun(context.Background(), time.Minute, wslExecArgs(wslUser, "/usr/local/bin/takt", "worker", "stop", jobID)...)
 }
+
+// wslTidy has the takt in Takt's WSL distro tidy the distro's disk by the
+// rules for a VM Takt owns, when the distro runs; it never starts it.
+// Tests replace it.
+var wslTidy = func(ctx context.Context) (string, error) {
+	if !fileExists(wslExe()) || !wslDistroRunning(ctx) {
+		return "", errVMNotRunning
+	}
+	// A pass counts as a job, so the idle check leaves the distro up meanwhile.
+	jobs := filepath.Join(linuxVMStateDir(), "jobs")
+	_ = os.MkdirAll(jobs, 0o755)
+	mark := filepath.Join(jobs, "disk-tidy")
+	_ = os.WriteFile(mark, []byte(strconv.Itoa(os.Getpid())), 0o644)
+	defer func() {
+		_ = os.Remove(mark)
+		touchLinuxVMActive()
+	}()
+	out, err := wslCmd(ctx, wslExecArgs(wslUser, "/usr/local/bin/takt", "worker", "tidy-disk", "--vm")...).Output()
+	return decodeWSLOutput(out), err
+}
+
+// readVMDiskNow reads the distro's Docker disk, when it runs.
+func readVMDiskNow(ctx context.Context) (free, size uint64, err error) {
+	if !fileExists(wslExe()) || !wslDistroRunning(ctx) {
+		return 0, 0, errVMNotRunning
+	}
+	out, code := wslRun(ctx, time.Minute, wslExecArgs(wslUser, "/bin/sh", "-c", vmDFCommand)...)
+	free, size, ok := parseDF(out)
+	if code != 0 || !ok {
+		return 0, 0, fmt.Errorf("df in the distro: %s", lastLines(out, 1))
+	}
+	return free, size, nil
+}
+
+// vmDiskGrowFix says how to give the distro a bigger disk: WSL grows its
+// virtual disk by itself up to its maximum, which --resize raises (WSL 2.5
+// or later); a full Windows drive needs room on the drive instead.
+func vmDiskGrowFix(d model.VMDisk) string {
+	return fmt.Sprintf("wsl --manage %s --resize %dGB", LinuxVMName, grownDiskGB(int((d.SizeBytes+(1<<30)-1)>>30)))
+}
+
+// grownDiskGB is the size a VM disk of cur GB grows to: half again, in
+// steps of 10 GB.
+func grownDiskGB(cur int) int {
+	return (cur*3/2 + 9) / 10 * 10
+}

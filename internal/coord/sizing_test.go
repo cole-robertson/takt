@@ -26,7 +26,8 @@ func TestUnsizedJobsStayUnsizedAndReserveWhatHistoryShows(t *testing.T) {
 	}{{0.2, 40, 0, 0, "failed"}, {504, 11341, 7.5, 11.0, "done"}, {621, 13170, 7.4, 10.5, "done"}} {
 		_ = c.store.RecordRun(store.Run{Project: "zapfast", Kind: "ZapFast: full checks before push", Machine: "gpubox", DurationSec: r.dur, PeakMemMB: r.peak, AvgCores: r.avg, PeakCores: r.pk, Outcome: r.outcome, At: now})
 	}
-	j, err := c.Submit(model.Job{Command: "true", Kind: "ZapFast: full checks before push", Project: "zapfast", PinMachine: "none"})
+	_ = c.store.UpsertMachine(model.Machine{Name: "spare"}) // offline: the job stays queued
+	j, err := c.Submit(model.Job{Command: "true", Kind: "ZapFast: full checks before push", Project: "zapfast", PinMachine: "spare"})
 	if err != nil {
 		t.Fatal(err)
 	}

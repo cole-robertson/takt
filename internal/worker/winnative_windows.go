@@ -141,7 +141,7 @@ func runCapped(ctx context.Context, name, cmdline, dir string, env []string, mem
 	case waitErr = <-done:
 	case <-capHit:
 		hit = true
-		fmt.Fprintf(w, "\ntakt: the job reached its memory cap %s; stopping it\n", formatMemCap(memMB))
+		fmt.Fprintf(w, "\ntakt: a process in this job hit its memory cap (%s); stopping the job\n", formatMemCap(memMB))
 		_ = windows.TerminateJobObject(job, 1)
 		waitErr = <-done
 	case <-ctx.Done():
@@ -160,10 +160,12 @@ func runCapped(ctx context.Context, name, cmdline, dir string, env []string, mem
 		res.ExitCode, res.InfraError = 1, waitErr.Error()
 	}
 	if hit {
+		// Reported as a kill at the cap, as on Linux: the job is stopped,
+		// and the coordinator retries it with more memory.
 		if res.ExitCode == 0 {
 			res.ExitCode = 1
 		}
-		res.FailReason = fmt.Sprintf("killed: memory cap %s reached", formatMemCap(memMB))
+		settleOOMKills(&res, 1, memMB, w)
 	}
 	return res
 }

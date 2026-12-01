@@ -3,6 +3,8 @@ package worker
 import (
 	"fmt"
 	"os"
+
+	"takt.now/takt/internal/model"
 )
 
 // RunCLI is `takt worker <command>`: the worker service and the processes
@@ -38,8 +40,8 @@ func RunCLI(args []string) int {
 		return runPushImage(args[1])
 	case "vm-container": // inside a Mac's Linux VM
 		return runVMContainer()
-	case "tidy-disk": // inside a Mac's Linux VM
-		return runTidyDiskCLI()
+	case "tidy-disk": // inside a Mac's Linux VM or a Windows machine's WSL distro
+		return runTidyDiskCLI(args[1:])
 	case "windows-image":
 		return runWindowsImageCLI(args[1:])
 	case "windows-run":
@@ -49,6 +51,11 @@ func RunCLI(args []string) int {
 		return 0
 	case "sleep": // Windows: suspends, in a process apart from the worker (sleep_windows.go)
 		return suspendNow()
+	case "version": // older workers check a fetched canary build with it
+		fmt.Println(model.BuildVersion)
+		return 0
+	case "refresh-probe-cache": // older workers' leftover: the probe needs no cache now
+		return 0
 	}
 	fmt.Fprintf(os.Stderr, "takt worker: unknown command %q\n", args[0])
 	return 2

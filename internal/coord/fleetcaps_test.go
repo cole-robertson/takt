@@ -85,7 +85,7 @@ func TestFleetCapabilitiesAcrossAMixedFleet(t *testing.T) {
 		}
 	}
 	if r := routeOn(any, "laptop"); r == nil || r.Reason != "not used for jobs" || !r.AskUser || r.Setting != "" ||
-		!strings.HasPrefix(r.Command, "takt use-again laptop") || !strings.Contains(r.Command, "Run jobs here") {
+		!strings.HasPrefix(r.Command, "takt machine set laptop --jobs on") || !strings.Contains(r.Command, "Run jobs here") {
 		t.Errorf("laptop: %+v", r)
 	}
 	if r := routeOn(any, "old"); r == nil || r.Reason != "offline: turn it on" || !r.AskUser {
@@ -136,7 +136,7 @@ func TestFleetCapabilitiesAcrossAMixedFleet(t *testing.T) {
 		"cuda           available: flow\n",
 		"rocm           unavailable: no machine has an AMD GPU that ROCm supports\n",
 		"possible:  tower: Windows VMs are off; run takt machine set tower --windows on\n",
-		"possible:  laptop: not used for jobs; run takt use-again laptop",
+		"possible:  laptop: not used for jobs; run takt machine set laptop --jobs on",
 		"ultrabook (asleep, Takt wakes it)",
 	} {
 		if !strings.Contains(out, want) {

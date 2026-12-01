@@ -112,7 +112,7 @@ func TestAnotherMachineSubmitsWaitsReadsLogsAndCancelsOverHTTPS(t *testing.T) {
 	}
 
 	// Fleet administration stays at the coordinator.
-	if _, _, err := cl.JoinCommand(ctx); err == nil || !strings.Contains(err.Error(), "coordinator's machine only") {
+	if _, _, err := cl.JoinCommand(ctx, JoinOptions{}); err == nil || !strings.Contains(err.Error(), "coordinator's machine only") {
 		t.Fatalf("join-command from another machine: %v", err)
 	}
 	if err := cl.RemoveMachine(ctx, "gpubox"); err == nil {

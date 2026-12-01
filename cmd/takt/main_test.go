@@ -104,3 +104,13 @@ func TestDeprecatedKindFlag(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 }
+
+// Scripts that still pass --fail-fast (Chat with Work's bin/ci-pick) keep
+// working: the flag is dropped, and a command's own --fail-fast stays.
+func TestGoneFlagsAreDropped(t *testing.T) {
+	got := deprecatedSubmitArgs([]string{"--group", "g", "--fail-fast", "--exclusive", "--", "rspec", "--fail-fast"})
+	want := []string{"--group", "g", "--", "rspec", "--fail-fast"}
+	if strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}

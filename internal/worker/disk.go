@@ -84,14 +84,17 @@ var keepFreePercent = uint64(paths.KeepFreePercent)
 // What a pass freed, by kind, in the order the event names them.
 const (
 	tidyBuildCache = "build cache"
-	tidyImages     = "images"
-	tidyOrphans    = "leftover containers and volumes"
-	tidyCaches     = "project caches"
-	tidyVMImages   = "VM images"
-	tidyCheckouts  = "job checkouts"
+	// tidyVMBuildCache is the build cache in a VM Takt owns: all Takt's,
+	// so it goes by the rules like any of Takt's own things.
+	tidyVMBuildCache = "build caches"
+	tidyImages       = "images"
+	tidyOrphans      = "leftover containers and volumes"
+	tidyCaches       = "project caches"
+	tidyVMImages     = "VM images"
+	tidyCheckouts    = "job checkouts"
 )
 
-var tidyKinds = []string{tidyBuildCache, tidyCheckouts, tidyImages, tidyOrphans, tidyCaches, tidyVMImages}
+var tidyKinds = []string{tidyBuildCache, tidyVMBuildCache, tidyCheckouts, tidyImages, tidyOrphans, tidyCaches, tidyVMImages}
 
 // tidyDisk is one disk Takt writes to: its free space and size, and how
 // much of it Takt's own files take (0 when not measured).
@@ -148,6 +151,10 @@ type tidyStep struct {
 // tidyReport is what a pass freed, by kind.
 type tidyReport struct {
 	Freed map[string]uint64 `json:"freed"`
+	// DiskFree and DiskSize are Docker's disk after the pass, which a VM's
+	// pass reports to its host (takt worker tidy-disk --vm).
+	DiskFree uint64 `json:"disk_free,omitempty"`
+	DiskSize uint64 `json:"disk_size,omitempty"`
 }
 
 func (r *tidyReport) add(kind string, n uint64) {

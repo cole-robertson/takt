@@ -101,7 +101,7 @@ func newServer(client *coord.Client, started *build) *mcp.Server {
 	srv.AddReceivingMiddleware(versionMiddleware(client))
 
 	mcp.AddTool(srv, &mcp.Tool{
-		Name:        "submit",
+		Name:        "run",
 		Description: "Queue a command; Takt places it wherever there is room by what it needs, never on a named machine. Linux jobs run in the project's own container (its devcontainer or Dockerfile); darwin and xcode jobs run in a fresh macOS VM. Give job to run a job named in the project's takt.yml instead of a command. Leave features empty by default. Use here only for this machine's running services or attached devices. For special needs, check the capabilities tool first: a job no machine can ever run is refused with the reason. Returns immediately with the final result if it finishes within 10s, otherwise returns job_id and state. " + queueNeverVetoes,
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in SubmitInput) (*mcp.CallToolResult, any, error) {
 		requester := "MCP"
@@ -173,7 +173,7 @@ func newServer(client *coord.Client, started *build) *mcp.Server {
 
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "status",
-		Description: "Show Takt fleet status: machines (reserved vs real free RAM), running and queued jobs, submit-to-result p50/p90, and wasted machine-hours by cause. " + queueNeverVetoes,
+		Description: "Show Takt fleet status: machines (their state, OS, features, reserved vs real free RAM, and what each still needs), running and queued jobs, submit-to-result p50/p90, and wasted machine-hours by cause. A machine whose state is \"stopped\" was taken out of use by a person: it runs nothing, and jobs only it can run wait; never use it again yourself unless asked. " + queueNeverVetoes,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ EmptyInput) (*mcp.CallToolResult, any, error) {
 		st, err := client.Status(ctx)
 		if err != nil {
@@ -238,17 +238,6 @@ func newServer(client *coord.Client, started *build) *mcp.Server {
 			return nil, nil, err
 		}
 		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: fmt.Sprintf("%s is awake (%s)", in.Machine, took.Round(time.Second))}}}, nil, nil
-	})
-
-	mcp.AddTool(srv, &mcp.Tool{
-		Name:        "machines",
-		Description: "List registered Takt machines, their probed features, constraints, and live resources. A machine whose state is \"stopped\" (since paused_since) was taken out of use by a person: it runs nothing, and jobs only it can run wait. Never use it again yourself unless asked.",
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ EmptyInput) (*mcp.CallToolResult, any, error) {
-		ms, err := client.Machines(ctx)
-		if err != nil {
-			return nil, nil, err
-		}
-		return jsonResult(ms), nil, nil
 	})
 
 	mcp.AddTool(srv, &mcp.Tool{

@@ -73,13 +73,14 @@ func refusalWords(j model.Job, n model.Needs, machines []model.MachineStatus, us
 
 	var could, stopped []model.MachineStatus
 	for _, m := range machines {
-		if (!m.Online && !m.Paused()) || !sched.FeaturesFit(m.Machine, n) {
+		isStopped := sched.StoppedFor(m.Machine, j)
+		if (!m.Online && !isStopped) || !sched.FeaturesFit(m.Machine, n) {
 			continue
 		}
 		if slices.Contains(n.Features, sched.WindowsNative) && !sched.NativeWindows(m.Machine) {
 			continue // windows-native is a placement rule, not a feature
 		}
-		if m.Paused() {
+		if isStopped {
 			stopped = append(stopped, m)
 		} else {
 			could = append(could, m)
@@ -168,6 +169,9 @@ func refusalWords(j model.Job, n model.Needs, machines []model.MachineStatus, us
 			}
 			label := machineLabelFor(m.Machine)
 			state, _, _ := strings.Cut(r.State, "; ")
+			if sched.IsUnsealed(r.State) {
+				state = r.State // resubmitting is the only way it ever runs there
+			}
 			part := label + ": " + state
 			if r.Need != "" && !saidNeed[r.Need] {
 				part += " (needs " + r.Need + ")"
@@ -206,6 +210,8 @@ func shortState(r sched.Refusal) string {
 		return "starting"
 	case strings.HasPrefix(s, "already tried"):
 		return "failed there once"
+	case sched.IsUnsealed(s):
+		return "joined after its secrets were sealed"
 	case strings.HasPrefix(s, "runs ") && strings.Contains(s, "Windows VMs already"):
 		return fmt.Sprintf("at its %d Windows VMs", sched.MaxWindowsVMs)
 	case r.Busy:

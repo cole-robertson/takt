@@ -34,7 +34,7 @@ features:
     details: Takt learns each job's peak memory and cores from its past runs, so agents can leave the size out. A request no machine can give runs with the most one can, and says so.
   - title: Stop waste across machines
     details: A failing job in a group cancels its siblings on every machine. A newer run supersedes a stale one. Identical jobs already running are joined, not run twice.
-  - title: Machines join with one line
+  - title: Machines join with one command
     details: Workers dial out to the coordinator over TLS. No SSH, no open ports on workers. Takt can put idle machines to sleep and wake them with Wake-on-LAN when work comes in.
   - title: Built for coding agents
     details: A CLI and an MCP server. Short jobs answer inline; longer ones block until done, so agents never poll. Secrets are sealed to the worker that runs the job.
@@ -44,9 +44,9 @@ features:
 
 ```sh
 curl -fsSL https://takt.now/install | sh
-takt setup          # coordinator service, agent skill
-takt join-command   # prints a line; run it on each other machine
 ```
+
+On the first machine it starts your fleet; on the next ones it finds that fleet and joins it once you approve the code it shows. Windows: `irm https://takt.now/install.ps1 | iex`.
 
 Then run jobs from any project:
 
