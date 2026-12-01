@@ -108,7 +108,7 @@ func runCapped(ctx context.Context, name, cmdline, dir string, env []string, mem
 	cmd := exec.Command("cmd.exe")
 	// Started suspended, so nothing it starts runs before it is in the Job
 	// Object, and with no console window: the worker runs hidden.
-	cmd.SysProcAttr = &syscall.SysProcAttr{CmdLine: `cmd.exe /d /s /c "` + cmdline + `"`,
+	cmd.SysProcAttr = &syscall.SysProcAttr{CmdLine: cmdExeLine(cmdline),
 		CreationFlags: windows.CREATE_SUSPENDED | windows.CREATE_NO_WINDOW | windows.NORMAL_PRIORITY_CLASS}
 	cmd.Dir = dir
 	cmd.Env = jobEnv(os.Environ(), env)

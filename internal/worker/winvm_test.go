@@ -303,6 +303,41 @@ func TestWindowsCommandLine(t *testing.T) {
 	}
 }
 
+// cmd.exe gets a job's command as the person wrote it, in both ways a
+// Windows job runs: CreateProcess' command line on a Windows worker, and a
+// PowerShell script in a Windows VM, whose --% line expands %TAKT_COMMAND%
+// once and passes the rest through, giving cmd.exe the same command line.
+func TestWindowsCommandReachesCmdExeAsWritten(t *testing.T) {
+	cases := map[string]string{
+		"bundle install >NUL && rspec":           "bundle install >NUL && rspec",
+		"bundle install >/dev/null && rspec":     "bundle install >NUL && rspec",
+		"bundle install 2>/dev/null & echo done": "bundle install 2>NUL & echo done",
+		"build >> /dev/null 2>&1":                "build >> NUL 2>&1",
+		"x >/dev/null":                           "x >NUL",
+		"(x >/dev/null)":                         "(x >NUL)",
+		`echo "a b" | findstr a`:                 `echo "a b" | findstr a`,
+		"set X=1 && echo %X%":                    "set X=1 && echo %X%",
+		`set "CI=true" && rake 2>&1 | more`:      `set "CI=true" && rake 2>&1 | more`,
+		`echo ">/dev/null" >/dev/null`:           `echo ">/dev/null" >NUL`,
+		"cat a >/dev/nullx":                      "cat a >/dev/nullx",
+		"ls /dev/null":                           "ls /dev/null",
+		"'echo' '>/dev/null'":                    `echo ">/dev/null"`,
+	}
+	for in, want := range cases {
+		got := winCommandLine(in)
+		if got != want {
+			t.Errorf("%s: got %s, want %s", in, got, want)
+		}
+		if line := cmdExeLine(got); line != `cmd.exe /d /s /c "`+want+`"` {
+			t.Errorf("%s: command line %s", in, line)
+		}
+		script := winJobScript(nil, "", "", got)
+		if !strings.Contains(script, "$env:TAKT_COMMAND = "+psQuote(want)+"\ncmd.exe --% /d /s /c \"%TAKT_COMMAND%\"\n") {
+			t.Errorf("%s: script\n%s", in, script)
+		}
+	}
+}
+
 func TestWindowsJobScript(t *testing.T) {
 	s := winJobScript([]string{"TAKT_JOB_ID=x", "API_KEY=it's\nmultiline", "PATH=/usr/bin", "bad-name=1"}, "crates/app", "cargo fetch", "cargo build")
 	for _, want := range []string{
