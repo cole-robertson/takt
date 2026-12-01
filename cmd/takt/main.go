@@ -929,7 +929,7 @@ func runMachineSet(stateDir string, args []string) {
 	jobs := fs.String("jobs", "", "on or off: run jobs here, or run nothing here (its running jobs go back to the queue); the same as use-again and stop-using")
 	paused := fs.String("paused", "", "on or off: the opposite of --jobs")
 	interactive := fs.String("interactive", "", "on or off: someone is using this machine, so Takt keeps 2 cores (1 on 4 or fewer) and 4 GB free and runs jobs at the lowest priority")
-	windows := fs.String("windows", "", "on or off: run Windows jobs here in VMs (Linux on x86_64 with KVM; off by default). Off stops its image build and deletes its Windows image")
+	windows := fs.String("windows", "", "on or off: run Windows jobs here in VMs (x86_64: Linux with KVM, or Windows with QEMU and the Windows Hypervisor Platform; off by default). Off stops its image build and deletes its Windows image")
 	macos := fs.String("macos", "", "on or off: run macOS jobs here in VMs (a Mac; on by default)")
 	linuxVM := fs.String("linux-vm", "", "on or off: run container jobs in this Mac's Linux VM (a Mac; on by default)")
 	desktop := fs.String("desktop", "", "")

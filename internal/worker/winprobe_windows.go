@@ -20,18 +20,20 @@ import (
 // its graphics cards, and whether it runs on a battery.
 
 // readiness is what a Windows machine needs before it takes Windows jobs:
-// Git for Windows, which checks them out. A per-user install needs no
-// administrator.
+// Git for Windows, which checks them out (a per-user install needs no
+// administrator), and with Windows VMs on, what they still need or how far
+// its Windows image is.
 func readiness(m model.Machine) []model.ReadyItem {
+	vms := windowsReadiness()
 	if m.HasFeature("git") {
-		return nil
+		return vms
 	}
-	return []model.ReadyItem{{
+	return append([]model.ReadyItem{{
 		What:     "Git for Windows",
 		Detail:   "not installed; Windows jobs are checked out with it",
 		Fix:      "winget install --id Git.Git -e --scope user",
 		Blocking: true,
-	}}
+	}}, vms...)
 }
 
 // windowsHasBattery says whether this machine runs on a battery (a
@@ -43,6 +45,17 @@ func windowsHasBattery() bool {
 	}
 	r, _, _ := kernel32.NewProc("GetSystemPowerStatus").Call(uintptr(unsafe.Pointer(&st)))
 	return r != 0 && st.BatteryFlag != 128 && st.BatteryFlag != 255
+}
+
+// windowsOnBattery says whether this machine runs on its battery now: it
+// has one and isn't plugged in (ACLineStatus 0).
+func windowsOnBattery() bool {
+	var st struct {
+		ACLineStatus, BatteryFlag, BatteryLifePercent, SystemStatusFlag byte
+		BatteryLifeTime, BatteryFullLifeTime                            uint32
+	}
+	r, _, _ := kernel32.NewProc("GetSystemPowerStatus").Call(uintptr(unsafe.Pointer(&st)))
+	return r != 0 && st.ACLineStatus == 0 && st.BatteryFlag != 128 && st.BatteryFlag != 255
 }
 
 // wmiGPUsTTL is how long the graphics cards Windows lists are reused: the

@@ -296,14 +296,6 @@ func Reap(keep map[string]bool, grace time.Duration, owner string) ReapResult {
 	return res
 }
 
-// attemptStartedWithin says whether an attempt's runtime directory was set
-// up less than grace ago: a VM starting for a job the coordinator placed
-// after it made its keep list.
-func attemptStartedWithin(job string, attempt int, grace time.Duration, now time.Time) bool {
-	fi, err := os.Stat(filepath.Join(JobRuntimeDir(job, attempt), "req.json"))
-	return err == nil && now.Sub(fi.ModTime()) < grace
-}
-
 // localJobAttempts finds every job attempt with live processes on this
 // machine (systemd scopes and runner services, or runtime directories whose
 // runner or tracked processes are alive), keyed "<job>-r<attempt>", with the

@@ -1,5 +1,3 @@
-//go:build !windows
-
 package worker
 
 import (
@@ -15,15 +13,14 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -364,15 +361,6 @@ func randomPassword() string {
 	return string(b)
 }
 
-// allocatedBytes is how much of a disk image is written so far.
-func allocatedBytes(p string) int64 {
-	var st syscall.Stat_t
-	if syscall.Stat(p, &st) != nil {
-		return 0
-	}
-	return st.Blocks * 512
-}
-
 // winBuilder is one image build: its state goes to dir/build.json for the
 // dashboard, its log to log.
 type winBuilder struct {
@@ -411,7 +399,7 @@ func lockImageDir(dir string) (func(), error) {
 	if err != nil {
 		return nil, err
 	}
-	if syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
+	if !tryLockFile(lock) {
 		lock.Close()
 		return nil, errWinBuildRunning
 	}
@@ -497,12 +485,10 @@ func PullWindowsImageInto(ctx context.Context, dir, tag string, log io.Writer) e
 }
 
 func (b *winBuilder) build(ctx context.Context) error {
-	if c := checkWindowsHost(); len(c.Missing) > 0 || !c.KVMWritable {
-		item, _ := winHostItem(c)
-		return fmt.Errorf("%s: %s", item.Detail, item.Fix)
+	if err := winBuildProblem(); err != nil {
+		return err
 	}
 	code, varsTemplate, _ := findOVMF()
-	ensureLibvirtSession()
 	b.destroyLeftovers()
 
 	// 1. Downloads.
@@ -594,7 +580,7 @@ func (b *winBuilder) build(ctx context.Context) error {
 		cl.Close()
 		dctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
-		_, _ = virsh(dctx, "destroy", name)
+		_ = winHV.Destroy(dctx, name)
 	}()
 
 	// 3. Set up over SSH, then shut down cleanly.
@@ -669,12 +655,7 @@ func makeCurrent(dir, stamp string, img winImage) error {
 	if err := os.WriteFile(filepath.Join(img.Dir, "image.json"), raw, 0o644); err != nil {
 		return err
 	}
-	tmp := filepath.Join(dir, "current.tmp")
-	_ = os.Remove(tmp)
-	if err := os.Symlink(filepath.Join("images", stamp), tmp); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, filepath.Join(dir, "current")); err != nil {
+	if err := pointCurrent(dir, stamp); err != nil {
 		return err
 	}
 	if os.Getenv("TAKT_PROBE_NO_CACHE") != "1" { // a test build leaves the worker's cache alone
@@ -710,7 +691,7 @@ func (b *winBuilder) share(ctx context.Context, img winImage) bool {
 	b.set(func(s *winBuildState) { *s = winBuildState{Phase: "sharing"} })
 	b.say("compressing the disk to share it")
 	t0 := time.Now()
-	if out, err := exec.CommandContext(ctx, "qemu-img", "convert", "-c", "-m", "8", "-W", "-O", "qcow2", "-o", "compression_type=zstd", img.disk(), filepath.Join(shareDir, "disk.qcow2")).CombinedOutput(); err != nil {
+	if out, err := qemuImgCmd(ctx, "convert", "-c", "-m", "8", "-W", "-O", "qcow2", "-o", "compression_type=zstd", img.disk(), filepath.Join(shareDir, "disk.qcow2")).CombinedOutput(); err != nil {
 		b.say("not sharing the image: qemu-img: %v: %s", err, strings.TrimSpace(string(out)))
 		_, _ = askLease("failed", "compress", 0, 0)
 		return false
@@ -747,9 +728,9 @@ var errSetupDidntStart = errors.New("Windows Setup didn't start writing to the d
 // and returns a connection to it.
 func (b *winBuilder) install(ctx context.Context, img winImage, varsTemplate, name string, cores int, cdroms []string) (*ssh.Client, ssh.PublicKey, error) {
 	b.set(func(s *winBuildState) { *s = winBuildState{Phase: "installing"} })
-	_, _ = virsh(context.Background(), "destroy", name)
+	_ = winHV.Destroy(context.Background(), name)
 	_ = os.Remove(img.disk())
-	if out, err := exec.CommandContext(ctx, "qemu-img", "create", "-q", "-f", "qcow2", img.disk(), "128G").CombinedOutput(); err != nil {
+	if out, err := qemuImgCmd(ctx, "create", "-q", "-f", "qcow2", img.disk(), "128G").CombinedOutput(); err != nil {
 		return nil, nil, fmt.Errorf("qemu-img: %v: %s", err, out)
 	}
 	if err := copyVMFile(varsTemplate, img.vars()); err != nil {
@@ -760,21 +741,14 @@ func (b *winBuilder) install(ctx context.Context, img winImage, varsTemplate, na
 		return nil, nil, err
 	}
 	d := winDomain{Name: name, Cores: cores, MemMB: 4096, Disk: img.disk(), Code: img.Code, Vars: img.vars(), CDROMs: cdroms, SSHPort: port}
-	xmlPath := filepath.Join(img.Dir, "build-domain.xml")
-	if err := os.WriteFile(xmlPath, []byte(d.XML()), 0o600); err != nil {
-		return nil, nil, err
-	}
 	b.say("starting Windows Setup in %s (%d cores, 4 GB)", name, cores)
-	if _, err := virsh(ctx, "create", xmlPath); err != nil {
+	if err := winHV.Start(ctx, d, img.Dir); err != nil {
 		return nil, nil, err
-	}
-	if err := adoptVMScope(name, d.MemMB); err != nil {
-		b.say("the VM stays in libvirt's cgroup: %v", err)
 	}
 	fail := func(err error) (*ssh.Client, ssh.PublicKey, error) {
 		dctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
-		_, _ = virsh(dctx, "destroy", name)
+		_ = winHV.Destroy(dctx, name)
 		return nil, nil, err
 	}
 	// The disc's boot loader asks for a key ("Press any key to boot from
@@ -784,7 +758,7 @@ func (b *winBuilder) install(ctx context.Context, img winImage, varsTemplate, na
 	// presses its Cancel button. A missed prompt leaves the disk empty,
 	// which install catches and starts over.
 	for i := 0; i < winBootKeyPresses && ctx.Err() == nil; i++ {
-		_, _ = virsh(ctx, "send-key", name, "KEY_SPACE")
+		_ = winHV.SendKey(ctx, name, "KEY_SPACE")
 		time.Sleep(time.Second)
 	}
 	var mu sync.Mutex
@@ -825,10 +799,10 @@ func (b *winBuilder) install(ctx context.Context, img winImage, varsTemplate, na
 				return fail(errSetupDidntStart)
 			}
 			sctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-			state, err := virsh(sctx, "domstate", name)
+			running, err := winHV.List(sctx)
 			cancel()
-			if err != nil || !strings.Contains(state, "running") {
-				return fail(fmt.Errorf("the VM stopped during Windows Setup (%s); its log is in ~/.cache/libvirt/qemu/log/%s.log", strings.TrimSpace(state), name))
+			if err != nil || !slices.Contains(running, name) {
+				return fail(fmt.Errorf("the VM stopped during Windows Setup; %s", winHV.LogHint(name)))
 			}
 		}
 	}
@@ -839,9 +813,9 @@ func waitDomainGone(ctx context.Context, name string, timeout time.Duration) err
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
 		sctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		out, err := virsh(sctx, "list", "--name")
+		running, err := winHV.List(sctx)
 		cancel()
-		if err == nil && !containsField(out, name) {
+		if err == nil && !slices.Contains(running, name) {
 			return nil
 		}
 		select {
@@ -853,27 +827,18 @@ func waitDomainGone(ctx context.Context, name string, timeout time.Duration) err
 	return errors.New("still running after " + timeout.String())
 }
 
-func containsField(s, f string) bool {
-	for _, x := range strings.Fields(s) {
-		if x == f {
-			return true
-		}
-	}
-	return false
-}
-
 // destroyLeftovers stops a build's or test boot's VM an interrupted build left.
 func (b *winBuilder) destroyLeftovers() {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	out, err := virsh(ctx, "list", "--name")
+	running, err := winHV.List(ctx)
 	if err != nil {
 		return
 	}
-	for _, n := range strings.Fields(out) {
+	for _, n := range running {
 		if strings.HasPrefix(n, winBuildPrefix) || strings.HasPrefix(n, winCheckPrefix) {
 			b.say("stopping %s, left by an earlier build", n)
-			_, _ = virsh(ctx, "destroy", n)
+			_ = winHV.Destroy(ctx, n)
 		}
 	}
 	entries, _ := os.ReadDir(b.dir)
@@ -1014,7 +979,7 @@ func runWindowsImageCLI(args []string) int {
 		return 0
 	case args[0] == "status":
 		fmt.Println("image dir:", dir)
-		if item, bad := winHostItem(checkWindowsHost()); bad {
+		if item, bad := hostWindowsVMProblem(); bad {
 			fmt.Printf("%s: %s (fix: %s)\n", item.What, item.Detail, item.Fix)
 		}
 		cur := currentWindowsImage(dir)

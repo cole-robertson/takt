@@ -16,6 +16,10 @@ const WindowsVMsOff = "needs windows: no machine has Windows VMs on (turn them o
 // machine advertises.
 const WindowsNative = "windows-native"
 
+// WaitingForImage starts what a host that can't build the Windows image
+// (a Windows host) says while there is none to pull and nobody builds it.
+const WaitingForImage = "waiting for the Windows image: "
+
 // WindowsVMsOnlyNote says why a Windows machine doesn't take a job whose
 // project declares what its Windows jobs need.
 const WindowsVMsOnlyNote = "this project's Windows jobs run in VMs from its own Windows image (takt.yml windows), or ask --feature windows-native"
@@ -25,8 +29,9 @@ func asksNative(features []string) bool { return slices.Contains(features, Windo
 // windowsPlacementRefusal is why m can't take Windows job j, or "": a job
 // whose project declares windows.setup or windows.env runs only in a VM
 // from that project's image, reproducibly, never on whatever a Windows
-// machine happens to have installed; a job that asks for windows-native
-// runs only on a Windows machine. Other Windows jobs go to either.
+// machine happens to have installed (a Windows machine with Windows VMs
+// runs it in one); a job that asks for windows-native runs only on a
+// Windows machine. Other Windows jobs go to either.
 func windowsPlacementRefusal(m model.Machine, j model.Job) string {
 	if !IsWindowsVMJob(j) {
 		return ""
@@ -35,10 +40,17 @@ func windowsPlacementRefusal(m model.Machine, j model.Job) string {
 	switch {
 	case native && !NativeWindows(m):
 		return "runs Windows jobs in VMs; this job asks for windows-native (a Windows machine)"
-	case !native && j.WindowsDeclared() && NativeWindows(m):
-		return "its own Windows, not a fresh one for this project's setup; " + WindowsVMsOnlyNote
+	case !native && j.WindowsDeclared() && NativeWindows(m) && !m.HasFeature("windows-vm"):
+		return "its own Windows, not a fresh VM for this project's setup (Windows VMs are off); " + WindowsVMsOnlyNote
 	}
 	return ""
+}
+
+// wantsWindowsVM says whether Windows job j runs in a VM even on a
+// Windows machine: its project declares what its Windows jobs need, or it
+// asks for windows-vm.
+func wantsWindowsVM(j model.Job) bool {
+	return !asksNative(j.Needs.Features) && (j.WindowsDeclared() || slices.Contains(j.Needs.Features, "windows-vm"))
 }
 
 // WindowsVMWait is WindowsWait for a job whose project declares nothing
@@ -72,7 +84,7 @@ func WindowsWait(machines []model.Machine, j model.Job, features []string) (stri
 		}
 		return "needs windows-native: no Windows machine joined the fleet (takt join-command --windows prints how)", true
 	}
-	vmOnly := j.WindowsDeclared()
+	vmOnly := j.WindowsDeclared() || slices.Contains(features, "windows-vm")
 	for _, m := range machines {
 		if m.HasFeature("windows-vm") || (!vmOnly && NativeWindows(m) && m.Link) {
 			return "", false // the usual reasons say why it waits for them
@@ -93,6 +105,8 @@ func WindowsWait(machines []model.Machine, j model.Job, features []string) (stri
 			switch {
 			case r.What == "Windows VMs":
 				other = append(other, m.Name+" needs setup for Windows VMs (see the note on "+m.Name+")")
+			case r.What == "Windows image" && strings.HasPrefix(r.Detail, WaitingForImage):
+				other = append(other, m.Name+" is "+r.Detail) // a host that can't build it, with nothing to pull
 			case r.What != "Windows image", strings.HasPrefix(r.Detail, "waiting for "):
 				// Not about the image, or a host waiting on another's build.
 			case strings.Contains(r.Detail, "build failed"):
@@ -110,7 +124,7 @@ func WindowsWait(machines []model.Machine, j model.Job, features []string) (stri
 	if all := append(building, other...); len(all) > 0 {
 		return "needs windows: " + strings.Join(all, " · "), true
 	}
-	return "needs windows: no machine runs Windows VMs (a Linux machine with KVM does once libvirt is installed)", true
+	return "needs windows: no machine runs Windows VMs (an x86_64 machine does once it has what its note says: libvirt on Linux with KVM, QEMU and the Hypervisor Platform on Windows)", true
 }
 
 // NativeWindows says whether m is a Windows machine that joined the fleet
@@ -120,9 +134,17 @@ func NativeWindows(m model.Machine) bool {
 }
 
 // InWindowsVM says whether j runs in a fresh Windows VM on m: a Windows
-// job on a KVM host, rather than natively on a Windows machine.
+// job on a KVM host, or on a Windows machine with Windows VMs one whose
+// project declares its Windows needs or that asks for windows-vm, rather
+// than natively.
 func InWindowsVM(m model.Machine, j model.Job) bool {
-	return IsWindowsVMJob(j) && !NativeWindows(m)
+	if !IsWindowsVMJob(j) {
+		return false
+	}
+	if !NativeWindows(m) {
+		return true
+	}
+	return m.HasFeature("windows-vm") && wantsWindowsVM(j)
 }
 
 // nativeWindowsRefusal is why a Windows machine can't take j, or "". It
@@ -135,7 +157,7 @@ func nativeWindowsRefusal(m model.Machine, j model.Job) string {
 	if !IsWindowsVMJob(j) {
 		return "a Windows machine; it runs Windows jobs (--feature windows) only"
 	}
-	if !m.HasFeature("git") {
+	if !m.HasFeature("git") && !InWindowsVM(m, j) { // a VM's worker gets its checkout from the coordinator
 		return "needs Git for Windows to check jobs out (see the note on " + m.Name + ")"
 	}
 	return ""

@@ -29,33 +29,6 @@ import (
 // when the job that built the image ends, is cancelled or times out.
 var PushTimeout = 30 * time.Minute
 
-// registryFor says how this job reaches the coordinator's registry: what
-// the job brought (the coordinator's own machine, the Mac's Linux VM), else
-// the link this worker joined with. nil means build here only.
-func registryFor(req ExecRequest) *registry.Access {
-	if os.Getenv("TAKT_REGISTRY") == "off" {
-		return nil
-	}
-	if req.Registry != nil {
-		return req.Registry
-	}
-	cfg, err := loadLinkConfig()
-	if err != nil || cfg.Token == "" || cfg.Pin == "" {
-		return nil
-	}
-	return &registry.Access{URLs: cfg.Addresses(), Pin: cfg.Pin, Token: cfg.Token}
-}
-
-// openRegistry opens the loopback proxy and returns its host:port; tests
-// replace it.
-var openRegistry = func(ctx context.Context, acc registry.Access) (string, func(), error) {
-	p, err := registry.OpenProxy(ctx, acc)
-	if err != nil {
-		return "", nil, err
-	}
-	return p.Addr, p.Close, nil
-}
-
 // imageDocker is what getting a built image needs from Docker; tests fake it.
 type imageDocker interface {
 	Has(ctx context.Context, ref string) bool

@@ -1,5 +1,3 @@
-//go:build !windows
-
 package worker
 
 import (
@@ -14,14 +12,12 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -446,7 +442,7 @@ func lockWinProject(ctx context.Context, pdir string, waiting func()) (func(), e
 	}
 	said := false
 	for {
-		if syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) == nil {
+		if tryLockFile(f) {
 			return func() { f.Close() }, nil
 		}
 		if !said && waiting != nil {
@@ -469,15 +465,19 @@ func winProjectLocked(pdir string) bool {
 		return false
 	}
 	defer f.Close()
-	if syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
+	if !tryLockFile(f) {
 		return true
 	}
-	_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+	unlockFile(f)
 	return false
 }
 
 // memAvailableMB is the host's MemAvailable, or 0.
 func memAvailableMB() int {
+	if runtime.GOOS == "windows" {
+		_, avail, _ := probeMemory()
+		return avail
+	}
 	raw, err := os.ReadFile("/proc/meminfo")
 	if err != nil {
 		return 0
@@ -634,11 +634,11 @@ func pullWinProjectImage(ctx context.Context, reply WinLeaseReply, base winImage
 		return fmt.Errorf("%s:%s is for another image", repo, reply.Tag)
 	}
 	shared := filepath.Join(tmp, "disk-shared.qcow2")
-	if out, err := exec.CommandContext(ctx, "qemu-img", "rebase", "-u", "-F", "qcow2", "-b", base.disk(), shared).CombinedOutput(); err != nil {
+	if out, err := qemuImgCmd(ctx, "rebase", "-u", "-F", "qcow2", "-b", base.disk(), shared).CombinedOutput(); err != nil {
 		return fmt.Errorf("qemu-img rebase: %v: %s", err, strings.TrimSpace(string(out)))
 	}
 	dst := filepath.Join(pdir, "disk.qcow2")
-	if out, err := exec.CommandContext(ctx, "qemu-img", "convert", "-O", "qcow2", "-B", base.disk(), "-F", "qcow2", shared, dst+".tmp").CombinedOutput(); err != nil {
+	if out, err := qemuImgCmd(ctx, "convert", "-O", "qcow2", "-B", base.disk(), "-F", "qcow2", shared, dst+".tmp").CombinedOutput(); err != nil {
 		return fmt.Errorf("qemu-img convert: %v: %s", err, strings.TrimSpace(string(out)))
 	}
 	return os.Rename(dst+".tmp", dst)
@@ -684,7 +684,7 @@ func shareWinProjectImage(ctx context.Context, root, key string, log io.Writer) 
 	defer os.RemoveAll(shareDir)
 	t0 := time.Now()
 	out := filepath.Join(shareDir, "disk.qcow2")
-	if o, err := exec.CommandContext(ctx, "qemu-img", "convert", "-c", "-m", "8", "-W", "-O", "qcow2", "-o", "compression_type=zstd",
+	if o, err := qemuImgCmd(ctx, "convert", "-c", "-m", "8", "-W", "-O", "qcow2", "-o", "compression_type=zstd",
 		"-B", base.disk(), "-F", "qcow2", disk, out).CombinedOutput(); err != nil {
 		return fmt.Errorf("qemu-img convert: %v: %s", err, strings.TrimSpace(string(o)))
 	}

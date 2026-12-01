@@ -494,6 +494,16 @@ func (c *Coordinator) windowsImageLease(from string, req worker.WinLeaseRequest,
 		if c.registry != nil && c.registry.HasTag(worker.WinImageRepo, tag) {
 			return reply(worker.WinLeaseReply{Action: "pull", Tag: tag})
 		}
+		if req.PullOnly {
+			// A Windows host only pulls: it waits for a KVM host's build.
+			switch {
+			case c.registry == nil || lease.Local:
+				return worker.WinLeaseReply{Action: "wait", Why: "the coordinator's registry can't hold it, and a Windows host can't build it (a Linux host with KVM builds it)"}
+			case lease.Holder != "" && lease.Holder != from && now.Sub(lease.Updated) < WinLeaseStale:
+				return worker.WinLeaseReply{Action: "wait", Holder: lease.Holder, Detail: lease.Detail, Percent: lease.Percent}
+			}
+			return worker.WinLeaseReply{Action: "wait", Why: "no Linux host with KVM and Windows VMs on has built it yet; one builds it and shares it"}
+		}
 		if lease.Local {
 			return worker.WinLeaseReply{Action: "build"}
 		}

@@ -76,7 +76,8 @@ var fleetFeatures = []fleetFeature{
 	{"darwin", "a macOS job, in a fresh macOS VM", "no Mac with Apple silicon"},
 	{"xcode", "macOS with Xcode", "no Mac with Apple silicon"},
 	{"ios-simulator", "macOS with the iOS simulator", "no Mac with Apple silicon"},
-	{"windows", "a Windows job, natively or in a fresh Windows VM", "no Windows machine, and no Linux x86_64 machine with KVM to run Windows VMs"},
+	{"windows", "a Windows job, natively or in a fresh Windows VM", "no Windows machine, and no x86_64 machine to run Windows VMs (Linux with KVM, or Windows)"},
+	{"windows-vm", "a Windows job in a fresh Windows VM, as a project with takt.yml windows runs its own", "no x86_64 machine to run Windows VMs (Linux with KVM, or Windows)"},
 	{"amd64", "x86_64", "no x86_64 machine"},
 	{"arm64", "ARM64", "no ARM64 machine"},
 	{"docker", "a Docker engine", "no machine runs Docker"},
@@ -172,8 +173,22 @@ func machineRoute(m model.Machine, j model.Job) (available *CapabilityMachine, r
 		// already but not advertised yet is getting ready (its image).
 		found := false
 		for _, s := range settingFlags {
-			if m.CapabilityWhyNot(s.key) != "" || !sched.RunsKind(withSetting(m, s.key), j, n) {
+			if !sched.RunsKind(withSetting(m, s.key), j, n) {
 				continue
+			}
+			if why := m.CapabilityWhyNot(s.key); why != "" {
+				// It can't have the setting yet: what someone does on it
+				// first (an administrator's command, a restart).
+				fix := m.CapabilityFix(s.key)
+				if fix == "" {
+					continue
+				}
+				found = true
+				r = CapabilityRoute{Reason: "can't run " + capabilityLabel(s.key) + " yet: " + why, Command: fix, AskUser: true}
+				if !m.CapabilityOn(s.key) {
+					r.Command = joinCmd(fix, "takt machine set "+label+" "+s.flag+" on")
+				}
+				break
 			}
 			found = true
 			if m.CapabilityOn(s.key) {

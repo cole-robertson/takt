@@ -95,6 +95,9 @@ func probeFeatures() []string {
 			feats = append(feats, name)
 		}
 	}
+	if windowsVMReady() {
+		feats = append(feats, "windows-vm") // and Windows jobs in fresh VMs here
+	}
 	return feats
 }
 

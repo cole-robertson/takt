@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"takt.now/takt/internal/paths"
@@ -79,13 +80,18 @@ func writeCapabilities(c Capabilities) error {
 // says so, which is what the coordinator decides from. Taking a missing
 // decision for off once deleted a coordinator's own image at its start.
 // TAKT_WINDOWS_VMS=off keeps them off whatever the coordinator says (tests
-// run on machines that may have them on).
+// run on machines that may have them on). A Windows machine never ran
+// Windows VMs before the settings, so until it is told it runs none: a
+// Windows job's own VM, which never is, among them.
 func windowsVMsOn() bool {
 	if os.Getenv("TAKT_WINDOWS_VMS") == "off" {
 		return false
 	}
 	c := readCapabilities()
-	return c.WindowsVMs == nil || *c.WindowsVMs
+	if c.WindowsVMs == nil {
+		return runtime.GOOS != "windows"
+	}
+	return *c.WindowsVMs
 }
 
 // macOSVMsOn says whether this Mac runs macOS jobs in VMs: on unless turned off.

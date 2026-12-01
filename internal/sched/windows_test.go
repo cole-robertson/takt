@@ -110,7 +110,7 @@ func TestWindowsWaitSaysWhatTheHostsAreDoing(t *testing.T) {
 		{[]model.Machine{workstation}, "needs windows: workstation is building its Windows image (34%)"},
 		{[]model.Machine{gpubox, workstation}, "needs windows: workstation is building its Windows image (34%) · gpubox needs setup for Windows VMs (see the note on gpubox)"},
 		{[]model.Machine{lap}, "needs windows: laptop is building its Windows image (installing Windows, 6.1 GB written)"},
-		{[]model.Machine{winHost("workstation")}, "needs windows: no machine runs Windows VMs (a Linux machine with KVM does once libvirt is installed)"},
+		{[]model.Machine{winHost("workstation")}, "needs windows: no machine runs Windows VMs (an x86_64 machine does once it has what its note says: libvirt on Linux with KVM, QEMU and the Hypervisor Platform on Windows)"},
 	}
 	for _, c := range cases {
 		if got, ok := WindowsVMWait(c.ms, feats); !ok || got != c.want {

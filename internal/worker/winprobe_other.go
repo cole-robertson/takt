@@ -8,4 +8,6 @@ func wmiGPUs() []hostGPU { return nil }
 
 func windowsHasBattery() bool { return false }
 
+func windowsOnBattery() bool { return false }
+
 func windowsGPULive([]hostGPU) {}

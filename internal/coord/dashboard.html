@@ -1450,13 +1450,13 @@ function notUsedTag(m) {
 // Why a machine can show more cores reserved than it has.
 const overcommitNote = 'More reserved than it has: Takt lets jobs share cores while the CPU is less than 85% busy';
 const capNotes = {
-  windows_vms: [`Windows jobs, each in a fresh VM. It keeps a 25 GB Windows image; turning this off deletes it`, `Turn on to run Windows jobs here, each in a fresh VM; it first gets the 25 GB Windows image`],
+  windows_vms: [`Windows jobs in fresh VMs (on a Windows machine, those of projects with takt.yml windows). It keeps a 25 GB Windows image; turning this off deletes it`, `Turn on to run Windows jobs here, each in a fresh VM; it first gets the 25 GB Windows image`],
   macos_vms: [`macOS jobs, each in a fresh VM`, `Takt sends this Mac no macOS jobs and downloads no macOS images`],
   linux_vm: [`Container jobs run in one Linux VM that starts when a job needs it`, `Takt sends this Mac no container jobs`],
 };
 // menuHTML is a machine's open menu: Run jobs here (turning it off stops
 // the jobs running here and sends them back to the queue), then what it
-// runs. Settings the machine can't have aren't listed.
+// runs. Settings the machine can never have aren't listed.
 function menuHTML(m) {
   if (menuOpen !== m.name) return '';
   const { paused } = machineState(m);
@@ -1469,7 +1469,15 @@ function menuHTML(m) {
     ? `<span class="mm-info">Containers</span><span class="mm-why">in the Linux VM below</span>`
     : `<span class="mm-info">Containers</span><span class="mm-why">always, in Docker${m.docker ? '' : ' (once Docker works here)'}</span>`;
   // Only what this machine can have: a Linux box lists no macOS settings.
-  const caps = (m.capabilities || []).filter(c => !c.why_not).map(c => {
+  // One it can't have yet (a Windows laptop without the Hypervisor
+  // Platform) is greyed, with what is missing and the fix to run once.
+  const ui = powerUi.get(m.name) || {};
+  const caps = (m.capabilities || []).filter(c => !c.why_not || c.fix).map(c => {
+    if (c.why_not) {
+      const copied = ui.copied === 'cap-' + c.key && Date.now() - (ui.copiedAt || 0) < 2000;
+      return `<div class="mm-row"><button class="wake-btn" type="button" disabled aria-pressed="false">${esc(c.label)}</button><span class="mm-why">${esc(`Can't yet: ${c.why_not}. Do this once on ${name}:`)}</span></div>
+      <div class="pc-fix"><pre><code>${esc(c.fix)}</code></pre><button class="wake-btn pc-copy" type="button" data-copy="${esc(m.name)}" data-idx="cap-${esc(c.key)}">${copied ? esc(ui.copiedText) : 'Copy'}</button></div>`;
+    }
     const note = (capNotes[c.key] || ['', ''])[c.on ? 0 : 1];
     return `<div class="mm-row"><button class="wake-btn" type="button" data-cap="${esc(c.key)}" data-machine="${esc(m.name)}" aria-pressed="${!!c.on}">${esc(c.label)}</button><span class="mm-why">${esc(note)}</span></div>`;
   }).join('');

@@ -130,6 +130,13 @@ func Reap(keep map[string]bool, grace time.Duration, owner string) ReapResult {
 			res.Reaped = append(res.Reaped, key)
 		}
 	}
+	if ReapWindowsVMs != nil {
+		// A job's VM is one attempt's, as on a Linux host.
+		ReapWindowsVMs(func(job string, attempt int) bool {
+			return !keep[AttemptKey(job, attempt)] && coordinatorJobID.MatchString(job) && OwnsJob(job, owner) &&
+				!attemptStartedWithin(job, attempt, grace, now)
+		})
+	}
 	return res
 }
 

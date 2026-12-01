@@ -122,25 +122,29 @@ type Constraints struct {
 
 // Machine is a local or SSH-reachable worker host.
 type Machine struct {
-	Name          string            `json:"name"`
-	Hostname      string            `json:"hostname,omitempty"`
-	SSHHost       string            `json:"ssh_host"`                // "local" for coordinator host
-	Link          bool              `json:"link,omitempty"`          // joined with takt join-command: reached over its own link, not SSH
-	Version       string            `json:"version,omitempty"`       // the takt build its worker runs
-	FileVault     bool              `json:"filevault,omitempty"`     // macOS disk encryption on: after a reboot, nothing runs until someone logs in
-	Power         *power.Info       `json:"power,omitempty"`         // whether it can sleep and be woken over the network
-	AsleepSince   time.Time         `json:"asleep_since,omitempty"`  // Takt put it to sleep; a magic packet wakes it
-	Readiness     []ReadyItem       `json:"readiness,omitempty"`     // what it still needs before it takes some or all jobs
-	EphemeralJob  string            `json:"ephemeral_job,omitempty"` // a Windows job's VM: it runs that job only, and goes with it
-	State         string            `json:"state,omitempty"`         // filled in for status: see MachineState
-	AutoSleep     bool              `json:"auto_sleep,omitempty"`    // sleep it when idle, wake it when work needs it
-	Interactive   *bool             `json:"interactive,omitempty"`   // someone uses it: keep it responsive (nil: never set, see InteractiveMode)
-	Laptop        bool              `json:"laptop,omitempty"`        // it has a battery: Interactive mode is on unless someone turned it off
-	WindowsVMs    *bool             `json:"windows_vms,omitempty"`   // it runs Windows jobs in VMs (nil: never set, off)
-	MacOSVMs      *bool             `json:"macos_vms,omitempty"`     // a Mac runs macOS jobs in VMs (nil: never set, on)
-	LinuxVM       *bool             `json:"linux_vm,omitempty"`      // a Mac runs container jobs in its Linux VM (nil: never set, on)
-	PausedSince   time.Time         `json:"paused_since,omitempty"`  // someone stopped using it ("paused" before): it runs nothing, and Takt never sleeps or wakes it
-	ShutDownAt    time.Time         `json:"shut_down_at,omitempty"`  // its worker said the system was shutting down
+	Name         string      `json:"name"`
+	Hostname     string      `json:"hostname,omitempty"`
+	SSHHost      string      `json:"ssh_host"`                // "local" for coordinator host
+	Link         bool        `json:"link,omitempty"`          // joined with takt join-command: reached over its own link, not SSH
+	Version      string      `json:"version,omitempty"`       // the takt build its worker runs
+	FileVault    bool        `json:"filevault,omitempty"`     // macOS disk encryption on: after a reboot, nothing runs until someone logs in
+	Power        *power.Info `json:"power,omitempty"`         // whether it can sleep and be woken over the network
+	AsleepSince  time.Time   `json:"asleep_since,omitempty"`  // Takt put it to sleep; a magic packet wakes it
+	Readiness    []ReadyItem `json:"readiness,omitempty"`     // what it still needs before it takes some or all jobs
+	EphemeralJob string      `json:"ephemeral_job,omitempty"` // a Windows job's VM: it runs that job only, and goes with it
+	State        string      `json:"state,omitempty"`         // filled in for status: see MachineState
+	AutoSleep    bool        `json:"auto_sleep,omitempty"`    // sleep it when idle, wake it when work needs it
+	Interactive  *bool       `json:"interactive,omitempty"`   // someone uses it: keep it responsive (nil: never set, see InteractiveMode)
+	Laptop       bool        `json:"laptop,omitempty"`        // it has a battery: Interactive mode is on unless someone turned it off
+	WindowsVMs   *bool       `json:"windows_vms,omitempty"`   // it runs Windows jobs in VMs (nil: never set, off)
+	// WindowsVMHost is what a Windows machine lacks to run Windows VMs
+	// itself (QEMU on the Windows Hypervisor Platform): nil from a worker
+	// too old to say, or a machine that isn't Windows.
+	WindowsVMHost *HostCheck        `json:"windows_vm_host,omitempty"`
+	MacOSVMs      *bool             `json:"macos_vms,omitempty"`    // a Mac runs macOS jobs in VMs (nil: never set, on)
+	LinuxVM       *bool             `json:"linux_vm,omitempty"`     // a Mac runs container jobs in its Linux VM (nil: never set, on)
+	PausedSince   time.Time         `json:"paused_since,omitempty"` // someone stopped using it ("paused" before): it runs nothing, and Takt never sleeps or wakes it
+	ShutDownAt    time.Time         `json:"shut_down_at,omitempty"` // its worker said the system was shutting down
 	OS            string            `json:"os"`
 	Arch          string            `json:"arch"`
 	Cores         int               `json:"cores"`
@@ -434,6 +438,12 @@ func (m Machine) MacOSVMsOn() bool { return m.MacOSVMs == nil || *m.MacOSVMs }
 // unless turned off.
 func (m Machine) LinuxVMOn() bool { return m.LinuxVM == nil || *m.LinuxVM }
 
+// HostCheck is what a machine lacks for some kind of work, and what fixes it.
+type HostCheck struct {
+	Missing string `json:"missing,omitempty"` // "" when it has everything
+	Fix     string `json:"fix,omitempty"`     // what someone does once on it
+}
+
 // Capability is one kind of work a machine can run besides containers, for
 // its settings: whether it is on, and why not when the machine can't have it.
 type Capability struct {
@@ -441,6 +451,9 @@ type Capability struct {
 	Label  string `json:"label"`             // what the dashboard calls it
 	On     bool   `json:"on"`                // turned on (always off when the machine can't have it)
 	WhyNot string `json:"why_not,omitempty"` // set when the machine can't have it
+	// Fix is set with WhyNot when the machine can't have it yet: what
+	// someone does once on it (an administrator's command, a restart).
+	Fix string `json:"fix,omitempty"`
 }
 
 // Capabilities lists what m can run besides containers and what is on.
@@ -449,7 +462,7 @@ func (m Machine) Capabilities() []Capability {
 		return nil // a Windows job's own VM
 	}
 	caps := []Capability{
-		{Key: "windows_vms", Label: "Windows VMs", WhyNot: m.WindowsVMsWhyNot()},
+		{Key: "windows_vms", Label: "Windows VMs", WhyNot: m.WindowsVMsWhyNot(), Fix: m.windowsVMsFix()},
 		{Key: "macos_vms", Label: "macOS VMs", WhyNot: m.macWhyNot()},
 		{Key: "linux_vm", Label: "Linux VM for containers", WhyNot: m.macWhyNot()},
 	}
@@ -463,17 +476,32 @@ func (m Machine) Capabilities() []Capability {
 }
 
 // WindowsVMsWhyNot says why m can't run Windows VMs, or "" when it can:
-// they need Linux on x86_64 with KVM.
+// they need an x86_64 machine with Linux and KVM, or Windows with QEMU on
+// the Windows Hypervisor Platform, where what its worker says is missing
+// can be fixed (windowsVMsFix).
 func (m Machine) WindowsVMsWhyNot() string {
 	switch {
+	case m.OS == "windows" && m.Arch != "amd64":
+		return "needs an x86_64 machine"
+	case m.OS == "windows" && m.WindowsVMHost == nil:
+		return "its worker is too old to run Windows VMs on Windows (update it)"
 	case m.OS == "windows":
-		return "this machine runs Windows itself"
+		return m.WindowsVMHost.Missing
 	case m.OS != "linux":
-		return "needs a Linux machine with KVM"
+		return "needs a Linux machine with KVM, or Windows"
 	case m.Arch != "amd64":
 		return "needs an x86_64 machine"
 	case !m.HasFeature("kvm"):
 		return "needs KVM (/dev/kvm)"
+	}
+	return ""
+}
+
+// windowsVMsFix is what someone does once on m so it can run Windows VMs,
+// when it can't yet.
+func (m Machine) windowsVMsFix() string {
+	if m.OS == "windows" && m.WindowsVMHost != nil && m.WindowsVMHost.Missing != "" {
+		return m.WindowsVMHost.Fix
 	}
 	return ""
 }
@@ -496,6 +524,17 @@ func (m Machine) CapabilityWhyNot(key string) string {
 		}
 	}
 	return "unknown setting " + key
+}
+
+// CapabilityFix is what someone does once on m before it can have the
+// capability key, or "" when it can, or never will.
+func (m Machine) CapabilityFix(key string) string {
+	for _, c := range m.Capabilities() {
+		if c.Key == key {
+			return c.Fix
+		}
+	}
+	return ""
 }
 
 // CapabilityOn says whether the capability key is turned on for m.

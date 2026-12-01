@@ -1,5 +1,3 @@
-//go:build !windows
-
 package worker
 
 import (
@@ -10,14 +8,13 @@ import (
 	"io"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"takt.now/takt/internal/gitship"
@@ -33,7 +30,8 @@ import (
 // networking that forwards a localhost port to the guest's OpenSSH. The job
 // gets its checkout over that SSH connection, runs, streams its output and
 // sends back its artifacts; then the domain is destroyed and the overlay
-// deleted.
+// deleted. A Windows host runs the same VMs from the same files as QEMU
+// processes on the Windows Hypervisor Platform (winhv.go).
 
 const (
 	// MaxWindowsVMs is how many Windows VMs one host runs at a time.
@@ -57,22 +55,10 @@ const (
 	winMinFreeGB = 60
 )
 
-var libvirtURI = "qemu:///session"
-
 // windowsVMsWanted says whether this machine runs Windows VMs: it can
 // (windowsVMsCapable) and they are on in its settings (capabilities.go).
 func windowsVMsWanted() bool {
 	return windowsVMsCapable() && windowsVMsOn()
-}
-
-// windowsVMsCapable says whether this machine could run Windows VMs: Linux
-// on x86_64 with KVM.
-func windowsVMsCapable() bool {
-	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
-		return false
-	}
-	_, err := os.Stat("/dev/kvm")
-	return err == nil
 }
 
 // windowsImageDir is where the image lives: in Takt's cache directory
@@ -115,7 +101,7 @@ func (w *winImage) usable() bool {
 
 // currentWindowsImage reads the image dir/current points at, or nil.
 func currentWindowsImage(dir string) *winImage {
-	real, err := filepath.EvalSymlinks(filepath.Join(dir, "current"))
+	real, err := currentImageDir(dir)
 	if err != nil {
 		return nil
 	}
@@ -132,6 +118,41 @@ func currentWindowsImage(dir string) *winImage {
 		return nil
 	}
 	return &w
+}
+
+// currentImageDir is the image dir/current names: a symlink to it, or on
+// Windows, where a symlink needs an administrator, a file holding its path
+// relative to dir.
+func currentImageDir(dir string) (string, error) {
+	p := filepath.Join(dir, "current")
+	if fi, err := os.Lstat(p); err == nil && fi.Mode().IsRegular() {
+		raw, err := os.ReadFile(p)
+		if err != nil {
+			return "", err
+		}
+		rel := filepath.FromSlash(strings.TrimSpace(string(raw)))
+		if rel == "" || filepath.IsAbs(rel) || strings.HasPrefix(rel, "..") {
+			return "", fmt.Errorf("%s names no image", p)
+		}
+		return filepath.Join(dir, rel), nil
+	}
+	return filepath.EvalSymlinks(p)
+}
+
+// pointCurrent makes dir/current name the image in dir/images/stamp.
+func pointCurrent(dir, stamp string) error {
+	tmp := filepath.Join(dir, "current.tmp")
+	_ = os.Remove(tmp)
+	var err error
+	if runtime.GOOS == "windows" {
+		err = os.WriteFile(tmp, []byte("images/"+stamp+"\n"), 0o644)
+	} else {
+		err = os.Symlink(filepath.Join("images", stamp), tmp)
+	}
+	if err != nil {
+		return err
+	}
+	return os.Rename(tmp, filepath.Join(dir, "current"))
 }
 
 // winBuildState is how far an image build got, in dir/build.json; the
@@ -212,140 +233,16 @@ func winBuildRunning(dir string) bool {
 		return false
 	}
 	defer f.Close()
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+	if !tryLockFile(f) {
 		return true
 	}
-	_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+	unlockFile(f)
 	return false
-}
-
-// winHostCheck is what a KVM host has of what Windows VMs need.
-type winHostCheck struct {
-	KVMWritable bool
-	Missing     []string // of virsh, virtqemud, qemu-system-x86_64, qemu-img, OVMF
-	Distro      string   // os-release ID and ID_LIKE
-	User        string
-}
-
-// winHostItem says what a KVM host still needs for Windows VMs, with the
-// command that installs it. Only Windows jobs wait for it.
-func winHostItem(c winHostCheck) (model.ReadyItem, bool) {
-	if len(c.Missing) > 0 {
-		pkgs, fix := winPackages(c.Distro, c.Missing)
-		item := model.ReadyItem{What: "Windows VMs", Detail: "need " + strings.Join(c.Missing, ", ") + " (" + strings.Join(pkgs, " ") + ")"}
-		item.Fix = fix
-		return item, true
-	}
-	if !c.KVMWritable {
-		user := c.User
-		if user == "" {
-			user = "$USER"
-		}
-		return model.ReadyItem{What: "Windows VMs", Detail: user + " can't use /dev/kvm",
-			Fix: "sudo usermod -aG kvm " + user + ", then " + restartUserServices}, true
-	}
-	return model.ReadyItem{}, false
-}
-
-// winPackages names the packages that bring the missing tools on distro,
-// and the command that installs them.
-func winPackages(distro string, missing []string) ([]string, string) {
-	family := "arch"
-	switch {
-	case strings.Contains(distro, "arch"):
-	case strings.Contains(distro, "debian") || strings.Contains(distro, "ubuntu"):
-		family = "debian"
-	case strings.Contains(distro, "fedora") || strings.Contains(distro, "rhel"):
-		family = "fedora"
-	default:
-		family = ""
-	}
-	byTool := map[string]map[string][]string{
-		"arch":   {"virsh": {"libvirt"}, "virtqemud": {"libvirt"}, "qemu-system-x86_64": {"qemu-system-x86"}, "qemu-img": {"qemu-img"}, "OVMF": {"edk2-ovmf"}},
-		"debian": {"virsh": {"libvirt-clients"}, "virtqemud": {"libvirt-daemon", "libvirt-daemon-driver-qemu"}, "qemu-system-x86_64": {"qemu-system-x86"}, "qemu-img": {"qemu-utils"}, "OVMF": {"ovmf"}},
-		"fedora": {"virsh": {"libvirt-client"}, "virtqemud": {"libvirt-daemon-driver-qemu"}, "qemu-system-x86_64": {"qemu-kvm"}, "qemu-img": {"qemu-img"}, "OVMF": {"edk2-ovmf"}},
-	}
-	if family == "" {
-		return []string{"libvirt", "QEMU", "OVMF"}, "install libvirt (virsh and virtqemud), QEMU's x86_64 system emulator with qemu-img, and OVMF (UEFI firmware)"
-	}
-	var pkgs []string
-	seen := map[string]bool{}
-	for _, t := range missing {
-		for _, p := range byTool[family][t] {
-			if !seen[p] {
-				seen[p] = true
-				pkgs = append(pkgs, p)
-			}
-		}
-	}
-	switch family {
-	case "debian":
-		return pkgs, "sudo apt install " + strings.Join(pkgs, " ")
-	case "fedora":
-		return pkgs, "sudo dnf install " + strings.Join(pkgs, " ")
-	}
-	return pkgs, "sudo pacman -S --needed " + strings.Join(pkgs, " ")
-}
-
-// ovmfPairs are UEFI firmware images and their variable templates, as the
-// distros ship them. Windows 11 needs UEFI; Secure Boot and the TPM are
-// skipped through the answer file's LabConfig, so the plain build will do.
-var ovmfPairs = [][2]string{
-	{"/usr/share/edk2/x64/OVMF_CODE.4m.fd", "/usr/share/edk2/x64/OVMF_VARS.4m.fd"},           // Arch
-	{"/usr/share/OVMF/OVMF_CODE_4M.fd", "/usr/share/OVMF/OVMF_VARS_4M.fd"},                   // Debian, Ubuntu
-	{"/usr/share/edk2/ovmf/OVMF_CODE.fd", "/usr/share/edk2/ovmf/OVMF_VARS.fd"},               // Fedora
-	{"/usr/share/OVMF/OVMF_CODE.fd", "/usr/share/OVMF/OVMF_VARS.fd"},                         // older Debian
-	{"/usr/share/edk2-ovmf/x64/OVMF_CODE.fd", "/usr/share/edk2-ovmf/x64/OVMF_VARS.fd"},       // older Arch
-	{"/usr/share/qemu/edk2-x86_64-code.fd", "/usr/share/qemu/edk2-i386-vars.fd"},             // QEMU's own
-	{"/usr/share/edk2/x64/OVMF_CODE.fd", "/usr/share/edk2/x64/OVMF_VARS.fd"},                 // Arch, 2 MB
-	{"/usr/local/share/qemu/edk2-x86_64-code.fd", "/usr/local/share/qemu/edk2-i386-vars.fd"}, // built from source
-}
-
-func findOVMF() (code, vars string, ok bool) {
-	for _, p := range ovmfPairs {
-		if fileExists(p[0]) && fileExists(p[1]) {
-			return p[0], p[1], true
-		}
-	}
-	return "", "", false
 }
 
 func fileExists(p string) bool {
 	_, err := os.Stat(p)
 	return err == nil
-}
-
-func lookTool(name string) bool {
-	if _, err := exec.LookPath(name); err == nil {
-		return true
-	}
-	for _, d := range []string{"/usr/sbin", "/usr/libexec", "/usr/lib/qemu"} {
-		if fileExists(filepath.Join(d, name)) {
-			return true
-		}
-	}
-	return false
-}
-
-func checkWindowsHost() winHostCheck {
-	c := winHostCheck{User: os.Getenv("USER")}
-	c.KVMWritable = syscall.Access("/dev/kvm", 2) == nil // W_OK
-	for _, t := range []string{"virsh", "virtqemud", "qemu-system-x86_64", "qemu-img"} {
-		if !lookTool(t) && !(t == "virtqemud" && lookTool("libvirtd")) {
-			c.Missing = append(c.Missing, t)
-		}
-	}
-	if _, _, ok := findOVMF(); !ok {
-		c.Missing = append(c.Missing, "OVMF")
-	}
-	if raw, err := os.ReadFile("/etc/os-release"); err == nil {
-		for _, l := range strings.Split(string(raw), "\n") {
-			if k, v, ok := strings.Cut(l, "="); ok && (k == "ID" || k == "ID_LIKE") {
-				c.Distro += " " + strings.Trim(v, `"`)
-			}
-		}
-	}
-	return c
 }
 
 var (
@@ -356,30 +253,24 @@ var (
 	winHostDone bool
 )
 
-// windowsHostProblem is winHostItem for this machine, checked at most every
-// half minute.
+// windowsHostProblem is what this host still needs for Windows VMs
+// (hostWindowsVMProblem), checked at most every half minute.
 func windowsHostProblem() (model.ReadyItem, bool) {
 	winHostMu.Lock()
 	defer winHostMu.Unlock()
 	if winHostDone && time.Since(winHostAt) < 30*time.Second {
 		return winHostItm, winHostBad
 	}
-	winHostItm, winHostBad = winHostItem(checkWindowsHost())
+	winHostItm, winHostBad = hostWindowsVMProblem()
 	winHostAt, winHostDone = time.Now(), true
 	return winHostItm, winHostBad
 }
 
-// freeGB is the free space of the disk dir is on (or will be), or -1.
-func freeGB(dir string) int {
-	for d := dir; ; d = filepath.Dir(d) {
-		var st syscall.Statfs_t
-		if syscall.Statfs(d, &st) == nil {
-			return int(uint64(st.Bavail) * uint64(st.Bsize) >> 30)
-		}
-		if d == filepath.Dir(d) {
-			return -1
-		}
-	}
+// inWindowsVM says whether a Windows host runs req in a VM rather than
+// natively: its project declares what its Windows jobs need (takt.yml
+// windows), or it asks for windows-vm.
+func inWindowsVM(req ExecRequest) bool {
+	return req.WindowsSetup != "" || len(req.WindowsEnv) > 0 || slices.Contains(req.Features, "windows-vm")
 }
 
 // asksForWindows says whether a job's needs send it to a Windows VM.
@@ -390,75 +281,6 @@ func asksForWindows(features []string) bool {
 		}
 	}
 	return false
-}
-
-// virsh runs virsh against the user's libvirt session; tests replace it.
-var virsh = func(ctx context.Context, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, "virsh", append([]string{"-c", libvirtURI}, args...)...)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		return string(out), fmt.Errorf("virsh %s: %v: %s", strings.Join(args, " "), err, strings.TrimSpace(lastLines(string(out), 3)))
-	}
-	return string(out), nil
-}
-
-// ensureLibvirtSession starts the user's libvirt daemon as a unit of its
-// own in takt-jobs.slice when none runs. Left to virsh, the daemon would
-// start inside the job that first asked, and the job's end would take it
-// down with every VM it runs.
-var ensureLibvirtSession = func() {
-	rt := os.Getenv("XDG_RUNTIME_DIR")
-	if rt == "" {
-		rt = fmt.Sprintf("/run/user/%d", os.Getuid())
-	}
-	for _, sock := range []string{"virtqemud-sock", "libvirt-sock"} {
-		if c, err := net.DialTimeout("unix", filepath.Join(rt, "libvirt", sock), time.Second); err == nil {
-			c.Close()
-			return
-		}
-	}
-	daemon := ""
-	for _, name := range []string{"virtqemud", "libvirtd"} {
-		if p, err := exec.LookPath(name); err == nil {
-			daemon = p
-			break
-		}
-		for _, d := range []string{"/usr/sbin", "/usr/bin"} {
-			if fileExists(filepath.Join(d, name)) {
-				daemon = filepath.Join(d, name)
-				break
-			}
-		}
-		if daemon != "" {
-			break
-		}
-	}
-	if daemon == "" {
-		return
-	}
-	if hasSystemdUser() {
-		args := []string{"--user", "--quiet", "--collect", "--unit=takt-libvirt",
-			"--slice=takt-jobs.slice", "--description=libvirt for Takt's Windows VMs"}
-		for _, kv := range paths.Overrides() {
-			args = append(args, "--setenv="+kv)
-		}
-		_ = exec.Command("systemd-run", append(args, "--", daemon)...).Run()
-	} else {
-		cmd := exec.Command(daemon)
-		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-		if cmd.Start() == nil {
-			_ = cmd.Process.Release()
-		}
-	}
-	for i := 0; i < 20; i++ {
-		for _, sock := range []string{"virtqemud-sock", "libvirt-sock"} {
-			if c, err := net.DialTimeout("unix", filepath.Join(rt, "libvirt", sock), time.Second); err == nil {
-				c.Close()
-				return
-			}
-		}
-		time.Sleep(250 * time.Millisecond)
-	}
 }
 
 // winDomain is a Windows VM as libvirt runs it.
@@ -625,8 +447,9 @@ type winVM struct {
 }
 
 // startWinVM boots a fresh VM from img: an overlay and a firmware variables
-// copy in dir, a transient domain named name. stop destroys it and deletes
-// dir. Its scope is in takt-jobs.slice, whose weights carry Interactive mode.
+// copy in dir, a VM named name (a transient libvirt domain on Linux, whose
+// scope is in takt-jobs.slice, whose weights carry Interactive mode; a QEMU
+// process on Windows). stop destroys it and deletes dir.
 // cdroms are discs it gets (a job's join disc).
 func startWinVM(ctx context.Context, img winImage, name, dir string, cores, memMB int, cdroms []string) (*winVM, error) {
 	return bootWinVM(ctx, img, name, dir, filepath.Join(dir, "disk.qcow2"), "unsafe", cores, memMB, cdroms)
@@ -636,14 +459,13 @@ func startWinVM(ctx context.Context, img winImage, name, dir string, cores, memM
 // should outlive the VM, as a project image's does) and the disk cache
 // given: "unsafe" for a job's throwaway disk, "writeback" for one kept.
 func bootWinVM(ctx context.Context, img winImage, name, dir, overlay, cache string, cores, memMB int, cdroms []string) (*winVM, error) {
-	ensureLibvirtSession()
-	_, _ = virsh(context.Background(), "destroy", name) // left by an earlier try
+	_ = winHV.Destroy(context.Background(), name) // left by an earlier try
 	_ = os.RemoveAll(dir)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
 	}
 	vm := &winVM{name: name, dir: dir}
-	if out, err := exec.CommandContext(ctx, "qemu-img", overlayArgs(img.disk(), overlay)...).CombinedOutput(); err != nil {
+	if out, err := qemuImgCmd(ctx, overlayArgs(img.disk(), overlay)...).CombinedOutput(); err != nil {
 		vm.stop()
 		return nil, fmt.Errorf("qemu-img: %v: %s", err, strings.TrimSpace(string(out)))
 	}
@@ -652,6 +474,14 @@ func bootWinVM(ctx context.Context, img winImage, name, dir, overlay, cache stri
 		vm.stop()
 		return nil, err
 	}
+	code := img.Code
+	if !fileExists(code) {
+		// The firmware moved since the image came (QEMU for Windows
+		// reinstalled elsewhere, say): boot this host's.
+		if c, _, ok := findOVMF(); ok {
+			code = c
+		}
+	}
 	var lastErr error
 	for try := 0; try < 3; try++ { // a port another process took between picking and binding
 		port, err := freeLocalPort()
@@ -659,17 +489,9 @@ func bootWinVM(ctx context.Context, img winImage, name, dir, overlay, cache stri
 			vm.stop()
 			return nil, err
 		}
-		d := winDomain{Name: name, Cores: cores, MemMB: memMB, Disk: overlay, DiskCache: cache, Code: img.Code, Vars: vars, SSHPort: port, CDROMs: cdroms, DiskFirst: true}
-		xmlPath := filepath.Join(dir, "domain.xml")
-		if err := os.WriteFile(xmlPath, []byte(d.XML()), 0o600); err != nil {
-			vm.stop()
-			return nil, err
-		}
-		if _, lastErr = virsh(ctx, "create", xmlPath); lastErr == nil {
+		d := winDomain{Name: name, Cores: cores, MemMB: memMB, Disk: overlay, DiskCache: cache, Code: code, Vars: vars, SSHPort: port, CDROMs: cdroms, DiskFirst: true}
+		if lastErr = winHV.Start(ctx, d, dir); lastErr == nil {
 			vm.port = port
-			if err := adoptVMScope(name, memMB); err != nil {
-				fmt.Fprintf(os.Stderr, "takt: %s stays in libvirt's cgroup: %v\n", name, err)
-			}
 			return vm, nil
 		}
 	}
@@ -680,7 +502,7 @@ func bootWinVM(ctx context.Context, img winImage, name, dir, overlay, cache stri
 func (vm *winVM) stop() {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	_, _ = virsh(ctx, "destroy", vm.name)
+	_ = winHV.Destroy(ctx, vm.name)
 	_ = os.RemoveAll(vm.dir)
 	_ = os.Remove(winJoinDisc(vm.dir))
 }
@@ -706,7 +528,7 @@ func copyVMFile(src, dst string) error {
 // Windows VM.
 func runWindowsJob(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 	if !windowsVMsWanted() {
-		return ExecResult{ExitCode: 1, InfraError: "Windows VMs run only on Linux x86_64 machines with KVM"}
+		return ExecResult{ExitCode: 1, InfraError: "Windows VMs are off here, or this machine can't run them"}
 	}
 	dir := windowsImageDir()
 	img := currentWindowsImage(dir)
@@ -807,7 +629,7 @@ func runInWindowsVM(ctx context.Context, img winImage, jobsDir string, req ExecR
 // host reboot left behind. Tests set it to nil.
 var ReapWindowsVMs = func(reapable func(job string, attempt int) bool) {
 	// Capable, not wanted: a job's VM outlives Windows VMs being turned off.
-	if !windowsVMsCapable() || os.Getenv("TAKT_WINDOWS_VMS") == "off" || !lookTool("virsh") {
+	if !windowsVMsCapable() || os.Getenv("TAKT_WINDOWS_VMS") == "off" || !winHV.Usable() {
 		return
 	}
 	dir := windowsImageDir()
@@ -819,8 +641,8 @@ func reapWindowsVMs(reapable func(job string, attempt int) bool, jobsDir string)
 	defer cancel()
 	var reaped []string
 	running := map[string]bool{}
-	if out, err := virsh(ctx, "list", "--name"); err == nil {
-		for _, name := range strings.Fields(out) {
+	if names, err := winHV.List(ctx); err == nil {
+		for _, name := range names {
 			running[name] = true
 		}
 	} else {
@@ -836,7 +658,7 @@ func reapWindowsVMs(reapable func(job string, attempt int) bool, jobsDir string)
 		if !ok || !reapable(job, attempt) {
 			continue
 		}
-		if _, err := virsh(ctx, "destroy", name); err == nil {
+		if err := winHV.Destroy(ctx, name); err == nil {
 			reaped = append(reaped, name)
 		}
 		removeWinJobFiles(jobsDir, name, job, attempt)

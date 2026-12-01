@@ -1,5 +1,3 @@
-//go:build !windows
-
 package worker
 
 import (
@@ -13,12 +11,12 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"takt.now/takt/internal/model"
 	"takt.now/takt/internal/paths"
 	"takt.now/takt/internal/registry"
+	"takt.now/takt/internal/sched"
 )
 
 // One KVM host in the fleet builds the Windows image; the others pull it.
@@ -36,7 +34,7 @@ func askLease(op, detail string, pct int, size int64) (WinLeaseReply, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	return WindowsImageLease(ctx, WinLeaseRequest{Op: op, Arch: runtime.GOARCH, Format: winImageFormat, Detail: detail, Percent: pct, Size: size})
+	return WindowsImageLease(ctx, WinLeaseRequest{Op: op, Arch: runtime.GOARCH, Format: winImageFormat, Detail: detail, Percent: pct, Size: size, PullOnly: winHostPullsOnly})
 }
 
 // winImageRegistry is how this host reaches the coordinator's registry:
@@ -141,6 +139,9 @@ func windowsVMReady() bool {
 // onBattery says whether this machine runs on its battery now: it has one
 // and no mains supply is online.
 func onBattery() bool {
+	if runtime.GOOS == "windows" {
+		return windowsOnBattery()
+	}
 	return onBatteryIn("/sys/class/power_supply")
 }
 
@@ -227,6 +228,11 @@ func maintainWindowsImage() {
 		writeKeeperNote(dir, "can't ask the coordinator about the Windows image: "+firstLine(err.Error()), 0)
 		return
 	}
+	if reply.Action == "build" && winHostPullsOnly {
+		// A coordinator from before Windows hosts: it hands the lease to
+		// whoever asks first.
+		reply = WinLeaseReply{Action: "wait", Why: "the coordinator's Takt is too old to share the Windows image with a Windows host (update it)"}
+	}
 	switch reply.Action {
 	case "build":
 		writeKeeperNote(dir, "starting the build", 0)
@@ -240,6 +246,9 @@ func maintainWindowsImage() {
 		}
 	case "wait":
 		detail := "waiting for " + reply.Holder + " to build the Windows image"
+		if reply.Holder == "" {
+			detail = sched.WaitingForImage + reply.Why
+		}
 		if reply.Percent > 0 {
 			detail += fmt.Sprintf(" (%d%%)", reply.Percent)
 		}
@@ -286,12 +295,7 @@ func spawnWindowsImageJob(dir string, args ...string) error {
 		}
 		return nil
 	}
-	cmd := exec.Command(exe, cmdArgs...)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if err := cmd.Start(); err != nil {
-		return err
-	}
-	return cmd.Process.Release()
+	return startDetached(exec.Command(exe, cmdArgs...))
 }
 
 // removeWindowsImage is what turning Windows VMs off does here: it stops
@@ -310,23 +314,23 @@ func removeWindowsImageIn(dir string) []string {
 	var lines []string
 	if winBuildRunning(dir) {
 		if pid := buildLockPID(dir); pid > 0 && pid != os.Getpid() {
-			_ = syscall.Kill(pid, syscall.SIGTERM)
+			stopProcess(pid, false)
 			for i := 0; i < 20 && winBuildRunning(dir); i++ {
 				time.Sleep(500 * time.Millisecond)
 			}
 			if winBuildRunning(dir) {
-				_ = syscall.Kill(pid, syscall.SIGKILL)
+				stopProcess(pid, true)
 			}
 			lines = append(lines, fmt.Sprintf("stopped the Windows image build or download (process %d)", pid))
 		}
 	}
 	jobsLive := false
-	if lookTool("virsh") {
+	if winHV.Usable() {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
 		running := map[string]bool{}
-		if out, err := virsh(ctx, "list", "--name"); err == nil {
-			for _, n := range strings.Fields(out) {
+		if names, err := winHV.List(ctx); err == nil {
+			for _, n := range names {
 				running[n] = true
 			}
 		}
@@ -336,7 +340,7 @@ func removeWindowsImageIn(dir string) []string {
 		for _, e := range imgs {
 			for _, n := range []string{winBuildPrefix + e.Name(), winCheckPrefix + e.Name()} {
 				if running[n] {
-					_, _ = virsh(ctx, "destroy", n)
+					_ = winHV.Destroy(ctx, n)
 					lines = append(lines, "stopped "+n)
 				}
 			}
@@ -344,7 +348,7 @@ func removeWindowsImageIn(dir string) []string {
 		projects, _ := os.ReadDir(winProjectsDir(dir))
 		for _, e := range projects {
 			if n := winSetupPrefix + e.Name(); running[n] {
-				_, _ = virsh(ctx, "destroy", n)
+				_ = winHV.Destroy(ctx, n)
 				lines = append(lines, "stopped "+n)
 			}
 		}
@@ -401,11 +405,11 @@ func pruneWindowsImages(dir string) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	out, err := virsh(ctx, "list", "--name")
+	running, err := winHV.List(ctx)
 	if err != nil {
 		return
 	}
-	for _, n := range strings.Fields(out) {
+	for _, n := range running {
 		if strings.HasPrefix(n, "takt-win") {
 			return
 		}
@@ -458,7 +462,7 @@ func PullWindowsImage(ctx context.Context, dir, tag string, log func(string, ...
 	set(func(s *winBuildState) { *s = winBuildState{Phase: "unpacking"} })
 	log("unpacking the disk")
 	shared := filepath.Join(vdir, "disk-shared.qcow2")
-	if out, err := exec.CommandContext(ctx, "qemu-img", "convert", "-O", "qcow2", shared, img.disk()).CombinedOutput(); err != nil {
+	if out, err := qemuImgCmd(ctx, "convert", "-O", "qcow2", shared, img.disk()).CombinedOutput(); err != nil {
 		return fmt.Errorf("qemu-img convert: %v: %s", err, strings.TrimSpace(string(out)))
 	}
 	_ = os.Remove(shared)

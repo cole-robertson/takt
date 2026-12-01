@@ -15,6 +15,9 @@ import (
 	"takt.now/takt/internal/secrets"
 )
 
+// ephemeralEnv is set for a Windows job's own worker and what it runs.
+const ephemeralEnv = "TAKT_EPHEMERAL_WORKER"
+
 // runEphemeral is `takt worker ephemeral <join.json>`: a worker that lives
 // for one job, in a Windows job's VM (winephemeral.go). It takes the
 // identity on the join disc, dials the coordinator, and serves its link
@@ -52,6 +55,9 @@ func runEphemeral(args []string) int {
 		fmt.Fprintln(os.Stderr, "takt worker ephemeral:", err)
 		return 1
 	}
+	// The commands it runs (its probe among them) know they are in a job's
+	// VM, which runs no VMs of its own.
+	_ = os.Setenv(ephemeralEnv, "1")
 	exe, _ := os.Executable()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()

@@ -137,6 +137,7 @@ func ProbeWith(name, sshHost string, freshPower bool) model.Machine {
 	})
 	prof.step("power", func() { m.Power = loadPower(freshPower) })
 	m.Laptop = isLaptop()
+	prof.step("windows_vm_host", func() { m.WindowsVMHost = probeWindowsVMHost(freshPower) })
 	prof.step("readiness", func() { m.Readiness = readiness(m) })
 	// Offer each GPU capability only where jobs can use it: CUDA on Linux
 	// only through Docker's NVIDIA runtime (a card can move to a machine
@@ -295,7 +296,10 @@ func runExec(ctx context.Context, req ExecRequest, wrappedOut io.Writer) ExecRes
 			return runMacJob(ctx, req, wrappedOut)
 		}
 		if runtime.GOOS == "windows" {
-			return runNativeWindowsJob(ctx, req, wrappedOut) // a Windows job's own worker, in its VM
+			if windowsVMsWanted() && inWindowsVM(req) {
+				return runWindowsJob(ctx, req, wrappedOut) // the host's SSH fallback, as on Linux
+			}
+			return runNativeWindowsJob(ctx, req, wrappedOut) // natively, or a Windows job's own worker in its VM
 		}
 		if asksForWindows(req.Features) {
 			return runWindowsJob(ctx, req, wrappedOut) // the host's SSH fallback
