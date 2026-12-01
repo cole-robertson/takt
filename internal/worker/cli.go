@@ -3,6 +3,8 @@ package worker
 import (
 	"fmt"
 	"os"
+
+	"takt.now/takt/internal/model"
 )
 
 // RunCLI is `takt worker <command>`: the worker service and the processes
@@ -47,6 +49,11 @@ func RunCLI(args []string) int {
 		return 0
 	case "sleep": // Windows: suspends, in a process apart from the worker (sleep_windows.go)
 		return suspendNow()
+	case "version": // older workers check a fetched canary build with it
+		fmt.Println(model.BuildVersion)
+		return 0
+	case "refresh-probe-cache": // older workers' leftover: the probe needs no cache now
+		return 0
 	}
 	fmt.Fprintf(os.Stderr, "takt worker: unknown command %q\n", args[0])
 	return 2
