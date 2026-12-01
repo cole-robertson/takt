@@ -768,7 +768,7 @@ func neededTartImages() []string {
 // (its Docker and caches) by the same rules, when the VM is running; it
 // never starts it. Tests replace it.
 var linuxVMTidy = func(ctx context.Context) (string, error) {
-	if exec.Command("launchctl", "print", fmt.Sprintf("gui/%d/%s", os.Getuid(), linuxVMAgent)).Run() != nil || !linuxVMAnswers(ctx) {
+	if !linuxVMRunning() || !linuxVMAnswers(ctx) {
 		return "", errVMNotRunning
 	}
 	// A pass counts as a job, so the idle check leaves the VM up meanwhile.

@@ -114,6 +114,7 @@ func Probe(name string, freshPower bool) model.Machine {
 	if runtime.GOOS == "darwin" {
 		m.FileVault = exec.Command("fdesetup", "isactive").Run() == nil
 	}
+	_, m.SystemService = paths.SystemInstall()
 	m.MemTotalMB, m.MemAvailMB, m.MemPSI = probeMemory()
 	m.FreeDiskGB, _ = homeDiskGB()
 	gpus := probeHostGPUs()

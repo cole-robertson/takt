@@ -1084,6 +1084,9 @@ func machineStateLine(m model.Machine) string {
 			state = "asleep since " + sched.SinceClock(m.AsleepSince, time.Now())
 		} else if m.WaitingForLogin() {
 			state = "waiting for login since " + sched.SinceClock(m.ShutDownAt, time.Now())
+			if m.SystemService {
+				state = "waiting for disk unlock since " + sched.SinceClock(m.ShutDownAt, time.Now())
+			}
 		} else if !m.OfflineSince.IsZero() {
 			state = "offline since " + sched.SinceClock(m.OfflineSince, time.Now())
 		} else {

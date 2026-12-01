@@ -154,7 +154,15 @@ func linuxVMAnswers(ctx context.Context) bool {
 
 // startLinuxVMAgent runs `tart run` in a LaunchAgent of its own, so the VM
 // outlives worker restarts mid-job; stopping the VM boots the agent out.
+//
+// On a system install the worker is a LaunchDaemon of Takt's account, which
+// has no GUI domain to put an agent in: it starts `tart run --no-graphics`
+// as a session of its own (launchd ends only the daemon's process group, so
+// the VM outlives a worker restart), its pid in the VM's state folder.
 func startLinuxVMAgent() error {
+	if _, sys := paths.SystemInstall(); sys {
+		return startLinuxVMDetached()
+	}
 	home, _ := os.UserHomeDir()
 	plist := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -181,7 +189,40 @@ func startLinuxVMAgent() error {
 	return nil
 }
 
+func linuxVMPidFile() string { return filepath.Join(linuxVMStateDir(), "tart.pid") }
+
+func startLinuxVMDetached() error {
+	_ = os.MkdirAll(linuxVMStateDir(), 0o755)
+	log, err := os.OpenFile(filepath.Join(linuxVMStateDir(), "vm.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return err
+	}
+	defer log.Close()
+	cmd := exec.Command(tartBin(), "run", "--no-graphics", "--dir="+vmShareTag+":"+paths.CacheDir(), LinuxVMName)
+	cmd.Stdout, cmd.Stderr = log, log
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("starting the VM: %w", err)
+	}
+	_ = os.WriteFile(linuxVMPidFile(), []byte(fmt.Sprint(cmd.Process.Pid)), 0o644)
+	go func() { _ = cmd.Wait() }() // reaped while this worker lives
+	return nil
+}
+
+// linuxVMRunning says whether the Linux VM's `tart run` is up.
+func linuxVMRunning() bool {
+	if _, sys := paths.SystemInstall(); sys {
+		return markerAlive(linuxVMPidFile())
+	}
+	return exec.Command("launchctl", "print", fmt.Sprintf("gui/%d/%s", os.Getuid(), linuxVMAgent)).Run() == nil
+}
+
 func stopLinuxVM() {
+	if _, sys := paths.SystemInstall(); sys {
+		_ = exec.Command(tartBin(), "stop", LinuxVMName).Run()
+		_ = os.Remove(linuxVMPidFile())
+		return
+	}
 	domain := fmt.Sprintf("gui/%d", os.Getuid())
 	_ = exec.Command("launchctl", "bootout", domain+"/"+linuxVMAgent).Run()
 }
@@ -285,8 +326,7 @@ func stopIdleLinuxVM() {
 	if err != nil || time.Since(info.ModTime()) < LinuxVMIdle {
 		return
 	}
-	domain := fmt.Sprintf("gui/%d", os.Getuid())
-	if exec.Command("launchctl", "print", domain+"/"+linuxVMAgent).Run() != nil {
+	if !linuxVMRunning() {
 		return // not running
 	}
 	fmt.Fprintf(os.Stderr, "takt worker: stopping the Linux VM after %s without jobs\n", LinuxVMIdle)

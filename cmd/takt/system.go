@@ -8,9 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
-	"os/user"
 	"path/filepath"
-	"strconv"
 	"strings"
 
 	"takt.now/takt/internal/install"
@@ -100,20 +98,18 @@ func setupContainersSlice(sys paths.System) {
 
 // installSkillsFor installs the agent skill in person's home, as theirs.
 func installSkillsFor(person string) {
-	u, err := user.Lookup(person)
+	home, uid, gid, err := sysinstall.LookupPerson(person)
 	if err != nil {
 		return
 	}
-	written, err := install.InstallSkill(u.HomeDir, nil)
+	written, err := install.InstallSkill(home, nil)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "takt: the agent skill: %v\n", err)
 		return
 	}
-	uid, _ := strconv.Atoi(u.Uid)
-	gid, _ := strconv.Atoi(u.Gid)
 	for _, p := range written {
 		// The skill's folder and the agents' folders it made are theirs.
-		for d := p; d != u.HomeDir && strings.HasPrefix(d, u.HomeDir); d = filepath.Dir(d) {
+		for d := p; d != home && strings.HasPrefix(d, home); d = filepath.Dir(d) {
 			_ = os.Lchown(d, uid, gid)
 		}
 		_ = filepath.WalkDir(p, func(q string, _ fs.DirEntry, err error) error {
@@ -202,10 +198,10 @@ func systemUninstall(args []string) {
 		fatal(err)
 	}
 	for _, p := range sys.Users {
-		if u, err := user.Lookup(p); err == nil {
+		if home, _, _, err := sysinstall.LookupPerson(p); err == nil {
 			for _, rel := range install.SkillTargets {
-				if err := os.RemoveAll(filepath.Join(u.HomeDir, rel)); err == nil {
-					_ = os.Remove(filepath.Dir(filepath.Join(u.HomeDir, rel)))
+				if err := os.RemoveAll(filepath.Join(home, rel)); err == nil {
+					_ = os.Remove(filepath.Dir(filepath.Join(home, rel)))
 				}
 			}
 		}

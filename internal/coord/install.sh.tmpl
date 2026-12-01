@@ -54,7 +54,7 @@ esac
 # worker runs as an account of its own (takt), from boot, with no one logged
 # in. That needs an administrator once; --user installs for this user alone.
 system=''
-if [ -z "$PER_USER" ] && [ "$os" = linux ] && [ -d /run/systemd/system ]; then
+if [ -z "$PER_USER" ] && { [ "$os" = darwin ] || { [ "$os" = linux ] && [ -d /run/systemd/system ]; }; }; then
   system=1
 fi
 if [ -n "$system" ]; then
