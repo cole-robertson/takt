@@ -97,8 +97,18 @@ function Edit-TaktPath($key, [string]$dir, [switch]$Remove) {
   $key.Close()
 }
 
+# Invoke-TaktNative runs a program: what it writes to stderr is output, never
+# an error that stops this script (Windows PowerShell 5.1 turns it into one
+# under $ErrorActionPreference = 'Stop').
+function Invoke-TaktNative([scriptblock]$block) {
+  $saved = $ErrorActionPreference
+  $ErrorActionPreference = 'Continue'
+  try { & $block 2>&1 | ForEach-Object { if ($_ -is [Management.Automation.ErrorRecord]) { $_.Exception.Message } else { $_ } } }
+  finally { $ErrorActionPreference = $saved }
+}
+
 function Set-TaktAcl([string]$path, [string[]]$grants) {
-  & icacls.exe $path /inheritance:r /grant:r @grants /Q | Out-Null
+  Invoke-TaktNative { & icacls.exe $path /inheritance:r /grant:r @grants /Q } | Out-Null
   if ($LASTEXITCODE -ne 0) { throw "takt: icacls $path failed (exit $LASTEXITCODE)" }
 }
 
@@ -205,9 +215,9 @@ function Install-TaktSystem {
     # the worker makes its own as takt.
     if ($personSid -eq $me.User.Value -and (Get-Command wsl.exe -ErrorAction SilentlyContinue)) {
       $env:WSL_UTF8 = '1'
-      $listed = (& wsl.exe --list --quiet 2>$null) -join ' '
+      $listed = (Invoke-TaktNative { & wsl.exe --list --quiet }) -join ' '
       if ($listed -match 'takt-linux') {
-        & wsl.exe --unregister takt-linux 2>&1 | Out-Null
+        Invoke-TaktNative { & wsl.exe --unregister takt-linux } | Out-Null
         Write-Host "takt: removed $Person's WSL distro takt-linux (the worker makes its own as $($L.Account))"
       }
       $global:LASTEXITCODE = 0
@@ -235,7 +245,7 @@ function Install-TaktSystem {
   Set-TaktAcl $L.Run @($sys, $admins, $taktAce, $personAce)
   # What moved in keeps no access of its own: it inherits the folder's.
   foreach ($d in $L.State, $L.Cache, $L.Builds) {
-    if (Get-ChildItem -Force $d -ErrorAction SilentlyContinue) { & icacls.exe "$d\*" /reset /T /C /Q | Out-Null }
+    if (Get-ChildItem -Force $d -ErrorAction SilentlyContinue) { Invoke-TaktNative { & icacls.exe "$d\*" /reset /T /C /Q } | Out-Null }
   }
 
   # 5. The programs, owned by the folder's rules: the worker updates itself
@@ -259,7 +269,7 @@ function Install-TaktSystem {
   $j = { param($s) '"' + ($s -replace '\\', '\\' -replace '"', '\"') + '"' }
   $json = "{`n  `"account`": $(& $j $L.Account),`n  `"home`": $(& $j $L.Root),`n  `"state`": $(& $j $L.State),`n  `"cache`": $(& $j $L.Cache),`n  `"bin`": $(& $j $L.Bin),`n  `"run`": $(& $j $L.Run),`n  `"users`": [$(& $j $Person)]`n}`n"
   [IO.File]::WriteAllText($L.Marker, $json, (New-Object Text.UTF8Encoding $false))
-  & icacls.exe $L.Marker /grant '*S-1-5-32-545:R' /Q | Out-Null
+  Invoke-TaktNative { & icacls.exe $L.Marker /grant '*S-1-5-32-545:R' /Q } | Out-Null
 
   # 7. takt on the machine's PATH.
   Edit-TaktPath ([Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SYSTEM\CurrentControlSet\Control\Session Manager\Environment', $true)) $L.Bin
@@ -281,9 +291,9 @@ function Install-TaktSystem {
       $cred = New-Object Management.Automation.PSCredential(".\$($L.Account)", $secure)
       New-Service -Name $name -BinaryPathName $binPath -DisplayName $w[2] -Description $w[3] -StartupType Automatic -Credential $cred | Out-Null
     }
-    & sc.exe config $name start= delayed-auto | Out-Null
-    & sc.exe failure $name reset= 86400 actions= restart/5000/restart/10000/restart/60000 | Out-Null
-    & sc.exe failureflag $name 1 | Out-Null
+    Invoke-TaktNative { & sc.exe config $name start= delayed-auto } | Out-Null
+    Invoke-TaktNative { & sc.exe failure $name reset= 86400 actions= restart/5000/restart/10000/restart/60000 } | Out-Null
+    Invoke-TaktNative { & sc.exe failureflag $name 1 } | Out-Null
   }
   Remove-Variable plain, secure
 
@@ -299,16 +309,16 @@ function Install-TaktSystem {
     if (-not (Test-Path $sock)) { throw "takt: the coordinator didn't start (see $(Join-Path $L.State 'coordinator.log'))" }
   }
   if ($JoinArgs.Count -gt 0) {
-    & $exe worker join @JoinArgs
+    Invoke-TaktNative { & $exe worker join @JoinArgs } | Write-Host
     if ($LASTEXITCODE -ne 0) { throw "takt: takt worker join failed (exit $LASTEXITCODE)" }
   } elseif ($runCoordinator -and -not (Test-Path $config)) {
-    & $exe system join-self
+    Invoke-TaktNative { & $exe system join-self } | Write-Host
     if ($LASTEXITCODE -ne 0) { throw "takt: this machine's worker didn't join its coordinator (exit $LASTEXITCODE)" }
   }
   if (Test-Path $config) {
-    & icacls.exe $config /grant "*${personSid}:R" /Q | Out-Null # the person's takt reaches the coordinator with it
+    Invoke-TaktNative { & icacls.exe $config /grant "*${personSid}:R" /Q } | Out-Null # the person's takt reaches the coordinator with it
     # What this machine's jobs and VMs need, for the whole machine.
-    & $exe worker prepare-windows
+    Invoke-TaktNative { & $exe worker prepare-windows } | Write-Host
     Start-Service -Name 'takt-worker'
   } else {
     $notes += 'the worker joins with the line takt join-command prints on the coordinator'
@@ -334,7 +344,7 @@ function Uninstall-TaktSystem {
   foreach ($s in 'takt-worker', 'takt-coordinator') {
     if (Get-Service -Name $s -ErrorAction SilentlyContinue) {
       Stop-Service -Name $s -Force -ErrorAction SilentlyContinue
-      & sc.exe delete $s | Out-Null
+      Invoke-TaktNative { & sc.exe delete $s } | Out-Null
       Write-Host "takt: removed the service $s"
     }
   }
