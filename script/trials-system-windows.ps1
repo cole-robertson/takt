@@ -199,7 +199,21 @@ Start-Sleep 5
 $online = WaitFor 120 { $m = & $takt machines 2>$null | Out-String -Width 4096; $m -match "(?m)^$machine\s" -and $m -notmatch 'offline' }
 Check 'online-after-restart' $online "$machine isn't back after the restart"
 
-# 7. Uninstall, then look for anything left.
+# 7. The join line, as a machine joins a coordinator: run again over this
+# install (as an administrator, no prompt), it installs Takt for the whole
+# machine once more and joins under a new name.
+Step 'join-command' { & $takt join-command --windows }
+$line = ($Out -split "`r?`n" | Where-Object { $_ -match 'Join-Takt -Token' } | Select-Object -First 1)
+if ($line) {
+  Step 'join-line' { Invoke-Expression ($line.Trim() + " -Name second -Account $account") }
+  $online = WaitFor 120 { $m = & $takt machines 2>$null | Out-String -Width 4096; $m -match '(?m)^second\s' -and ($m -split "`n" | Where-Object { $_ -match '^second\s' }) -notmatch 'offline' }
+  Step 'machines-after-join' { & $takt machines }
+  Check 'joined-as-second' $online 'second is not online after the join line'
+  $svc = Get-CimInstance Win32_Service -Filter "Name='takt-worker'"
+  Check 'join-keeps-account' ($svc.StartName -eq ".\$account" -and $svc.State -eq 'Running') "takt-worker: $($svc.StartName), $($svc.State)"
+} else { Rec 'join-line' 'FAIL' 0 'takt join-command printed no PowerShell line' }
+
+# 8. Uninstall, then look for anything left.
 Step 'uninstall-prints-line' { & $takt uninstall }
 $line = ($Out -split "`r?`n" | Where-Object { $_ -match 'Uninstall-TaktSystem' } | Select-Object -First 1)
 if ($line) {
