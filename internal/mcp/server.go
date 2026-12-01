@@ -59,7 +59,7 @@ type EmptyInput struct{}
 
 type MachineSettingInput struct {
 	Machine string `json:"machine" jsonschema:"the machine's name, as the capabilities tool lists it"`
-	Setting string `json:"setting" jsonschema:"windows (Windows VMs), macos (macOS VMs) or linux_vm (a Mac's Linux VM for container jobs)"`
+	Setting string `json:"setting" jsonschema:"windows (Windows VMs), macos (macOS VMs) or linux_vm (the Linux VM container jobs run in on a Mac, or in WSL 2 on Windows)"`
 	On      bool   `json:"on" jsonschema:"true turns it on, false turns it off"`
 }
 
@@ -267,7 +267,7 @@ func newServer(client *coord.Client, started *build) *mcp.Server {
 
 	mcp.AddTool(srv, &mcp.Tool{
 		Name: "machine_setting",
-		Description: "Turn one of a machine's capability settings on or off: windows (run Windows jobs in VMs: an x86_64 machine, Linux with KVM or Windows with QEMU and the Hypervisor Platform; its first image takes about an hour and 25 GB), macos (run macOS jobs in VMs on a Mac) or linux_vm (run container jobs in a Mac's Linux VM). " +
+		Description: "Turn one of a machine's capability settings on or off: windows (run Windows jobs in VMs: an x86_64 machine, Linux with KVM or Windows with QEMU and the Hypervisor Platform; its first image takes about an hour and 25 GB), macos (run macOS jobs in VMs on a Mac) or linux_vm (run container jobs in a Linux VM: a Mac's Tart VM, or a WSL 2 distro of Takt's own on Windows, which needs WSL installed once by an administrator). " +
 			"Turn one on when a job needs it and the capabilities tool lists it as possible through that setting. Turn one off only when the user asked you to: off stops that kind of job there, and Windows off deletes the machine's Windows image. " +
 			"Whether a machine runs jobs at all, Interactive and auto-sleep are the person's settings and aren't changed here. The coordinator logs the change as from MCP and this session.",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in MachineSettingInput) (*mcp.CallToolResult, any, error) {

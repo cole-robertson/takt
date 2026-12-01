@@ -887,7 +887,7 @@ func runMachineSet(stateDir string, args []string) {
 	interactive := fs.String("interactive", "", "on or off: someone is using this machine, so Takt keeps 2 cores (1 on 4 or fewer) and 4 GB free and runs jobs at the lowest priority")
 	windows := fs.String("windows", "", "on or off: run Windows jobs here in VMs (x86_64: Linux with KVM, or Windows with QEMU and the Windows Hypervisor Platform; off by default). Off stops its image build and deletes its Windows image")
 	macos := fs.String("macos", "", "on or off: run macOS jobs here in VMs (a Mac; on by default)")
-	linuxVM := fs.String("linux-vm", "", "on or off: run container jobs in this Mac's Linux VM (a Mac; on by default)")
+	linuxVM := fs.String("linux-vm", "", "on or off: run container jobs in this machine's Linux VM (a Mac, on by default; Windows in a WSL 2 distro of Takt's own, off by default)")
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, setUsage)
 		fs.PrintDefaults()

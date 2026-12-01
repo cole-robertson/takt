@@ -132,29 +132,33 @@ type Machine struct {
 	// WindowsVMHost is what a Windows machine lacks to run Windows VMs
 	// itself (QEMU on the Windows Hypervisor Platform): nil from a worker
 	// too old to say, or a machine that isn't Windows.
-	WindowsVMHost *HostCheck        `json:"windows_vm_host,omitempty"`
-	MacOSVMs      *bool             `json:"macos_vms,omitempty"`    // a Mac runs macOS jobs in VMs (nil: never set, on)
-	LinuxVM       *bool             `json:"linux_vm,omitempty"`     // a Mac runs container jobs in its Linux VM (nil: never set, on)
-	PausedSince   time.Time         `json:"paused_since,omitempty"` // someone stopped using it ("paused" before): it runs nothing, and Takt never sleeps or wakes it
-	ShutDownAt    time.Time         `json:"shut_down_at,omitempty"` // its worker said the system was shutting down
-	OS            string            `json:"os"`
-	Arch          string            `json:"arch"`
-	Cores         int               `json:"cores"`
-	CPUUsePct     float64           `json:"cpu_use_pct"`
-	Load1         float64           `json:"load_1"`
-	MemTotalMB    int               `json:"mem_total_mb"`
-	MemAvailMB    int               `json:"mem_avail_mb"`
-	MemPSI        float64           `json:"mem_psi"` // Linux cgroup/system memory pressure some avg10
-	GPUs          []GPU             `json:"gpus,omitempty"`
-	FreeDiskGB    int               `json:"free_disk_gb"`
-	Features      []string          `json:"features,omitempty"`
-	Telemetry     *MachineTelemetry `json:"telemetry,omitempty"`
-	History       []TelemetryPoint  `json:"history,omitempty"`
-	PubKey        string            `json:"pub_key,omitempty"` // Base64 NaCl X25519 public key for sealed Takt secrets
-	Online        bool              `json:"online"`
-	OfflineSince  time.Time         `json:"offline_since,omitempty"`
-	LastProbeAt   time.Time         `json:"last_probe_at"`
-	Docker        *DockerEngine     `json:"docker,omitempty"` // Reachable Docker daemon, if any
+	WindowsVMHost *HostCheck `json:"windows_vm_host,omitempty"`
+	MacOSVMs      *bool      `json:"macos_vms,omitempty"` // a Mac runs macOS jobs in VMs (nil: never set, on)
+	LinuxVM       *bool      `json:"linux_vm,omitempty"`  // a Mac or Windows machine runs container jobs in its Linux VM (nil: never set, on for a Mac, off for Windows)
+	// LinuxVMHost is what a Windows machine lacks to run its Linux VM (a
+	// WSL 2 distro): nil from a worker too old to say, or a machine that
+	// isn't Windows.
+	LinuxVMHost  *HostCheck        `json:"linux_vm_host,omitempty"`
+	PausedSince  time.Time         `json:"paused_since,omitempty"` // someone stopped using it ("paused" before): it runs nothing, and Takt never sleeps or wakes it
+	ShutDownAt   time.Time         `json:"shut_down_at,omitempty"` // its worker said the system was shutting down
+	OS           string            `json:"os"`
+	Arch         string            `json:"arch"`
+	Cores        int               `json:"cores"`
+	CPUUsePct    float64           `json:"cpu_use_pct"`
+	Load1        float64           `json:"load_1"`
+	MemTotalMB   int               `json:"mem_total_mb"`
+	MemAvailMB   int               `json:"mem_avail_mb"`
+	MemPSI       float64           `json:"mem_psi"` // Linux cgroup/system memory pressure some avg10
+	GPUs         []GPU             `json:"gpus,omitempty"`
+	FreeDiskGB   int               `json:"free_disk_gb"`
+	Features     []string          `json:"features,omitempty"`
+	Telemetry    *MachineTelemetry `json:"telemetry,omitempty"`
+	History      []TelemetryPoint  `json:"history,omitempty"`
+	PubKey       string            `json:"pub_key,omitempty"` // Base64 NaCl X25519 public key for sealed Takt secrets
+	Online       bool              `json:"online"`
+	OfflineSince time.Time         `json:"offline_since,omitempty"`
+	LastProbeAt  time.Time         `json:"last_probe_at"`
+	Docker       *DockerEngine     `json:"docker,omitempty"` // Reachable Docker daemon, if any
 
 	// InteractiveApplied is the Interactive mode its worker last applied to the jobs
 	// running there (nil: not yet, or a worker too old to apply it live).
@@ -421,9 +425,14 @@ func (m Machine) WindowsVMsOn() bool { return m.WindowsVMs != nil && *m.WindowsV
 // MacOSVMsOn says whether a Mac runs macOS jobs in VMs. On unless turned off.
 func (m Machine) MacOSVMsOn() bool { return m.MacOSVMs == nil || *m.MacOSVMs }
 
-// LinuxVMOn says whether a Mac runs container jobs in its Linux VM. On
-// unless turned off.
-func (m Machine) LinuxVMOn() bool { return m.LinuxVM == nil || *m.LinuxVM }
+// LinuxVMOn says whether m runs container jobs in its Linux VM: a Mac
+// unless turned off, a Windows machine (in WSL 2) only once turned on.
+func (m Machine) LinuxVMOn() bool {
+	if m.LinuxVM == nil {
+		return m.OS != "windows"
+	}
+	return *m.LinuxVM
+}
 
 // HostCheck is what a machine lacks for some kind of work, and what fixes it.
 type HostCheck struct {
@@ -451,10 +460,7 @@ func (m Machine) Capabilities() []Capability {
 	caps := []Capability{
 		{Key: "windows_vms", Label: "Windows VMs", WhyNot: m.WindowsVMsWhyNot(), Fix: m.windowsVMsFix()},
 		{Key: "macos_vms", Label: "macOS VMs", WhyNot: m.macWhyNot()},
-		{Key: "linux_vm", Label: "Linux VM for containers", WhyNot: m.macWhyNot()},
-	}
-	if caps[2].WhyNot != "" && m.OS != "" && m.OS != "darwin" {
-		caps[2].WhyNot = "only on a Mac (this machine runs containers itself)"
+		{Key: "linux_vm", Label: "Linux VM for containers", WhyNot: m.linuxVMWhyNot(), Fix: m.linuxVMFix()},
 	}
 	for i := range caps {
 		caps[i].On = caps[i].WhyNot == "" && m.CapabilityOn(caps[i].Key)
@@ -489,6 +495,31 @@ func (m Machine) WindowsVMsWhyNot() string {
 func (m Machine) windowsVMsFix() string {
 	if m.OS == "windows" && m.WindowsVMHost != nil && m.WindowsVMHost.Missing != "" {
 		return m.WindowsVMHost.Fix
+	}
+	return ""
+}
+
+// linuxVMWhyNot says why m can't run container jobs in a Linux VM, or ""
+// when it can: a Mac with Apple silicon (a Tart VM), or a Windows machine
+// with WSL 2, where what its worker says is missing can be fixed
+// (linuxVMFix). A Linux machine runs containers itself.
+func (m Machine) linuxVMWhyNot() string {
+	switch {
+	case m.OS == "windows" && m.LinuxVMHost == nil:
+		return "its worker is too old to run a Linux VM on Windows (update it)"
+	case m.OS == "windows":
+		return m.LinuxVMHost.Missing
+	case m.OS == "darwin" || m.OS == "":
+		return m.macWhyNot()
+	}
+	return "only on a Mac or a Windows machine (this machine runs containers itself)"
+}
+
+// linuxVMFix is what someone does once on m so it can run its Linux VM,
+// when it can't yet.
+func (m Machine) linuxVMFix() string {
+	if m.OS == "windows" && m.LinuxVMHost != nil && m.LinuxVMHost.Missing != "" {
+		return m.LinuxVMHost.Fix
 	}
 	return ""
 }

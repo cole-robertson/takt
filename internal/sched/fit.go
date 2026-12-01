@@ -2,6 +2,7 @@ package sched
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
 	"takt.now/takt/internal/model"
@@ -132,6 +133,8 @@ func refuseStatic(m model.Machine, j model.Job, n model.Needs, now time.Time) Re
 	}
 	if !fitsDocker(m, j, n) {
 		switch {
+		case m.Docker == nil && NativeWindows(m):
+			return Refusal{State: "a Windows machine runs container jobs only in its Linux VM (WSL 2), which is off or not ready"}
 		case m.Docker == nil:
 			return Refusal{State: "no Docker daemon"}
 		case j.Container.GPU && !m.HasFeature("cuda"):
@@ -263,9 +266,10 @@ func refuseNow(m model.Machine, u Usage, j model.Job, n model.Needs) Refusal {
 	return Refusal{}
 }
 
-// InDockerVM reports a container job on a machine whose Docker runs in a VM (a Mac's Linux VM).
+// InDockerVM reports a container job on a machine whose Docker runs in a VM:
+// a Mac's Linux VM, or a Windows machine's WSL 2 distro.
 func InDockerVM(m model.Machine, j model.Job) bool {
-	return j.Container != nil && m.OS == "darwin" && m.Docker != nil
+	return j.Container != nil && (m.OS == "darwin" || NativeWindows(m)) && m.Docker != nil
 }
 
 // fitsDocker checks a container job against the machine's Docker engine,
@@ -322,8 +326,12 @@ func RunsKind(m model.Machine, j model.Job, n model.Needs) bool {
 		return false
 	case IsWindowsVMJob(j) && !m.HasFeature("windows-vm") && !NativeWindows(m):
 		return false // a Windows job's own VM takes no other job
-	case NativeWindows(m) && !j.Here && !IsWindowsVMJob(j):
-		return false // a Windows machine runs Windows jobs only
+	case NativeWindows(m) && !j.Here && !IsWindowsVMJob(j) && j.Container == nil:
+		return false // a Windows machine runs Windows jobs, and container jobs in its Linux VM
+	case NativeWindows(m) && j.Container == nil && slices.Contains(n.Features, "linux"):
+		return false // its Linux is the VM containers run in, never the machine itself
+	case NativeWindows(m) && wslGPUJob(j, n):
+		return false // its GPUs are Windows', not its Linux VM's
 	case windowsPlacementRefusal(m, j) != "":
 		return false // a declared project's jobs in VMs, windows-native on Windows machines
 	case j.Container != nil && (m.Docker == nil || (j.Container.GPU && !m.HasFeature("cuda"))):

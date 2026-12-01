@@ -19,6 +19,7 @@ import (
 	"syscall"
 	"time"
 
+	"takt.now/takt/internal/gitship"
 	"takt.now/takt/internal/model"
 	"takt.now/takt/internal/paths"
 )
@@ -33,14 +34,11 @@ import (
 // LinuxVMImage is the Tart image the Linux VM starts from.
 var LinuxVMImage = "ghcr.io/cirruslabs/ubuntu:latest"
 
-// LinuxVMName names the VM; its size is what the Mac offers Linux jobs.
-const LinuxVMName = "takt-linux"
-
+// The VM's size is what the Mac offers Linux jobs.
 var (
 	LinuxVMCPUs   = 6
 	LinuxVMMemMB  = 8192
 	LinuxVMDiskGB = 120
-	LinuxVMIdle   = 15 * time.Minute
 )
 
 const (
@@ -49,8 +47,6 @@ const (
 	vmShareMount = "/mnt/takt-share"
 	vmTaktBin    = "/usr/local/bin/takt"
 )
-
-func linuxVMStateDir() string { return filepath.Join(paths.CacheDir(), "linux-vm") }
 
 // linuxVMAvailable says whether this Mac can run Linux jobs in its VM:
 // Tart is here and the VM, or the image it starts from, is downloaded.
@@ -65,13 +61,6 @@ func linuxVMAvailable() bool {
 // linuxVMDocker is the Docker engine the Mac offers through its VM.
 func linuxVMDocker() *model.DockerEngine {
 	return &model.DockerEngine{Platform: "linux/" + runtime.GOARCH, CPUs: LinuxVMCPUs, MemMB: LinuxVMMemMB, Compose: true}
-}
-
-// vmJobRequest is what the Mac hands the takt inside its VM.
-type vmJobRequest struct {
-	Request    ExecRequest `json:"request"`
-	RepoRoot   string      `json:"repo_root"`
-	ObjectsDir string      `json:"objects_dir,omitempty"`
 }
 
 // runContainerInLinuxVM runs a container job in the Mac's Linux VM,
@@ -120,28 +109,6 @@ func runContainerInLinuxVM(ctx context.Context, req ExecRequest, repoRoot string
 		msg = err.Error()
 	}
 	return ExecResult{ExitCode: 1, InfraError: "Linux VM: " + msg + ": " + strings.TrimSpace(lastLines(tail.String(), 3))}
-}
-
-// tailBuffer keeps the last max bytes written to it.
-type tailBuffer struct {
-	buf []byte
-	max int
-}
-
-func (t *tailBuffer) Write(p []byte) (int, error) {
-	t.buf = append(t.buf, p...)
-	if over := len(t.buf) - t.max; over > 0 {
-		t.buf = t.buf[over:]
-	}
-	return len(p), nil
-}
-
-func (t *tailBuffer) String() string { return string(t.buf) }
-
-func touchLinuxVMActive() {
-	p := filepath.Join(linuxVMStateDir(), "last-active")
-	_ = os.MkdirAll(filepath.Dir(p), 0o755)
-	_ = os.WriteFile(p, []byte(time.Now().Format(time.RFC3339)), 0o644)
 }
 
 // ensureLinuxVMRunning creates the VM once, boots it if it's down, and makes
@@ -326,9 +293,11 @@ func stopIdleLinuxVM() {
 	stopLinuxVM()
 }
 
-// runVMContainer is `takt worker vm-container` inside the VM: it runs one
-// container job the Mac handed over on stdin, writing the job's log to
-// stderr and its result to stdout.
+// runVMContainer is `takt worker vm-container` inside the Linux VM: it runs
+// one container job the host handed over on stdin. A Mac shares its
+// checkout into the VM; a Windows machine names its mirror instead, and
+// the job is checked out here, on the VM's own disk, and its artifacts
+// copied back.
 func runVMContainer() int {
 	var vr vmJobRequest
 	raw, err := io.ReadAll(os.Stdin)
@@ -336,15 +305,52 @@ func runVMContainer() int {
 		fmt.Fprintln(os.Stderr, "worker vm-container: invalid request on stdin")
 		return 2
 	}
-	req := vr.Request
-	req.objectsDir = vr.ObjectsDir
 	ctx := context.Background()
-	if req.TimeoutSec > 0 {
+	if t := vr.Request.TimeoutSec; t > 0 {
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, time.Duration(req.TimeoutSec)*time.Second)
+		ctx, cancel = context.WithTimeout(ctx, time.Duration(t)*time.Second)
 		defer cancel()
 	}
-	res := runInContainer(ctx, req, vr.RepoRoot, os.Stderr)
+	res := runVMJob(ctx, vr, os.Stderr)
 	_ = json.NewEncoder(os.Stdout).Encode(res)
 	return 0
 }
+
+// runVMJob runs vr's job in its container, checking it out first when the
+// host named its mirror, and copies its artifacts back after.
+func runVMJob(ctx context.Context, vr vmJobRequest, out io.Writer) ExecResult {
+	req := vr.Request
+	req.objectsDir = vr.ObjectsDir
+	repoRoot := vr.RepoRoot
+	if vr.Mirror != "" {
+		root, objects, err := gitship.WorkerClone("", req.RepoID, vr.Mirror, req.SnapshotRef, req.JobID)
+		if err != nil {
+			return ExecResult{ExitCode: 1, InfraError: "git checkout in the Linux VM: " + err.Error()}
+		}
+		defer os.RemoveAll(root) // the VM's disk keeps no checkouts; artifacts go back first
+		if err := gitship.SetBase("", req.RepoID, vr.Mirror, req.BaseRef, req.BaseBranch, root); err != nil {
+			fmt.Fprintf(out, "takt: no origin/%s in this checkout: %v\n", req.BaseBranch, err)
+		}
+		repoRoot, req.objectsDir = root, objects
+		req.WorkDir = jobWorkDir(root, req.WorkSubdir)
+	}
+	res := runInContainerFn(ctx, req, repoRoot, out)
+	if vr.ArtifactsTo != "" && len(req.Artifacts) > 0 {
+		if n, err := copyArtifacts(repoRoot, vr.ArtifactsTo, req.Artifacts); err != nil {
+			fmt.Fprintf(out, "takt: copying artifacts out of the Linux VM: %v\n", err)
+		} else if n > 0 {
+			fmt.Fprintf(out, "takt: copied %d artifact file(s) out of the Linux VM\n", n)
+		}
+	}
+	return res
+}
+
+// runInContainerFn runs a job in its container; tests replace it.
+var runInContainerFn = runInContainer
+
+// A Mac's Linux VM shares its checkout; WSL is Windows' (linuxvm_windows.go).
+func runContainerInWSL(context.Context, ExecRequest, io.Writer) ExecResult {
+	return ExecResult{ExitCode: 1, InfraError: "WSL runs only on Windows"}
+}
+
+func probeLinuxVMHost(bool) *model.HostCheck { return nil }

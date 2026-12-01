@@ -25,6 +25,8 @@ Takt is GitHub CI for your own machines. A job is a command that runs in an isol
 4. The worker gets the commit from the coordinator and starts the container (or VM) with the job's caches, sidecars, secrets and memory cap. It streams the log and reports the exit code, peak memory and CPU.
 5. Artifacts the job declared come back to the working directory. The box is removed.
 
+A Mac runs container jobs in one Linux VM that starts on demand; a Windows machine, with its Linux VM setting on, in a WSL 2 distro of Takt's own that starts on demand and stops when idle. Windows jobs run natively on a Windows machine, or in a fresh Windows VM.
+
 Jobs run as a non-root user: the devcontainer's `remoteUser`, else the image's `USER`, else the submitter's uid mapped into the container.
 
 `--here` is the one way out of isolation. It runs on the submitting machine, in the checkout as it is, in one systemd scope capped at the job's memory. It is for that machine's running services and attached devices only.

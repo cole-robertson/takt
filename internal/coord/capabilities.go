@@ -16,8 +16,9 @@ import (
 
 // What a machine runs besides containers is a setting of its own, like
 // auto-sleep: Windows VMs (off unless someone turns them on: the image is
-// 25 GB and a build takes an hour), and on a Mac macOS VMs and the Linux VM
-// its container jobs run in (both on unless turned off). The coordinator
+// 25 GB and a build takes an hour), on a Mac macOS VMs and the Linux VM
+// its container jobs run in (both on unless turned off), and on Windows
+// that Linux VM as a WSL 2 distro (off unless turned on). The coordinator
 // decides with it: a machine with a capability off is offered no such jobs
 // whatever its worker advertises, and isn't handed the Windows image. Its
 // worker learns the setting too, so it stops downloading and building, and
@@ -112,10 +113,14 @@ func maskCapabilities(m *model.Machine) bool {
 	if m.OS == "darwin" && !m.MacOSVMsOn() {
 		drop = append(drop, "macos-vm", "macos-vm-xcode")
 	}
-	if m.OS == "darwin" && !m.LinuxVMOn() {
+	vmContainers := m.OS == "darwin" || (m.OS == "windows" && m.EphemeralJob == "")
+	if vmContainers && !m.LinuxVMOn() {
 		drop = append(drop, "linux-vm", "docker")
+		if m.OS == "windows" {
+			drop = append(drop, "linux") // its Linux is the VM's
+		}
 	}
-	changed := m.Docker != nil && m.OS == "darwin" && !m.LinuxVMOn()
+	changed := m.Docker != nil && vmContainers && !m.LinuxVMOn()
 	if changed {
 		m.Docker = nil
 	}

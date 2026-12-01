@@ -159,10 +159,6 @@ func macVMScript(env []string, dir, prepare, command string) string {
 	return script.String()
 }
 
-func shellQuote(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
-}
-
 // ReapMacVMs deletes macOS job VMs of jobs reapable accepts: ones the
 // coordinator no longer runs (a cancelled job's VM). Tests set it to nil.
 var ReapMacVMs = func(reapable func(job string) bool) {

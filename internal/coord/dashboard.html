@@ -1432,7 +1432,7 @@ const overcommitNote = 'More reserved than it has: Takt lets jobs share cores wh
 const capNotes = {
   windows_vms: [`Windows jobs in fresh VMs (on a Windows machine, those of projects with takt.yml windows). It keeps a 25 GB Windows image; turning this off deletes it`, `Turn on to run Windows jobs here, each in a fresh VM; it first gets the 25 GB Windows image`],
   macos_vms: [`macOS jobs, each in a fresh VM`, `Takt sends this Mac no macOS jobs and downloads no macOS images`],
-  linux_vm: [`Container jobs run in one Linux VM that starts when a job needs it`, `Takt sends this Mac no container jobs`],
+  linux_vm: [`Container jobs run in one Linux VM that starts when a job needs it (WSL 2 on Windows) and stops when idle`, `Takt sends this machine no container jobs`],
 };
 // menuHTML is a machine's open menu: Run jobs here (turning it off stops
 // the jobs running here and sends them back to the queue), then what it
@@ -1444,8 +1444,10 @@ function menuHTML(m) {
   const use = paused
     ? `<button class="wake-btn" type="button" data-resume="${esc(m.name)}" aria-pressed="false">Run jobs here</button><span class="mm-why">${esc(`Off since ${fmtHHMM(m.paused_since)}: Takt runs nothing here`)}</span>`
     : `<button class="wake-btn" type="button" data-pause="${esc(m.name)}" aria-pressed="true">Run jobs here</button><span class="mm-why">Turning it off sends the jobs running here back to the queue, to run elsewhere</span>`;
-  const mac = m.os === 'darwin';
-  const containers = mac
+  // A Mac and a Windows machine run containers in a Linux VM of their own
+  // (a Tart VM, a WSL 2 distro); a Linux machine in its Docker.
+  const vmContainers = m.os === 'darwin' || m.os === 'windows';
+  const containers = vmContainers
     ? `<span class="mm-info">Containers</span><span class="mm-why">in the Linux VM below</span>`
     : `<span class="mm-info">Containers</span><span class="mm-why">always, in Docker${m.docker ? '' : ' (once Docker works here)'}</span>`;
   // Only what this machine can have: a Linux box lists no macOS settings.
