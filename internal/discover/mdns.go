@@ -15,6 +15,7 @@ import (
 	"net"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -67,50 +68,73 @@ func Advertise(ctx context.Context, ad Advert) error {
 			continue
 		}
 		reply := answer(ad, localIPv4s())
-		// A query from port 5353 wants the answer multicast; any other
-		// (a one-shot browser) wants it back where it came from.
-		to := mdnsAddr
+		// A query from port 5353 wants the answer multicast; a one-shot
+		// browser wants it back where it came from, and gets it both ways
+		// (a unicast reply a firewall drops still arrives multicast).
 		if from.Port != 5353 {
-			to = from
+			_, _ = conn.WriteToUDP(reply, from)
 		}
-		_, _ = conn.WriteToUDP(reply, to)
+		_, _ = conn.WriteToUDP(reply, mdnsAddr)
 	}
 }
 
-// Browse asks for the service and gathers answers for wait.
+// Browse asks for the service and gathers answers for wait. It asks again
+// every second (UDP loses packets, and mDNS browsers repeat), and reads
+// answers sent back to it and answers sent to the group.
 func Browse(ctx context.Context, wait time.Duration) ([]Found, error) {
 	conn, err := net.ListenUDP("udp4", &net.UDPAddr{})
 	if err != nil {
 		return nil, err
 	}
 	defer conn.Close()
-	if _, err := conn.WriteToUDP(query(Service), mdnsAddr); err != nil {
-		return nil, err
-	}
 	deadline := time.Now().Add(wait)
 	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
 		deadline = d
 	}
-	_ = conn.SetReadDeadline(deadline)
+	var mu sync.Mutex
 	byName := map[string]*Found{}
-	buf := make([]byte, 9000)
-	for {
-		n, from, err := conn.ReadFromUDP(buf)
-		if err != nil {
-			break
-		}
-		for _, f := range parseAnswer(buf[:n]) {
-			if len(f.Addrs) == 0 {
-				f.Addrs = []string{from.IP.String()}
+	read := func(c *net.UDPConn) {
+		_ = c.SetReadDeadline(deadline)
+		buf := make([]byte, 9000)
+		for {
+			n, from, err := c.ReadFromUDP(buf)
+			if err != nil {
+				return
 			}
-			if cur, ok := byName[f.Name]; ok {
-				cur.Addrs = appendNew(cur.Addrs, f.Addrs...)
-				continue
+			mu.Lock()
+			for _, f := range parseAnswer(buf[:n]) {
+				if len(f.Addrs) == 0 {
+					f.Addrs = []string{from.IP.String()}
+				}
+				if cur, ok := byName[f.Name]; ok {
+					cur.Addrs = appendNew(cur.Addrs, f.Addrs...)
+					continue
+				}
+				f := f
+				byName[f.Name] = &f
 			}
-			f := f
-			byName[f.Name] = &f
+			mu.Unlock()
 		}
 	}
+	var wg sync.WaitGroup
+	if group, err := net.ListenMulticastUDP("udp4", nil, mdnsAddr); err == nil {
+		defer group.Close()
+		wg.Add(1)
+		go func() { defer wg.Done(); read(group) }()
+	}
+	wg.Add(1)
+	go func() { defer wg.Done(); read(conn) }()
+	for time.Now().Before(deadline) {
+		if _, err := conn.WriteToUDP(query(Service), mdnsAddr); err != nil {
+			return nil, err
+		}
+		select {
+		case <-ctx.Done():
+			deadline = time.Now()
+		case <-time.After(time.Second):
+		}
+	}
+	wg.Wait()
 	var out []Found
 	for _, f := range byName {
 		out = append(out, *f)
