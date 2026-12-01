@@ -141,17 +141,22 @@ type Machine struct {
 	// LinuxVMHost is what a Windows machine lacks to run its Linux VM (a
 	// WSL 2 distro): nil from a worker too old to say, or a machine that
 	// isn't Windows.
-	LinuxVMHost  *HostCheck        `json:"linux_vm_host,omitempty"`
-	PausedSince  time.Time         `json:"paused_since,omitempty"` // someone stopped using it ("paused" before): it runs nothing, and Takt never sleeps or wakes it
-	ShutDownAt   time.Time         `json:"shut_down_at,omitempty"` // its worker said the system was shutting down
-	OS           string            `json:"os"`
-	Arch         string            `json:"arch"`
-	Cores        int               `json:"cores"`
-	CPUUsePct    float64           `json:"cpu_use_pct"`
-	Load1        float64           `json:"load_1"`
-	MemTotalMB   int               `json:"mem_total_mb"`
-	MemAvailMB   int               `json:"mem_avail_mb"`
-	MemPSI       float64           `json:"mem_psi"` // Linux cgroup/system memory pressure some avg10
+	LinuxVMHost *HostCheck `json:"linux_vm_host,omitempty"`
+	PausedSince time.Time  `json:"paused_since,omitempty"` // someone stopped using it ("paused" before): it runs nothing, and Takt never sleeps or wakes it
+	ShutDownAt  time.Time  `json:"shut_down_at,omitempty"` // its worker said the system was shutting down
+	OS          string     `json:"os"`
+	Arch        string     `json:"arch"`
+	Cores       int        `json:"cores"`
+	CPUUsePct   float64    `json:"cpu_use_pct"`
+	Load1       float64    `json:"load_1"`
+	MemTotalMB  int        `json:"mem_total_mb"`
+	MemAvailMB  int        `json:"mem_avail_mb"`
+	// MemPSI is Linux's memory pressure (PSI some avg10) outside Takt's
+	// jobs: what admission goes by. A job stalled at its own cap counts
+	// toward the host's figure too, but leaves the machine's memory free
+	// for others; MemPSIJobs is the jobs' own (the most any job cgroup reads).
+	MemPSI       float64           `json:"mem_psi"`
+	MemPSIJobs   float64           `json:"mem_psi_jobs,omitempty"`
 	GPUs         []GPU             `json:"gpus,omitempty"`
 	FreeDiskGB   int               `json:"free_disk_gb"`
 	Features     []string          `json:"features,omitempty"`

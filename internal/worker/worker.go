@@ -27,12 +27,17 @@ type ExecRequest struct {
 	// Owner names the coordinator that started the attempt (its
 	// CoordinatorID). It is kept in req.json, so a coordinator's reaper
 	// leaves alone the jobs another coordinator on the machine started.
-	Owner        string         `json:"owner,omitempty"`
-	Command      string         `json:"command"`
-	WorkDir      string         `json:"work_dir,omitempty"`
-	WorkSubdir   string         `json:"work_subdir,omitempty"`
-	Cores        int            `json:"cores"`
-	MemMB        int            `json:"mem_mb"`
+	Owner      string `json:"owner,omitempty"`
+	Command    string `json:"command"`
+	WorkDir    string `json:"work_dir,omitempty"`
+	WorkSubdir string `json:"work_subdir,omitempty"`
+	Cores      int    `json:"cores"`
+	MemMB      int    `json:"mem_mb"`
+	// MemOrigin says how the job got its cap MemMB (MemDefault, MemLearned,
+	// MemAsked; "" unknown), and MemAskedMB what it asked with --mem, so a
+	// job stuck at its cap can say why it had that cap.
+	MemOrigin    string         `json:"mem_origin,omitempty"`
+	MemAskedMB   int            `json:"mem_asked_mb,omitempty"`
 	SidecarMemMB int            `json:"sidecar_mem_mb,omitempty"` // cap for each compose sidecar that sets no limit
 	Priority     model.Priority `json:"priority"`
 	// Interactive: someone uses this machine (its Interactive mode), so the job runs
@@ -116,6 +121,7 @@ func Probe(name string, freshPower bool) model.Machine {
 		m.FileVault = exec.Command("fdesetup", "isactive").Run() == nil
 	}
 	m.MemTotalMB, m.MemAvailMB, m.MemPSI = probeMemory()
+	m.MemPSI, m.MemPSIJobs = machineMemPressure(m.MemPSI)
 	m.FreeDiskGB, _ = homeDiskGB()
 	gpus := probeHostGPUs()
 	m.GPUs = publicGPUs(gpus)

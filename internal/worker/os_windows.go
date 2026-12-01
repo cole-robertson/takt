@@ -108,3 +108,6 @@ func Exec(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 }
 
 func hasSystemdUser() bool { return false }
+
+// machineMemPressure: Windows has no PSI to split.
+func machineMemPressure(host float64) (outside, jobs float64) { return host, 0 }

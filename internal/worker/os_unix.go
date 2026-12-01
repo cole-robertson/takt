@@ -97,6 +97,13 @@ func probeMemory() (totalMB, availMB int, psi float64) {
 	return
 }
 
+// machineMemPressure is the memory pressure admission goes by (outside
+// Takt's jobs) and the jobs' own, from the host's PSI.
+func machineMemPressure(host float64) (outside, jobs float64) {
+	outside, jobs, _ = splitMemPressure(cgroupRoot, host)
+	return outside, jobs
+}
+
 func parseDarwinMemoryPressurePct(out string) int {
 	for _, line := range strings.Split(out, "\n") {
 		if strings.Contains(line, "System-wide memory free percentage:") {
@@ -287,7 +294,14 @@ func Exec(ctx context.Context, req ExecRequest, out io.Writer) (result ExecResul
 		cg = cgroupPath(unit)
 	}
 	cg = jobCgroupDir(unit, cg)
-	ooms := watchOOMKills(func() string { return cg }, req.MemMB, out)
+	// A job stuck at its cap with nothing killed is stopped too
+	// (capstall.go): the whole scope at once, else its process group.
+	stall := newCapStall(req, func() {
+		if os.WriteFile(filepath.Join(cg, "cgroup.kill"), []byte("1"), 0) != nil {
+			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		}
+	})
+	ooms := watchMemCap(func() string { return cg }, req.MemMB, out, stall)
 	doneWatch := make(chan struct{})
 	var watchWG sync.WaitGroup
 	watchWG.Add(1)
@@ -344,7 +358,10 @@ func Exec(ctx context.Context, req ExecRequest, out io.Writer) (result ExecResul
 		res.PeakCPUCores = res.AvgCPUCores
 	}
 	if ctx.Err() != context.Canceled { // a stopped job's kills decide nothing
-		defer func() { settleOOMKills(&result, kills, req.MemMB, out) }()
+		defer func() {
+			settleOOMKills(&result, kills, req.MemMB, out)
+			settleCapStall(&result, stall)
+		}()
 	}
 	if err == nil {
 		return res
