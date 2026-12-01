@@ -33,6 +33,7 @@ type sshRunner struct {
 	tty  bool // ssh -t, for a sudo or a host key prompt on the way
 
 	noAgents bool // the install skips the coding agents there
+	perUser  bool // the install is for the login alone, not the whole machine
 
 	tunnel     bool // join through a reverse SSH tunnel from the coordinator
 	tunnelPort int
@@ -112,7 +113,7 @@ type joinPlan struct {
 
 // planJoin makes the commands for a host of kind osKind from the join
 // lines (the token is only in install).
-func planJoin(osKind string, lines coord.JoinLines, name string, noAgents bool) (joinPlan, error) {
+func planJoin(osKind string, lines coord.JoinLines, name string, noAgents, perUser bool) (joinPlan, error) {
 	m := lineBase.FindStringSubmatch(lines.Sh)
 	if m == nil {
 		return joinPlan{}, errors.New("the coordinator's join line has no address in it")
@@ -126,7 +127,10 @@ func planJoin(osKind string, lines coord.JoinLines, name string, noAgents bool) 
 		p.check = "curl.exe -fsSk --max-time 10 " + p.base + "/version"
 		extra := ""
 		if noAgents {
-			extra = " -NoAgents"
+			extra += " -NoAgents"
+		}
+		if perUser {
+			extra += " -User"
 		}
 		p.install = `powershell -NoProfile -ExecutionPolicy Bypass -Command "` + lines.PowerShell + ` -Name ` + name + extra + `"`
 	default:
@@ -138,6 +142,9 @@ func planJoin(osKind string, lines coord.JoinLines, name string, noAgents bool) 
 		p.install = lines.Sh + " --name " + name
 		if noAgents {
 			p.install += " --no-agents"
+		}
+		if perUser {
+			p.install += " --user"
 		}
 	}
 	return p, nil
@@ -165,12 +172,13 @@ func unreachableHint(host, base string, err error) error {
 }
 
 func runJoinHost(stateDir string, args []string) {
-	const usage = "usage: takt join <host> [--name <name>] [--not-used] [--host <address>] [--tunnel [--tunnel-port <port>]] [--no-agents]"
+	const usage = "usage: takt join <host> [--name <name>] [--not-used] [--host <address>] [--tunnel [--tunnel-port <port>]] [--user] [--no-agents]"
 	fs := flag.NewFlagSet("join", flag.ExitOnError)
 	name := fs.String("name", "", "The machine's name in the fleet (default: the host's short name)")
 	notUsed := fs.Bool("not-used", false, "Join it with Run jobs here off: Takt sends it no fleet job until you turn it on")
 	host := fs.String("host", "", "The coordinator address the host dials (a tailnet name, or a public or tunnel address)")
 	noAgents := fs.Bool("no-agents", false, "Don't install Takt's skill and MCP server for the coding agents there")
+	perUser := fs.Bool("user", false, "Install Takt there for your login alone (no administrator), instead of for the whole machine")
 	tunnel := fs.Bool("tunnel", false, "Join it through a reverse SSH tunnel this coordinator keeps open (for a host that can't reach it: a VPS with no tailnet)")
 	tunnelPort := fs.Int("tunnel-port", 7743, "The port the tunnel listens on, on the host's 127.0.0.1")
 	fs.Usage = func() {
@@ -202,7 +210,7 @@ func runJoinHost(stateDir string, args []string) {
 	r := sshRunner{bin: bin, host: target, tty: stdinIsTerminal()}
 	client := coord.NewClient(stateDir)
 	ctx := context.Background()
-	r.noAgents = *noAgents
+	r.noAgents, r.perUser = *noAgents, *perUser
 	r.tunnel, r.tunnelPort = *tunnel, *tunnelPort
 	if *tunnel && *host != "" {
 		fatal(errors.New("--tunnel and --host both say how the host reaches the coordinator: give one"))
@@ -239,7 +247,7 @@ func joinHost(ctx context.Context, client joinClient, r sshRunner, name string, 
 	if err != nil {
 		return err
 	}
-	plan, err := planJoin(kind, probe, name, r.noAgents)
+	plan, err := planJoin(kind, probe, name, r.noAgents, r.perUser)
 	if err != nil {
 		return err
 	}
@@ -267,10 +275,14 @@ func joinHost(ctx context.Context, client joinClient, r sshRunner, name string, 
 	if err != nil {
 		return err
 	}
-	if plan, err = planJoin(kind, lines, name, r.noAgents); err != nil {
+	if plan, err = planJoin(kind, lines, name, r.noAgents, r.perUser); err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "takt: installing Takt on %s and joining it as %s…\n", r.host, name)
+	where := "for the whole machine (sudo there asks for your password once)"
+	if r.perUser {
+		where = "for your login there"
+	}
+	fmt.Fprintf(out, "takt: installing Takt on %s %s and joining it as %s…\n", r.host, where, name)
 	if err := r.stream(ctx, plan.install, out); err != nil {
 		return fmt.Errorf("the install on %s failed (%v); its output is above", r.host, err)
 	}

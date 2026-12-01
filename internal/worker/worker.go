@@ -27,12 +27,17 @@ type ExecRequest struct {
 	// Owner names the coordinator that started the attempt (its
 	// CoordinatorID). It is kept in req.json, so a coordinator's reaper
 	// leaves alone the jobs another coordinator on the machine started.
-	Owner        string         `json:"owner,omitempty"`
-	Command      string         `json:"command"`
-	WorkDir      string         `json:"work_dir,omitempty"`
-	WorkSubdir   string         `json:"work_subdir,omitempty"`
-	Cores        int            `json:"cores"`
-	MemMB        int            `json:"mem_mb"`
+	Owner      string `json:"owner,omitempty"`
+	Command    string `json:"command"`
+	WorkDir    string `json:"work_dir,omitempty"`
+	WorkSubdir string `json:"work_subdir,omitempty"`
+	Cores      int    `json:"cores"`
+	MemMB      int    `json:"mem_mb"`
+	// MemOrigin says how the job got its cap MemMB (MemDefault, MemLearned,
+	// MemAsked; "" unknown), and MemAskedMB what it asked with --mem, so a
+	// job stuck at its cap can say why it had that cap.
+	MemOrigin    string         `json:"mem_origin,omitempty"`
+	MemAskedMB   int            `json:"mem_asked_mb,omitempty"`
 	SidecarMemMB int            `json:"sidecar_mem_mb,omitempty"` // cap for each compose sidecar that sets no limit
 	Priority     model.Priority `json:"priority"`
 	// Interactive: someone uses this machine (its Interactive mode), so the job runs
@@ -54,6 +59,9 @@ type ExecRequest struct {
 	Project      string           `json:"project,omitempty"`
 	Artifacts    []string         `json:"artifacts,omitempty"` // globs a Windows VM job copies back before its VM goes
 	Container    *model.Container `json:"container,omitempty"`
+	// SentAt is the coordinator's clock when it sent the job: a Linux VM
+	// checks its host's clock against it (clocksync.go).
+	SentAt time.Time `json:"sent_at,omitempty"`
 	// Registry is how a job that can't use this machine's link config
 	// reaches the coordinator's registry: one on the coordinator's own
 	// machine, or in the Mac's Linux VM. Empty means the worker's link.
@@ -61,6 +69,8 @@ type ExecRequest struct {
 
 	// objectsDir is the mirror's objects a container checkout borrows (never serialized).
 	objectsDir string
+	// runAs is the person a --here job runs as on a system install (here_unix.go).
+	runAs string
 }
 
 // ExecResult is the final status of a worker execution.
@@ -115,7 +125,9 @@ func Probe(name string, freshPower bool) model.Machine {
 	if runtime.GOOS == "darwin" {
 		m.FileVault = exec.Command("fdesetup", "isactive").Run() == nil
 	}
+	_, m.SystemService = paths.SystemInstall()
 	m.MemTotalMB, m.MemAvailMB, m.MemPSI = probeMemory()
+	m.MemPSI, m.MemPSIJobs = machineMemPressure(m.MemPSI)
 	m.FreeDiskGB, _ = homeDiskGB()
 	gpus := probeHostGPUs()
 	m.GPUs = publicGPUs(gpus)

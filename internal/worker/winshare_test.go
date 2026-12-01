@@ -49,7 +49,7 @@ func TestWindowsImageRoundTripsThroughTheRegistry(t *testing.T) {
 	}
 
 	dst := t.TempDir()
-	got, err := pullWindowsImage(context.Background(), srv.URL, tag, dst, nil)
+	got, err := pullWindowsImage(context.Background(), srv.URL, tag, dst, filepath.Join(t.TempDir(), "pull"), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

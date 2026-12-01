@@ -37,7 +37,7 @@ Even with a queue in place, these failures dominate. On one five-machine fleet r
 
 Takt is one scheduler across all your machines that fixes Stage 1 and Stage 2 together:
 
-- **Admission by reservation, plus a real memory floor.** Takt reserves cores, RAM and GPU memory before a job starts, checks each machine's live `MemAvailable` and Linux PSI (`memory.pressure`), and caps every job at its memory. Agents can leave the size out: Takt learns each job's peak memory and cores from its past runs.
+- **Admission by reservation, plus a real memory floor.** Takt reserves cores, RAM and GPU memory before a job starts, checks each machine's live `MemAvailable` and Linux PSI (`memory.pressure`, read outside Takt's own job slices, so a job stalled at its own cap doesn't hold the machine), and caps every job at its memory. Agents can leave the size out: Takt learns each job's peak memory and cores from its past runs.
 - **Placement by needs.** A job says what it needs (`darwin`, `cuda`, `vaapi`, `arm64`, memory, cores), never which machine. Takt puts it on the fitting machine with the most room left, so work spreads across the fleet. When the only awake machine would have to overcommit its cores, Takt wakes a sleeping one instead.
 - **Priorities.** Four classes, `P0` (landing) to `P3` (idle). The queue runs by priority, then age. A big job that has to wait doesn't hold up smaller ones that fit somewhere.
 - **Isolation.** Every job runs in the project's own container image, or in a fresh macOS VM, with your uncommitted changes. Nothing is installed on the machines' hosts.

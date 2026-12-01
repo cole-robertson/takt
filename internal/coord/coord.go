@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -34,10 +35,10 @@ import (
 
 const (
 	// ProbeInterval is how often each connected machine is probed for its
-	// live numbers.
-	ProbeInterval       = 2 * time.Second
+	// live numbers: every second, as the dashboard redraws.
+	ProbeInterval       = 1 * time.Second
 	DefaultTimeout      = 3600
-	TelemetryHistoryCap = 48
+	TelemetryHistoryCap = 96 // the last minute and a half at one probe a second
 )
 
 // ReconnectGrace is how long a joined machine may stay unconnected after
@@ -76,7 +77,7 @@ func SocketPath(stateDir string) string {
 	if stateDir == "" {
 		stateDir = DefaultStateDir()
 	}
-	return filepath.Join(stateDir, "coord.sock")
+	return filepath.Join(paths.SocketDir(stateDir), "coord.sock")
 }
 
 type Coordinator struct {
@@ -265,6 +266,27 @@ func (c *Coordinator) reattachRunningJobs(machine string) {
 		}
 		go c.attachAndFinish(j, m, readAttachOffset(j.LogPath), jobCapMem(j))
 	}
+}
+
+// memCapOrigin says how j came by its memory cap capMem, for the worker to
+// tell a job stuck at it why it had that cap: what it asked with --mem, or
+// that it asked nothing and got the default (or a size learned from its
+// earlier runs). "" when Takt chose it otherwise (a retry after a cap hit,
+// a clamp to what a machine has free).
+func memCapOrigin(j model.Job, capMem int, history map[string]model.HistoryStats) (origin string, askedMB int) {
+	if strings.HasPrefix(j.Reason, "retrying with ") && strings.Contains(j.Reason, "memory cap") {
+		return "", 0 // Takt raised its ask after a cap hit
+	}
+	if j.Needs.MemMB > 0 {
+		return worker.MemAsked, j.Needs.MemMB
+	}
+	if learned, _, _, _ := sched.LearnedNeeds(j, history); learned > 0 {
+		return worker.MemLearned, 0
+	}
+	if capMem == sched.DefaultMemMB {
+		return worker.MemDefault, 0
+	}
+	return "", 0
 }
 
 // jobCapMem is the memory cap a running job was started with.
@@ -895,14 +917,18 @@ func (c *Coordinator) runJob(j model.Job, m model.Machine) {
 	if j.PlaceNote != "" {
 		_, _ = fmt.Fprintln(logFile, "takt: "+j.PlaceNote)
 	}
+	memOrigin, memAsked := memCapOrigin(j, capMem, history)
 	req := worker.ExecRequest{
 		JobID:         j.ID,
+		SentAt:        time.Now(),
 		Attempt:       j.Attempt(),
 		Command:       j.Command,
 		WorkDir:       j.WorkDir,
 		WorkSubdir:    j.WorkSubdir,
 		Cores:         capCores,
 		MemMB:         capMem,
+		MemOrigin:     memOrigin,
+		MemAskedMB:    memAsked,
 		Features:      j.Needs.Features,
 		SidecarMemMB:  sched.SidecarCapMB(j, history, eff.SidecarMemMB, capMem),
 		Priority:      j.Priority,
@@ -1505,11 +1531,22 @@ func (c *Coordinator) Status() (model.StatusSummary, error) {
 func (c *Coordinator) ServeUnix(ctx context.Context) error {
 	sock := SocketPath(c.stateDir)
 	_ = os.Remove(sock)
+	_ = os.MkdirAll(filepath.Dir(sock), 0o700)
 	ln, err := net.Listen("unix", sock)
 	if err != nil {
 		return err
 	}
-	_ = os.Chmod(sock, 0o600)
+	if sys, ok := paths.SystemInstall(); ok && runtime.GOOS == "windows" && filepath.Clean(c.stateDir) == filepath.Clean(sys.State) {
+		// Windows: the run folder's ACL, which the installer sets, says who
+		// gets in (peer.go's check is for Unix).
+	} else if ok && filepath.Clean(c.stateDir) == filepath.Clean(sys.State) {
+		// A system install: the people who use this machine reach it too,
+		// each let in by who they are (peer.go).
+		_ = os.Chmod(sock, 0o666)
+		ln = &peerListener{Listener: ln, check: newPeerCheck(sys), logf: func(f string, a ...any) { fmt.Fprintf(os.Stderr, f+"\n", a...) }}
+	} else {
+		_ = os.Chmod(sock, 0o600)
+	}
 
 	c.StartLoops()
 	srv := &http.Server{Handler: c.routes()}

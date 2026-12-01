@@ -1,0 +1,72 @@
+package sysinstall
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"takt.now/takt/internal/paths"
+)
+
+func TestWorkerUnit(t *testing.T) {
+	u := WorkerUnit(paths.SystemLayout("linux"), 975)
+	for _, want := range []string{
+		"User=takt\n", "Group=takt\n",
+		"ExecStart=/usr/local/lib/takt/takt worker serve\n",
+		"Environment=XDG_RUNTIME_DIR=/run/user/975\n",
+		"Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/975/bus\n",
+		"Environment=HOME=/var/lib/takt\n",
+		"Wants=network-online.target user@975.service\n",
+		"RestartPreventExitStatus=78\n",
+		"WantedBy=multi-user.target\n",
+	} {
+		if !strings.Contains(u, want) {
+			t.Errorf("the worker unit lacks %q:\n%s", want, u)
+		}
+	}
+	if c := CoordinatorUnit(paths.SystemLayout("linux"), 975); !strings.Contains(c, "ExecStart=/usr/local/lib/takt/takt serve\n") {
+		t.Errorf("coordinator unit:\n%s", c)
+	}
+}
+
+func TestSudoersRule(t *testing.T) {
+	r := SudoersRule("takt", []string{"ann", "root", "", "bo"})
+	if !strings.Contains(r, "takt ALL=(ann,bo) NOPASSWD: ALL\n") || strings.Contains(r, "root") {
+		t.Errorf("rule:\n%s", r)
+	}
+	if r := SudoersRule("takt", nil); strings.Contains(r, "NOPASSWD") {
+		t.Errorf("no people, yet a rule:\n%s", r)
+	}
+}
+
+func TestEnvOverrides(t *testing.T) {
+	got := envOverrides("[Service]\nEnvironment=TAKT_CACHE_DIR=/big/takt\nEnvironment=\"PATH=/x\" \"TAKT_STATE_DIR=/s\"\nEnvironment=TAKT_CACHE_DIR=rel\n")
+	if got["TAKT_CACHE_DIR"] != "/big/takt" || got["TAKT_STATE_DIR"] != "/s" || len(got) != 2 {
+		t.Errorf("%v", got)
+	}
+}
+
+func TestMoveAndCopyTree(t *testing.T) {
+	src := filepath.Join(t.TempDir(), "a")
+	if err := os.MkdirAll(filepath.Join(src, "d"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "d", "f"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("d/f", filepath.Join(src, "l")); err != nil {
+		t.Fatal(err)
+	}
+	dst := filepath.Join(t.TempDir(), "b")
+	if err := copyTree(src, dst); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dst, "l")); string(b) != "x" {
+		t.Fatalf("copy: %q", b)
+	}
+	moved := filepath.Join(t.TempDir(), "c", "d")
+	if err := moveInto(src, moved); err != nil || exists(src) || !exists(filepath.Join(moved, "d", "f")) {
+		t.Fatalf("move: %v", err)
+	}
+}

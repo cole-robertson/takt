@@ -1,0 +1,179 @@
+#!/bin/sh
+# The Linux system-install trial (script/trials linux-system): Takt for the
+# whole machine, in a fresh Debian VM with systemd, booted here with QEMU
+# (KVM when this container has /dev/kvm, else emulated). In the VM, as a
+# person with sudo:
+#
+#   1. a per-user install (takt setup --user), with a job
+#   2. takt setup again, for the whole machine: it moves the per-user
+#      install in (same name, same worker key) and runs the services as
+#      the account takt
+#   3. a --here job runs as the person, a container job as takt
+#   4. a reboot: the worker is up before anyone logs in
+#   5. the join line, for the whole machine (sudo), and takt remove
+#   6. takt uninstall leaves nothing
+#   7. the one-line installer's wizard installs for the whole machine by
+#      default (sudo once), and its uninstall leaves nothing
+#
+# $1 is the takt program for linux/amd64.
+set -u
+TAKT_BIN=${1:?takt binary}
+ENVNAME=linux-system
+[ -f /.dockerenv ] || [ -f /run/.containerenv ] || { echo "trial: not in a container; refusing" >&2; exit 2; }
+W=$(mktemp -d)
+PORT=2222
+
+now() { date +%s.%N; }
+secs() { awk -v a="$1" -v b="$2" 'BEGIN { printf "%.1f", b - a }'; }
+rec() { printf 'TRIAL|%s|%s|%s|%s|%s\n' "$ENVNAME" "$1" "$2" "$3" "$4"; }
+OUT=""
+RC=0
+# vm NAME COMMAND: runs COMMAND in the VM as the person, records it.
+vm() {
+  name=$1; shift
+  echo "== $name: $*"
+  s=$(now)
+  OUT=$(ssh $SSHOPTS ann@127.0.0.1 "$*" 2>&1 </dev/null); RC=$?
+  e=$(now)
+  printf '%s\n' "$OUT" | sed 's/^/    | /'
+  flag=$(printf '%s\n' "$OUT" | grep -iE "warn|error|fail|couldn.t|can.t|cannot|denied|panic" | head -1 | cut -c1-140)
+  if [ "$RC" -ne 0 ]; then rec "$name" FAIL "$(secs "$s" "$e")" "exit $RC${flag:+: $flag}"
+  elif [ -n "$flag" ]; then rec "$name" WARN "$(secs "$s" "$e")" "$flag"
+  else rec "$name" ok "$(secs "$s" "$e")" ""; fi
+}
+q() { ssh $SSHOPTS ann@127.0.0.1 "$*" 2>/dev/null </dev/null; }
+# expect NAME WANT: the last step's output has WANT.
+expect() {
+  case $OUT in *"$2"*) rec "$1" ok 0 "" ;; *) rec "$1" FAIL 0 "expected '$2'" ;; esac
+}
+waitfor() { n=$1; shift; while [ "$n" -gt 0 ]; do "$@" >/dev/null 2>&1 && return 0; sleep 2; n=$((n - 2)); done; return 1; }
+ssh_up() { q true; }
+ssh_down() { ! q true; }
+
+# The VM: Debian's cloud image, a person (ann) with sudo, Docker and git.
+echo "== the VM"
+curl -fsSL -o "$W/base.qcow2" https://cloud.debian.org/images/cloud/trixie/latest/debian-13-genericcloud-amd64.qcow2 ||
+  { rec vm-image FAIL 0 "couldn't download Debian's cloud image"; exit 0; }
+qemu-img create -q -f qcow2 -F qcow2 -b "$W/base.qcow2" "$W/disk.qcow2" 20G
+ssh-keygen -q -t ed25519 -N '' -f "$W/key"
+SSHOPTS="-i $W/key -p $PORT -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=5 -o BatchMode=yes"
+cat >"$W/user-data" <<EOF
+#cloud-config
+hostname: trialbox
+users:
+  - name: ann
+    sudo: ALL=(ALL) NOPASSWD:ALL
+    shell: /bin/bash
+    ssh_authorized_keys: ["$(cat "$W/key.pub")"]
+package_update: true
+packages: [curl, git, docker.io, polkitd]
+EOF
+printf 'instance-id: takt-trial\nlocal-hostname: trialbox\n' >"$W/meta-data"
+genisoimage -quiet -output "$W/seed.iso" -volid cidata -joliet -rock "$W/user-data" "$W/meta-data"
+accel=tcg
+[ -w /dev/kvm ] && accel=kvm
+echo "== booting ($accel)"
+qemu-system-x86_64 -machine q35,accel=$accel -cpu max -smp 4 -m 6144 -display none -serial "file:$W/serial.log" -monitor none \
+  -drive "file=$W/disk.qcow2,if=virtio" -drive "file=$W/seed.iso,if=virtio,media=cdrom" \
+  -netdev "user,id=n,hostfwd=tcp:127.0.0.1:$PORT-:22" -device virtio-net-pci,netdev=n \
+  -daemonize -pidfile "$W/qemu.pid"
+s=$(now)
+if waitfor 900 ssh_up && q 'cloud-init status --wait' >/dev/null; then
+  rec vm-up ok "$(secs "$s" "$(now)")" "$accel"
+else
+  rec vm-up FAIL "$(secs "$s" "$(now)")" "no ssh after 15 minutes ($accel)"
+  tail -30 "$W/serial.log"
+  kill "$(cat "$W/qemu.pid")"
+  exit 0
+fi
+scp $(echo "$SSHOPTS" | sed 's/-p /-P /') "$TAKT_BIN" ann@127.0.0.1:/tmp/takt >/dev/null
+
+# 1. Per user, as before.
+vm install-user 'mkdir -p ~/.local/bin && install -m 755 /tmp/takt ~/.local/bin/takt && ~/.local/bin/takt version'
+P='export PATH=$HOME/.local/bin:/usr/local/bin:$PATH;'
+vm setup-user "$P takt setup --user"
+waitfor 60 q "$P takt machines | grep -v offline | grep -q trialbox"
+vm user-job "$P mkdir -p ~/proj && cd ~/proj && takt run --here --name 'per-user job' -- echo per-user-ok"
+expect user-job-output per-user-ok
+KEY=$(q 'sha256sum ~/.local/state/takt/worker.key | cut -c1-16')
+[ -n "$KEY" ] && rec user-worker-key ok 0 "$KEY" || rec user-worker-key FAIL 0 "no worker key"
+
+# 2. For the whole machine: takt setup (sudo once) moves the per-user
+# install in.
+vm setup-system "$P takt setup"
+vm services-active 'systemctl is-active takt.service takt-worker.service'
+vm worker-account 'ps -o user= -p "$(systemctl show -p MainPID --value takt-worker.service)"'
+expect worker-runs-as-takt takt
+vm user-units-gone 'systemctl --user list-unit-files "takt*.service" --no-legend | wc -l'
+expect user-units-gone-none 0
+vm same-worker-key 'sudo sha256sum /var/lib/takt/state/worker.key | cut -c1-16'
+expect same-worker-key-kept "$KEY"
+vm cli-link 'readlink ~/.local/bin/takt; ls -l /usr/local/bin/takt'
+if waitfor 90 q "$P takt machines | grep trialbox | grep -vq offline"; then rec same-machine-online ok 0 ""; else rec same-machine-online FAIL 0 "trialbox isn't online"; fi
+vm machines "$P takt machines"
+vm status "$P takt status"
+
+# 3. Jobs: --here as the person, in their checkout; a container job as takt.
+vm here-job "$P cd ~/proj && takt run --here --name 'here as the person' -- sh -c 'echo here-user=\$(id -un) here-home=\$HOME'"
+expect here-job-as-person "here-user=ann"
+# One process of a --here job killed at its cap while the job goes on: the
+# worker finds the job's cgroup in the takt account's user manager.
+vm here-partial-oom "$P cd ~/proj && takt run --here --mem 128M --name 'partial oom' -- sh -c 'head -c 600M /dev/zero | tail -n 1 >/dev/null; echo partial-oom-survived'"
+expect here-oom-seen "killed at its memory cap"
+expect here-oom-job-went-on "partial-oom-survived"
+TAKT_UID=$(q 'id -u takt')
+vm container-job "$P mkdir -p ~/cproj && cd ~/cproj && git init -q 2>/dev/null; printf 'FROM debian:stable-slim\n' >Dockerfile && git add -A && git -c user.name=t -c user.email=t@example.invalid commit -qm c 2>/dev/null; takt run --name 'container as takt' --timeout 1800 -- sh -c 'echo container-uid=\$(id -u)'"
+expect container-job-as-takt "container-uid=$TAKT_UID"
+vm self-update-dir 'stat -c "%U %G %a" /usr/local/lib/takt /usr/local/lib/takt/takt'
+
+# 4. A reboot: the worker starts at boot, before anyone logs in.
+q 'sudo systemctl reboot' || true
+waitfor 120 ssh_down
+s=$(now)
+if waitfor 900 ssh_up; then rec reboot ok "$(secs "$s" "$(now)")" ""; else rec reboot FAIL 0 "no ssh after the reboot"; fi
+vm before-login 'w=$(systemctl show -p ActiveEnterTimestampMonotonic --value takt-worker.service); l=$(loginctl show-session "$XDG_SESSION_ID" -p TimestampMonotonic --value); echo "worker $w login $l"; [ "$w" -gt 0 ] && [ "$w" -lt "$l" ] && echo worker-before-login'
+expect worker-up-before-login worker-before-login
+if waitfor 120 q "$P takt machines | grep trialbox | grep -vq offline"; then rec online-after-reboot ok 0 ""; else rec online-after-reboot FAIL 0 "trialbox isn't online after the reboot"; fi
+vm job-after-reboot "$P cd ~/proj && takt run --here --name 'after reboot' -- echo after-reboot-ok"
+expect job-after-reboot-output after-reboot-ok
+
+# 5. The join line, as another machine would run it: sudo once, the whole
+# machine. Here it joins this machine again under a new name.
+vm join-command "$P takt join-command"
+line=$(printf '%s\n' "$OUT" | grep -m1 '^ *curl ' | sed 's/^ *//')
+if [ -n "$line" ]; then
+  vm join-line "$P $line --name second"
+  if waitfor 90 q "$P takt machines | grep second | grep -vq offline"; then rec second-online ok 0 ""; else rec second-online FAIL 0 "second isn't online"; fi
+  vm remove-second "$P takt remove second"
+  sleep 10
+  vm worker-stays-stopped 'systemctl show -p ActiveState -p ExecMainStatus takt-worker.service'
+  expect worker-exit-removed "ExecMainStatus=78"
+else
+  rec join-line FAIL 0 "takt join-command printed no curl line"
+fi
+
+# 6. Uninstall: nothing is left.
+vm uninstall "$P takt uninstall --remove-account"
+vm leftovers 'for p in /etc/takt /var/lib/takt /var/cache/takt /usr/local/lib/takt /usr/local/bin/takt /etc/sudoers.d/takt /etc/polkit-1/rules.d/50-takt.rules /etc/systemd/system/takt.service /etc/systemd/system/takt-worker.service /etc/systemd/system/takt.slice ~/.local/bin/takt; do [ -e "$p" ] || [ -L "$p" ] && echo "left: $p"; done; id takt 2>/dev/null && echo "left: the account"; pgrep -u takt >/dev/null 2>&1 && echo "left: processes of takt"; systemctl list-unit-files "takt*" --no-legend; true'
+case $OUT in *left:* | *takt*) rec nothing-left FAIL 0 "$(printf '%s' "$OUT" | tr '\n' ' ' | cut -c1-140)" ;; *) rec nothing-left ok 0 "" ;; esac
+
+# 7. The one-line installer on a machine with nothing of Takt's, as an agent
+# runs it (--coordinator --yes): its wizard says it installs for the whole
+# machine, asks for sudo once (passwordless here) and starts a fleet whose
+# services run as takt.
+mkdir -p "$W/rel" && cp dist/install.sh dist/takt_*_linux_amd64.tar.gz "$W/rel/"
+scp -r $(echo "$SSHOPTS" | sed 's/-p /-P /') "$W/rel" ann@127.0.0.1:/tmp/ >/dev/null
+vm wizard-install 'TAKT_FROM_DIR=/tmp/rel sh /tmp/rel/install.sh --coordinator --yes'
+expect wizard-explains "for the whole machine"
+expect wizard-summary "the account takt, from boot"
+vm wizard-services 'systemctl is-active takt.service takt-worker.service; ps -o user= -p "$(systemctl show -p MainPID --value takt-worker.service)"'
+expect wizard-worker-as-takt "takt"
+if waitfor 90 q "$P takt status | grep trialbox | grep -vq offline"; then rec wizard-machine-online ok 0 ""; else rec wizard-machine-online FAIL 0 "trialbox isn't online"; fi
+vm wizard-here-job "$P cd ~/proj && takt run --here --name 'after the wizard' -- sh -c 'echo wizard-user=\$(id -un)'"
+expect wizard-here-as-person "wizard-user=ann"
+vm wizard-uninstall "$P takt uninstall --remove-account"
+vm wizard-leftovers 'for p in /etc/takt /var/lib/takt /usr/local/lib/takt /etc/systemd/system/takt-worker.service; do [ -e "$p" ] && echo "left: $p"; done; id takt 2>/dev/null && echo "left: the account"; true'
+case $OUT in *left:*) rec wizard-nothing-left FAIL 0 "$(printf '%s' "$OUT" | tr '\n' ' ' | cut -c1-140)" ;; *) rec wizard-nothing-left ok 0 "" ;; esac
+
+kill "$(cat "$W/qemu.pid")" 2>/dev/null
+exit 0

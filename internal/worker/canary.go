@@ -29,8 +29,7 @@ var canaryVersion = regexp.MustCompile(`^[0-9A-Za-z.+_-]{1,64}$`)
 
 // CanaryStagingDir is where deploy-local stages builds on the coordinator.
 func CanaryStagingDir() string {
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".local", "share", "takt", "bin", "canary")
+	return filepath.Join(paths.BuildsDir(), "canary")
 }
 
 // CanaryBinary is where a worker keeps a fetched staged build.

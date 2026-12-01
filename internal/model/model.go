@@ -115,23 +115,27 @@ type DockerEngine struct {
 // Machine is a worker host: every machine, the coordinator's own too,
 // runs a worker that dialed in on its link.
 type Machine struct {
-	Name         string      `json:"name"`
-	Hostname     string      `json:"hostname,omitempty"`
-	Coordinator  bool        `json:"coordinator,omitempty"`    // the coordinator runs here: its worker dialed in over loopback
-	Version      string      `json:"version,omitempty"`        // the takt build its worker runs
-	FileVault    bool        `json:"filevault,omitempty"`      // macOS disk encryption on: after a reboot, nothing runs until someone logs in
-	Power        *power.Info `json:"power,omitempty"`          // whether it can sleep and be woken over the network
-	AsleepSince  time.Time   `json:"asleep_since,omitempty"`   // Takt put it to sleep; a magic packet wakes it
-	Readiness    []ReadyItem `json:"readiness,omitempty"`      // what it still needs before it takes some or all jobs
-	EphemeralJob string      `json:"ephemeral_job,omitempty"`  // a Windows job's VM: it runs that job only, and goes with it
-	State        string      `json:"state,omitempty"`          // filled in for status: see MachineState
-	AutoSleep    bool        `json:"auto_sleep,omitempty"`     // sleep it when idle, wake it when work needs it
-	Interactive  *bool       `json:"interactive,omitempty"`    // someone uses it: keep it responsive (nil: never set, see InteractiveMode)
-	Laptop       bool        `json:"laptop,omitempty"`         // it has a battery: Interactive mode is on unless someone turned it off
-	Headless     bool        `json:"headless,omitempty"`       // nobody sits at it (a cloud VM, a server with no display and nobody logged in at it): no desktop advice
-	VMDisks      []VMDisk    `json:"vm_disks,omitempty"`       // the disks of the VMs Takt runs jobs in here, as last read
-	WindowsVMs   *bool       `json:"windows_vms,omitempty"`    // it runs Windows jobs in VMs (nil: never set, off)
-	VMsByDefault bool        `json:"vms_by_default,omitempty"` // a Windows machine whose setup installed what its VMs need: they turn on once it can run them
+	Name        string `json:"name"`
+	Hostname    string `json:"hostname,omitempty"`
+	Coordinator bool   `json:"coordinator,omitempty"` // the coordinator runs here: its worker dialed in over loopback
+	Version     string `json:"version,omitempty"`     // the takt build its worker runs
+	FileVault   bool   `json:"filevault,omitempty"`   // macOS disk encryption on: after a reboot, nothing runs until someone logs in
+	// SystemService: Takt runs here for the whole machine (a LaunchDaemon,
+	// a system unit, a Windows service), from boot with no one logged in. A
+	// FileVault Mac then needs only its disk unlocked, not a login.
+	SystemService bool        `json:"system_service,omitempty"`
+	Power         *power.Info `json:"power,omitempty"`          // whether it can sleep and be woken over the network
+	AsleepSince   time.Time   `json:"asleep_since,omitempty"`   // Takt put it to sleep; a magic packet wakes it
+	Readiness     []ReadyItem `json:"readiness,omitempty"`      // what it still needs before it takes some or all jobs
+	EphemeralJob  string      `json:"ephemeral_job,omitempty"`  // a Windows job's VM: it runs that job only, and goes with it
+	State         string      `json:"state,omitempty"`          // filled in for status: see MachineState
+	AutoSleep     bool        `json:"auto_sleep,omitempty"`     // sleep it when idle, wake it when work needs it
+	Interactive   *bool       `json:"interactive,omitempty"`    // someone uses it: keep it responsive (nil: never set, see InteractiveMode)
+	Laptop        bool        `json:"laptop,omitempty"`         // it has a battery: Interactive mode is on unless someone turned it off
+	Headless      bool        `json:"headless,omitempty"`       // nobody sits at it (a cloud VM, a server with no display and nobody logged in at it): no desktop advice
+	VMDisks       []VMDisk    `json:"vm_disks,omitempty"`       // the disks of the VMs Takt runs jobs in here, as last read
+	WindowsVMs    *bool       `json:"windows_vms,omitempty"`    // it runs Windows jobs in VMs (nil: never set, off)
+	VMsByDefault  bool        `json:"vms_by_default,omitempty"` // a Windows machine whose setup installed what its VMs need: they turn on once it can run them
 	// WindowsVMHost is what a Windows machine lacks to run Windows VMs
 	// itself (QEMU on the Windows Hypervisor Platform): nil from a worker
 	// too old to say, or a machine that isn't Windows.
@@ -141,17 +145,22 @@ type Machine struct {
 	// LinuxVMHost is what a Windows machine lacks to run its Linux VM (a
 	// WSL 2 distro): nil from a worker too old to say, or a machine that
 	// isn't Windows.
-	LinuxVMHost  *HostCheck        `json:"linux_vm_host,omitempty"`
-	PausedSince  time.Time         `json:"paused_since,omitempty"` // someone stopped using it ("paused" before): it runs nothing, and Takt never sleeps or wakes it
-	ShutDownAt   time.Time         `json:"shut_down_at,omitempty"` // its worker said the system was shutting down
-	OS           string            `json:"os"`
-	Arch         string            `json:"arch"`
-	Cores        int               `json:"cores"`
-	CPUUsePct    float64           `json:"cpu_use_pct"`
-	Load1        float64           `json:"load_1"`
-	MemTotalMB   int               `json:"mem_total_mb"`
-	MemAvailMB   int               `json:"mem_avail_mb"`
-	MemPSI       float64           `json:"mem_psi"` // Linux cgroup/system memory pressure some avg10
+	LinuxVMHost *HostCheck `json:"linux_vm_host,omitempty"`
+	PausedSince time.Time  `json:"paused_since,omitempty"` // someone stopped using it ("paused" before): it runs nothing, and Takt never sleeps or wakes it
+	ShutDownAt  time.Time  `json:"shut_down_at,omitempty"` // its worker said the system was shutting down
+	OS          string     `json:"os"`
+	Arch        string     `json:"arch"`
+	Cores       int        `json:"cores"`
+	CPUUsePct   float64    `json:"cpu_use_pct"`
+	Load1       float64    `json:"load_1"`
+	MemTotalMB  int        `json:"mem_total_mb"`
+	MemAvailMB  int        `json:"mem_avail_mb"`
+	// MemPSI is Linux's memory pressure (PSI some avg10) outside Takt's
+	// jobs: what admission goes by. A job stalled at its own cap counts
+	// toward the host's figure too, but leaves the machine's memory free
+	// for others; MemPSIJobs is the jobs' own (the most any job cgroup reads).
+	MemPSI       float64           `json:"mem_psi"`
+	MemPSIJobs   float64           `json:"mem_psi_jobs,omitempty"`
 	GPUs         []GPU             `json:"gpus,omitempty"`
 	FreeDiskGB   int               `json:"free_disk_gb"`
 	Features     []string          `json:"features,omitempty"`
@@ -405,6 +414,7 @@ const (
 	StateAsleep         = "asleep"
 	StateMachineStopped = "stopped"
 	StateWaitingLogin   = "waiting for login"
+	StateWaitingUnlock  = "waiting for disk unlock"
 	StateOffline        = "offline"
 )
 
@@ -415,6 +425,8 @@ func (m Machine) MachineState() string {
 	switch {
 	case m.Asleep():
 		return StateAsleep
+	case m.WaitingForLogin() && m.SystemService:
+		return StateWaitingUnlock
 	case m.WaitingForLogin():
 		return StateWaitingLogin
 	case !m.Online:

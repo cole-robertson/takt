@@ -128,11 +128,12 @@ func TestJoinOverSSHUnreachable(t *testing.T) {
 func TestJoinOverSSHWindows(t *testing.T) {
 	r, log := fakeRunner(t, "windows", false)
 	f := &fakeJoinClient{}
+	r.perUser = true
 	if err := joinHost(context.Background(), f, r, "vps-1", coord.JoinOptions{NotUsed: true, Host: "coord.tail"}, &bytes.Buffer{}, 5*time.Second); err != nil {
 		t.Fatal(err)
 	}
 	calls, _ := os.ReadFile(log)
-	if !strings.Contains(string(calls), `powershell -NoProfile -ExecutionPolicy Bypass -Command "iex`) || !strings.Contains(string(calls), "Join-Takt -Token SECRET-TOKEN -Name vps-1") {
+	if !strings.Contains(string(calls), `powershell -NoProfile -ExecutionPolicy Bypass -Command "iex`) || !strings.Contains(string(calls), "Join-Takt -Token SECRET-TOKEN -Name vps-1 -User") {
 		t.Errorf("windows install: %s", calls)
 	}
 	if !strings.Contains(string(calls), "curl.exe -fsSk --max-time 10 https://coord.example:7743/version") {

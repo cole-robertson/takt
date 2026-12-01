@@ -885,7 +885,7 @@ var linuxVMTidy = func(ctx context.Context) (string, error) {
 
 // linuxVMRunning says whether the Mac's Linux VM is up and answers.
 func linuxVMRunning(ctx context.Context) bool {
-	return exec.Command("launchctl", "print", fmt.Sprintf("gui/%d/%s", os.Getuid(), linuxVMAgent)).Run() == nil && linuxVMAnswers(ctx)
+	return linuxVMProcessUp() && linuxVMAnswers(ctx)
 }
 
 // readVMDiskNow reads the Mac's Linux VM's Docker disk, when it runs.

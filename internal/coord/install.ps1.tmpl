@@ -1,7 +1,11 @@
 # Takt worker installer for Windows, served by the coordinator at [[.URL]] (takt [[.Version]]).
-# Join-Takt installs takt for this user into %LOCALAPPDATA%\takt\bin (no
-# administrator needed), joins this machine, and registers its worker as a
-# Scheduled Task of this user's that starts at logon. Running it again
+# Join-Takt installs Takt for the whole machine: its worker becomes a
+# Windows service that starts at boot, with no one logged on, as a local
+# account of Takt's own (takt system script's Install-TaktSystem does it,
+# as an administrator: one User Account Control prompt). With -User it
+# installs takt for this user alone into %LOCALAPPDATA%\takt\bin (no
+# administrator needed), and registers its worker as a Scheduled Task of
+# this user's that starts at logon. Running it again
 # changes nothing that is already right. takt remove <name> on the
 # coordinator removes it all (with uninstall.ps1, which this writes beside
 # takt.exe; running that removes it too). It runs in Windows PowerShell 5.1
@@ -11,7 +15,9 @@ function Join-Takt {
   param(
     [Parameter(Mandatory = $true)][string]$Token,
     [string]$Name = '',
-    [switch]$NoAgents
+    [switch]$NoAgents, # don't teach this user's coding agents to use Takt
+    [switch]$User, # for this user alone, at logon, with no administrator
+    [string]$Account = '' # the services' account, when not takt
   )
   $ErrorActionPreference = 'Stop'
   $url = '[[.URL]]'
@@ -36,6 +42,54 @@ function Join-Takt {
 
     if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') {
       Write-Host 'takt: this is an ARM64 machine; the amd64 build runs under emulation'
+    }
+
+    if (-not $User) {
+      # For the whole machine: the programs go to a folder of their own,
+      # then Install-TaktSystem (from the program itself) runs as an
+      # administrator: here when this PowerShell is one, else once through
+      # User Account Control.
+      $tmp = Join-Path ([IO.Path]::GetTempPath()) ('takt-install-' + [Guid]::NewGuid().ToString('N'))
+      New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+      try {
+        Write-Host "takt: installing takt [[.Version]] for windows/amd64 for the whole machine"
+        $web = New-Object Net.WebClient
+        foreach ($pair in @(@('takt-windows-amd64.exe', 'takt.exe'), @('takt-worker-windows-amd64.exe', 'takt-worker.exe'))) {
+          try { $web.DownloadFile("$url/bin/$($pair[0])", (Join-Path $tmp $pair[1])) }
+          catch { throw "takt install: couldn't download $($pair[0]) from ${url}: $($_.Exception.GetBaseException().Message)" }
+        }
+        $q = { param($s) "'" + ($s -replace "'", "''") + "'" }
+        $join = @('--url', $url, '--urls', $urls, '--pin', $pin, '--token', $Token, '--no-agents')
+        if ($Name) { $join += @('--name', $Name) }
+        $me = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+        $cmd = "(& $(& $q (Join-Path $tmp 'takt.exe')) system script) -join [Environment]::NewLine | Invoke-Expression; " +
+          "Install-TaktSystem -Source $(& $q $tmp) -Version '[[.Version]]' -Person $(& $q $me) -JoinArgs @($(($join | ForEach-Object { & $q $_ }) -join ','))"
+        if ($Account) { $cmd += " -Account $(& $q $Account)" }
+        $admin = (New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+        if ($admin) {
+          Invoke-Expression $cmd
+        } else {
+          Write-Host 'takt: Takt installs for the whole machine (it runs from boot, as an account of its own); Windows asks you once to let it (User Account Control)'
+          $log = Join-Path $tmp 'install.log'
+          $full = "Start-Transcript -Path $(& $q $log) | Out-Null; `$code = 0; try { $cmd } catch { Write-Host `$_.Exception.Message; `$code = 1 } finally { Stop-Transcript | Out-Null }; exit `$code"
+          $enc = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($full))
+          try {
+            $p = Start-Process powershell.exe -Verb RunAs -Wait -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', $enc
+          } catch {
+            throw "takt install: installing for the whole machine needs an administrator once, and Windows didn't get one ($($_.Exception.Message)). Run the line in PowerShell as administrator, or add -User at its end to install for yourself alone."
+          }
+          if (Test-Path $log) { Get-Content $log | Where-Object { $_ -notmatch '^\*+$|^(Windows PowerShell transcript|Start time|End time|Username|RunAs User|Configuration Name|Machine|Host Application|Process ID|PSVersion|PSEdition|PSCompatibleVersions|BuildVersion|CLRVersion|WSManStackVersion|PSRemotingProtocolVersion|SerializationVersion|Transcript started)' } | Write-Host }
+          if ($p.ExitCode -ne 0) { throw "takt install: the administrator step failed (exit $($p.ExitCode))" }
+        }
+      } finally {
+        Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
+      }
+      $machineBin = Join-Path $env:ProgramData 'takt\bin'
+      if (-not (($env:Path -split ';') -contains $machineBin)) { $env:Path = "$machineBin;$env:Path" }
+      # The coding agents are this user's: the administrator's step skips
+      # them, and this PowerShell teaches them.
+      if (-not $NoAgents) { & (Join-Path $machineBin 'takt.exe') agents setup }
+      return
     }
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
     Write-Host "takt: installing takt [[.Version]] for windows/amd64 into $dir"

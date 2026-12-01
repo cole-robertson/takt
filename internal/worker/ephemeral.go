@@ -28,6 +28,8 @@ func runEphemeral(args []string) int {
 		fmt.Fprintln(os.Stderr, "usage: takt worker ephemeral <join.json>")
 		return 2
 	}
+	// First: its files are its own, never a system install's (paths).
+	_ = os.Setenv(ephemeralEnv, "1")
 	raw, err := os.ReadFile(args[0])
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "takt worker ephemeral:", err)

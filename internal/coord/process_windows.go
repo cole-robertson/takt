@@ -12,6 +12,9 @@ func processAlive(pid int) bool {
 		return false
 	}
 	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
+	if err == windows.ERROR_ACCESS_DENIED {
+		return true // another user's (a service's coordinator, a person's submitter)
+	}
 	if err != nil {
 		return false
 	}

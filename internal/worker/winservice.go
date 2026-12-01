@@ -27,6 +27,20 @@ import (
 // build and points `current` at it, and a job's runner keeps the build it
 // started with. Builds nothing runs any more are deleted.
 
+// The services of a system install (paths.System) on Windows: the
+// installer (the PowerShell the coordinator serves, or the one takt system
+// script prints) registers them to run takt-worker.exe worker service
+// [coordinator] as the account takt; takt.exe registers none itself.
+const (
+	WindowsWorkerService      = "takt-worker"
+	WindowsCoordinatorService = "takt-coordinator"
+)
+
+// HereRefusedOnWindowsSystem is why a --here job doesn't run on a Windows
+// system install: the worker is a service of Takt's account, which can't
+// act as the person in their checkout.
+const HereRefusedOnWindowsSystem = "--here jobs don't run on this Windows machine: Takt runs here as a service of its own account, which can't act as you in your checkout. Run the job without --here (Takt ships your changes to it), or install Takt for yourself alone (the join line with -User) to use --here"
+
 // winServiceExe is the windowless build the task runs, as installed.
 const winServiceExe = "takt-worker.exe"
 

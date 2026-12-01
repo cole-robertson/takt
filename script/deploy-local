@@ -1,17 +1,36 @@
 #!/usr/bin/env bash
 # Deploys a build of this checkout to the fleet whose coordinator runs on
-# this machine as takt.service (Linux): runs the checks, builds versioned
+# this machine as takt.service (Linux), per user or for the whole machine
+# (a system install, /etc/takt/system.json): runs the checks, builds versioned
 # binaries, runs them on real jobs on every machine type first
 # (script/canary, with the operator's own canary jobs), then restarts takt.service,
 # publishes worker binaries that joined machines update themselves to, and verifies Coordinator == Client version.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+# Where the live install is. A system install's builds folder and programs
+# folder are Takt's group's to write, and its people may restart its
+# services (a polkit rule), so a deploy needs no password.
+SYSTEM=/etc/takt/system.json
+if [ -f "$SYSTEM" ]; then
+  sysval() { sed -n "s/^ *\"$1\": *\"\(.*\)\",\{0,1\}$/\1/p" "$SYSTEM" | head -1; }
+  STATE=$(sysval state)
+  BUILDS=$(sysval home)/builds
+  PROG=$(sysval bin)/takt
+  CLI=/usr/local/bin/takt
+  restart() { systemctl restart takt.service 2>/dev/null || sudo systemctl restart takt.service; }
+  LOCK="$BUILDS/deploy.lock"
+else
+  STATE=${TAKT_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/takt}
+  [ -d "$STATE" ] || STATE=$HOME/.local/state/takt
+  BUILDS=~/.local/share/takt/bin
+  PROG=~/.local/bin/takt
+  CLI=~/.local/bin/takt
+  restart() { systemctl --user restart takt.service; }
+  LOCK="$STATE/deploy.lock"
+fi
 # One deploy at a time: two at once each passed their canary, then one
 # restarted the coordinator under the other, whose version check failed.
-STATE=${TAKT_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/takt}
-[ -d "$STATE" ] || STATE=$HOME/.local/state/takt
-LOCK="$STATE/deploy.lock"
 mkdir -p "$(dirname "$LOCK")"
 exec 9>"$LOCK"
 if ! flock -n 9; then
@@ -43,7 +62,7 @@ script/sign-windows dist/takt-windows-amd64.exe dist/takt-worker-windows-amd64.e
 
 # Stage the build beside the live one and run real jobs with it on every
 # machine type (script/canary). Only if they all pass does it go live.
-CANARY=~/.local/share/takt/bin/canary
+CANARY=$BUILDS/canary
 mkdir -p "$CANARY"
 for f in takt-linux-amd64 takt-linux-arm64 takt-darwin-arm64 takt-windows-amd64.exe takt-worker-windows-amd64.exe; do
   cp dist/$f "$CANARY/$f.new" && mv "$CANARY/$f.new" "$CANARY/$f"
@@ -55,32 +74,31 @@ else
   echo "Running the canary with ${VER} (script/canary)..."
   # Submitted through the live client and coordinator; the jobs' runners on
   # each machine are the staged build.
-  if ! TAKT_CANARY_CLIENT=~/.local/bin/takt script/canary "$VER"; then
-    echo "ERROR: the canary failed; ${VER} is not deployed and everything stays on $(~/.local/bin/takt status | head -1)" >&2
+  if ! TAKT_CANARY_CLIENT=$CLI script/canary "$VER"; then
+    echo "ERROR: the canary failed; ${VER} is not deployed and everything stays on $("$CLI" status | head -1)" >&2
     exit 1
   fi
 fi
 
 # The coordinator serves these to joined workers, which update themselves to
 # its build within a few minutes (takt join-command machines).
-mkdir -p ~/.local/share/takt/bin
+mkdir -p "$BUILDS"
 for f in takt-linux-amd64 takt-linux-arm64 takt-darwin-arm64 takt-windows-amd64.exe takt-worker-windows-amd64.exe; do
-  cp dist/$f ~/.local/share/takt/bin/$f.new && mv ~/.local/share/takt/bin/$f.new ~/.local/share/takt/bin/$f
+  cp dist/$f "$BUILDS/$f.new" && mv "$BUILDS/$f.new" "$BUILDS/$f"
 done
 
-
-cp dist/takt-linux-amd64 ~/.local/bin/takt.new
-chmod 755 ~/.local/bin/takt.new
-mv ~/.local/bin/takt.new ~/.local/bin/takt
+cp dist/takt-linux-amd64 "$PROG.new"
+chmod 755 "$PROG.new"
+mv "$PROG.new" "$PROG"
 
 echo "Restarting takt.service (no drain; running jobs reattach automatically)..."
-systemctl --user restart takt.service
+restart
 for _ in 1 2 3 4 5 6 7 8 9 10; do
   [ -S "$STATE/coord.sock" ] && break
   sleep 0.5
 done
 
-STATUS=$(~/.local/bin/takt status)
+STATUS=$("$CLI" status)
 echo "$STATUS"
 if ! echo "$STATUS" | grep -q "Coordinator: ${VER}  Client: ${VER}"; then
   echo "ERROR: version mismatch after deploy (expected Coordinator: ${VER}  Client: ${VER})" >&2

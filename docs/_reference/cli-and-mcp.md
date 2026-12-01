@@ -38,7 +38,7 @@ Runs the coordinator in the foreground: the Unix socket for the CLI and MCP, the
 ```sh
 takt approve [code]
 takt deny <code>
-takt join <host> [--name <name>] [--not-used] [--host <address>] [--tunnel [--tunnel-port <port>]] [--no-agents]
+takt join <host> [--name <name>] [--not-used] [--host <address>] [--tunnel [--tunnel-port <port>]] [--user] [--no-agents]
 takt join-command [--windows] [--not-used] [--host <address>]
 takt remove <machine>
 ```

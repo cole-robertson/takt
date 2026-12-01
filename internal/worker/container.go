@@ -858,7 +858,13 @@ func runInContainer(ctx context.Context, req ExecRequest, repoRoot string, out i
 	// The kernel may kill some of the job's processes at its cap while the
 	// rest go on: say so in its log as it happens (Docker's OOMKilled tells
 	// only of the container's own process).
-	ooms := watchOOMKills(func() string { return cgroupDirFor(id) }, req.MemMB, out)
+	// A job stuck at its cap with nothing killed is stopped too (capstall.go).
+	stall := newCapStall(req, func() {
+		kctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		_, _ = docker(kctx, "kill", id)
+	})
+	ooms := watchMemCap(func() string { return cgroupDirFor(id) }, req.MemMB, out, stall)
 	runErr := dockerStream(context.Background(), out, "start", "-a", id)
 	stopKill()
 	kills := ooms.stop(readOOMKills(cgroupDirFor(id)))
@@ -892,6 +898,7 @@ func runInContainer(ctx context.Context, req ExecRequest, repoRoot string, out i
 	}
 	if ctx.Err() != context.Canceled { // a stopped job's kills decide nothing
 		settleOOMKills(&res, kills, req.MemMB, out)
+		settleCapStall(&res, stall)
 	}
 	if sidecarKilled != "" && res.ExitCode != 0 && res.FailReason == "" {
 		res.FailReason = sidecarKilled

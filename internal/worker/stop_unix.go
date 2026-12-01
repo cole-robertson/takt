@@ -3,6 +3,7 @@
 package worker
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -103,12 +104,20 @@ func stopRuntimeDirProcesses(dir string) {
 		return
 	}
 	signalAll := func(sig syscall.Signal) {
+		var refused []int
 		for _, g := range targets.groups {
-			_ = syscall.Kill(-g, sig)
+			if errors.Is(syscall.Kill(-g, sig), syscall.EPERM) {
+				refused = append(refused, -g)
+			}
 		}
 		for _, p := range targets.pids {
-			_ = syscall.Kill(p, sig)
+			if errors.Is(syscall.Kill(p, sig), syscall.EPERM) {
+				refused = append(refused, p)
+			}
 		}
+		// A --here job of a system install runs as a person (here_unix.go):
+		// the worker signals it as them.
+		signalAsOwners(refused, sig)
 	}
 	signalAll(syscall.SIGTERM)
 	deadline := time.Now().Add(2 * time.Second)
@@ -127,13 +136,14 @@ type stopTargets struct {
 }
 
 func (t stopTargets) anyAlive() bool {
+	alive := func(err error) bool { return err == nil || errors.Is(err, syscall.EPERM) }
 	for _, p := range t.pids {
-		if syscall.Kill(p, 0) == nil {
+		if alive(syscall.Kill(p, 0)) {
 			return true
 		}
 	}
 	for _, g := range t.groups {
-		if syscall.Kill(-g, 0) == nil {
+		if alive(syscall.Kill(-g, 0)) {
 			return true
 		}
 	}

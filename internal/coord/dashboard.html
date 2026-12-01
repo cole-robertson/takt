@@ -1766,8 +1766,13 @@ function netKnown(t) { return !!t.net_known || (t.net_rx_bps || 0) > 0 || (t.net
 function memPressure(m) {
   const t = m.telemetry || {};
   if (m.os === 'linux') {
-    const v = m.mem_psi || 0;
-    return { text: `pressure ${v.toFixed(1)}%`, cls: v >= 10 ? 'hot' : (v >= 4 ? 'warn' : ''), tip: `pressure ${v.toFixed(1)}% (time some tasks waited for memory)` };
+    // mem_psi is the machine's own, outside Takt's jobs (what admission
+    // goes by); mem_psi_jobs is a job stalled at its own memory cap.
+    const v = m.mem_psi || 0, jobs = m.mem_psi_jobs || 0;
+    const jobsText = jobs >= 1 ? ` · jobs ${jobs.toFixed(0)}%` : '';
+    const cls = v >= 10 ? 'hot' : ((v >= 4 || jobs >= 20) ? 'warn' : '');
+    const jobsTip = jobs >= 1 ? `; jobs ${jobs.toFixed(1)}% (a job waiting for memory at its own cap: it slows that job, not this machine)` : '';
+    return { text: `pressure ${v.toFixed(1)}%${jobsText}`, cls, tip: `pressure ${v.toFixed(1)}% outside Takt's jobs (time some tasks waited for memory)${jobsTip}` };
   }
   if (!t.mem_pressure) return null;
   return {
@@ -1915,7 +1920,7 @@ function renderOmaDrawer(m) {
   ], { valueText: `${swapPct}%`, label: 'SWAP', sub: fmtMem(t.swap_used_mb || 0) });
   const psiRing = m.os === 'linux' ? svgRingGauge([
     { value: Math.min(1, (m.mem_psi || 0) / 100), color: (m.mem_psi || 0) >= 10 ? 'var(--red)' : 'var(--oma-s4)' }
-  ], { valueText: `${(m.mem_psi || 0).toFixed(0)}%`, label: 'PSI', sub: `full ${(t.mem_psi_full||0).toFixed(0)}%` }) : '';
+  ], { valueText: `${(m.mem_psi || 0).toFixed(0)}%`, label: 'PSI', sub: (m.mem_psi_jobs || 0) >= 1 ? `jobs ${(m.mem_psi_jobs).toFixed(0)}%` : `full ${(t.mem_psi_full||0).toFixed(0)}%` }) : '';
   const pressure = m.os === 'linux' ? null : memPressure(m);
   const memCard = `<div class="oma-card">
     <div class="oma-card-hdr"><span>Memory</span><span class="right">Takt res ${fmtMem(m.reserved_mem_mb)} · ${fmtMem(m.mem_avail_mb)} avail</span></div>
@@ -2273,7 +2278,7 @@ function machineState(m) {
   const offAt = !m.online ? fmtHHMM(m.offline_since) : '';
   const waitLogin = !m.online && m.filevault && m.shut_down_at && !m.shut_down_at.startsWith('0001');
   const asleep = m.asleep_since && !m.asleep_since.startsWith('0001');
-  const offLabel = !m.online && !asleep ? (waitLogin ? `waiting for login since ${fmtHHMM(m.shut_down_at)}` : (offAt ? `offline since ${offAt}` : 'offline')) : '';
+  const offLabel = !m.online && !asleep ? (waitLogin ? `waiting for ${m.system_service ? 'disk unlock' : 'login'} since ${fmtHHMM(m.shut_down_at)}` : (offAt ? `offline since ${offAt}` : 'offline')) : '';
   const paused = !!(m.paused_since && !m.paused_since.startsWith('0001'));
   const st = m.state || (m.online ? (paused ? 'stopped' : 'ready') : 'offline');
   const dotClass = st === 'ready' ? '' : (st === 'getting ready' || st === 'needs setup') ? 'warn' : st === 'asleep' ? 'asleep' : st === 'stopped' ? 'paused' : waitLogin ? 'warn' : 'offline';
@@ -2360,7 +2365,7 @@ function besidesRoom(j, room) {
   const inRoom = new Set(room.split(' · ').map(p => p.split(':')[0]));
   // Machines that are away say so on their own card; only the ones up and
   // still unable to take it need saying here.
-  const away = /: (offline|stopped|asleep|not used|waiting for login|getting ready)/;
+  const away = /: (offline|stopped|asleep|not used|waiting for login|waiting for disk unlock|getting ready)/;
   const rest = String(j.wait_reason || '').split(' · ').filter(p => p.includes(':') && !inRoom.has(p.split(':')[0]) && !away.test(p));
   if (!rest.length) return '';
   return rest[0] + (rest.length > 1 ? ` · ${rest.length - 1} more` : '');

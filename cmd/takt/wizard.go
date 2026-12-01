@@ -25,7 +25,10 @@ import (
 	"takt.now/takt/internal/discover"
 	"takt.now/takt/internal/install"
 	"takt.now/takt/internal/link"
+	"takt.now/takt/internal/model"
+	"takt.now/takt/internal/paths"
 	"takt.now/takt/internal/power"
+	"takt.now/takt/internal/sysinstall"
 	"takt.now/takt/internal/worker"
 )
 
@@ -36,6 +39,13 @@ import (
 // a new fleet on this machine, asks the few things that matter with good
 // defaults, and ends with a summary. Flags and TAKT_ variables answer it
 // for agents and scripts: --join <code>, --coordinator, --yes, --name.
+//
+// By default Takt runs for the whole machine (internal/sysinstall): its
+// services start at boot as an account of their own, with no one logged
+// in. The wizard says so first and asks for an administrator once: on Linux
+// and macOS it runs itself again under sudo, on Windows the PowerShell it
+// writes asks for one User Account Control prompt. --user (TAKT_USER=1)
+// keeps the per-user install, which needs no administrator.
 //
 // takt.exe registers no Scheduled Task itself (install/windows.go): on
 // Windows the wizard writes the PowerShell its installer runs (--script),
@@ -51,6 +61,8 @@ type wizard struct {
 	name    string
 	fleet   string // join the found fleet by this name or address
 	script  string // Windows: where to write the PowerShell the installer runs
+	system  bool   // Takt runs for the whole machine (sysinstall)
+	person  string // who runs the installer (Unix: SUDO_USER under sudo)
 	answers struct {
 		jobs, autoSleep, interactive, agents string // "on", "off" or "" to ask
 	}
@@ -71,6 +83,8 @@ func runWizard(args []string) {
 	noAgents := fs.Bool("no-agents", os.Getenv("TAKT_NO_AGENTS") == "1", "Don't install Takt's skill and MCP server for this machine's coding agents")
 	script := fs.String("script", "", "Windows: write the PowerShell that registers Takt's tasks here")
 	cont := fs.Bool("continue", false, "Windows: the second step of a new fleet, once its coordinator runs")
+	perUser := fs.Bool("user", os.Getenv("TAKT_USER") == "1", "Install for you alone (no administrator; it runs from your login, or lingering on Linux)")
+	elevated := fs.Bool("system", false, "") // the wizard again, under sudo, for the whole machine
 	_ = fs.Parse(args)
 	w := &wizard{in: bufio.NewReader(os.Stdin), out: os.Stdout, yes: *yes, name: *name, script: *script, fleet: *fleet}
 	w.answers.jobs, w.answers.autoSleep, w.answers.interactive = *jobs, *autoSleep, *interactive
@@ -79,6 +93,11 @@ func runWizard(args []string) {
 	}
 	if *script != "" {
 		_ = os.Remove(*script)
+	}
+	if !*cont {
+		w.system = w.wholeMachine(*perUser, *elevated, args)
+	} else {
+		_, w.system = paths.SystemInstall()
 	}
 	stateDir := coord.DefaultStateDir()
 	switch {
@@ -94,6 +113,75 @@ func runWizard(args []string) {
 }
 
 func (w *wizard) say(format string, a ...any) { fmt.Fprintf(w.out, format+"\n", a...) }
+
+// wholeMachine decides whether Takt runs for the whole machine here, says
+// what that means before anything else, and gets an administrator for it:
+// on Linux and macOS it runs this wizard again under sudo (and returns
+// only when sudo isn't there), on Windows the installer's PowerShell asks
+// for it later. perUser is --user; elevated says this is the wizard again,
+// under sudo.
+func (w *wizard) wholeMachine(perUser, elevated bool, args []string) bool {
+	if elevated {
+		w.person = os.Getenv("SUDO_USER")
+		return true
+	}
+	if perUser {
+		return false
+	}
+	if runtime.GOOS != "windows" && sysinstall.Supported() != nil {
+		return false // a container, say: nothing would start a system service
+	}
+	if _, ok := paths.SystemInstall(); ok {
+		if runtime.GOOS != "windows" && os.Geteuid() != 0 {
+			w.say("takt: Takt runs for the whole machine here already")
+		}
+		return true
+	}
+	// A per-user install of this person's stays as it is: takt setup
+	// moves it to the whole machine.
+	if _, err := os.Stat(worker.LinkConfigPath()); err == nil {
+		return false
+	}
+	if coordinatorRuns(coord.DefaultStateDir()) {
+		return false
+	}
+	admin := "an administrator once (sudo asks for your password)"
+	if runtime.GOOS == "windows" {
+		admin = "an administrator once (Windows asks, in one User Account Control prompt)"
+	}
+	w.say("\nTakt runs for the whole machine: its services start when the machine does, with no one logged in, as an account of their own (takt), and jobs never run as you. That needs %s. --user installs it for you alone instead, with no administrator, running from your login.", admin)
+	if !w.yesNo("Install Takt for the whole machine?", true, "") {
+		return false
+	}
+	if runtime.GOOS == "windows" {
+		return true
+	}
+	if os.Geteuid() == 0 {
+		w.person = os.Getenv("SUDO_USER")
+		return true
+	}
+	if _, err := exec.LookPath("sudo"); err != nil {
+		w.say("takt: sudo isn't installed, so Takt installs for you alone (run the installer as root to install it for the whole machine)")
+		return false
+	}
+	w.say("takt: asking for an administrator (sudo)")
+	asAdmin(append([]string{"install-wizard", "--system"}, args...))
+	return false
+}
+
+// installSystem installs Takt for the whole machine (as root, on Linux
+// and macOS), with the coordinator when coordinator, and gives the person
+// their agent skill. It returns the install's state directory.
+func (w *wizard) installSystem(coordinator bool) string {
+	exe, _ := os.Executable()
+	sys, res, err := sysinstall.Install(sysinstall.Options{Coordinator: coordinator, Person: w.person, Exe: exe, Out: w.out})
+	if err != nil {
+		fatal(err)
+	}
+	report(sys, res)
+	setupContainersSlice(sys)
+	return sys.State
+}
 
 // ask asks a question with a default, which --yes or an empty answer takes.
 func (w *wizard) ask(q, def string) string {
@@ -414,6 +502,12 @@ func (w *wizard) teachAgents() {
 		w.agents = "not set up (takt setup teaches them later)"
 		return
 	}
+	if os.Geteuid() == 0 && w.person != "" && w.person != "root" {
+		// The wizard under sudo for a system install: the agents are the
+		// person's, in their home, with their PATH.
+		w.agents = teachAgentsAs(w.person, systemProgram(), w.out)
+		return
+	}
 	w.agents = worker.TeachAgents(w.out).Summary()
 }
 
@@ -478,6 +572,17 @@ func (w *wizard) joinWithCode(code string) {
 // join makes this machine a worker of cfg's coordinator.
 func (w *wizard) join(cfg link.WorkerConfig, coordinator string) {
 	cfg.VMsByDefault = runtime.GOOS == "windows"
+	if w.system && runtime.GOOS == "windows" {
+		// The installer's PowerShell, as an administrator, installs the
+		// services and joins as the account (Install-TaktSystem).
+		exe, _ := os.Executable()
+		joinArgs := []string{"--url", cfg.URL, "--urls", strings.Join(cfg.URLs, ","), "--pin", cfg.Pin, "--token", cfg.Token, "--name", cfg.Name}
+		w.writeSystemScript(install.WindowsSystemJoinLine(exe, model.BuildVersion, windowsMe(), joinArgs) + systemAccountArg())
+		return
+	}
+	if w.system {
+		w.installSystem(false)
+	}
 	if err := worker.Join(cfg); err != nil {
 		fatal(err)
 	}
@@ -495,6 +600,23 @@ func (w *wizard) join(cfg link.WorkerConfig, coordinator string) {
 // startNewFleet makes this machine the coordinator.
 func (w *wizard) startNewFleet(stateDir string) {
 	exe, _ := os.Executable()
+	if w.system && runtime.GOOS != "windows" {
+		w.finishNewFleet(w.installSystem(true))
+		return
+	}
+	if w.system {
+		// Skills for the person; the services from the installer's
+		// PowerShell, as an administrator, then --continue.
+		if _, err := install.InitWith(exe, false); err != nil { // the agents come once the questions are answered
+			fatal(err)
+		}
+		if sys, ok := paths.SystemInstall(); !ok || !coordinatorRuns(sys.State) {
+			w.writeSystemScript(install.WindowsSystemSetupLine(exe, model.BuildVersion, windowsMe()) + systemAccountArg())
+			os.Exit(wizardContinue)
+		}
+		w.finishNewFleet(coord.DefaultStateDir())
+		return
+	}
 	if _, err := install.InitWith(exe, false); err != nil { // the agents come once the questions are answered
 		fatal(err)
 	}
@@ -523,7 +645,11 @@ func (w *wizard) finishNewFleet(stateDir string) {
 		name = cleanName(w.name)
 	}
 	jobs, _, interactive := w.settings(true)
-	if err := joinOwnWorkerAs(stateDir, name); err != nil {
+	if _, err := os.Stat(worker.LinkConfigPath()); w.system && err == nil {
+		// Joined already: a per-user install moved in, or the Windows
+		// installer joined it as the account.
+		name = joinedName(name)
+	} else if err := joinOwnWorkerAs(stateDir, name); err != nil {
 		fatal(fmt.Errorf("this machine's worker didn't join: %v (run takt setup again once the coordinator is up)", err))
 	}
 	w.teachAgents()
@@ -535,20 +661,58 @@ func (w *wizard) finishNewFleet(stateDir string) {
 	if !jobs {
 		_, _ = client.SetPaused(bg, name, true)
 	}
-	if runtime.GOOS == "windows" {
+	if runtime.GOOS == "windows" && !w.system {
 		w.say("\nWhat this machine's jobs and VMs need:")
 		worker.PrepareWindows(w.out)
 		w.windowsWorkerTask()
-	} else if hint := worker.ContainersSetupHint(); hint != "" {
+	} else if hint := worker.ContainersSetupHint(); hint != "" && !w.system {
 		w.say("%s", hint)
 	}
 	w.summary(name, "", jobs, false, interactive)
 	w.say("Other machines join by running the same installer there; it finds this fleet and asks you to approve them here (takt approve, or the dashboard). Headless ones: takt join-command.")
 }
 
+// systemAccountArg names the services' account for Install-TaktSystem when
+// TAKT_SYSTEM_ACCOUNT says another than takt (a machine whose own user is
+// called takt).
+func systemAccountArg() string {
+	a := os.Getenv("TAKT_SYSTEM_ACCOUNT")
+	if a == "" {
+		return ""
+	}
+	return " -Account '" + strings.ReplaceAll(a, "'", "''") + "'"
+}
+
+// windowsMe is who runs this, as Windows names them (DOMAIN\name).
+func windowsMe() string { return os.Getenv("USERDOMAIN") + `\` + os.Getenv("USERNAME") }
+
+// joinedName is the name this machine's worker joined as, or def.
+func joinedName(def string) string {
+	if cfg, ok, _ := worker.JoinedConfig(); ok && cfg.Name != "" {
+		return cfg.Name
+	}
+	return def
+}
+
+// writeSystemScript has the installer run cmd as an administrator (one
+// User Account Control prompt when it isn't one); without an installer
+// (--script), it prints the line to run in PowerShell as administrator.
+func (w *wizard) writeSystemScript(cmd string) {
+	if w.script == "" {
+		w.say("\nIn PowerShell run as administrator, run:\n\n  %s\n", cmd)
+		return
+	}
+	f, err := os.OpenFile(w.script, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		fatal(err)
+	}
+	defer f.Close()
+	_, _ = f.WriteString(install.WindowsElevated(cmd))
+}
+
 // windowsWorkerTask has the installer register this machine's worker task.
 func (w *wizard) windowsWorkerTask() {
-	if runtime.GOOS != "windows" {
+	if runtime.GOOS != "windows" || w.system {
 		return
 	}
 	exe, _ := os.Executable()
@@ -606,6 +770,15 @@ func (w *wizard) summary(name, coordinator string, jobs, autoSleep bool, interac
 	} else {
 		w.say("  Fleet:        %s's", coordinator)
 		w.say("  Dashboard:    http://127.0.0.1:7742 on %s", coordinator)
+	}
+	if w.system {
+		account := "takt"
+		if sys, ok := paths.SystemInstall(); ok {
+			account = sys.Account
+		}
+		w.say("  Runs as:      the account %s, from boot (for the whole machine)", account)
+	} else {
+		w.say("  Runs as:      you, from your login (--user)")
 	}
 	w.say("  Runs jobs:    %s", onOff(jobs))
 	if coordinator != "" {
