@@ -66,6 +66,17 @@ func linkWorker(t *testing.T, c *Coordinator, name string, own bool) {
 	t.Fatalf("%s never came online", name)
 }
 
+func waitFor(t *testing.T, what string, within time.Duration, ok func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(within)
+	for !ok() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
 // testWorkerCalls are a worker's calls that run and look at jobs. The rest
 // change the machine itself (its settings, Interactive mode, sleep, VMs,
 // its takt build): the machine running the tests isn't a test's to change,

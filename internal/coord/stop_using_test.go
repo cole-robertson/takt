@@ -53,17 +53,6 @@ func twoRunsCommand(dir string) string {
 	return fmt.Sprintf(`if [ -f %[1]s ]; then echo second run; else touch %[1]s; echo first run; sleep 120 & echo $! > %[2]s; wait; fi`, mark, pid)
 }
 
-func waitFor(t *testing.T, what string, within time.Duration, ok func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(within)
-	for !ok() {
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %s", what)
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-}
-
 func processGone(t *testing.T, pidFile string) bool {
 	raw, err := os.ReadFile(pidFile)
 	if err != nil {

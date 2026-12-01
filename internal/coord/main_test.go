@@ -21,11 +21,14 @@ func TestMain(m *testing.M) {
 	// let a test's settings start a real Windows image build or pull here.
 	os.Setenv("TAKT_WINDOWS_VMS", "off")
 	// Jobs run as they do on a worker: a takt binary runs each one apart.
-	bin := filepath.Join(dir, "takt"+exeSuffix())
-	if out, err := exec.Command("go", "build", "-o", bin, "takt.now/takt/cmd/takt").CombinedOutput(); err != nil {
-		panic("building takt for the tests' jobs: " + err.Error() + "\n" + string(out))
+	// A machine without Go gets one built elsewhere, in TAKT_WORKER_BIN.
+	if os.Getenv("TAKT_WORKER_BIN") == "" {
+		bin := filepath.Join(dir, "takt"+exeSuffix())
+		if out, err := exec.Command("go", "build", "-o", bin, "takt.now/takt/cmd/takt").CombinedOutput(); err != nil {
+			panic("building takt for the tests' jobs: " + err.Error() + "\n" + string(out))
+		}
+		os.Setenv("TAKT_WORKER_BIN", bin)
 	}
-	os.Setenv("TAKT_WORKER_BIN", bin)
 	code := m.Run()
 	_ = os.RemoveAll(dir)
 	os.Exit(code)
