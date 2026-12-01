@@ -102,7 +102,7 @@ make_repo() {
   grep -F "$(ls "$dir/dist" | grep -E '\.(tar\.gz|zip)$')" "$dist/rel/checksums.txt" >"$dir/dist/checksums.txt"
   # A fresh machine of each kind, with what its desktop has: curl.
   case $env in
-    linux-debian) printf 'FROM debian:stable\nRUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates expect && rm -rf /var/lib/apt/lists/*\n' >"$dir/Dockerfile" ;; # expect: the interactive trial
+    linux-debian) printf 'FROM debian:stable\nRUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates expect openssh-server openssh-client && rm -rf /var/lib/apt/lists/*\n' >"$dir/Dockerfile" ;; # expect: the interactive trial; sshd: takt join
     linux-fedora) printf 'FROM fedora:latest\nRUN dnf install -y tar gzip findutils procps-ng && dnf clean all\n' >"$dir/Dockerfile" ;;
   esac
   trial_sh >"$dir/trial.sh"
@@ -288,7 +288,7 @@ check_machine() { # name home: it runs a job, then leaves cleanly
   step "remove-$mname" takt remove "$mname"
   gone() { [ ! -e "$mhome/.config/takt/worker.json" ]; }
   if waitfor 30 gone; then rec "$mname-uninstalled" ok 0 ""; else rec "$mname-uninstalled" FAIL 0 "its worker config is still there"; fi
-  left=$(find "$mhome" -mindepth 1 2>/dev/null | grep -i takt | head -5 | tr '\n' ' ')
+  left=$(cd "$mhome" && find . -mindepth 1 2>/dev/null | grep -i takt | head -5 | tr '\n' ' ') # relative: a home may be /home/takt
   [ -z "$left" ] || rec "$mname-leftovers" FAIL 0 "$left"
 }
 if [ "$OS" = linux ]; then
@@ -318,6 +318,40 @@ EXP
     fi
     sed 's/^/    | /' "$LOGS/join-third.log"
     check_machine third "$H3"
+  fi
+  # takt join <host>: a throwaway sshd in this container is the host (its
+  # user's own home from passwd, not this trial's HOME), joined over ssh
+  # with no approval. TAKT_SSH points takt at an ssh with this config.
+  if [ -x /usr/sbin/sshd ]; then
+    SD=$(mktemp -d /tmp/sshd.XXXXXX)
+    PHOME=$(getent passwd "$(id -un)" | cut -d: -f6)
+    ssh-keygen -q -t ed25519 -N '' -f "$SD/host_key"
+    ssh-keygen -q -t ed25519 -N '' -f "$SD/id"
+    cp "$SD/id.pub" "$SD/authorized_keys"
+    [ "$(id -u)" = 0 ] && mkdir -p /run/sshd
+    printf 'Port 2222\nListenAddress 127.0.0.1\nHostKey %s/host_key\nAuthorizedKeysFile %s/authorized_keys\nPidFile %s/sshd.pid\nUsePAM no\nStrictModes no\nPasswordAuthentication no\n' "$SD" "$SD" "$SD" >"$SD/sshd_config"
+    printf 'Host sshbox\n  HostName 127.0.0.1\n  Port 2222\n  User %s\n  IdentityFile %s/id\n  StrictHostKeyChecking no\n  UserKnownHostsFile /dev/null\n  LogLevel ERROR\n' "$(id -un)" "$SD" >"$SD/ssh_config"
+    printf '#!/bin/sh\nexec ssh -F %s/ssh_config "$@"\n' "$SD" >"$SD/ssh"
+    chmod +x "$SD/ssh"
+    background sshd /usr/sbin/sshd -D -e -f "$SD/sshd_config"
+    sleep 1
+    : >"$LOGS/join-sshbox.log" # check_machine starts no second worker
+    echo "== join-over-ssh: takt join sshbox (left running until it is online)"
+    s=$(now)
+    TAKT_SSH="$SD/ssh" takt join sshbox </dev/null >"$LOGS/ssh-join.log" 2>&1 &
+    jpid=$!
+    if waitfor 90 grep -q 'takt worker serve' "$LOGS/ssh-join.log"; then
+      background sshbox-worker env HOME="$PHOME" "$PHOME/.local/bin/takt" worker serve # no service manager in the container
+    fi
+    wait $jpid; rc=$?
+    sed 's/^/    | /' "$LOGS/ssh-join.log"
+    if [ $rc -eq 0 ] && grep -q 'sshbox joined; it runs jobs now' "$LOGS/ssh-join.log"; then
+      rec join-over-ssh ok "$(secs "$s" "$(now)")" ""
+    else
+      rec join-over-ssh FAIL "$(secs "$s" "$(now)")" "exit $rc: $(grep -v '^ *$' "$LOGS/ssh-join.log" | tail -1 | cut -c1-140)"
+    fi
+    grep -q 'takt-join\|--token [A-Za-z0-9]' "$LOGS/ssh-join.log" && rec join-over-ssh-token FAIL 0 "the token is in takt join's output"
+    check_machine sshbox "$PHOME"
   fi
 fi
 

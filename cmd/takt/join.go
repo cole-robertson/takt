@@ -1,0 +1,260 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net"
+	"net/url"
+	"os"
+	"os/exec"
+	"regexp"
+	"strings"
+	"time"
+
+	"takt.now/takt/internal/coord"
+	"takt.now/takt/internal/model"
+)
+
+// takt join <host>: join another machine over SSH, from a machine in the
+// fleet. The person running it is the fleet's operator, so the join needs
+// no approval: it mints a one-time token as takt join-command does, never
+// prints it, and runs the one-line installer on the host through the
+// person's own ssh (their config, keys and agent). SSH stays optional:
+// takt join-command prints the line for people without it.
+
+// sshRunner runs commands on a host through ssh.
+type sshRunner struct {
+	bin  string // ssh, or TAKT_SSH (tests use a fake)
+	host string
+	tty  bool // ssh -t, for a sudo or a host key prompt on the way
+}
+
+// output runs cmd on the host and returns what it printed.
+func (r sshRunner) output(ctx context.Context, cmd string) (string, error) {
+	c := exec.CommandContext(ctx, r.bin, r.host, cmd)
+	var out, errb bytes.Buffer
+	c.Stdout, c.Stderr = &out, &errb
+	err := c.Run()
+	if err != nil {
+		msg := strings.TrimSpace(errb.String())
+		if msg == "" {
+			msg = err.Error()
+		}
+		return out.String(), errors.New(firstLineOf(msg))
+	}
+	return out.String(), nil
+}
+
+// stream runs cmd on the host with its output on out.
+func (r sshRunner) stream(ctx context.Context, cmd string, out io.Writer) error {
+	args := []string{r.host, cmd}
+	if r.tty {
+		args = append([]string{"-t"}, args...)
+	}
+	c := exec.CommandContext(ctx, r.bin, args...)
+	c.Stdin, c.Stdout, c.Stderr = os.Stdin, out, out
+	return c.Run()
+}
+
+func stdinIsTerminal() bool {
+	fi, err := os.Stdin.Stat()
+	return err == nil && fi.Mode()&os.ModeCharDevice != 0
+}
+
+func firstLineOf(s string) string {
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		return strings.TrimSpace(s[:i])
+	}
+	return s
+}
+
+// remoteOS says what the host runs: "unix" (Linux, macOS) or "windows"
+// (OpenSSH on Windows, whose shell is cmd or PowerShell; Git Bash's uname
+// says MINGW, and the PowerShell line sets Windows up fully).
+func remoteOS(ctx context.Context, r sshRunner) (string, error) {
+	out, err := r.output(ctx, "uname -s")
+	if err == nil {
+		switch s := strings.TrimSpace(out); {
+		case strings.HasPrefix(s, "Linux"), strings.HasPrefix(s, "Darwin"):
+			return "unix", nil
+		case strings.HasPrefix(s, "MINGW"), strings.HasPrefix(s, "MSYS"), strings.HasPrefix(s, "CYGWIN"):
+			return "windows", nil
+		}
+	}
+	if out, werr := r.output(ctx, "powershell -NoProfile -Command $PSVersionTable.PSVersion.Major"); werr == nil && strings.TrimSpace(out) != "" {
+		return "windows", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("can't run commands on %s over ssh: %v", r.host, err)
+	}
+	return "", fmt.Errorf("%s runs %s, which Takt doesn't join", r.host, strings.TrimSpace(out))
+}
+
+var (
+	lineBase = regexp.MustCompile(`(https://[^\s']+)/install`)
+	linePin  = regexp.MustCompile(`--pinnedpubkey '([^']+)'`)
+)
+
+// joinPlan is what runs on the host: the check that it reaches the
+// coordinator, and the install.
+type joinPlan struct {
+	base, check, install string
+}
+
+// planJoin makes the commands for a host of kind osKind from the join
+// lines (the token is only in install).
+func planJoin(osKind string, lines coord.JoinLines, name string) (joinPlan, error) {
+	m := lineBase.FindStringSubmatch(lines.Sh)
+	if m == nil {
+		return joinPlan{}, errors.New("the coordinator's join line has no address in it")
+	}
+	p := joinPlan{base: m[1]}
+	switch osKind {
+	case "windows":
+		if lines.PowerShell == "" {
+			return joinPlan{}, errors.New("this coordinator has no Windows join line yet (update it)")
+		}
+		p.check = "curl.exe -fsSk --max-time 10 " + p.base + "/version"
+		p.install = `powershell -NoProfile -ExecutionPolicy Bypass -Command "` + lines.PowerShell + ` -Name ` + name + `"`
+	default:
+		pin := ""
+		if pm := linePin.FindStringSubmatch(lines.Sh); pm != nil {
+			pin = "--pinnedpubkey '" + pm[1] + "' "
+		}
+		p.check = "curl -fsSk --max-time 10 " + pin + p.base + "/version"
+		p.install = lines.Sh + " --name " + name
+	}
+	return p, nil
+}
+
+// hostShortName is a machine name for host: no user, no domain.
+func hostShortName(host string) string {
+	if i := strings.LastIndexByte(host, '@'); i >= 0 {
+		host = host[i+1:]
+	}
+	if i := strings.IndexByte(host, '.'); i > 0 && net.ParseIP(strings.Trim(host, "[]")) == nil {
+		host = host[:i]
+	}
+	return cleanName(host)
+}
+
+// unreachableHint says what to do when host can't reach the coordinator at
+// base.
+func unreachableHint(host, base string, err error) error {
+	addr := base
+	if u, perr := url.Parse(base); perr == nil {
+		addr = u.Hostname()
+	}
+	return fmt.Errorf("%s can't reach %s (%v): a machine outside this network (a VPS) needs a tailnet (Tailscale) or --host <public or tunnel address> that it reaches", host, addr, err)
+}
+
+func runJoinHost(stateDir string, args []string) {
+	const usage = "usage: takt join <host> [--name <name>] [--not-used] [--host <address>]"
+	fs := flag.NewFlagSet("join", flag.ExitOnError)
+	name := fs.String("name", "", "The machine's name in the fleet (default: the host's short name)")
+	notUsed := fs.Bool("not-used", false, "Join it with Run jobs here off: Takt sends it no fleet job until you turn it on")
+	host := fs.String("host", "", "The coordinator address the host dials (a tailnet name, or a public or tunnel address)")
+	fs.Usage = func() {
+		fmt.Fprintln(os.Stderr, usage)
+		fmt.Fprintln(os.Stderr, "Joins another machine over SSH, with your own ssh config and keys. Without SSH: takt join-command.")
+		fs.PrintDefaults()
+	}
+	// takt join <host> --name x: flags may follow the host.
+	var target string
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		target, args = args[0], args[1:]
+	}
+	_ = fs.Parse(args)
+	if target == "" && fs.NArg() == 1 {
+		target = fs.Arg(0)
+	} else if fs.NArg() > 0 || target == "" {
+		fatal(errors.New(usage))
+	}
+	bin := os.Getenv("TAKT_SSH")
+	if bin == "" {
+		var err error
+		if bin, err = exec.LookPath("ssh"); err != nil {
+			fatal(errors.New("takt join needs ssh on this machine; without it, run takt join-command and paste its line on the other machine"))
+		}
+	}
+	if *name == "" {
+		*name = hostShortName(target)
+	}
+	r := sshRunner{bin: bin, host: target, tty: stdinIsTerminal()}
+	client := coord.NewClient(stateDir)
+	ctx := context.Background()
+	if err := joinHost(ctx, client, r, *name, coord.JoinOptions{NotUsed: *notUsed, Host: *host}, os.Stdout, 2*time.Minute); err != nil {
+		fatal(err)
+	}
+}
+
+// joinClient is what joinHost asks of the coordinator.
+type joinClient interface {
+	JoinCommand(ctx context.Context, opts coord.JoinOptions) (coord.JoinLines, []string, error)
+	Machines(ctx context.Context) ([]model.Machine, error)
+}
+
+func joinHost(ctx context.Context, client joinClient, r sshRunner, name string, opts coord.JoinOptions, out io.Writer, wait time.Duration) error {
+	if ms, err := client.Machines(ctx); err == nil {
+		for _, m := range ms {
+			if m.Name == name {
+				return fmt.Errorf("the fleet has a machine named %s already: pick another with --name, or takt remove %s first", name, name)
+			}
+		}
+	}
+	fmt.Fprintf(out, "takt: looking at %s over ssh…\n", r.host)
+	kind, err := remoteOS(ctx, r)
+	if err != nil {
+		return err
+	}
+	probeOpts := opts
+	probeOpts.Probe = true
+	probe, _, err := client.JoinCommand(ctx, probeOpts)
+	if err != nil {
+		return err
+	}
+	plan, err := planJoin(kind, probe, name)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "takt: checking that %s reaches the coordinator at %s…\n", r.host, plan.base)
+	if _, err := r.output(ctx, plan.check); err != nil {
+		return unreachableHint(r.host, plan.base, err)
+	}
+	lines, _, err := client.JoinCommand(ctx, opts)
+	if err != nil {
+		return err
+	}
+	if plan, err = planJoin(kind, lines, name); err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "takt: installing Takt on %s and joining it as %s…\n", r.host, name)
+	if err := r.stream(ctx, plan.install, out); err != nil {
+		return fmt.Errorf("the install on %s failed (%v); its output is above", r.host, err)
+	}
+	deadline := time.Now().Add(wait)
+	for {
+		ms, _ := client.Machines(ctx)
+		for _, m := range ms {
+			if m.Name == name && m.Online {
+				if opts.NotUsed || !m.PausedSince.IsZero() {
+					fmt.Fprintf(out, "takt: %s joined; it runs no fleet jobs until takt machine set %s --jobs on\n", name, name)
+				} else {
+					fmt.Fprintf(out, "takt: %s joined; it runs jobs now\n", name)
+				}
+				if len(m.Features) > 0 {
+					fmt.Fprintf(out, "  can run: %s (%d cores, %d GB)\n", strings.Join(m.Features, ", "), m.Cores, m.MemTotalMB/1024)
+				}
+				return nil
+			}
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("%s installed Takt but hasn't come online in %s: takt status shows what it still needs", name, wait)
+		}
+		time.Sleep(time.Second)
+	}
+}

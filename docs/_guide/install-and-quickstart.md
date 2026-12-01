@@ -41,6 +41,17 @@ For scripts and agents, with no questions: `curl -fsSL https://takt.now/install 
 
 The coordinator listens on a Unix socket for the CLI and MCP, on port 7743 for workers, and serves a live dashboard on `http://127.0.0.1:7742`. Package managers: `brew install crmne/tap/takt` on macOS, `yay -S takt-bin` on Arch, and `.deb`, `.rpm` and `.apk` packages on the [GitHub releases](https://github.com/crmne/takt/releases) page; run `takt install-wizard` after them.
 
+### Add machines
+
+From any machine in the fleet, join another one you can `ssh` to:
+
+```sh
+takt join gpubox.local
+takt join vps-1 --host workstation.tailnet-name.ts.net   # a VPS dials the coordinator over the tailnet
+```
+
+It checks that the host reaches the coordinator, installs Takt there with a join that needs no approval (you run the fleet), waits until it is online and says what it can run. It uses your own SSH config and keys, and works for Linux, macOS, and Windows hosts with OpenSSH. Without SSH, run the installer on the machine (it finds the fleet and you approve it), or paste the line `takt join-command` prints.
+
 ## 2. Check the fleet
 
 ```sh

@@ -3,7 +3,7 @@ name: takt
 description: Run heavy builds, tests, browsers, renders, and evals through Takt across your machines instead of locally in the agent session.
 license: AGPL-3.0-only
 metadata:
-  version: "0.4.0"
+  version: "0.4.1"
 ---
 
 # Work with Takt
@@ -37,6 +37,7 @@ When the project has a `takt.yml` with `jobs:`, run them by name: `takt run test
 - A request bigger than any fitting machine runs with the most that machine can give, and the result says so.
 - A wait reason like "waits for mac to be used again" means a person stopped using that machine: wait, or tell them; never `takt machine set <machine> --jobs on` it yourself unless asked. When someone stops a machine, the jobs running there go back to the queue and run elsewhere under the same id: keep waiting on it.
 - A machine marked Interactive has someone using it: Takt keeps 2 cores and 4 GB free there and runs jobs at the lowest priority, so jobs there can be slower and a wait can say "kept for interactive use". Never turn it off (`takt machine set <m> --interactive off`) yourself unless asked.
+- **Adding a machine** (only when the person asks): `takt join <host>` from a machine in the fleet installs Takt there over the person's own SSH and joins it in one step; a host outside the network (a VPS) needs `--host <address it reaches>`, such as the coordinator's tailnet name. Without SSH, `takt join-command` prints a line to run there.
 - **Special needs: check `takt capabilities` (MCP `capabilities`) first.** For each feature it lists the machines that run it now, the ones that could after a change (with the command), and why none can. A job no machine can ever run is refused at submit with that reason.
   - **Unavailable** (e.g. "cuda: no machine has an NVIDIA GPU"): tell the user plainly that the fleet can't run it and why; don't submit it or look for workarounds.
   - **Possible through a setting** (Windows VMs, macOS VMs, the Linux VM for containers on a Mac or Windows; the route names `setting`): turn it on with MCP `machine_setting`, or without MCP tell the user the command (`takt machine set <m> --windows on`). The machine then gets ready by itself (a Windows image takes about an hour) and the job waits for it. Turn a setting off only when the user asks (Windows off deletes that machine's Windows image).

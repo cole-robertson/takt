@@ -56,6 +56,8 @@ func main() {
 		runMachines(stateDir)
 	case "capabilities":
 		runCapabilities(stateDir, args)
+	case "join":
+		runJoinHost(stateDir, args)
 	case "join-command":
 		runJoinCommand(stateDir, args)
 	case "sleep":
@@ -193,6 +195,8 @@ Machines:
 
 Fleet setup:
   takt setup                   Make this machine the coordinator
+  takt join <host> [--name <name>] [--not-used] [--host <address>]
+                               Join another machine over SSH, in one step
   takt join-command [--windows] [--not-used] [--host <address>]
                                Print the line that joins another machine
   takt init                    Say how Takt runs this repo; write takt.yml

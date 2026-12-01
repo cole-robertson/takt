@@ -38,11 +38,14 @@ Runs the coordinator in the foreground: the Unix socket for the CLI and MCP, the
 ```sh
 takt approve [code]
 takt deny <code>
+takt join <host> [--name <name>] [--not-used] [--host <address>]
 takt join-command [--windows] [--not-used] [--host <address>]
 takt remove <machine>
 ```
 
 A machine that runs the installer finds this coordinator on the network or the tailnet and asks to join, showing a short code; `takt approve` lists those asking, `takt approve <code>` lets one in (check the machine shows the same code) and `takt deny <code>` turns it away. The dashboard shows the same requests with Approve and Deny. Requests expire after 15 minutes.
+
+`takt join <host>` joins another machine over SSH in one step, from any machine in the fleet: it checks over the person's own `ssh` (their config, keys and agent) that the host reaches the coordinator, then runs the one-line installer there with a one-time token it never prints, already approved, and waits until the machine is online and says what it can run. It works for Linux and macOS hosts, and Windows hosts with OpenSSH (it uses the PowerShell line there). `--name` defaults to the host's short name; `--host` is the coordinator address the host dials (a tailnet name, or a public or tunnel address, for a VPS); `--not-used` joins it with Run jobs here off. SSH is optional:
 
 `takt join-command` prints a one-line installer with a fresh token, and a join code the installer takes (`--join <code>`), for Linux and macOS and, in PowerShell, for Windows (`--windows` prints only that one); run it on a machine to join it. Add `--name <name>` at the end of the sh line (`-Name <name>` in PowerShell) to choose the machine's name. `--not-used` joins the machine with Run jobs here off, set in the same step that first records it, so no fleet job lands there before you test it with `takt run --machine`. `--host` puts a coordinator address first, for a tunnel or a tailnet: the line fetches the installer from it and the worker tries it first (`--host 100.64.0.7`, or with a port, `--host tunnel.example:443`).
 

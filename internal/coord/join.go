@@ -405,6 +405,9 @@ type JoinOptions struct {
 	// first among those the worker tries (a tunnel's or a tailnet's), with
 	// or without a port.
 	Host string `json:"host,omitempty"`
+	// Probe makes the lines with no token in them (takt join checks the
+	// address a host would dial before one is minted).
+	Probe bool `json:"probe,omitempty"`
 }
 
 var joinHostChars = regexp.MustCompile(`^[A-Za-z0-9._:\[\]%-]+$`)
@@ -463,9 +466,11 @@ func (c *Coordinator) joinLine(opts JoinOptions) (lines JoinLines, token string,
 	if err != nil {
 		return lines, "", err
 	}
-	tok, err := c.tokens.mintToken(joinToken{NotUsed: opts.NotUsed})
-	if err != nil {
-		return lines, "", err
+	tok := "probe"
+	if !opts.Probe {
+		if tok, err = c.tokens.mintToken(joinToken{NotUsed: opts.NotUsed}); err != nil {
+			return lines, "", err
+		}
 	}
 	lines.Sh = fmt.Sprintf("curl -fsSk --pinnedpubkey '%s' %s/install | sh -s -- --token %s", c.linkPin, base, tok)
 	if prefix, hash, ok := keyPinParts(c.linkCert.Leaf); ok {
