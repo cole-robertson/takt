@@ -1173,7 +1173,7 @@ func runStopUsing(stateDir, name string, on bool) {
 		label, sched.SinceClock(m.PausedSince, time.Now()), requeued, m.Name)
 }
 
-// machineStateLine is a machine's state for takt machines and takt status.
+// machineStateLine is a machine's state in takt status.
 func machineStateLine(m model.Machine) string {
 	state := "online"
 	if !m.Online {
