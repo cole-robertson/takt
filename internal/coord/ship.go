@@ -55,9 +55,12 @@ func (c *Coordinator) collectArtifacts(ctx context.Context, m model.Machine, j m
 	if j.SnapshotRef != "" && j.RepoID != "" {
 		repoID, jobID = j.RepoID, j.ID
 	}
-	data, err := c.remoteFor(m).CollectArtifacts(ctx, repoID, jobID, j.WorkDir, j.Artifacts)
+	data, err := c.remoteFor(m).CollectArtifacts(ctx, repoID, jobID, j.WorkDir, workerArtifactPatterns(j))
 	if err != nil {
 		return nil, false, fmt.Errorf("collect artifacts from %s: %w", m.Name, err)
+	}
+	if data, err = artifactsFromSubmitDir(j, data); err != nil {
+		return nil, false, fmt.Errorf("artifacts from %s: %w", m.Name, err)
 	}
 	if len(data) == 0 {
 		return nil, false, nil
