@@ -34,10 +34,10 @@ import (
 
 const (
 	// ProbeInterval is how often each connected machine is probed for its
-	// live numbers.
-	ProbeInterval       = 2 * time.Second
+	// live numbers: every second, as the dashboard redraws.
+	ProbeInterval       = 1 * time.Second
 	DefaultTimeout      = 3600
-	TelemetryHistoryCap = 48
+	TelemetryHistoryCap = 96 // the last minute and a half at one probe a second
 )
 
 // ReconnectGrace is how long a joined machine may stay unconnected after
