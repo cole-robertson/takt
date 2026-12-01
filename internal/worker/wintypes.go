@@ -42,6 +42,8 @@ type WinVMStart struct {
 	Host string `json:"host,omitempty"`
 	// SetupTimeoutSec bounds building the project's image (0: two hours).
 	SetupTimeoutSec int `json:"setup_timeout_sec,omitempty"`
+	// SetupFresh runs a setup that failed before again (--no-cache).
+	SetupFresh bool `json:"setup_fresh,omitempty"`
 }
 
 // Declared says whether the job's project declares what its Windows jobs need.

@@ -306,6 +306,50 @@ func TestWinProjectImageIsSharedAcrossWorktrees(t *testing.T) {
 	}
 }
 
+// A remembered failure is the image's: any change to what the setup VM
+// runs (Takt's own pre-setup included) runs the setup again, and so do a
+// day passing and a fresh run (--no-cache).
+func TestWinSetupFailureIsForgotten(t *testing.T) {
+	h := newProjectHarness(t)
+	base := testBase(t.TempDir(), time.Now())
+	spec := winProjectSpec{Project: "spotifast", Host: "flow", Setup: "winget install vs", Cores: 2, MemMB: 4096}
+	h.next = func() *fakeSetupVM { return &fakeSetupVM{failAt: 1, code: 7} }
+	var log bytes.Buffer
+	ctx := context.Background()
+	if _, _, err := ensureWinProjectImage(ctx, h.root, base, spec, &log); err == nil {
+		t.Fatal("the setup passed")
+	}
+	var se *WinSetupError
+	if _, _, err := ensureWinProjectImage(ctx, h.root, base, spec, &log); !errors.As(err, &se) || !se.Cached || len(h.boots) != 1 {
+		t.Fatalf("not replayed: %v boots %d", err, len(h.boots))
+	}
+	// Takt's pre-setup changes, nothing else: the setup runs again.
+	old := winPreSetup
+	t.Cleanup(func() { winPreSetup = old })
+	winPreSetup = old + "winget source reset --force\n"
+	h.next = func() *fakeSetupVM { return &fakeSetupVM{failAt: 1, code: 7} }
+	if _, _, err := ensureWinProjectImage(ctx, h.root, base, spec, &log); !errors.As(err, &se) || se.Cached || len(h.boots) != 2 {
+		t.Fatalf("replayed after the pre-setup changed: %v boots %d", err, len(h.boots))
+	}
+	// A fresh run forgets the failure.
+	h.next = func() *fakeSetupVM { return &fakeSetupVM{} }
+	fresh := spec
+	fresh.Fresh = true
+	if _, _, err := ensureWinProjectImage(ctx, h.root, base, fresh, &log); err != nil || len(h.boots) != 3 {
+		t.Fatalf("fresh: %v boots %d", err, len(h.boots))
+	}
+	// A day old, it is forgotten too.
+	pdir := t.TempDir()
+	_ = writeJSONFile(filepath.Join(pdir, "failed.json"), winSetupFailure{At: time.Now().Add(-25 * time.Hour)})
+	if rememberedFailure(pdir, false, time.Now()) != nil {
+		t.Fatal("a failure from yesterday replayed")
+	}
+	_ = writeJSONFile(filepath.Join(pdir, "failed.json"), winSetupFailure{At: time.Now().Add(-time.Hour)})
+	if rememberedFailure(pdir, false, time.Now()) == nil {
+		t.Fatal("a failure from an hour ago forgotten")
+	}
+}
+
 // Another host shared the image: this one pulls it and builds nothing,
 // unless the pull fails.
 func TestWinProjectImagePulls(t *testing.T) {

@@ -166,7 +166,7 @@ func (c *Coordinator) runWindowsVMJob(ctx context.Context, j model.Job, host mod
 	}
 	spec := worker.WinVMStart{Machine: name, JobID: j.ID, Attempt: j.Attempt(), Cores: req.Cores, MemMB: req.MemMB,
 		URLs: c.vmLinkURLs(host), Pin: c.linkPin, Token: token, Interactive: req.Interactive, Owner: c.id,
-		Setup: j.WindowsSetup, Env: j.WindowsEnv, Project: j.Project, Host: machineLabelFor(host)}
+		Setup: j.WindowsSetup, Env: j.WindowsEnv, Project: j.Project, Host: machineLabelFor(host), SetupFresh: j.NoCache}
 	start := time.Now()
 	// However the attempt ends (done, failed, cancelled, retried, sent back
 	// to the queue), its VM goes and its worker is forgotten. A coordinator

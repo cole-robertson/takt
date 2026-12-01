@@ -83,6 +83,24 @@ type winProjectSpec struct {
 	Host    string   // this host's name in the fleet, for the log
 	Cores   int
 	MemMB   int
+	// Fresh runs a setup that failed before again (takt run --no-cache).
+	Fresh bool
+}
+
+// winSetupFailureTTL is how long a failed setup is remembered: a failure
+// from a download or a mirror that was down doesn't hold its project for
+// longer than a day.
+const winSetupFailureTTL = 24 * time.Hour
+
+// rememberedFailure is pdir's failed setup, unless it is past
+// winSetupFailureTTL or the job asks for a fresh run, which forget it.
+func rememberedFailure(pdir string, fresh bool, now time.Time) *winSetupFailure {
+	f := readWinSetupFailure(pdir)
+	if f != nil && (fresh || now.Sub(f.At) > winSetupFailureTTL) {
+		_ = os.Remove(filepath.Join(pdir, "failed.json"))
+		return nil
+	}
+	return f
 }
 
 // winBaseVersion names a base image across the fleet: a pulled copy keeps
@@ -177,19 +195,11 @@ func psLineDepth(line string) (int, string) {
 	return depth, ""
 }
 
-// winSetupMarker starts the line the setup script prints as each step
-// begins; the host turns it into progress in the job's log.
-const winSetupMarker = "##takt-setup-step "
-
-// winSetupScript is the PowerShell script a setup VM runs: the env set for
-// the machine (so every job's process has it) and for the steps, winget
-// made usable, then each step, stopping at the first that fails, with PATH
-// read again after each.
-func winSetupScript(steps, env []string) string {
-	env = append([]string(nil), env...)
-	sort.Strings(env)
-	var b strings.Builder
-	b.WriteString(`$ProgressPreference = 'SilentlyContinue'
+// winPreSetup is what the setup VM runs before the project's steps: a
+// PowerShell that stops at the first error, and winget made usable. It is
+// part of every image's key: changing it builds images, and runs failed
+// setups, again.
+var winPreSetup = `$ProgressPreference = 'SilentlyContinue'
 $ErrorActionPreference = 'Stop'
 trap { Write-Output ("takt: " + $_); exit 1 }
 function Update-TaktPath {
@@ -215,7 +225,21 @@ if (Get-Command winget -ErrorAction SilentlyContinue) {
   winget source update --name winget --disable-interactivity
   $global:LASTEXITCODE = 0
 }
-`)
+`
+
+// winSetupMarker starts the line the setup script prints as each step
+// begins; the host turns it into progress in the job's log.
+const winSetupMarker = "##takt-setup-step "
+
+// winSetupScript is the PowerShell script a setup VM runs: the env set for
+// the machine (so every job's process has it) and for the steps, winget
+// made usable, then each step, stopping at the first that fails, with PATH
+// read again after each.
+func winSetupScript(steps, env []string) string {
+	env = append([]string(nil), env...)
+	sort.Strings(env)
+	var b strings.Builder
+	b.WriteString(winPreSetup)
 	for _, kv := range env {
 		k, v, _ := strings.Cut(kv, "=")
 		fmt.Fprintf(&b, "[Environment]::SetEnvironmentVariable(%s, %s, 'Machine')\n$env:%s = %s\n", psQuote(k), psQuote(v), k, psQuote(v))
@@ -508,14 +532,14 @@ func ensureWinProjectImage(ctx context.Context, root string, base winImage, spec
 	}
 	failedBefore := func(f *winSetupFailure) error {
 		fmt.Fprintf(log, "takt: the Windows setup for %s failed on %s at step %d of %d (exit %d): %s\n", spec.Project, spec.Host, f.Step, f.Steps, f.Code, f.What)
-		fmt.Fprintf(log, "takt: it runs again once takt.yml's windows changes, or the Windows image does. Its log from %s:\n%s\n", f.At.Local().Format("2 Jan 15:04"), f.Log)
+		fmt.Fprintf(log, "takt: it runs again once takt.yml's windows changes, the Windows image does, a day after it failed (%s), or with takt run --no-cache. Its log:\n%s\n", f.At.Local().Format("2 Jan 15:04"), f.Log)
 		return &WinSetupError{Project: spec.Project, Step: f.Step, Steps: f.Steps, Code: f.Code, What: f.What, Cached: true}
 	}
 	if p := readWinProjectImage(pdir, base); p != nil {
 		fmt.Fprintf(log, "takt: using %s's Windows image for %s (set up %s)\n", spec.Host, spec.Project, p.BuiltAt.Local().Format("2 Jan 15:04"))
 		return use(p), 0, nil
 	}
-	if f := readWinSetupFailure(pdir); f != nil {
+	if f := rememberedFailure(pdir, spec.Fresh, time.Now()); f != nil {
 		return winImage{}, 0, failedBefore(f)
 	}
 	start := time.Now()
@@ -529,7 +553,7 @@ func ensureWinProjectImage(ctx context.Context, root string, base winImage, spec
 	if p := readWinProjectImage(pdir, base); p != nil {
 		return use(p), time.Since(start).Seconds(), nil
 	}
-	if f := readWinSetupFailure(pdir); f != nil {
+	if f := rememberedFailure(pdir, spec.Fresh, time.Now()); f != nil {
 		return winImage{}, time.Since(start).Seconds(), failedBefore(f)
 	}
 	steps := splitSetupSteps(spec.Setup)
@@ -580,7 +604,7 @@ func ensureWinProjectImage(ctx context.Context, root string, base winImage, spec
 		f := winSetupFailure{Key: key, Project: spec.Project, Base: winBaseVersion(base), At: time.Now(), Step: step, Steps: len(steps), Code: code, What: prog.what(step), Log: tail}
 		_ = writeJSONFile(filepath.Join(pdir, "failed.json"), f)
 		fmt.Fprintf(log, "takt: the Windows setup for %s failed at step %d of %d (exit %d): %s\n", spec.Project, step, len(steps), code, f.What)
-		fmt.Fprintf(log, "takt: it runs again once takt.yml's windows changes, or the Windows image does\n")
+		fmt.Fprintf(log, "takt: it runs again once takt.yml's windows changes, the Windows image does, after a day, or with takt run --no-cache\n")
 		return winImage{}, 0, &WinSetupError{Project: spec.Project, Step: step, Steps: len(steps), Code: code, What: f.What}
 	}
 	fmt.Fprintf(log, "takt: %s: the setup passed; shutting the VM down\n", label)

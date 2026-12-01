@@ -51,7 +51,7 @@ func StartWindowsVM(ctx context.Context, spec WinVMStart, log io.Writer) (WinVMS
 		if host == "" {
 			host = tidyMachineName()
 		}
-		pimg, sec, err := ensureWinProjectImage(ctx, dir, *img, winProjectSpec{Project: spec.Project, Setup: spec.Setup, Env: spec.Env, Host: host, Cores: spec.Cores, MemMB: spec.MemMB}, log)
+		pimg, sec, err := ensureWinProjectImage(ctx, dir, *img, winProjectSpec{Project: spec.Project, Setup: spec.Setup, Env: spec.Env, Host: host, Cores: spec.Cores, MemMB: spec.MemMB, Fresh: spec.SetupFresh}, log)
 		started.SetupSec = sec
 		if err != nil {
 			return started, err
