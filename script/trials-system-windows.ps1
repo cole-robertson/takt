@@ -96,9 +96,9 @@ function RunAs($name, [string]$script, $timeout = 900) {
 $perUser = @'
 $ErrorActionPreference = 'Continue'
 Get-ChildItem env: | Where-Object { $_.Name -like 'TAKT_*' } | ForEach-Object { Remove-Item "env:$($_.Name)" }
-$env:TAKT_RELEASE_URL = 'http://127.0.0.1:PORT'
+$env:TAKT_RELEASE_URL = 'http://127.0.0.1:PORT'; $env:TAKT_NO_WIZARD = '1' # takt setup --user below, as a per-user install had it
 Invoke-RestMethod 'http://127.0.0.1:PORT/install.ps1' | Invoke-Expression
-Remove-Item env:TAKT_RELEASE_URL
+Remove-Item env:TAKT_RELEASE_URL, env:TAKT_NO_WIZARD
 $bin = Join-Path $env:LOCALAPPDATA 'takt\bin'
 $env:Path = "$bin;$env:Path"
 $started = @()

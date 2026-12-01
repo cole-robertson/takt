@@ -40,6 +40,8 @@ func RunCLI(args []string) int {
 		return runPushImage(args[1])
 	case "vm-container": // inside a Mac's Linux VM
 		return runVMContainer()
+	case "here-shell": // a --here job, as its person, under sudo (here_unix.go)
+		return runHereShell(args[1:])
 	case "tidy-disk": // inside a Mac's Linux VM or a Windows machine's WSL distro
 		return runTidyDiskCLI(args[1:])
 	case "windows-image":

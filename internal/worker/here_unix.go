@@ -3,6 +3,7 @@
 package worker
 
 import (
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -59,23 +60,93 @@ func hereRunAs(dir string) (string, error) {
 	return "", fmt.Errorf("%s belongs to %s, who isn't one of Takt's people on this machine, so a --here job there has no one to run as (an administrator adds them: sudo takt system add-user %s)", dir, owner, owner)
 }
 
-// hereShell is the inner shell of a job run as another person: their own
-// tool folders first, and their runtime directory, not the worker's.
-const hereShell = `export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:$HOME/.cargo/bin:$HOME/.nix-profile/bin:/usr/local/bin:/opt/homebrew/bin:$PATH"
-unset DBUS_SESSION_BUS_ADDRESS
-if [ -d "/run/user/$(id -u)" ]; then export XDG_RUNTIME_DIR="/run/user/$(id -u)"; else unset XDG_RUNTIME_DIR; fi
-cd "$2" || exit 2
-exec sh -c "$1"`
-
 // shellArgv runs command with sh, as runAs when it names someone, in dir
-// (which the worker may not enter itself).
+// (which the worker may not enter itself). As someone else it goes through
+// sudo to this program's `worker here-shell`, which sets up their
+// environment and runs the command: its words carry no "$", so nothing on
+// the way (systemd-run expands "$" in a scope's command line from 254, and
+// unescapes "$$" differently across versions) can change them.
 func shellArgv(command, runAs, dir string) []string {
 	if runAs == "" {
 		return []string{"sh", "-c", command}
 	}
+	exe, err := os.Executable()
+	if err != nil {
+		exe = "takt"
+	}
 	// -n: never ask for a password (the installer's rule lets the worker
 	// in); -E keeps the job's environment, -H gives it their HOME.
-	return []string{"sudo", "-n", "-E", "-H", "-u", runAs, "--", "sh", "-c", hereShell, "sh", command, dir}
+	return []string{"sudo", "-n", "-E", "-H", "-u", runAs, "--", exe, "worker", "here-shell", dir,
+		base64.RawURLEncoding.EncodeToString([]byte(command))}
+}
+
+// runHereShell is `takt worker here-shell <dir> <command, base64url>`, run
+// as the person by sudo: their tool folders first on PATH, their runtime
+// directory rather than the worker's, in dir, then sh -c the command.
+func runHereShell(args []string) int {
+	if len(args) != 2 {
+		fmt.Fprintln(os.Stderr, "usage: takt worker here-shell <dir> <command, base64url>")
+		return 2
+	}
+	command, err := base64.RawURLEncoding.DecodeString(args[1])
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "takt worker here-shell:", err)
+		return 2
+	}
+	if err := os.Chdir(args[0]); err != nil {
+		fmt.Fprintln(os.Stderr, "takt worker here-shell:", err)
+		return 2
+	}
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		sh = "/bin/sh"
+	}
+	return execShell(sh, string(command), hereEnv(os.Environ(), os.Getenv("HOME"), os.Getuid()))
+}
+
+// hereEnv is env for a job run as the person whose HOME is home: their
+// tool folders first, their runtime directory, not the worker's bus.
+func hereEnv(env []string, home string, uid int) []string {
+	out := make([]string, 0, len(env)+2)
+	path := os.Getenv("PATH")
+	for _, kv := range env {
+		k, v, _ := strings.Cut(kv, "=")
+		switch k {
+		case "PATH":
+			path = v
+			continue
+		case "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR":
+			continue
+		}
+		out = append(out, kv)
+	}
+	var dirs []string
+	if home != "" {
+		for _, d := range []string{".local/bin", ".local/share/mise/shims", ".cargo/bin", ".nix-profile/bin"} {
+			dirs = append(dirs, filepath.Join(home, d))
+		}
+	}
+	dirs = append(dirs, "/usr/local/bin", "/opt/homebrew/bin")
+	if path != "" {
+		dirs = append(dirs, path)
+	}
+	out = append(out, "PATH="+strings.Join(dirs, ":"))
+	if rt := fmt.Sprintf("/run/user/%d", uid); isDirPath(rt) {
+		out = append(out, "XDG_RUNTIME_DIR="+rt)
+	}
+	return out
+}
+
+func isDirPath(p string) bool {
+	st, err := os.Stat(p)
+	return err == nil && st.IsDir()
+}
+
+// execShell replaces this process with sh -c command.
+func execShell(sh, command string, env []string) int {
+	err := syscall.Exec(sh, []string{"sh", "-c", command}, env)
+	fmt.Fprintln(os.Stderr, "takt worker here-shell:", err)
+	return 127
 }
 
 // signalAsOwners sends sig to the processes (negative: process groups) the
