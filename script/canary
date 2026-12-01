@@ -166,7 +166,8 @@ while [ -n "$(jobs -r)" ]; do
   if [ "$(date +%s)" -ge "$deadline" ]; then
     for id in $("$TAKT" status --json | python3 -c 'import json,sys; [print(j["id"]) for j in (json.load(sys.stdin).get("queued") or []) if j["kind"].startswith("takt canary '"$VER"'")]'); do
       "$TAKT" cancel "$id" >/dev/null 2>&1 || true
-      echo "canary: $id never started within ${LIMIT}s; cancelled" >&2
+      : > "$RUN/$id.busy"
+      echo "canary: $id never started within ${LIMIT}s (the fleet was busy); cancelled and not tested" >&2
     done
     deadline=$(( $(date +%s) + 3600 ))
   fi
@@ -203,6 +204,13 @@ while IFS=$'\t' read -r name machine id state; do
     else
       case " $skipped " in *" $machine "*) ;; *) skipped="${skipped:+$skipped }$machine" ;; esac
     fi
+    continue
+  fi
+  # Never started because people's jobs held the machine: no verdict on
+  # the build, so it's listed as not tested, never as a failure.
+  if [ -e "$RUN/$id.busy" ]; then
+    printf '%-24s %-10s %-26s %s\n' "$name" "$machine" "$id" "not tested (machine busy for ${LIMIT}s)"
+    case " $skipped " in *" $machine "*) ;; *) skipped="${skipped:+$skipped }$machine" ;; esac
     continue
   fi
   ran=$((ran+1))

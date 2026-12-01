@@ -1093,7 +1093,11 @@ func (c *Coordinator) runJob(j model.Job, m model.Machine) {
 		// quietly run the live build.
 		if err := c.fetchCanary(ctx, m, j.Canary); err != nil {
 			_, _ = fmt.Fprintf(logFile, "takt: canary build %s on %s: %v\n", j.Canary, m.Name, err)
-			c.finishJob(j.ID, model.StateFailed, 1, 0, 0, 0, "canary build unavailable: "+err.Error(), "", m)
+			// Retried like any infrastructure failure: a worker reconnecting
+			// after an update can't take the download for a moment, and
+			// that's no verdict on the build. Past the retries it fails;
+			// it never runs the live build.
+			c.handleInfraFailure(j, m, "canary build unavailable: "+err.Error(), 0)
 			return
 		}
 		_, _ = fmt.Fprintf(logFile, "takt: canary: this job runs with takt %s\n", j.Canary)
