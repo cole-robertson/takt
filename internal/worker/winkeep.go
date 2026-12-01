@@ -191,6 +191,7 @@ func keepWindowsImage(ctx context.Context) {
 	if !windowsVMsCapable() {
 		return
 	}
+	go holdAwakeWhileVMsWork(ctx)
 	for {
 		maintainWindowsImage()
 		select {

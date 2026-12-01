@@ -36,6 +36,9 @@ func StartWindowsVM(ctx context.Context, spec WinVMStart, log io.Writer) (WinVMS
 	if !windowsVMsWanted() {
 		return started, errors.New("Windows VMs are off here, or this machine can't run them")
 	}
+	// Awake while it gets the project's image and boots the VM; then the
+	// worker holds the host awake while the VM runs (holdAwakeWhileVMsWork).
+	defer holdAwakeWhile()()
 	dir := windowsImageDir()
 	img := currentWindowsImage(dir)
 	if !img.usable() {

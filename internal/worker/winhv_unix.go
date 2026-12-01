@@ -317,6 +317,14 @@ func runNativeWindowsJob(context.Context, ExecRequest, io.Writer) ExecResult {
 	return ExecResult{ExitCode: 1, InfraError: "native Windows jobs run only on Windows"}
 }
 
+// holdAwakeWhileVMsWork is for Windows hosts (winhv_windows.go): a Linux
+// host's jobs keep it awake by systemd's own inhibitors, and a Mac's worker
+// holds its assertion all the time (sleep.go).
+func holdAwakeWhileVMsWork(context.Context) {}
+
+// holdAwakeWhile keeps a Windows host awake until the func it returns runs.
+func holdAwakeWhile() func() { return func() {} }
+
 // hideConsole: only Windows opens console windows.
 func hideConsole(*exec.Cmd) {}
 

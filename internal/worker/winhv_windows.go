@@ -323,6 +323,44 @@ func prepareJobSlices(interactive bool) {
 
 func ensureJobSlices() {}
 
+// holdAwakeWhileVMsWork keeps Windows from sleeping by its own idle timer
+// while this host does Windows VM work: a VM runs (a job's, its image's test
+// boot, a project's setup) or the image is being pulled or shared. A native
+// job holds the machine awake from its own runner, but a job's VM has no
+// process of Takt's on the host once `windows-vm start` returns: a laptop
+// fell asleep half a minute into a job, and its VM's worker never dialed
+// in. The request is a power request on a thread of the worker's, like a
+// native job's; it changes no power setting.
+func holdAwakeWhileVMsWork(ctx context.Context) {
+	release := func() {}
+	held := false
+	defer func() { release() }()
+	for {
+		busy := winBuildRunning(windowsImageDir())
+		if !busy {
+			lctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			names, err := winHV.List(lctx)
+			cancel()
+			busy = err == nil && len(names) > 0
+		}
+		switch {
+		case busy && !held:
+			release, held = keepSystemAwake(), true
+		case !busy && held:
+			release()
+			release, held = func() {}, false
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(5 * time.Second):
+		}
+	}
+}
+
+// holdAwakeWhile keeps this host awake until the func it returns runs.
+func holdAwakeWhile() func() { return keepSystemAwake() }
+
 // qemuHV runs Windows VMs as QEMU processes on the Windows Hypervisor Platform.
 type qemuHV struct{}
 
