@@ -78,5 +78,3 @@ The submitter resolves each secret, seals the values with the public key of the 
 | `internal/protect` | Protected agent sessions (`takt protect`, `takt agent`) |
 | `internal/mcp` | The MCP server |
 | `internal/install` | `takt setup`, services, the agent skill |
-
-The full design record, with what changed in v2 and why, is [`docs/v2.md`](https://github.com/crmne/takt/blob/main/docs/v2.md).

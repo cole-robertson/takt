@@ -1,6 +1,6 @@
 # Takt: Prior Art Review
 
-This document reviews twelve scheduling, build, CI, and agent-queue systems against [DESIGN.md](../DESIGN.md). For each system: the problem it solved, the mechanism, what Takt should borrow, and what Takt should leave out. It ends with a one-page synthesis of what this literature means for Takt v1, including gaps and tensions in the current design.
+This document reviews twelve scheduling, build, CI, and agent-queue systems against [DESIGN.md](../DESIGN.md). For each system: the problem it solved, the mechanism, what Takt should borrow, and what Takt should leave out. It ends with a one-page synthesis of what this literature means for Takt, including gaps and tensions in the current design.
 
 ---
 
@@ -64,7 +64,7 @@ This document reviews twelve scheduling, build, CI, and agent-queue systems agai
 - **TRES-style multi-resource accounting** (cores, RAM, GPU memory tracked together per machine).
 
 **What Takt should not borrow:**
-- Hierarchical Fair Tree accounting across organizations and projects. Takt v1 is single-user / single-team with four priority classes; fairshare across agents is unnecessary complexity until multiple people share one coordinator.
+- Hierarchical Fair Tree accounting across organizations and projects. Takt's first release is single-user / single-team with four priority classes; fairshare across agents is unnecessary complexity until multiple people share one coordinator.
 - Relying on user-declared wall-clock limits for backfill. Humans and agents guess badly; Takt's measured per-job-kind durations are better inputs for backfill windows.
 
 ---
@@ -103,7 +103,7 @@ This document reviews twelve scheduling, build, CI, and agent-queue systems agai
 
 **What Takt should not borrow:**
 - Two-level resource offers. As the Omega paper demonstrated, pessimistic resource offers hide global state and cause hoarding when multiple frameworks want scarce machines. Takt has one coordinator with full visibility.
-- Full DRF allocation across agents in v1. Priority classes (`ship` > `check` > `explore` > `idle`) are intentionally unfair: `ship` must beat `explore` even if `ship` already holds 80% of the fleet.
+- Full DRF allocation across agents in the first release. Priority classes (`ship` > `check` > `explore` > `idle`) are intentionally unfair: `ship` must beat `explore` even if `ship` already holds 80% of the fleet.
 
 ---
 
@@ -205,7 +205,7 @@ This document reviews twelve scheduling, build, CI, and agent-queue systems agai
 - **Early failure cancellation for split runs.** In Chat with Work's current lander, `rest` and `system` run in parallel; if `rest` fails at minute 3, letting `system` burn another 7 minutes on the MacBook Air is pure waste unless Takt cancels the sibling job in the same group.
 
 **What Takt should not borrow:**
-- Putting git rebasing, batching, or speculation trees inside Takt v1. Keeping the landing queue as a client of Takt in the `ship` class keeps Takt small and reusable across projects.
+- Putting git rebasing, batching, or speculation trees inside Takt's first release. Keeping the landing queue as a client of Takt in the `ship` class keeps Takt small and reusable across projects.
 
 ---
 
@@ -221,11 +221,11 @@ This document reviews twelve scheduling, build, CI, and agent-queue systems agai
 **Mechanism:** Google mitigates flakes with automatic retries (rerunning only failed tests in isolation), statistical flake-rate tracking across runs, and automatic quarantine when a test's flake rate crosses a threshold so it stops blocking submissions while filing a bug for its owner. Facebook's Predictive Test Selection (and Launchable commercially) trains a model on historical commit diffs, file paths, and test outcomes to run only the subset of tests most likely to fail, cutting CI cost by 2x to 3x while catching over 99.9% of regressions, with full suites running asynchronously or on merge.
 
 **What Takt should borrow:**
-- **Separating infrastructure failures from test failures (already in Takt), plus structured exit/failure metadata.** Even though test-level quarantine is out of v1, Takt should record per-machine failure rates by job kind. If `system-tests` fails 40% of the time on the MacBook Air and 2% of the time on the workstation, that is a *machine-job incompatibility*, not test flakiness, and Takt's placement history should automatically ban or heavily penalize that `(job_kind, machine)` pair.
+- **Separating infrastructure failures from test failures (already in Takt), plus structured exit/failure metadata.** Even though test-level quarantine is out of the first release, Takt should record per-machine failure rates by job kind. If `system-tests` fails 40% of the time on the MacBook Air and 2% of the time on the workstation, that is a *machine-job incompatibility*, not test flakiness, and Takt's placement history should automatically ban or heavily penalize that `(job_kind, machine)` pair.
 - **Cheap-before-expensive ordering.** Without ML, Takt can support the 80% win of test impact analysis simply via job groups: run fast checks (lint, targeted unit tests) first, and only start the expensive full suite if they pass.
 
 **What Takt should not borrow:**
-- ML-based predictive test selection or language-specific test runners in v1. Takt is language-agnostic and command-oriented.
+- ML-based predictive test selection or language-specific test runners in the first release. Takt is language-agnostic and command-oriented.
 
 ---
 
@@ -256,11 +256,11 @@ This document reviews twelve scheduling, build, CI, and agent-queue systems agai
 
 ---
 
-## What This Means for Takt v1
+## What This Means for Takt
 
 Checking [DESIGN.md](../DESIGN.md) against the literature confirms that Takt's core bet is sound: a single-coordinator, SSH-only, Go-binary scheduler with HTCondor-style probed features, Slurm-style backfill, Kubernetes-style filter/score/preempt, and BuildBuddy-style in-flight deduplication fills a real gap that neither cluster orchestrators (too heavy, container-centric, or BSL-licensed) nor 2026 single-machine agent queues (local-only) cover.
 
-However, the literature exposes **seven concrete gaps or mistakes** in the current v1 design, especially around the tension between its two goals: **keeping every machine busy** and **spending zero cycles on work that cannot help**.
+However, the literature exposes **seven concrete gaps or mistakes** in the current design, especially around the tension between its two goals: **keeping every machine busy** and **spending zero cycles on work that cannot help**.
 
 ### 1. The core tension: utilization vs. zero wasted cycles
 
@@ -268,23 +268,23 @@ These two goals fight in three specific places that `DESIGN.md` does not yet res
 
 - **Preemption creates waste unless it is cheap.** Principle 3 says higher classes reclaim capacity from lower ones, and "How the queue keeps moving" says Takt will freeze (`cgroup.freeze` / `SIGSTOP`) or kill-and-requeue if memory is tight. Killing a `check` job 8 minutes into a 10-minute run to start a `ship` job wastes 8 machine-minutes. *Fix:* Borrow two ideas together: (a) from Borg/Nomad, score preemption victims by **least work already invested** (newest job first, not arbitrary lower-class job), and (b) from `agent-jobq`, on Linux pair `cgroup.freeze` with `memory.reclaim` (pushing frozen pages to swap) so memory-constrained preemption pauses instead of killing whenever swap is available.
 - **Backfill and `idle` work can delay `ship` if durations are wrong.** Principle 9 fills every gap with backfill and `idle` jobs. Slurm's backfill works because jobs have hard wall-clock kills; Takt's measured durations have variance (and bimodal pass vs fail times). If a backfilled job overruns its estimate on the workstation, it either delays `ship` or gets killed (wasting its own cycles). *Fix:* Use the **p80 or p90** measured duration (not the median) when deciding whether a backfill job fits in a gap, and make `idle` jobs strictly freezeable/evictable with zero grace period.
-- **Work that cannot help must die across machines, not just locally.** Principle 10 says to cancel superseded or already-failed group jobs. In a split CI run (`rest` + `system` on two machines), a failure in `rest` at minute 3 makes `system` useless immediately. *Fix:* Promote `group_id` (with `fail_fast: true`) and `supersede_key` (for example, `branch + job_kind`) to first-class Job fields in v1. Without `group_id` and `supersede_key`, Takt cannot actually implement Principle 10.
+- **Work that cannot help must die across machines, not just locally.** Principle 10 says to cancel superseded or already-failed group jobs. In a split CI run (`rest` + `system` on two machines), a failure in `rest` at minute 3 makes `system` useless immediately. *Fix:* Promote `group_id` (with `fail_fast: true`) and `supersede_key` (for example, `branch + job_kind`) to first-class Job fields in the first release. Without `group_id` and `supersede_key`, Takt cannot actually implement Principle 10.
 
 ### 2. Five specific things `DESIGN.md` misses or gets wrong
 
 1. **Reservations alone ignore non-Takt processes (and agents lie about needs).** Principle 2 says "Reserve, don't guess" and rejects load-average snapshots. Reservations are necessary, but *pure* accounting breaks in two ways: (a) desktops, browsers, Postgres, and the agents themselves use RAM outside Takt, and (b) as `agent-jobq` found in practice, LLMs routinely guess wrong on `--mem` and `--cores`. *Fix:* Reserve by accounting **and** enforce a real-memory floor (`MemAvailable` + Linux PSI `memory.pressure`, as in `agent-job`), and automatically learn peak RAM per job kind from cgroup `memory.peak` to warn or override bad guesses.
 2. **Preemption without nomination leaks slots.** `DESIGN.md` describes pausing/stopping lower-class jobs to free space, but does not mention Kubernetes-style *nomination*. Between sending `SIGSTOP`/`SIGTERM` and the machine reporting free capacity, another waiting job can steal the slot. *Fix:* Atomically reserve the freed capacity for the preempting job at the moment preemption is triggered.
 3. **Cold-start and machine-specific failure blindness.** Principle 4 says placement prefers the machine that is fastest for a job kind, and Principle 10 says "never start work on a machine where its kind has timed out before." Two edge cases: (a) on day one there is no history, so a slow machine can still get a browser test unless a machine-side constraint or explicit feature (or a short probe budget) protects it; and (b) a machine that develops a transient fault (full disk, dead Docker/Postgres) will keep accepting and failing jobs if Takt only retries once without cooling down the machine. *Fix:* Borrow Buildkite's recency-of-success tie-breaker plus automatic machine cooldown after N consecutive infrastructure failures, and borrow HTCondor's machine-side constraints so a laptop can declare "no browser tests" or "lower core cap on battery" before history exists.
-4. **Deduplication keys can cache stale or flaky results.** Principle 8 deduplicates on `command + commit + environment`. That misses two real hazards from Bazel/BuildBuddy: (a) environment variables or external state (like a remote API or database seed) can change the outcome, and (b) caching a *failed* run (or a flaky pass) traps an agent that is explicitly trying to re-verify a flake. *Fix:* In v1, deduplicate **in-flight** jobs by default, cache **completed passes** only with a short TTL and an explicit `--no-cache` escape hatch, and never return a cached *failure* without telling the owner it was cached.
+4. **Deduplication keys can cache stale or flaky results.** Principle 8 deduplicates on `command + commit + environment`. That misses two real hazards from Bazel/BuildBuddy: (a) environment variables or external state (like a remote API or database seed) can change the outcome, and (b) caching a *failed* run (or a flaky pass) traps an agent that is explicitly trying to re-verify a flake. *Fix:* From the first release, deduplicate **in-flight** jobs by default, cache **completed passes** only with a short TTL and an explicit `--no-cache` escape hatch, and never return a cached *failure* without telling the owner it was cached.
 5. **Agent psychology in the MCP interface.** `ajs` documented a subtle failure mode: when a scheduler tells a coding agent "the machine is busy, your job is queued," LLMs often interpret that as a veto and stop or skip running tests. *Fix:* Put the explicit rule from `ajs` into Takt's installed skill and MCP tool descriptions ("Takt queues work; it never vetoes it; wait for the result instead of skipping verification"), and borrow `block/agent-task-queue`'s short-command fast path so 5-second checks do not waste an extra agent turn.
 
-### Summary checklist for v1
+### Summary checklist for the first release
 
-| Keep as designed | Add or adjust for v1 |
+| Keep as designed | Add or adjust for the first release |
 | :--- | :--- |
 | Single Go binary, SSH-only, SQLite state | First-class `group_id` (fail-fast) and `supersede_key` on jobs |
 | Probed features + measured per-machine speed | Machine-side constraints + cooldown on consecutive infra failures |
 | Four priority classes + aging + backfill | Reservation + real `MemAvailable`/PSI floor; learn peak RAM |
 | In-flight deduplication + push notifications | Nomination during preemption; least-work-lost victim scoring |
 | Linux systemd scopes + macOS watcher | Linux `cgroup.freeze` + `memory.reclaim` to avoid killing work |
-| Merge queue and flake quarantine stay outside v1 | Explicit "queues, never vetoes" rule in MCP skill; p80/p90 backfill window |
+| Merge queue and flake quarantine stay outside the first release | Explicit "queues, never vetoes" rule in MCP skill; p80/p90 backfill window |
