@@ -3,7 +3,7 @@ name: Docs
 on:
   push:
     branches: [main]
-    tags: ['v*']
+    tags: ['v*', '!v*-*'] # a prerelease (v0.1.0-rc.1) changes no site
     paths:
       - docs/**
       - .github/workflows/docs.yml
@@ -23,4 +23,5 @@ concurrency:
 
 jobs:
   docs:
+    if: ${{ !github.event.release.prerelease }}
     uses: crmne/jekyll-vitepress-theme/.github/workflows/publish-docs.yml@v1
