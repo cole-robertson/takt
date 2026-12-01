@@ -440,12 +440,22 @@ func selfUpdate(ctx context.Context, cfg link.WorkerConfig, exe string) bool {
 	return true
 }
 
-// uninstall removes the worker service, its config, files and the binary. Jobs it
-// started have already been stopped by the coordinator.
+// uninstall removes what Takt made on this machine (removeWorkerFiles),
+// then the worker service, which ends this process: stopping it first cut
+// the clean-up short and left the caches behind. Jobs it started have
+// already been stopped by the coordinator.
 func uninstall(exe string) {
+	if runtime.GOOS == "windows" {
+		_ = os.Remove(linkConfigPath())
+		uninstallWindowsService(exe)
+		return
+	}
 	home, _ := os.UserHomeDir()
-	_ = os.Remove(linkConfigPath())
-	_ = os.Remove(exe)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	for _, n := range removeWorkerFiles(ctx, home, exe) {
+		fmt.Fprintln(os.Stderr, "takt worker: "+n)
+	}
+	cancel()
 	switch runtime.GOOS {
 	case "linux":
 		_ = os.Remove(filepath.Join(home, ".config", "systemd", "user", serviceName+".service"))
@@ -456,18 +466,39 @@ func uninstall(exe string) {
 		path := filepath.Join(home, "Library", "LaunchAgents", launchdLabel+".plist")
 		_ = os.Remove(path)
 		_ = exec.Command("launchctl", "bootout", fmt.Sprintf("gui/%d/%s", os.Getuid(), launchdLabel)).Run()
-	case "windows":
-		uninstallWindowsService(exe)
-		return
 	}
-	// Its key, caches and config go too, unless this machine also runs the
-	// coordinator, whose database and registry live beside them.
+}
+
+// removeWorkerFiles removes the worker's config and what Takt made here:
+// the containers, images and volumes in Docker, its slices, its key,
+// caches and config, and its program when it lives in home (a package
+// manager's takt is the package manager's to remove). A machine that also
+// runs the coordinator keeps all but the worker's config: the coordinator's
+// database and registry live beside them. It returns what it kept, with
+// the commands that remove it.
+func removeWorkerFiles(ctx context.Context, home, exe string) (notes []string) {
+	_ = os.Remove(linkConfigPath())
 	if _, err := os.Stat(filepath.Join(paths.StateDir(), "takt.db")); err == nil {
-		return
+		return []string{"the coordinator runs here, so its files and Takt's slices stay"}
 	}
-	for _, n := range install.RemoveOwnDirs() {
-		fmt.Fprintln(os.Stderr, "takt worker: "+n)
+	notes = append(notes, removeTaktDocker(ctx)...)
+	notes = append(notes, install.RemoveOwnDirs()...)
+	if runtime.GOOS == "linux" {
+		for _, u := range install.SliceUnits(home) {
+			_ = os.Remove(u)
+		}
+		if _, err := os.Stat(containersSliceUnitPath); err == nil {
+			notes = append(notes, fmt.Sprintf("the system slice and polkit rule takt machine setup-interactive made stay (root's): sudo rm -f %s %s && sudo systemctl daemon-reload", containersSliceUnitPath, containersPolkitPath))
+		}
 	}
+	if real, err := filepath.EvalSymlinks(exe); err == nil {
+		if rel, err := filepath.Rel(home, real); err == nil && !strings.HasPrefix(rel, "..") && rel != "." {
+			_ = os.Remove(real)
+		} else {
+			notes = append(notes, real+" stays: remove takt with the package manager that installed it")
+		}
+	}
+	return notes
 }
 
 // receiveBundle fetches the git bundle on stdin into the mirror of repoID.
