@@ -10,7 +10,7 @@ import (
 // off and Modern Standby as its only sleep, the network off in standby.
 var (
 	laptopEthernet = WindowsAdapter{Name: "Ethernet", Description: "Realtek Gaming USB 2.5GbE Family Controller"}
-	zenbookArmed    = "USB4 Root Router (1.0)\r\nUSB4 Root Router (1.0) (001)\r\nRealtek Gaming USB 2.5GbE Family Controller\r\n"
+	zenbookArmed   = "USB4 Root Router (1.0)\r\nUSB4 Root Router (1.0) (001)\r\nRealtek Gaming USB 2.5GbE Family Controller\r\n"
 	laptopPower    = WindowsPower{Armed: zenbookArmed, ArmedRead: true, MagicPacket: "Disabled", CapsRead: true, ModernStandby: true, StandbyNetwork: 0}
 )
 
