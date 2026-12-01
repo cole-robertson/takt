@@ -3,6 +3,11 @@
 # would, in fresh throwaway environments, never on the fleet's machines:
 #
 #   linux-debian, linux-fedora  a fresh container (Takt job, the image below)
+#   linux-system                Takt for the whole machine, in a fresh Debian
+#                               VM with systemd that a container job boots
+#                               (script/trials-system-linux.sh): per-user
+#                               install, moved in place, jobs, a reboot, the
+#                               join line, uninstall
 #   darwin                      a fresh macOS VM (--feature darwin)
 #   windows                     a fresh Windows VM (--feature windows): Git
 #                               Bash, then PowerShell
@@ -16,7 +21,7 @@
 # exit, and is marked WARN when its output says warning, error or the like.
 # A summary table follows; every step's output is in the job logs above it.
 #
-#   script/trials [linux] [darwin] [windows]    (all when none is given)
+#   script/trials [linux] [linux-system] [darwin] [windows]    (all when none is given)
 set -euo pipefail
 shopt -s inherit_errexit
 cd "$(dirname "$0")/.."
@@ -55,12 +60,12 @@ fi
 envs=()
 for a in "$@"; do
   case $a in
-    linux) envs+=(linux-debian linux-fedora) ;;
-    darwin | windows) envs+=("$a") ;;
-    *) echo "usage: script/trials [linux] [darwin] [windows]" >&2; exit 2 ;;
+    linux) envs+=(linux-debian linux-fedora linux-system) ;;
+    linux-system | darwin | windows) envs+=("$a") ;;
+    *) echo "usage: script/trials [linux] [linux-system] [darwin] [windows]" >&2; exit 2 ;;
   esac
 done
-[ ${#envs[@]} -gt 0 ] || envs=(linux-debian linux-fedora darwin windows)
+[ ${#envs[@]} -gt 0 ] || envs=(linux-debian linux-fedora linux-system darwin windows)
 
 # The version the installers fetch when told none, so the trial sets
 # nothing a new user wouldn't.
@@ -83,6 +88,10 @@ make_repo() {
   mkdir -p "$dir/dist"
   cp install.sh install.ps1 "$dir/dist/"
   case $env in
+    linux-system)
+      cp "$dist/rel/takt_${version}_linux_amd64.tar.gz" "$dir/dist/"
+      cp script/trials-system-linux.sh "$dir/"
+      ;;
     linux-*)
       cp "$dist/rel/takt_${version}_linux_amd64.tar.gz" "$dist/rel/takt_${version}_linux_arm64.tar.gz" "$dir/dist/"
       cp "$dist/serve/serve-linux-amd64" "$dist/serve/serve-linux-arm64" "$dir/"
@@ -100,6 +109,7 @@ make_repo() {
   # A fresh machine of each kind, with what its desktop has: curl.
   case $env in
     linux-debian) printf 'FROM debian:stable\nRUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates && rm -rf /var/lib/apt/lists/*\n' >"$dir/Dockerfile" ;;
+    linux-system) printf 'FROM debian:stable\nRUN apt-get update && apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils genisoimage openssh-client curl ca-certificates && rm -rf /var/lib/apt/lists/*\n' >"$dir/Dockerfile" ;;
     linux-fedora) printf 'FROM fedora:latest\nRUN dnf install -y tar gzip findutils procps-ng && dnf clean all\n' >"$dir/Dockerfile" ;;
   esac
   trial_sh >"$dir/trial.sh"
@@ -461,6 +471,7 @@ names=()
 for env in "${envs[@]}"; do
   dir=$(make_repo "$env")
   case $env in
+    linux-system) feat=(--mem 10G --cores 6) cmd="mkdir -p rel && tar -xzf dist/takt_*_linux_amd64.tar.gz -C rel && sh trials-system-linux.sh \"\$(find rel -name takt -type f | head -1)\"" ;;
     linux-*) feat=() cmd="sh trial.sh $env" ;;
     darwin) feat=(--feature darwin) cmd="sh trial.sh darwin" ;;
     windows) feat=(--feature windows) cmd="bash trial.sh windows-gitbash & powershell -NoProfile -ExecutionPolicy Bypass -File trial.ps1" ;;

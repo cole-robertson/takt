@@ -49,6 +49,7 @@ Group=%[1]s
 Restart=always
 RestartSec=3
 RestartPreventExitStatus=%[5]d
+SuccessExitStatus=%[5]d
 Slice=takt.slice
 
 [Install]

@@ -3,9 +3,12 @@
 package worker
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -28,12 +31,18 @@ func hereRunAs(dir string) (string, error) {
 	if !ok || dir == "" {
 		return "", nil
 	}
-	st, err := os.Stat(dir)
-	if err != nil {
-		return "", nil // Exec says the directory is missing
+	// The person's home is often theirs alone (0700): the deepest folder
+	// the worker can see says whose the checkout is.
+	var sst *syscall.Stat_t
+	for d := filepath.Clean(dir); ; d = filepath.Dir(d) {
+		if st, err := os.Stat(d); err == nil {
+			sst, _ = st.Sys().(*syscall.Stat_t)
+			break
+		} else if !errors.Is(err, fs.ErrPermission) || d == filepath.Dir(d) {
+			return "", nil // Exec says the directory is missing
+		}
 	}
-	sst, ok := st.Sys().(*syscall.Stat_t)
-	if !ok || int(sst.Uid) == os.Getuid() {
+	if sst == nil || int(sst.Uid) == os.Getuid() {
 		return "", nil
 	}
 	uid := strconv.Itoa(int(sst.Uid))
@@ -54,14 +63,16 @@ func hereRunAs(dir string) (string, error) {
 const hereShell = `export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:$HOME/.cargo/bin:$HOME/.nix-profile/bin:/usr/local/bin:/opt/homebrew/bin:$PATH"
 unset DBUS_SESSION_BUS_ADDRESS
 if [ -d "/run/user/$(id -u)" ]; then export XDG_RUNTIME_DIR="/run/user/$(id -u)"; else unset XDG_RUNTIME_DIR; fi
+cd "$2" || exit 2
 exec sh -c "$1"`
 
-// shellArgv runs command with sh, as runAs when it names someone.
-func shellArgv(command, runAs string) []string {
+// shellArgv runs command with sh, as runAs when it names someone, in dir
+// (which the worker may not enter itself).
+func shellArgv(command, runAs, dir string) []string {
 	if runAs == "" {
 		return []string{"sh", "-c", command}
 	}
 	// -n: never ask for a password (the installer's rule lets the worker
 	// in); -E keeps the job's environment, -H gives it their HOME.
-	return []string{"sudo", "-n", "-E", "-H", "-u", runAs, "--", "sh", "-c", hereShell, "sh", command}
+	return []string{"sudo", "-n", "-E", "-H", "-u", runAs, "--", "sh", "-c", hereShell, "sh", command, dir}
 }

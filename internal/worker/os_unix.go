@@ -174,7 +174,7 @@ func scopeArgs(req ExecRequest, unit string) []string {
 	if req.Interactive {
 		args = append(args, "nice", "-n", "19")
 	}
-	return append(args, shellArgv(req.Command, req.runAs)...)
+	return append(args, shellArgv(req.Command, req.runAs, req.WorkDir)...)
 }
 
 // Exec runs a command in place, in one systemd scope capped at req.MemMB:
@@ -212,7 +212,7 @@ func Exec(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 		if req.MemMB > 0 && out != nil {
 			fmt.Fprintf(out, "takt: running here as a plain process, with no %s memory cap (no systemd user session on this machine)\n", formatMemCap(req.MemMB))
 		}
-		argv := shellArgv(req.Command, req.runAs)
+		argv := shellArgv(req.Command, req.runAs, req.WorkDir)
 		if req.Interactive {
 			argv = append([]string{"nice", "-n", "19"}, argv...)
 		}
@@ -220,7 +220,7 @@ func Exec(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 		cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) } // the whole group
 	}
 
-	if req.WorkDir != "" {
+	if req.WorkDir != "" && req.runAs == "" { // a person's folder: their shell enters it (here_unix.go)
 		st, err := os.Stat(req.WorkDir)
 		if err != nil || !st.IsDir() {
 			msg := fmt.Sprintf("working directory does not exist: %s", req.WorkDir)
