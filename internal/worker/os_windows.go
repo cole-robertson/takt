@@ -14,6 +14,8 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+
+	"takt.now/takt/internal/model"
 )
 
 var (
@@ -96,7 +98,9 @@ func probeFeatures() []string {
 		}
 	}
 	if windowsVMReady() {
-		feats = append(feats, "windows-vm") // and Windows jobs in fresh VMs here
+		// and Windows jobs in fresh VMs here, from a project's own image when
+		// its takt.yml declares one (this build's way of building it)
+		feats = append(feats, "windows-vm", model.WindowsSetupFeature)
 	}
 	return feats
 }

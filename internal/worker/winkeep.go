@@ -352,6 +352,17 @@ func removeWindowsImageIn(dir string) []string {
 				lines = append(lines, "stopped "+n)
 			}
 		}
+		// A job attempt's setup VM reads the image this deletes: it goes
+		// too, and its job runs again elsewhere.
+		for n := range running {
+			if !strings.HasPrefix(n, winSetupPrefix) {
+				continue
+			}
+			if job, attempt, ok := winAttemptOfDomain(n); ok && fileExists(filepath.Join(JobRuntimeDir(job, attempt), "req.json")) {
+				_ = winHV.Destroy(ctx, n)
+				lines = append(lines, "stopped "+n)
+			}
+		}
 		jobs, _ := os.ReadDir(filepath.Join(dir, "jobs"))
 		for _, e := range jobs {
 			jobsLive = jobsLive || running[e.Name()]

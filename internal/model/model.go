@@ -644,7 +644,10 @@ type Job struct {
 	// SetupSec is how long building the project's Windows image took (or,
 	// while it builds, the most it may take): the job's timeout doesn't
 	// count it.
-	SetupSec   float64   `json:"setup_sec,omitempty"`
+	SetupSec float64 `json:"setup_sec,omitempty"`
+	// Step is what a running job does before its command, when that takes
+	// a while: "Windows image" while its project's image is got or built.
+	Step       string    `json:"step,omitempty"`
 	RunSec     float64   `json:"run_sec,omitempty"`
 	SizingHint string    `json:"sizing_hint,omitempty"`
 	AttachedTo string    `json:"attached_to,omitempty"`
@@ -667,6 +670,13 @@ func (j Job) Where() string {
 	}
 	return j.Machine + " (" + j.VM + ")"
 }
+
+// WindowsSetupFeature is what a KVM host offers when its worker builds a
+// project's Windows image the way this build does. A job whose project
+// declares one goes only to such hosts: an older worker would ignore the
+// setup and boot the bare base image, or replay a setup failure its own
+// pre-setup caused. It changes with the pre-setup or the image's key.
+const WindowsSetupFeature = "windows-setup-2"
 
 // WindowsDeclared says whether the job's project declares what its Windows
 // jobs need (takt.yml windows.setup or windows.env): such jobs run in a VM

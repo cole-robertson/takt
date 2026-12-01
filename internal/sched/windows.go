@@ -42,6 +42,8 @@ func windowsPlacementRefusal(m model.Machine, j model.Job) string {
 		return "runs Windows jobs in VMs; this job asks for windows-native (a Windows machine)"
 	case !native && j.WindowsDeclared() && NativeWindows(m) && !m.HasFeature("windows-vm"):
 		return "its own Windows, not a fresh VM for this project's setup (Windows VMs are off); " + WindowsVMsOnlyNote
+	case !native && j.WindowsDeclared() && m.HasFeature("windows-vm") && !m.HasFeature(model.WindowsSetupFeature):
+		return "its worker is older than the coordinator and can't build this project's Windows image; it takes the job once it updates"
 	}
 	return ""
 }

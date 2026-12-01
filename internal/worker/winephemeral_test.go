@@ -35,7 +35,7 @@ func TestAJobVMBelongsToItsCoordinator(t *testing.T) {
 	if _, err := os.Stat(rt); err == nil {
 		t.Fatal("the runtime directory stayed")
 	}
-	if len(destroyed) != 2 || destroyed[0] != "destroy" || destroyed[1] != "takt-winvm-"+job+"-r0" {
+	if len(destroyed) != 4 || destroyed[0] != "destroy" || destroyed[1] != "takt-winvm-"+job+"-r0" || destroyed[3] != "takt-winsetup-"+job+"-r0" {
 		t.Fatalf("virsh %v", destroyed)
 	}
 }

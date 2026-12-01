@@ -14,7 +14,7 @@ import (
 // windows-native, which runs only there.
 func TestDeclaredWindowsJobsRunOnlyInVMs(t *testing.T) {
 	now := time.Now()
-	host := winHost("workstation", "windows", "windows-vm")
+	host := winHost("workstation", "windows", "windows-vm", model.WindowsSetupFeature)
 	win := nativeWindows("laptop-windows")
 	job := model.Job{ID: "w", State: model.StateQueued, CreatedAt: now, Needs: model.Needs{Cores: 2, MemMB: 4096, Features: []string{"windows"}},
 		SnapshotRef: "refs/takt/snap-1", WorkDir: "/w", WindowsSetup: "winget install ruby"}
@@ -28,6 +28,25 @@ func TestDeclaredWindowsJobsRunOnlyInVMs(t *testing.T) {
 	acts := Plan(Snapshot{Now: now, Machines: []model.Machine{host, win}, Queued: []model.Job{job}})
 	if len(acts) != 1 || acts[0].Kind != ActionStart || acts[0].Machine != "workstation" {
 		t.Fatalf("not in a VM: %+v", acts)
+	}
+	// A host whose worker predates this way of building project images
+	// would boot the bare base image: it takes the project's jobs once it
+	// updates, and other Windows jobs meanwhile.
+	older := winHost("flow", "windows", "windows-vm")
+	if MachineFitsStatic(older, job, job.Needs, now) {
+		t.Fatal("a declared job placed on a host with an older worker")
+	}
+	if why := ExplainRefusal(older, MachineUsage{}, job, job.Needs, now); !strings.Contains(why, "worker is older") {
+		t.Fatalf("%q", why)
+	}
+	acts = Plan(Snapshot{Now: now, Machines: []model.Machine{older, host}, Queued: []model.Job{job}})
+	if len(acts) != 1 || acts[0].Machine != "workstation" {
+		t.Fatalf("%+v", acts)
+	}
+	plain := job
+	plain.WindowsSetup = ""
+	if !MachineFitsStatic(older, plain, plain.Needs, now) {
+		t.Fatal("an undeclared Windows job refused by an older host")
 	}
 	envOnly := job
 	envOnly.WindowsSetup, envOnly.WindowsEnv = "", []string{`VCPKG_INSTALLATION_ROOT=C:\vcpkg`}

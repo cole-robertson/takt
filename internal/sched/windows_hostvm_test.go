@@ -15,7 +15,7 @@ func windowsVMHost(name string) model.Machine {
 	on := true
 	m.WindowsVMs = &on
 	m.WindowsVMHost = &model.HostCheck{}
-	m.Features = append(m.Features, "windows-vm")
+	m.Features = append(m.Features, "windows-vm", model.WindowsSetupFeature)
 	return m
 }
 
@@ -54,7 +54,7 @@ func TestAWindowsHostRunsDeclaredJobsInVMs(t *testing.T) {
 	// A VM's worker gets its checkout from the coordinator: no Git for
 	// Windows needed on the host, which native jobs still need.
 	noGit := laptop
-	noGit.Features = []string{"windows", "amd64", "powershell", "windows-vm"}
+	noGit.Features = []string{"windows", "amd64", "powershell", "windows-vm", model.WindowsSetupFeature}
 	if !MachineFitsStatic(noGit, declared, declared.Needs, now) {
 		t.Fatalf("a VM job needs the host's Git: %s", ExplainRefusal(noGit, MachineUsage{}, declared, declared.Needs, now))
 	}
@@ -93,7 +93,7 @@ func TestAWindowsHostRunsDeclaredJobsInVMs(t *testing.T) {
 	// A KVM host and the Windows machine: a declared job may go to either
 	// (no preference for the Windows machine, where it boots a VM too); an
 	// undeclared one still prefers the Windows machine.
-	host := winHost("workstation", "windows", "windows-vm")
+	host := winHost("workstation", "windows", "windows-vm", model.WindowsSetupFeature)
 	acts = Plan(Snapshot{Now: now, Machines: []model.Machine{host, laptop}, Queued: []model.Job{plain}})
 	if len(acts) != 1 || acts[0].Machine != "laptop" {
 		t.Fatalf("%+v", acts)
