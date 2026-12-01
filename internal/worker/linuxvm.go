@@ -127,6 +127,7 @@ func ensureLinuxVMRunning(ctx context.Context, out io.Writer, canary bool) error
 		}
 	}
 	if !linuxVMAnswers(ctx) {
+		growLinuxVMDisk(ctx, out)
 		fmt.Fprintln(out, "takt: starting the Linux VM")
 		if err := startLinuxVMAgent(); err != nil {
 			return err
@@ -143,6 +144,70 @@ func ensureLinuxVMRunning(ctx context.Context, out io.Writer, canary bool) error
 		}
 	}
 	return provisionLinuxVM(ctx, out, canary)
+}
+
+// growLinuxVMDisk gives the stopped VM a bigger disk when its last reading
+// was short even after tidying, and the Mac keeps keepFreePercent free
+// with it (Tart only grows a disk, and only while the VM is stopped). The
+// provisioning grows the VM's filesystem into it as the VM boots.
+func growLinuxVMDisk(ctx context.Context, out io.Writer) {
+	d, ok := loadVMDisk()
+	if !ok || !vmDiskShort(d) {
+		return
+	}
+	cur := tartDiskGB(ctx)
+	macFree, macSize, _, okMac := statDisk(tartHome())
+	if cur <= 0 || !okMac {
+		return
+	}
+	to := planVMDiskGrowth(cur, macFree, macSize)
+	if to <= cur {
+		fmt.Fprintf(out, "takt: the Linux VM's disk is short (%d%% free), and this Mac hasn't the room to grow it\n", d.FreePercent())
+		return
+	}
+	if _, err := tart(ctx, "set", LinuxVMName, "--disk-size", fmt.Sprint(to)); err != nil {
+		fmt.Fprintf(out, "takt: growing the Linux VM's disk to %d GB: %v\n", to, err)
+		return
+	}
+	fmt.Fprintf(out, "takt: grew the Linux VM's disk from %d GB to %d GB (it had %d%% free)\n", cur, to, d.FreePercent())
+}
+
+// grownDiskGB is the size a VM disk of cur GB grows to: half again, in
+// steps of 10 GB.
+func grownDiskGB(cur int) int {
+	return (cur*3/2 + 9) / 10 * 10
+}
+
+// planVMDiskGrowth is the size to grow a VM disk of cur GB to, or cur
+// when the host disk (free and size bytes) wouldn't keep keepFreePercent
+// free once the VM fills the new space.
+func planVMDiskGrowth(cur int, hostFree, hostSize uint64) int {
+	to := grownDiskGB(cur)
+	extra := uint64(to-cur) << 30
+	if hostFree < extra || (hostFree-extra)*100 < hostSize*keepFreePercent {
+		return cur
+	}
+	return to
+}
+
+// tartDiskGB is the Linux VM's disk size in GB as Tart sets it, or 0.
+func tartDiskGB(ctx context.Context) int {
+	out, err := tart(ctx, "get", LinuxVMName, "--format", "json")
+	if err != nil {
+		return 0
+	}
+	return parseTartDiskGB(out)
+}
+
+// parseTartDiskGB reads `tart get <vm> --format json`: its "Disk" in GB.
+func parseTartDiskGB(out string) int {
+	var v struct {
+		Disk int `json:"Disk"`
+	}
+	if json.Unmarshal([]byte(out), &v) != nil {
+		return 0
+	}
+	return v.Disk
 }
 
 func linuxVMAnswers(ctx context.Context) bool {
@@ -215,8 +280,13 @@ func provisionLinuxVM(ctx context.Context, out io.Writer, canary bool) error {
 			return err
 		}
 		fmt.Fprintf(out, "takt: installing takt %s in the Linux VM\n", model.BuildVersion)
-		get := fmt.Sprintf("set -e; curl -fsSk --pinnedpubkey %s -o /tmp/takt.new %s%stakt-linux-%s; sudo install -m 755 /tmp/takt.new %s; echo %s | sudo tee %s >/dev/null",
-			shellQuote(cfg.Pin), strings.TrimRight(cfg.URL, "/"), binPath, runtime.GOARCH, bin, shellQuote(model.BuildVersion), versionFile)
+		// Jobs that start together on a Mac install at once: each into a
+		// download of its own, one at a time under a lock in the VM, again
+		// only if another hasn't meanwhile, renamed into place so a takt
+		// that runs is never written over, and with the VM's free space
+		// checked first (three canary jobs once all failed with curl's
+		// "Failure writing output" on one shared /tmp/takt.new).
+		get := vmInstallScript(cfg.Pin, strings.TrimRight(cfg.URL, "/")+binPath+"takt-linux-"+runtime.GOARCH, model.BuildVersion, versionFile, bin)
 		if o, err := vmExec(ctx, LinuxVMName, get); err != nil {
 			return fmt.Errorf("installing takt: %v %s", err, lastLines(o, 3))
 		}
@@ -240,6 +310,14 @@ func provisionScript(cache, hostsLine, version string) string {
   export DEBIAN_FRONTEND=noninteractive
   sudo apt-get update -q >/dev/null
   sudo apt-get install -yq docker.io docker-compose-v2 docker-buildx git curl >/dev/null
+fi
+# A disk Tart grew: grow the root partition and its ext4 into it.
+root=$(findmnt -no SOURCE / 2>/dev/null || true)
+if [ -n "$root" ] && [ "$(findmnt -no FSTYPE / 2>/dev/null || true)" = ext4 ] && command -v growpart >/dev/null; then
+  part=/sys/class/block/$(basename "$root")
+  if [ -f "$part/partition" ]; then
+    sudo growpart "/dev/$(basename "$(readlink -f "$part/..")")" "$(cat "$part/partition")" >/dev/null 2>&1 && sudo resize2fs "$root" >/dev/null 2>&1 || true
+  fi
 fi
 sudo systemctl start docker
 sudo chmod 666 /var/run/docker.sock
@@ -319,6 +397,10 @@ func runVMContainer() int {
 // runVMJob runs vr's job in its container, checking it out first when the
 // host named its mirror, and copies its artifacts back after.
 func runVMJob(ctx context.Context, vr vmJobRequest, out io.Writer) ExecResult {
+	ownedVM = true
+	if why := vmJobDiskRefusal(ctx, out); why != "" {
+		return ExecResult{ExitCode: 1, InfraError: why}
+	}
 	req := vr.Request
 	req.objectsDir = vr.ObjectsDir
 	repoRoot := vr.RepoRoot
@@ -354,3 +436,48 @@ func runContainerInWSL(context.Context, ExecRequest, io.Writer) ExecResult {
 }
 
 func probeLinuxVMHost(bool) *model.HostCheck { return nil }
+
+// vmInstallScript installs the takt at url (pinned to pin) in the Linux VM
+// as bin, recording version in versionFile.
+func vmInstallScript(pin, url, version, versionFile, bin string) string {
+	return fmt.Sprintf(`set -e
+exec 9>/tmp/takt-install.lock
+flock 9
+[ "$(cat %[4]s 2>/dev/null)" = %[3]s ] && exit 0
+free=$(df -Pk /usr/local/bin | awk 'NR == 2 { print $4 }')
+if [ "${free:-0}" -lt 262144 ]; then echo "the Linux VM's disk has $((${free:-0} / 1024)) MB free; takt needs 256 MB" >&2; exit 28; fi
+tmp=$(mktemp /tmp/takt.XXXXXX)
+trap 'rm -f "$tmp"' EXIT
+curl -fsSk --pinnedpubkey %[1]s -o "$tmp" %[2]s
+sudo install -m 755 "$tmp" %[5]s.new
+sudo mv -f %[5]s.new %[5]s
+echo %[3]s | sudo tee %[4]s >/dev/null`,
+		shellQuote(pin), shellQuote(url), shellQuote(version), versionFile, bin)
+}
+
+// vmDockerDisk is the free and total bytes of Docker's disk in this VM;
+// tests replace it.
+var vmDockerDisk = dockerDiskSpace
+
+// vmTidyNow runs a pass in this VM; tests replace it.
+var vmTidyNow = func(ctx context.Context, out io.Writer) {
+	reportTidy(ctx, tidyMachineName(), tidyDisks(ctx, out, false))
+}
+
+// vmJobDiskRefusal runs in the VM before a job: with less than
+// keepFreePercent of Docker's disk free it tidies first, and with less
+// than lastResortFreePercent or vmDiskFloorBytes free after that it says
+// why the job can't start here, so the job goes back to the queue rather
+// than failing halfway through its build.
+func vmJobDiskRefusal(ctx context.Context, out io.Writer) string {
+	free, size, ok := vmDockerDisk(ctx)
+	if !ok || free*100 >= size*keepFreePercent {
+		return ""
+	}
+	fmt.Fprintf(out, "takt: the Linux VM has %s of %s free; tidying its disk first\n", fmtBytes(free), fmtBytes(size))
+	vmTidyNow(ctx, out)
+	if free, size, ok = vmDockerDisk(ctx); !ok || (free >= vmDiskFloorBytes && free*100 >= size*lastResortFreePercent) {
+		return ""
+	}
+	return fmt.Sprintf("the Linux VM's disk has only %s of %s free after Takt removed what it could; the machine's note in takt status says how to give it more room", fmtBytes(free), fmtBytes(size))
+}

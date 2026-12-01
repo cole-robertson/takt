@@ -109,6 +109,8 @@ type Coordinator struct {
 	interactiveFn     func(ctx context.Context, m model.Machine, on bool) error // tests replace applying Interactive mode on a machine
 	capabilitiesFn    func(ctx context.Context, m model.Machine, caps worker.Capabilities) error
 	draining          bool
+	pairs             pairings // machines asking to join through the installer (pair.go)
+	drainGen          int      // which drain draining belongs to, so an old one's timer lifts nothing newer
 	stopping          bool
 	startedAt         time.Time
 	reapInterval      time.Duration
@@ -587,6 +589,9 @@ func (c *Coordinator) Submit(j model.Job) (model.Job, error) {
 		j.DedupeKey = hex.EncodeToString(sum[:8])
 	}
 	if machines, err := c.store.ListMachines(); err == nil {
+		if err := refusePin(machines, j); err != nil {
+			return j, err
+		}
 		// A job nothing can ever run is refused, not queued forever.
 		if why := RefuseImpossible(machines, j); why != "" {
 			return j, errors.New(why)
@@ -1435,6 +1440,7 @@ func (c *Coordinator) Status() (model.StatusSummary, error) {
 		WasteHours:         waste,
 		DedupeHits:         dedupeHits,
 		Events:             events,
+		Pairs:              pairsForStatus(c.PendingPairs()),
 	}, nil
 }
 
@@ -1539,7 +1545,7 @@ func (c *Coordinator) addRoutes(mux *http.ServeMux, remote bool) {
 				name = from
 			}
 			if name == "" {
-				http.Error(w, "name the machine (takt stop-using <machine>)", 400)
+				http.Error(w, "name the machine (takt machine set <machine> --jobs off)", 400)
 				return
 			}
 			if !onlyItself(w, r, name) {
@@ -1559,8 +1565,39 @@ func (c *Coordinator) addRoutes(mux *http.ServeMux, remote bool) {
 		writeJSON(w, ms, err)
 	}))
 	mux.HandleFunc("POST /join-command", withVersion(admin(func(w http.ResponseWriter, r *http.Request) {
-		lines, err := c.JoinCommand()
-		writeJSON(w, map[string]any{"line": lines.Sh, "windows_line": lines.PowerShell, "hosts": linkHosts()}, err)
+		var opts JoinOptions
+		if r.ContentLength != 0 {
+			if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&opts); err != nil && !errors.Is(err, io.EOF) {
+				http.Error(w, err.Error(), 400)
+				return
+			}
+		}
+		lines, err := c.JoinCommand(opts)
+		// not_used and host echo what the line does, so a client can tell
+		// a coordinator from before them, which ignores both.
+		writeJSON(w, map[string]any{"line": lines.Sh, "windows_line": lines.PowerShell, "hosts": joinHosts(opts), "not_used": opts.NotUsed, "host": opts.Host}, err)
+	})))
+	// Machines asking to join through the installer: list them, and approve
+	// or deny one by its code (takt approve, takt deny).
+	mux.HandleFunc("GET /pairs", withVersion(admin(func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, c.PendingPairs(), nil)
+	})))
+	mux.HandleFunc("POST /pairs/{code}/{decision}", withVersion(admin(func(w http.ResponseWriter, r *http.Request) {
+		d := r.PathValue("decision")
+		if d != "approve" && d != "deny" {
+			http.NotFound(w, r)
+			return
+		}
+		out, err := c.DecidePair(r.PathValue("code"), d == "approve")
+		writeJSON(w, out, err)
+	})))
+	mux.HandleFunc("POST /join-code", withVersion(admin(func(w http.ResponseWriter, r *http.Request) {
+		var opts JoinOptions
+		if r.ContentLength != 0 {
+			_ = json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&opts)
+		}
+		code, err := c.JoinCode(opts)
+		writeJSON(w, map[string]string{"code": code}, err)
 	})))
 	mux.HandleFunc("POST /join-self", withVersion(admin(func(w http.ResponseWriter, r *http.Request) {
 		cfg, err := c.joinSelf(r.URL.Query().Get("name"))
@@ -1635,20 +1672,33 @@ func (c *Coordinator) addRoutes(mux *http.ServeMux, remote bool) {
 	mux.HandleFunc("POST /drain", withVersion(admin(func(w http.ResponseWriter, r *http.Request) {
 		c.mu.Lock()
 		c.draining = true
+		c.drainGen++
+		gen := c.drainGen
 		c.mu.Unlock()
-		// Wait until all running jobs finish (or client disconnects).
+		// Wait until all running jobs finish. Someone who gives up waiting
+		// (the client went away) gets the queue back at once; once drained,
+		// a restart is expected within DrainHold, else jobs start again.
 		for {
 			running, _ := c.store.ListJobsByStates(model.StateRunning)
 			if len(running) == 0 {
+				go c.liftDrainAfter(gen, DrainHold)
 				writeJSON(w, map[string]string{"status": "drained"}, nil)
 				return
 			}
 			select {
 			case <-r.Context().Done():
+				c.liftDrain(gen, "the drain was given up before it finished")
 				return
 			case <-time.After(1 * time.Second):
 			}
 		}
+	})))
+	mux.HandleFunc("POST /drain/cancel", withVersion(admin(func(w http.ResponseWriter, r *http.Request) {
+		c.mu.Lock()
+		gen := c.drainGen
+		c.mu.Unlock()
+		c.liftDrain(gen, "takt drain --cancel")
+		writeJSON(w, map[string]string{"status": "running"}, nil)
 	})))
 	mux.HandleFunc("GET /jobs/{id}/wait", withVersion(func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
@@ -1719,4 +1769,32 @@ func newJobID() string {
 	var b [4]byte
 	_, _ = rand.Read(b[:])
 	return fmt.Sprintf("%s-%s", time.Now().Format("20060102-150405"), hex.EncodeToString(b[:]))
+}
+
+// DrainHold is how long a drained coordinator waits for the restart it was
+// drained for before it starts jobs again by itself: a drain nothing
+// followed (a deploy that stopped at its canary) must not hold the queue.
+var DrainHold = 10 * time.Minute
+
+func (c *Coordinator) liftDrainAfter(gen int, d time.Duration) {
+	select {
+	case <-c.stopCh:
+	case <-time.After(d):
+		c.liftDrain(gen, fmt.Sprintf("no restart came within %s of the drain", d))
+	}
+}
+
+// liftDrain lets the coordinator start jobs again, when drain gen is still
+// the current one.
+func (c *Coordinator) liftDrain(gen int, why string) {
+	c.mu.Lock()
+	lift := c.draining && c.drainGen == gen
+	if lift {
+		c.draining = false
+	}
+	c.mu.Unlock()
+	if lift {
+		fmt.Fprintf(os.Stderr, "takt: starting jobs again (%s)\n", why)
+		c.triggerTick()
+	}
 }

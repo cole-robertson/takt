@@ -77,7 +77,8 @@ func linuxReadiness(m model.Machine) []model.ReadyItem {
 	if item, ok := gpuRuntimeReadiness(m); ok {
 		items = append(items, item)
 	}
-	if item, ok := containersInteractiveNote(m.Docker, hasSystemdUser(), containersSliceInstalled(), setupInteractiveFix()); ok {
+	// Nobody sits at a cloud VM or a server in a closet for jobs to yield to.
+	if item, ok := containersInteractiveNote(m.Docker, hasSystemdUser(), containersSliceInstalled(), setupInteractiveFix()); ok && !m.Headless {
 		items = append(items, item)
 	}
 	return items

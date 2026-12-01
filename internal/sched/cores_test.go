@@ -58,22 +58,53 @@ func TestAsksNoMachineWillEverHaveAreRefused(t *testing.T) {
 	job := func(mb int, feats ...string) model.Job {
 		return model.Job{Needs: model.Needs{MemMB: mb, Features: feats}}
 	}
-	// workstation: 61669 less 6166 kept for the system.
-	if why := RefuseOversized(machines, job(65536)); !strings.Contains(why, "64.0 GB asked") || !strings.Contains(why, "54.2 GB on workstation") || !strings.Contains(why, "at most 54G") {
+	// workstation: 61669 less the 2 GB headroom admission keeps free.
+	if why := RefuseOversized(machines, job(65536)); !strings.Contains(why, "64 GB asked") || !strings.Contains(why, "58 GB on workstation") || !strings.Contains(why, "at most 59621M") || !strings.Contains(why, "less the 2 GB Takt kept free for the system") {
 		t.Fatalf("64G: %q", why)
 	}
-	if why := RefuseOversized(machines, job(50000)); why != "" {
-		t.Fatalf("50G fits workstation: %q", why)
+	if why := RefuseOversized(machines, job(58000)); why != "" {
+		t.Fatalf("58G fits workstation: %q", why)
 	}
-	// Only gpubox has a GPU: 31736 less 3173.
-	if why := RefuseOversized(machines, job(30000, "gpu")); !strings.Contains(why, "on gpubox") {
-		t.Fatalf("30G gpu: %q", why)
+	// Only gpubox has a GPU: 31736 less 1586.
+	if why := RefuseOversized(machines, job(31000, "gpu")); !strings.Contains(why, "on gpubox") {
+		t.Fatalf("31000M gpu: %q", why)
 	}
 	if why := RefuseOversized(machines, job(0)); why != "" {
 		t.Fatalf("unsized: %q", why)
 	}
 	if why := RefuseOversized(machines, job(65536, "windows")); why != "" {
 		t.Fatalf("no machine can run it at all is another error: %q", why)
+	}
+}
+
+// A small cloud VM: the dashboard shows 0 of 3.7 GB reserved, and the
+// refusal counts as placement does (its RAM less the 512 MB headroom), says
+// that is what binds, and how much is free right now. It once said "the
+// most is 1.7 GB ... ask for at most 1G", by a reserve nothing else used.
+func TestARefusalUsesThePlacementsMemoryAccounting(t *testing.T) {
+	vm := model.Machine{Name: "cloud-vm", Online: true, Cores: 2, MemTotalMB: 3789, MemAvailMB: 3300, Features: []string{"linux"}}
+	j := model.Job{Needs: model.Needs{MemMB: 4096}}
+	why := RefuseOversized([]model.Machine{vm}, j)
+	for _, want := range []string{"4 GB asked", "the most one job gets is 3.2 GB on cloud-vm", "its 3.7 GB of RAM less the 512 MB Takt kept free for the system", "right now 3.2 GB of it is free", "at most 3277M"} {
+		if !strings.Contains(why, want) {
+			t.Fatalf("missing %q in %q", want, why)
+		}
+	}
+	// What it names fits, now and on an idle VM.
+	ok := model.Job{Needs: model.Needs{Cores: 1, MemMB: 3277}}
+	if RefuseOversized([]model.Machine{vm}, ok) != "" {
+		t.Fatal("refused what it said to ask for")
+	}
+	idle := vm
+	idle.MemAvailMB = vm.MemTotalMB
+	if r := Refuse(idle, Usage{}, ok, ok.Needs, time.Now()); r != (Refusal{}) {
+		t.Fatalf("the most it named doesn't fit an idle VM: %s", r)
+	}
+	// Interactive mode keeps 4 GB: that binds, and says so.
+	on := true
+	big := model.Machine{Name: "laptop", Cores: 8, MemTotalMB: 16384, Interactive: &on, Features: []string{"linux"}}
+	if why := RefuseOversized([]model.Machine{big}, model.Job{Needs: model.Needs{MemMB: 14000}}); !strings.Contains(why, "less the 4 GB Takt kept free for interactive use") || !strings.Contains(why, "12 GB on laptop") {
+		t.Fatalf("interactive: %q", why)
 	}
 }
 

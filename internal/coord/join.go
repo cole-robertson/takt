@@ -64,6 +64,11 @@ type joinToken struct {
 	// Coordinator marks the token takt setup joined the coordinator's own
 	// machine with.
 	Coordinator bool `json:"coordinator,omitempty"`
+	// NotUsed: the machine joins with Run jobs here off (takt join-command
+	// --not-used), set in the same write that first records it, so no
+	// fleet job lands there first. NotUsedDone once that write happened.
+	NotUsed     bool `json:"not_used,omitempty"`
+	NotUsedDone bool `json:"not_used_done,omitempty"`
 }
 
 type tokenStore struct {
@@ -120,6 +125,22 @@ func hashToken(tok string) string {
 
 // mint makes a new join token.
 func (t *tokenStore) mint() (string, error) { return t.mintToken(joinToken{}) }
+
+// takeNotUsed says whether name joined with a token that asked for Run jobs
+// here off and that hasn't been applied yet, and marks it applied: a
+// worker that connects again later keeps whatever was set since.
+func (t *tokenStore) takeNotUsed(name string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	toks := t.load()
+	for i := range toks {
+		if toks[i].Machine == name && !toks[i].Revoked && toks[i].NotUsed && !toks[i].NotUsedDone {
+			toks[i].NotUsedDone = true
+			return t.save(toks) == nil
+		}
+	}
+	return false
+}
 
 // mintCoordinator makes the token the coordinator's own machine joins with.
 func (t *tokenStore) mintCoordinator() (string, error) {
@@ -375,10 +396,47 @@ type JoinLines struct {
 	Sh, PowerShell string
 }
 
+// JoinOptions are what takt join-command can ask of the join line.
+type JoinOptions struct {
+	// NotUsed joins the machine with Run jobs here off: Takt sends it no
+	// fleet job until someone turns it on.
+	NotUsed bool `json:"not_used,omitempty"`
+	// Host is the coordinator address the line fetches the installer from,
+	// first among those the worker tries (a tunnel's or a tailnet's), with
+	// or without a port.
+	Host string `json:"host,omitempty"`
+}
+
+var joinHostChars = regexp.MustCompile(`^[A-Za-z0-9._:\[\]%-]+$`)
+
+// joinBase is the URL the join line fetches the installer from: host (with
+// the link port when it names none), else the coordinator's best address.
+func joinBase(host, port string) (string, error) {
+	if host == "" {
+		return "https://" + net.JoinHostPort(linkHost(), port), nil
+	}
+	if !joinHostChars.MatchString(host) {
+		return "", fmt.Errorf("--host %q: give a name or address, with a port or not (vpn-gateway.example or 100.64.0.7:7743)", host)
+	}
+	if _, _, err := net.SplitHostPort(host); err == nil {
+		return "https://" + host, nil
+	}
+	return "https://" + net.JoinHostPort(strings.Trim(host, "[]"), port), nil
+}
+
 // JoinCommand mints a token and returns the lines that join a machine.
-func (c *Coordinator) JoinCommand() (JoinLines, error) {
-	lines, _, err := c.joinLine()
+func (c *Coordinator) JoinCommand(opts JoinOptions) (JoinLines, error) {
+	lines, _, err := c.joinLine(opts)
 	return lines, err
+}
+
+// joinHosts are the addresses a join line's worker tries, the one it was
+// asked to use first.
+func joinHosts(opts JoinOptions) []string {
+	if opts.Host == "" {
+		return linkHosts()
+	}
+	return splitHosts(opts.Host + "," + strings.Join(linkHosts(), ","))
 }
 
 // joinSelf is the worker config that joins this coordinator's own machine
@@ -397,15 +455,18 @@ func (c *Coordinator) joinSelf(name string) (link.WorkerConfig, error) {
 	return link.WorkerConfig{URL: "https://" + net.JoinHostPort("127.0.0.1", port), Token: tok, Pin: c.linkPin, Name: name}, nil
 }
 
-func (c *Coordinator) joinLine() (lines JoinLines, token string, err error) {
+func (c *Coordinator) joinLine(opts JoinOptions) (lines JoinLines, token string, err error) {
 	if c.linkPin == "" {
 		return lines, "", errors.New("the coordinator isn't listening for workers (takt serve --link)")
 	}
-	tok, err := c.tokens.mint()
+	base, err := joinBase(opts.Host, c.linkPort)
 	if err != nil {
 		return lines, "", err
 	}
-	base := "https://" + net.JoinHostPort(linkHost(), c.linkPort)
+	tok, err := c.tokens.mintToken(joinToken{NotUsed: opts.NotUsed})
+	if err != nil {
+		return lines, "", err
+	}
 	lines.Sh = fmt.Sprintf("curl -fsSk --pinnedpubkey '%s' %s/install | sh -s -- --token %s", c.linkPin, base, tok)
 	if prefix, hash, ok := keyPinParts(c.linkCert.Leaf); ok {
 		lines.PowerShell = powerShellJoinLine(base, prefix, hash, tok)
@@ -497,6 +558,7 @@ func (c *Coordinator) ServeLink(ctx context.Context, addr string) error {
 	mux.HandleFunc("GET /bin/{file}", c.serveBinary)
 	mux.HandleFunc("GET /bin/canary/{file}", c.serveCanaryBinary)
 	mux.HandleFunc("POST /worker/bye", c.workerBye)
+	c.addPairRoutes(mux)                                  // the installer's wizard, before the machine has a token
 	mux.Handle("POST /worker/event", c.remoteClientAPI()) // a worker reports for the event log, with its token
 	// The CLI and MCP on other joined machines, with their worker's token.
 	mux.Handle(ClientPath+"/", http.StripPrefix(ClientPath, c.remoteClientAPI()))
@@ -649,6 +711,12 @@ func (c *Coordinator) linkConnected(name string, hello link.Hello) {
 		m = model.Machine{Name: name, OS: hello.OS, Arch: hello.Arch}
 	}
 	m.Coordinator = self
+	// Joined with Run jobs here off: in the write that records it, before
+	// any probe makes it online, so no fleet job lands there first.
+	if c.tokens.takeNotUsed(name) && !m.Paused() {
+		m.PausedSince = time.Now()
+		fmt.Fprintf(os.Stderr, "takt: %s joined with Run jobs here off, as its join line asked\n", name)
+	}
 	m.VMsByDefault = hello.VMsByDefault && hello.OS == "windows"
 	m.Version = hello.Version
 	m.EphemeralJob = c.tokens.ephemeralJob(name)

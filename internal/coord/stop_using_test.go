@@ -75,6 +75,7 @@ func TestStoppingAMachineSendsItsRunningJobToAnotherOne(t *testing.T) {
 	defer c.Close()
 	stops := &stopsOnWorker{}
 	c.stopFn = stops.stop
+	c.probeFn = idleProbe // placement mustn't hang on how busy this machine is
 	// Two machines whose workers run their jobs here.
 	for _, name := range []string{"worker-a", "worker-b"} {
 		linkWorker(t, c, name, false)
@@ -138,6 +139,10 @@ func TestAHereJobWaitsForItsStoppedMachineAndRunsWhenUsedAgain(t *testing.T) {
 	defer c.Close()
 	stops := &stopsOnWorker{}
 	c.stopFn = stops.stop
+	// Under load the real probe of this machine reported its CPU busy and
+	// its memory taken, and the job waited past the test's timeouts for
+	// room: the workers report an idle machine of a fixed size instead.
+	c.probeFn = idleProbe
 	// Another machine with room, which a --here job must never use.
 	_ = c.store.UpsertMachine(model.Machine{Name: "gpubox", Online: true, OS: "linux", Cores: 12, MemTotalMB: 32000, MemAvailMB: 30000, Features: []string{"linux"}})
 	linkWorker(t, c, "workstation", true)

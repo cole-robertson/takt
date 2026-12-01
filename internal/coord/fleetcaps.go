@@ -221,7 +221,7 @@ func machineRoute(m model.Machine, j model.Job) (available *CapabilityMachine, r
 	switch m.MachineState() {
 	case model.StateMachineStopped:
 		state = "not used for jobs"
-		r.Command = joinCmd("takt use-again "+label+" (or the dashboard's ⋯ menu → Run jobs here)", r.Command)
+		r.Command = joinCmd("takt machine set "+label+" --jobs on (or the dashboard's ⋯ menu → Run jobs here)", r.Command)
 		r.AskUser = true
 	case model.StateAsleep, model.StateOffline:
 		if sched.WakeableForWork(m) {
@@ -377,14 +377,9 @@ func fleetCapability(machines []model.Machine, j model.Job) FleetCapability {
 // sizeFor raises fc's most to what m gives one job like j.
 func sizeFor(fc *FleetCapability, m model.Machine, j model.Job) {
 	cores := m.Cores
-	mem := m.MemTotalMB - sched.SystemReserveMB(m)
-	if sched.InDockerVM(m, j) {
-		if m.Docker.CPUs > 0 {
-			cores = m.Docker.CPUs
-		}
-		if m.Docker.MemMB > 0 {
-			mem = m.Docker.MemMB
-		}
+	mem, _ := sched.MemMaxMB(m, j)
+	if sched.InDockerVM(m, j) && m.Docker.CPUs > 0 {
+		cores = m.Docker.CPUs
 	}
 	fc.MaxCores = max(fc.MaxCores, cores)
 	if m.MemTotalMB > 0 {

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -32,7 +33,15 @@ type Info struct {
 	// while it works, and wakes it with a magic packet as any other.
 	SleepsItself bool `json:"sleeps_itself,omitempty"`
 	IdleSleepMin int  `json:"idle_sleep_min,omitempty"`
+
+	// Virtual names the hypervisor of a virtual machine (kvm, vmware): a
+	// cloud VM that no magic packet wakes, so Takt neither sleeps it nor
+	// offers Wake-on-LAN fixes for it.
+	Virtual string `json:"virtual,omitempty"`
 }
+
+// CloudVMReason is why Takt won't sleep a virtual machine.
+const CloudVMReason = "a cloud VM can't be woken by Wake-on-LAN"
 
 // Ready says whether Takt may put the machine to sleep: it can suspend it,
 // and can wake it again.
@@ -43,10 +52,16 @@ func (i *Info) WhyNot() string {
 	switch {
 	case i == nil:
 		return "its worker doesn't report whether it can sleep (update it)"
+	case i.Virtual != "":
+		return CloudVMReason
 	}
 	var why []string
 	if !i.Wakeable {
-		why = append(why, fmt.Sprintf("it can't be woken over the network: %s. Fix: %s", i.Reason, i.Fix))
+		if i.Fix == "" {
+			why = append(why, "it can't be woken over the network: "+i.Reason)
+		} else {
+			why = append(why, fmt.Sprintf("it can't be woken over the network: %s. Fix: %s", i.Reason, i.Fix))
+		}
 	}
 	if !i.CanSuspend {
 		if i.SuspendReason != "" {
@@ -118,7 +133,21 @@ func Wake(mac string, addrs ...string) error {
 // EthtoolInstall installs ethtool on each distribution family.
 const EthtoolInstall = "Arch: sudo pacman -S --needed ethtool; Fedora: sudo dnf install ethtool; Debian/Ubuntu: sudo apt install ethtool"
 
-var ethtoolWakeOn = regexp.MustCompile(`(?m)^\s*Wake-on:\s*(\S+)`)
+var (
+	ethtoolWakeOn    = regexp.MustCompile(`(?m)^\s*Wake-on:\s*(\S+)`)
+	ethtoolSupported = regexp.MustCompile(`(?m)^\s*Supports Wake-on:\s*(\S+)`)
+)
+
+// EthtoolSupportsMagic reads `ethtool <iface>`: whether the card can wake
+// the machine on a magic packet at all (Supports Wake-on lists g), and
+// whether the output said. A card that can't has no setting to turn on.
+func EthtoolSupportsMagic(out string) (can, known bool) {
+	m := ethtoolSupported.FindStringSubmatch(out)
+	if m == nil {
+		return false, false
+	}
+	return strings.Contains(m[1], "g"), true
+}
 
 // EthtoolMagic reads `ethtool <iface>`: whether Wake-on includes magic packets
 // (g), and whether the output said anything at all.
@@ -250,19 +279,32 @@ polkit.addRule(function(action, subject) {
 EOF`, user)
 }
 
-// broadcastOf returns the IPv4 broadcast address of iface.
+// broadcastOf returns the IPv4 broadcast address of iface's LAN.
 func broadcastOf(iface *net.Interface) string {
 	addrs, err := iface.Addrs()
 	if err != nil {
 		return ""
 	}
+	nets := make([]*net.IPNet, 0, len(addrs))
 	for _, a := range addrs {
-		ipn, ok := a.(*net.IPNet)
-		if !ok {
+		if ipn, ok := a.(*net.IPNet); ok {
+			nets = append(nets, ipn)
+		}
+	}
+	return BroadcastOf(nets)
+}
+
+// BroadcastOf is the broadcast address of the first private IPv4 subnet
+// among addrs, or "": a magic packet is a LAN broadcast, so a public
+// address (a cloud VM's, often a /32 whose "broadcast" is the address
+// itself) or a point-to-point link is never one.
+func BroadcastOf(addrs []*net.IPNet) string {
+	for _, ipn := range addrs {
+		ip4 := ipn.IP.To4()
+		if ip4 == nil || len(ipn.Mask) != 4 || !ip4.IsPrivate() {
 			continue
 		}
-		ip4 := ipn.IP.To4()
-		if ip4 == nil || len(ipn.Mask) != 4 {
+		if ones, _ := ipn.Mask.Size(); ones > 30 {
 			continue
 		}
 		b := make(net.IP, 4)
@@ -272,4 +314,16 @@ func broadcastOf(iface *net.Interface) string {
 		return b.String()
 	}
 	return ""
+}
+
+// CPUInfoHypervisor reads /proc/cpuinfo: whether the CPU flags include
+// hypervisor, which x86 CPUs show inside a virtual machine.
+func CPUInfoHypervisor(cpuinfo string) bool {
+	for _, line := range strings.Split(cpuinfo, "\n") {
+		k, v, ok := strings.Cut(line, ":")
+		if ok && strings.TrimSpace(k) == "flags" {
+			return slices.Contains(strings.Fields(v), "hypervisor")
+		}
+	}
+	return false
 }

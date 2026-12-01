@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Cstyle%3Epath.i%7Bstroke:#141412%7D%40media (prefers-color-scheme:dark)%7Bpath.i%7Bstroke:#f3f1ea%7D%7D%3C/style%3E%3Cdefs%3E%3ClinearGradient id=%22g%22 x1=%220%22 y1=%220%22 x2=%221%22 y2=%221%22%3E%3Cstop offset=%220%22 stop-color=%22#ff4d1a%22/%3E%3Cstop offset=%221%22 stop-color=%22#ffb23e%22/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath class=%22i%22 d=%22M5 24L9 12M11.5 24L15.5 12M24.5 24L28.5 12%22 stroke-width=%222.6%22 stroke-linecap=%22round%22 fill=%22none%22/%3E%3Cpath d=%22M17 27L22.5 6%22 stroke=%22url(#g)%22 stroke-width=%222.6%22 stroke-linecap=%22round%22 fill=%22none%22/%3E%3C/svg%3E">
 <title>Takt</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -231,7 +232,7 @@ header {
 .dot.warn { background: var(--amber); }
 .dot.asleep { background: var(--muted); }
 .dot.paused { background: var(--paused); }
-.warn-tag, .asleep-tag {
+.warn-tag, .asleep-tag, .paused-tag {
   font: 500 11px/1.15 "JetBrains Mono", monospace;
   padding: 2px 6px;
   border-radius: 4px;
@@ -239,6 +240,7 @@ header {
 }
 .warn-tag { color: var(--amber); background: var(--amber-soft); }
 .asleep-tag { color: var(--muted); background: color-mix(in srgb, var(--muted) 14%, transparent); }
+.paused-tag { color: var(--paused); background: var(--paused-soft); }
 .wake-btn {
   font: 600 10.5px/1 "JetBrains Mono", monospace;
   padding: 3px 7px;
@@ -958,6 +960,12 @@ html.m-dragging, html.m-dragging * { cursor: grabbing !important; }
 }
 .drop-ind.on { display: block; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.pairs { margin: 0 0 12px; display: grid; gap: 8px; }
+.pair-row { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; justify-content: space-between; padding: 10px 14px; border: 1px solid var(--accent); border-radius: 10px; }
+.pair-code { font-weight: 700; letter-spacing: .08em; }
+.pair-btns { display: flex; gap: 8px; }
+.pair-btns button { font: inherit; padding: 4px 12px; border-radius: 8px; border: 1px solid var(--muted); background: transparent; color: inherit; cursor: pointer; }
+.pair-btns button[data-decision="approve"] { border-color: var(--accent); color: var(--accent-text); }
 </style>
 </head>
 <body>
@@ -983,6 +991,8 @@ html.m-dragging, html.m-dragging * { cursor: grabbing !important; }
       <span class="live-pill"><span id="live-dot" class="live-dot"></span><span id="live-txt">live</span></span>
     </div>
   </header>
+
+  <div class="pairs" id="pairs" hidden></div>
 
   <div class="summary-line">
     <span id="summary-left">Loading fleet...</span>
@@ -1392,6 +1402,8 @@ function sentence(s) {
 function powerProblems(m) {
   const p = m.power;
   if (!p) return [{ what: "Takt can't tell whether it can sleep", why: "Its worker doesn't say: it runs an older Takt. Update Takt on it, then check again." }];
+  // A cloud VM: no magic packet wakes it, and there is nothing to fix.
+  if (p.virtual) return [{ what: "Takt can't sleep and wake it", why: sentence(p.reason) }];
   const out = [];
   if (!p.wakeable) out.push({ what: "Takt can't wake it over the network", why: sentence(p.reason), fix: p.fix });
   if (!p.can_suspend) out.push({ what: "Takt can't put it to sleep", why: p.suspend_reason ? sentence(p.suspend_reason) : "Its worker isn't allowed to suspend it without a password.", fix: p.suspend_fix });
@@ -1410,8 +1422,10 @@ function powerCardHTML(m) {
       <div class="pc-fix"><pre><code>${esc(pr.fix)}</code></pre><button class="wake-btn pc-copy" type="button" data-copy="${esc(m.name)}" data-idx="${i}">${copied ? esc(ui.copiedText) : 'Copy'}</button></div>` : '';
     return `<div class="pc-item"><div class="pc-what">${esc(pr.what)}</div><div class="pc-why">${esc(pr.why)}</div>${fix}</div>`;
   }).join('');
-  return `<div class="power-card" role="region" aria-label="Why ${esc(name)} can't auto-sleep">${items}
-    <div class="pc-foot"><button class="wake-btn" type="button" data-check-again="${esc(m.name)}"${ui.busy ? ' disabled' : ''}>Check again</button><span class="pc-status" role="status">${esc(ui.msg || 'After the fix, check again.')}</span></div>
+  // A cloud VM has no fix to check again after.
+  const foot = m.power && m.power.virtual ? '' : `
+    <div class="pc-foot"><button class="wake-btn" type="button" data-check-again="${esc(m.name)}"${ui.busy ? ' disabled' : ''}>Check again</button><span class="pc-status" role="status">${esc(ui.msg || 'After the fix, check again.')}</span></div>`;
+  return `<div class="power-card" role="region" aria-label="Why ${esc(name)} can't auto-sleep">${items}${foot}
   </div>`;
 }
 // The machine's ⋯ button, its rightmost control: it opens the machine's
@@ -1425,6 +1439,16 @@ function menuBtn(m) {
   return `<button class="wake-btn menu-btn" type="button" data-menu="${esc(m.name)}" aria-expanded="${open}" aria-haspopup="true" aria-label="${esc(`Settings for ${machineLabel(m)}`)}" title="Run jobs here, and what it runs">⋯</button>`;
 }
 // A machine with Run jobs here off says so on its row, so it shows at a glance.
+// A VM Takt owns (a Mac's Linux VM, a Windows machine's WSL distro) with
+// less than 15% of its disk free says so on the machine's row: a full one
+// fails every container job there. Its note in the machine's card says
+// how to give it more room.
+const vmDiskShortPct = 15;
+function vmDiskPct(d) { return d.size_bytes ? Math.floor(d.free_bytes * 100 / d.size_bytes) : 100; }
+function vmDiskTag(m) {
+  return (m.vm_disks || []).filter(d => vmDiskPct(d) < vmDiskShortPct).map(d =>
+    `<span class="warn-tag vm-disk-tag" title="${esc(`${d.name}: ${fmtMem(Math.round(d.free_bytes / 1048576))} of ${fmtMem(Math.round(d.size_bytes / 1048576))} free at ${fmtHHMM(d.at)}`)}">${esc(d.name)} ${vmDiskPct(d)}% free</span>`).join('');
+}
 function notUsedTag(m) {
   return `<span class="paused-tag" title="${esc(`Not used since ${fmtHHMM(m.paused_since)}: Takt runs nothing here. Turn Run jobs here on in its ⋯ menu`)}">not used</span>`;
 }
@@ -1494,7 +1518,8 @@ const cleanName = (j) => {
   let k = (j.kind || '').replace(/['"]/g, '').trim();
   // Parentheses are normal in a name ("docs preview (port 4000)"); shell
   // syntax isn't.
-  const looksGarbage = !k || /[$<>|;&`]/.test(k) || /^\S+\(/.test(k) || /^(bash|sh|zsh|export|where|set|cd)\b/.test(k) || k.startsWith('/tmp/') || k.startsWith('/var/');
+  // "lint & security" is a name; "a && b" is a command.
+  const looksGarbage = !k || /[$<>|;`]|&&/.test(k) || /^\S+\(/.test(k) || /^(bash|sh|zsh|export|where|set|cd)\b/.test(k) || k.startsWith('/tmp/') || k.startsWith('/var/');
   if (!looksGarbage) return k;
   let raw = (j.command || k || j.id).trim();
   raw = raw.replace(/^(bash|sh|zsh)\s+(-lc|-c)\s+(['"])([\s\S]*)\3$/, '$4');
@@ -1827,6 +1852,15 @@ function renderOmaStrip(m) {
       ${disk ? svgMirrorGraph(dskR, dskW, 'var(--oma-s3)', 'var(--oma-s4)', { width: 36, height: 22, floor: 1024 * 512 }) : ''}
       <span class="oma-fig"><strong>${m.free_disk_gb||0}G free</strong>${disk ? `<span class="sub">R ${fmtRate(t.disk_read_bps)} · W ${fmtRate(t.disk_write_bps)}</span>` : ''}</span>
     </span>`;
+  (m.vm_disks || []).forEach(d => {
+    const pct = vmDiskPct(d);
+    html += `
+    <span class="oma-sep"></span>
+    <span class="oma-mod" title="${esc(`${d.name}'s disk: ${fmtMem(Math.round(d.free_bytes / 1048576))} of ${fmtMem(Math.round(d.size_bytes / 1048576))} free at ${fmtHHMM(d.at)}`)}">
+      ${stackLbl('VM')}
+      <span class="oma-fig${pct < vmDiskShortPct ? ' warn' : ''}"><strong>${pct}% free</strong><span class="sub">${esc(d.name)}</span></span>
+    </span>`;
+  });
   if (netKnown(t)) html += `
     <span class="oma-sep"></span>
     <span class="oma-mod" title="Network: up ${fmtRate(t.net_tx_bps)} / down ${fmtRate(t.net_rx_bps)}">
@@ -2272,7 +2306,7 @@ function renderCompact(running, machines, nowMs) {
     const count = rows.length ? `<strong>${rows.length}</strong> ${rows.length === 1 ? 'job' : 'jobs'}` : (st === 'stopped' ? 'No jobs' : 'Idle');
     const card = powerCardHTML(m);
     const menu = menuHTML(m);
-    const usedTag = machineState(m).paused ? notUsedTag(m) : '';
+    const usedTag = (machineState(m).paused ? notUsedTag(m) : '') + vmDiskTag(m);
     return `<div class="c-mrow" data-machine="${esc(m.name)}" data-group="${machineGroup(m)}" tabindex="0" aria-label="${esc(machineLabel(m))}: Alt+Up or Alt+Down moves it">
       <div class="c-id"><span class="dot ${dotClass}"></span><span class="c-name">${esc(machineLabel(m))}</span>${stateTag}${usedTag}${machineCtls(m)}</div>
       <div class="c-bar"><span class="alloc-lbl">CPU</span><div class="strip" aria-label="cores reserved by job">${a.coreSegs}</div><span class="alloc-cap" title="${a.resCores} of ${m.cores || 0} cores reserved${a.resCores > (m.cores || 0) ? '. ' + overcommitNote : ''}"><strong>${a.resCores}</strong>/${m.cores || 0}</span></div>
@@ -2608,8 +2642,27 @@ function moveSmoothly(before, items) {
 }
 const rectsOf = (els) => new Map([...els].map(el => [el.dataset.machine, el.getBoundingClientRect()]));
 
+// Machines asking to join through the installer: approve or deny each,
+// after checking the code matches the one on that machine's screen.
+function renderPairs(pairs) {
+  const el = document.getElementById('pairs');
+  el.hidden = !pairs.length;
+  el.innerHTML = pairs.map(p => `<div class="pair-row"><span><strong>${esc(p.machine)}</strong>${p.from ? ` (${esc(p.from)})` : ''} wants to join, code <code class="pair-code">${esc(p.code)}</code>: approve only if that machine shows the same code</span>` +
+    `<span class="pair-btns"><button type="button" data-pair="${esc(p.code)}" data-decision="approve">Approve</button><button type="button" data-pair="${esc(p.code)}" data-decision="deny">Deny</button></span></div>`).join('');
+}
+document.addEventListener('click', async (e) => {
+  const b = e.target.closest('button[data-pair]');
+  if (!b) return;
+  b.disabled = true;
+  try {
+    const res = await fetch(`/api/pairs/${encodeURIComponent(b.dataset.pair)}/${b.dataset.decision}`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Takt': '1' }, body: '{}' });
+    if (!res.ok) alert((await res.json().catch(() => ({}))).error || 'that didn\'t work');
+  } finally { b.disabled = false; }
+});
+
 function render(st) {
   lastStatus = st;
+  renderPairs(st.pairs || []);
   // While a machine is dragged nothing moves under it: the next status
   // after the drop draws everything.
   if (drag && drag.started) return;
@@ -2679,7 +2732,7 @@ function render(st) {
       : st === 'asleep'
         ? `<span class="asleep-tag">asleep since ${esc(fmtHHMM(m.asleep_since))}</span>`
         : '';
-    const usedTag = machineState(m).paused ? notUsedTag(m) : '';
+    const usedTag = (machineState(m).paused ? notUsedTag(m) : '') + vmDiskTag(m);
 
     setHTML(laneEl.querySelector('.lane-head'), `
       <div class="lane-id">

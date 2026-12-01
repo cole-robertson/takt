@@ -172,7 +172,7 @@ func TestMachineSettingTool(t *testing.T) {
 
 func TestSubmitRefusesWhatNoMachineCanRun(t *testing.T) {
 	cs, _ := agentSession(t)
-	text, isErr := callText(t, cs, "submit", map[string]any{"command": "true", "features": []string{"sparc"}})
+	text, isErr := callText(t, cs, "run", map[string]any{"command": "true", "features": []string{"sparc"}})
 	if !isErr || !strings.Contains(text, "no machine can run a job that needs sparc: no machine has sparc") {
 		t.Errorf("sparc: %q %v", text, isErr)
 	}

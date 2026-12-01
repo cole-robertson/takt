@@ -9,7 +9,7 @@ description: Join a machine with one line, reach it over the LAN or Tailscale, r
 
 Every machine in the fleet runs a Takt worker. The worker dials out to the coordinator and keeps one connection open: jobs, code, logs and images all travel over it. Takt uses no SSH, and workers open no ports.
 
-The coordinator's own machine runs jobs too: `takt setup` joins its worker over loopback, under the machine's name, and `takt machines` marks it `(coordinator)`. Takt prefers other machines when they have as much room, and `--here` jobs submitted on it run there.
+The coordinator's own machine runs jobs too: `takt setup` joins its worker over loopback, under the machine's name, and `takt status` marks it `(coordinator)`. Takt prefers other machines when they have as much room, and `--here` jobs submitted on it run there.
 
 ## Join a machine
 
@@ -31,7 +31,9 @@ Run that line on the machine you want to add. You can paste it in a terminal the
 - installs Tart on a Mac,
 - installs the worker as a service and joins.
 
-The download is pinned to the coordinator's key, so the line only works against your coordinator. Running it twice changes nothing. A token that nobody uses expires after a day.
+The download is pinned to the coordinator's key, so the line only works against your coordinator. Running it twice changes nothing. A token that nobody uses expires after a day. Add `--name <name>` at the end of the line to choose the machine's name.
+
+To try a new machine before it takes the fleet's jobs (a cloud VM, say), print the line with `takt join-command --not-used`. The machine joins with Run jobs here off, set in the same step that first records it, so no queued job lands there first. Test it with `takt run --machine <name> -- <command>` from the coordinator's machine, then turn Run jobs here on (`takt machine set <name> --jobs on`, or its ⋯ menu).
 
 Linux and macOS machines can join. A Linux worker needs Docker with Compose and buildx that its user can use:
 
@@ -42,7 +44,7 @@ sudo apt install docker.io docker-compose-v2 docker-buildx            # Debian, 
 sudo systemctl enable --now docker && sudo usermod -aG docker $USER
 ```
 
-Install it before joining: the worker runs as a service that keeps running after you log out, so a group added later only reaches it after a reboot. `takt machines` says what is missing and the command that fixes it.
+Install it before joining: the worker runs as a service that keeps running after you log out, so a group added later only reaches it after a reboot. `takt status` says what is missing and the command that fixes it.
 
 Joining a Linux machine also writes the systemd user slices its jobs run in (`takt.slice`, `takt-agents.slice` and `takt-jobs.slice`, see [protecting agent sessions](#protecting-agent-sessions)); nothing needs setting up by hand. A Windows machine joins with the PowerShell line `takt join-command` also prints, and runs Windows jobs natively (see [Windows](#windows)).
 
@@ -57,7 +59,7 @@ On Linux, Takt keeps jobs from taking the memory your agent sessions need with t
 What each machine applies depends on its distribution, and Takt says what is missing with the command that fixes it:
 
 - `MemoryLow`, `CPUWeight` and `IOWeight` need the memory, cpu and io cgroup controllers delegated to your user. Current Arch, Fedora, Debian and Ubuntu do; on an older systemd, `takt setup` prints the drop-in that delegates them.
-- Stopping jobs under memory pressure needs systemd-oomd running. Fedora and Ubuntu run it out of the box; on Arch, `sudo systemctl enable --now systemd-oomd`; on Debian, `sudo apt install systemd-oomd` first. Without it the `MemoryLow` guarantee still shields sessions.
+- Stopping jobs under memory pressure needs systemd-oomd running. Fedora and Ubuntu's desktop run it out of the box (Ubuntu Server and cloud images don't: `sudo apt install systemd-oomd` there); on Arch, `sudo systemctl enable --now systemd-oomd`; on Debian, `sudo apt install systemd-oomd` first. Without it the `MemoryLow` guarantee still shields sessions.
 - Without a systemd user manager at all (a container, or a distribution without systemd), jobs still run with their memory caps, and Takt reserves headroom for sessions when it places jobs.
 
 macOS and Windows have no slices: Takt reserves memory for running agent sessions when it places jobs, and jobs run in VMs (macOS) or Job Objects (Windows) with their own memory caps.
@@ -68,11 +70,11 @@ macOS and Windows have no slices: Takt reserves memory for running agent session
 takt remove gpubox
 ```
 
-This revokes the machine's token and cancels its running jobs. The worker uninstalls itself the next time it connects.
+This revokes the machine's token and cancels its running jobs. The worker uninstalls itself the next time it connects: its service, Takt's slices, its files and caches, and the containers, images and volumes Takt made in Docker. The base images Takt's builds pulled and Docker's build cache stay, as other projects may use them; `docker image prune -a` and `docker builder prune` remove what nothing uses. On a Mac, Tart and its images in `~/.tart` stay; `takt remove` says so with the command.
 
 ## Networks
 
-The worker's connection is TLS, trusted by the coordinator's pinned key rather than its name or address. Any route works: the LAN, Tailscale, or both. The join line carries every address the coordinator answers at (its `.local` name when it announces one over mDNS, its LAN addresses, and its Tailscale name and address when Tailscale is up), and the worker tries them in order. A Linux server without mDNS (Ubuntu Server has no avahi) can't be reached by its `.local` name, so its join line names its LAN address instead. `TAKT_LINK_HOSTS` on the coordinator overrides that list.
+The worker's connection is TLS, trusted by the coordinator's pinned key rather than its name or address. Any route works: the LAN, Tailscale, or both. The join line carries every address the coordinator answers at (its `.local` name when it announces one over mDNS, its LAN addresses, and its Tailscale name and address when Tailscale is up), and the worker tries them in order. A Linux server without mDNS (Ubuntu Server has no avahi) can't be reached by its `.local` name, so its join line names its LAN address instead. `TAKT_LINK_HOSTS` on the coordinator overrides that list. For a machine that reaches the coordinator another way (an SSH tunnel, a tailnet address the coordinator doesn't list), `takt join-command --host <address>` puts that address first in the line, with the link port unless you give one.
 
 The coordinator listens for workers on port 7743. Open it in the coordinator's firewall for every network its workers use.
 
@@ -82,7 +84,7 @@ Once a machine has joined, `takt run`, `takt status`, `takt wait`, `takt logs`, 
 
 ## Machine states
 
-`takt machines`, `takt status` and the dashboard show each machine as one of:
+`takt status` and the dashboard show each machine as one of:
 
 - **ready**: takes jobs.
 - **getting ready** or **needs setup**: something is still downloading (a Mac's VM images), or something needs a fix, shown with the command to run. What only some jobs need is a note instead, and the machine stays ready for the rest: a Mac's Xcode image downloading, or a KVM host building its Windows image.
@@ -108,7 +110,7 @@ With auto-sleep on, a machine goes to sleep after 30 minutes without jobs, when 
 
 Takt reads a machine's power settings and never changes them. It reads them again at least every 2 minutes, so a fix shows without restarting anything. When the machine can't be woken over the network, or can't suspend without a password, `takt sleep` refuses and prints the commands that fix it. Takt never sleeps the coordinator's machine or a machine that is running jobs.
 
-Wake-on-LAN packets don't cross routers or Tailscale. Another awake machine on the sleeping machine's network sends the packet for the coordinator.
+Wake-on-LAN packets don't cross routers or Tailscale. Another awake machine on the sleeping machine's network sends the packet for the coordinator. A virtual machine (a cloud VM) can't be woken by Wake-on-LAN, so Takt doesn't sleep it and offers no fixes for it, and it never takes a public address for a broadcast address.
 
 ## Interactive mode
 
@@ -125,11 +127,11 @@ It takes effect at once, for the jobs already running too. The scheduler books t
 
 Each job keeps its own weight by its cores and priority inside its slice, so turning Interactive mode off gives jobs that started in it their full share back. A job in place started in Interactive mode also runs at nice 19, and turning Interactive mode on renices the processes of the jobs already running to 19. Turning it off can't renice them back: lowering nice needs a privilege most users don't have, and inside its own scope nice only weighs a job's processes against each other. The worker remembers the mode it last applied and applies it again when it starts, as the runtime weights are gone after a reboot; the coordinator sends it again whenever the worker connects. A worker that isn't connected gets it when it is back; until then the dashboard shows the toggle dashed.
 
-It is on by default for laptops (a machine with a battery, or a MacBook) and off for the rest, until someone sets it. The dashboard has an Interactive toggle on each machine, and `takt machines` marks the machines in Interactive mode with `interactive`. A joined machine can change its own; the coordinator's machine can change any machine's. On macOS, Interactive mode keeps its cores and memory free, and jobs there run in VMs.
+It is on by default for laptops (a machine with a battery, or a MacBook) and off for the rest, until someone sets it. The dashboard has an Interactive toggle on each machine, and `takt status` marks the machines in Interactive mode with `interactive`. A joined machine can change its own; the coordinator's machine can change any machine's. On macOS, Interactive mode keeps its cores and memory free, and jobs there run in VMs.
 
 ### Containers in Interactive mode
 
-Docker starts containers under `system.slice`, outside your user's slices and level with your desktop session, so a container job's own weight only ranks it against other containers. To make container jobs yield too, run this once on each Linux machine, as root (`takt machines`, the dashboard and the worker's log print it with the path of your `takt`):
+Docker starts containers under `system.slice`, outside your user's slices and level with your desktop session, so a container job's own weight only ranks it against other containers. To make container jobs yield too, run this once on each Linux machine, as root (`takt status`, the dashboard and the worker's log print it with the path of your `takt`):
 
 ```sh
 sudo takt machine setup-interactive --user $USER
@@ -137,20 +139,22 @@ sudo takt machine setup-interactive --user $USER
 
 It writes `/etc/systemd/system/takt-containers.slice`, a system slice Takt starts its job containers and their sidecars in (`docker --cgroup-parent`), and `/etc/polkit-1/rules.d/50-takt-containers.rules`, a polkit rule that lets that user change the slice's properties (`systemctl set-property takt-containers.slice`, the `set-property` verb of `org.freedesktop.systemd1.manage-units`, for that one unit and nothing else) without a password. It needs only systemd and polkit, so it is the same on Arch, Fedora, Debian and Ubuntu. Containers started before it ran stay where they are; the next ones start in the slice.
 
-It works with Docker's systemd cgroup driver, the default on current distributions. With the cgroupfs driver, or rootless Docker, containers stay in Docker's own cgroup: `takt machines` notes it, and jobs in place and VMs still yield. Until the setup runs, a container job in Interactive mode still gets Docker's lowest weights, against other containers only. Docker's image builds run inside the Docker daemon itself, so they don't yield either way.
+It works with Docker's systemd cgroup driver, the default on current distributions. With the cgroupfs driver, or rootless Docker, containers stay in Docker's own cgroup: `takt status` notes it, and jobs in place and VMs still yield. Until the setup runs, a container job in Interactive mode still gets Docker's lowest weights, against other containers only. Docker's image builds run inside the Docker daemon itself, so they don't yield either way.
+
+A machine nobody sits at, a virtual machine or a Linux server with no display connected and nobody logged in at its own keyboard, gets none of this mode's setup advice.
 
 ## Use
 
 ```sh
-takt stop-using laptop
-takt use-again laptop
+takt machine set laptop --jobs off
+takt machine set laptop --jobs on
 ```
 
-Turn **Run jobs here** off in the machine's ⋯ menu on the dashboard (or run `takt stop-using`) for a machine you want to yourself for a while: a laptop you take on the road, a Mac you need for a demo. It takes effect at once. Takt stops every job running there, for real (its container, VM or process), and puts each back in the queue as if just submitted: the same job id, priority and sizing, and it counts as neither a failure nor a retry. Its log says "takt: laptop was stopped, so this job went back to the queue", then shows the new run. Another machine with room runs it.
+Turn **Run jobs here** off in the machine's ⋯ menu on the dashboard (or run `takt machine set <machine> --jobs off`) for a machine you want to yourself for a while: a laptop you take on the road, a Mac you need for a demo. It takes effect at once. Takt stops every job running there, for real (its container, VM or process), and puts each back in the queue as if just submitted: the same job id, priority and sizing, and it counts as neither a failure nor a retry. Its log says "takt: laptop was stopped, so this job went back to the queue", then shows the new run. Another machine with room runs it.
 
-Takt runs nothing on a stopped machine, and doesn't put it to sleep or wake it, for queued work or anything else. It stays joined and its stats keep showing; `takt machines` and `takt status` say "stopped since 14:05", and the dashboard shows "not used" on its row. Turning Run jobs here back on (or `takt use-again`) lets Takt run jobs there again.
+Takt runs nothing on a stopped machine, and doesn't put it to sleep or wake it, for queued work or anything else. It stays joined and its stats keep showing; `takt status` says "stopped since 14:05", and the dashboard shows "not used" on its row. Turning Run jobs here back on (or `takt machine set <machine> --jobs on`) lets Takt run jobs there again.
 
-On a joined machine, `takt stop-using` and `takt use-again` with no machine name act on that machine. A joined machine can stop only itself; the coordinator's machine can stop any machine, including itself. On the dashboard, each machine's row keeps only the everyday toggles, Auto-sleep and Interactive; its ⋯ button opens its menu under the row, with Run jobs here and [what it runs](#what-a-machine-runs). Escape or a click outside closes it.
+On a joined machine, `takt machine set --jobs off|on` with no machine name acts on that machine. A joined machine can stop only itself; the coordinator's machine can stop any machine, including itself. On the dashboard, each machine's row keeps only the everyday toggles, Auto-sleep and Interactive; its ⋯ button opens its menu under the row, with Run jobs here and [what it runs](#what-a-machine-runs). Escape or a click outside closes it.
 
 A queued job that only stopped machines could run, such as a `--here` job or one needing a feature only that machine has, says so, for example "waits for build-mac to be used again", and runs once someone uses it again. A stop lasts until someone uses the machine again, through restarts of the coordinator and the machine.
 
@@ -221,6 +225,8 @@ Every hour, and before a job when a disk is short of space, the worker removes w
 
 Takt keeps at least 15% of each disk it writes to free (its cache directory's and Docker's), and what it could remove (job checkouts, project caches, its images and volumes, VM images no longer needed) to at most 25% of that disk. The image registry, git mirrors and the VM images a machine needs don't count toward the 25%, since removing caches wouldn't shrink them. When a disk is past either line, the worker removes more in the same order, least recently used first, and stops once the disk is back within them. It never touches what a running job uses, anything used in the last 3 hours, or Docker images, containers and volumes that aren't Takt's.
 
+The Linux VM a Mac runs container jobs in, and the WSL 2 distro on Windows, are Takt's own, so everything in their Docker counts as Takt's: its build cache goes first (unused for 7 days on every pass, down to the last 3 hours' under pressure), then images and volumes by the same rules, including the base images builds pulled. The worker runs the VM's pass every hour while the VM runs, at once when its last reading of the VM's disk has less than 15% free, and the VM checks again before each job: short, it tidies first, and with less than 5% or 2 GB free after that it refuses the job, which goes back to the queue. `takt status` and the dashboard show the VM's disk (a row says "Linux VM 3% free" while it is short), with how to give it more room. On a Mac, Takt grows the VM's disk by half when it next starts the VM, if the Mac keeps 15% free with it, and grows the VM's filesystem into it; by hand that is `tart stop takt-linux; tart set takt-linux --disk-size <GB>`. On Windows, `wsl --manage takt-linux --resize <size>` (WSL 2.5 or later) raises the distro's limit.
+
 Docker's build cache is shared by every build on the machine, Takt's and yours, so Takt leaves it alone. Only as a last resort, when a disk still has less than 5% free after all of the above, does it prune build cache unused for 7 days, and the event log says it did. A Mac does the same inside its Linux VM while that runs. A Windows machine has no Docker or VM images to tidy: it removes its job checkouts and project caches by the same rules, under `%LOCALAPPDATA%\takt\cache`. A pass that frees more than 5 GB says so in the dashboard's event log. The coordinator's image registry keeps the newest three images of each project, and only the newest when its disk is short.
 
 ## Macs
@@ -247,7 +253,7 @@ takt run --name "myapp: windows tests" --feature windows --cores 4 --mem 8G -- c
 
 ### How a Windows job runs
 
-Each job gets an ephemeral worker, like GitHub's ephemeral runners. The coordinator mints a token good for that one job and asks a KVM host to boot a fresh VM from its Windows image, with a small disc holding the coordinator's Windows build of `takt` and how to reach the coordinator. At boot, the image starts that worker; it dials in over the link (as `win-<job>-r<attempt>`, a name for the link only), and the coordinator runs the job there the way it runs any job: it ships the checkout, starts the job, streams its log and collects its artifacts. The job belongs to the host: status, the dashboard, the event log, `takt logs`, history and sizing show it under the host with a "Windows VM" tag, as macOS VM jobs show under their Mac with "macOS VM" and container jobs in a Mac's Linux VM with "Linux VM", and its reservation counts against the host. The VM's worker is never a machine: not in `takt status`, `takt machines`, the dashboard or `takt capabilities`, never given other work or settings. However the attempt ends (done, failed, cancelled, retried, sent back to the queue), the host destroys the VM and its disk, and the coordinator forgets its worker. A coordinator restart doesn't: the VM's worker dials in again and the coordinator attaches to the job there, as on any machine. Only a job the restart caught before it started in the VM (still booting), or whose VM's worker isn't back within 3 minutes, is lost: its VM goes and the job goes back to the queue. On start the coordinator destroys every job VM that isn't its job's current attempt; each host's reaper does the same for the VMs of attempts its coordinator no longer runs. So every Windows job runs Takt's own Windows code.
+Each job gets an ephemeral worker, like GitHub's ephemeral runners. The coordinator mints a token good for that one job and asks a KVM host to boot a fresh VM from its Windows image, with a small disc holding the coordinator's Windows build of `takt` and how to reach the coordinator. At boot, the image starts that worker; it dials in over the link (as `win-<job>-r<attempt>`, a name for the link only), and the coordinator runs the job there the way it runs any job: it ships the checkout, starts the job, streams its log and collects its artifacts. The job belongs to the host: status, the dashboard, the event log, `takt logs`, history and sizing show it under the host with a "Windows VM" tag, as macOS VM jobs show under their Mac with "macOS VM" and container jobs in a Mac's Linux VM with "Linux VM", and its reservation counts against the host. The VM's worker is never a machine: not in `takt status`, the dashboard or `takt capabilities`, never given other work or settings. However the attempt ends (done, failed, cancelled, retried, sent back to the queue), the host destroys the VM and its disk, and the coordinator forgets its worker. A coordinator restart doesn't: the VM's worker dials in again and the coordinator attaches to the job there, as on any machine. Only a job the restart caught before it started in the VM (still booting), or whose VM's worker isn't back within 3 minutes, is lost: its VM goes and the job goes back to the queue. On start the coordinator destroys every job VM that isn't its job's current attempt; each host's reaper does the same for the VMs of attempts its coordinator no longer runs. So every Windows job runs Takt's own Windows code.
 
 A coordinator without a Windows build in its `bin` directory, or a host whose worker is older, runs the job the earlier way: the host's worker drives the VM over SSH.
 

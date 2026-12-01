@@ -12,9 +12,16 @@ import (
 	"time"
 )
 
-// Detect reports whether this Linux machine can sleep and be woken.
+// Detect reports whether this Linux machine can sleep and be woken. A
+// virtual machine can't be woken by a magic packet: it says so, with no
+// fixes for a network card or a sleep permission it doesn't need.
 func Detect() *Info {
 	info := &Info{}
+	if virt := Virtual(); virt != "" {
+		info.Virtual = virt
+		info.Reason = CloudVMReason
+		return info
+	}
 	ifname := defaultRouteIface()
 	if ifname == "" {
 		info.Reason = "no default route"
@@ -51,6 +58,12 @@ func detectLinuxWake(info *Info, ifname string) {
 	_, lookErr := exec.LookPath("ethtool")
 	haveEthtool := lookErr == nil
 	if out, err := exec.CommandContext(ctx, "ethtool", ifname).Output(); err == nil {
+		if can, said := EthtoolSupportsMagic(string(out)); said && !can {
+			// No setting turns it on: nothing to offer but another card.
+			info.Reason = ifname + "'s network card can't wake the machine (it supports no Wake-on-LAN)"
+			info.Fix = "connect it with an Ethernet card that supports Wake-on-LAN"
+			return
+		}
 		magic, known = EthtoolMagic(string(out))
 	}
 	conn := ""
@@ -108,6 +121,25 @@ func defaultRouteIface() string {
 		if len(fields) > 2 && fields[1] == "00000000" && fields[0] != "lo" {
 			return fields[0]
 		}
+	}
+	return ""
+}
+
+// Virtual names the hypervisor when this machine is a virtual machine
+// (systemd-detect-virt --vm: kvm, vmware, microsoft, xen...), else "".
+// Without systemd-detect-virt, the CPU's hypervisor flag says it.
+func Virtual() string {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "systemd-detect-virt", "--vm").Output()
+	if v := strings.TrimSpace(string(out)); err == nil && v != "" && v != "none" {
+		return v
+	}
+	if _, err := exec.LookPath("systemd-detect-virt"); err == nil {
+		return "" // it answered none
+	}
+	if data, err := os.ReadFile("/proc/cpuinfo"); err == nil && CPUInfoHypervisor(string(data)) {
+		return "vm"
 	}
 	return ""
 }
