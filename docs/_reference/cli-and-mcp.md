@@ -18,6 +18,12 @@ takt setup
 Sets up this machine as the coordinator: installs and starts the coordinator user service (`systemd --user` on Linux, `launchd` on macOS), sets up the protected `takt.slice` slices on Linux, installs the agent skill, and prints the MCP commands for Claude Code and Codex.
 
 ```sh
+takt uninstall
+```
+
+Removes Takt from this machine: its services, files, agent skills and program on Linux and macOS; on Windows it prints the PowerShell line that does. See [Uninstall](/install-and-quickstart/#5-uninstall).
+
+```sh
 takt init
 ```
 

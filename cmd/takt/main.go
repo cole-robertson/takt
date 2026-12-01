@@ -44,6 +44,8 @@ func main() {
 		runProjectInit(args)
 	case "setup":
 		runMachineSetup(args)
+	case "uninstall":
+		runUninstall(args)
 	case "machines":
 		runMachines(stateDir)
 	case "capabilities":
@@ -171,6 +173,7 @@ Set up:
   takt setup                   Make this machine the coordinator
   takt join-command [--windows]  Print the line that joins another machine
   takt init                    Say how Takt runs this repo; write takt.yml
+  takt uninstall               Remove Takt from this machine
 
 Jobs:
   takt run [flags] -- <cmd>    Run a command, print its log, exit with its code
@@ -332,6 +335,33 @@ func setupWindows(dir string) {
 		return
 	}
 	fmt.Printf("\nRun this machine's worker at each logon: in PowerShell (not as administrator), run\n\n  %s\n", install.WindowsWorkerTask(dir))
+}
+
+// runUninstall removes Takt from this machine; on Windows it prints the
+// PowerShell line that does, as takt setup prints the ones that set it up.
+func runUninstall(args []string) {
+	if len(args) > 0 {
+		fatal(fmt.Errorf("usage: takt uninstall (removes Takt's services, files and program from this machine)"))
+	}
+	exe, _ := os.Executable()
+	if runtime.GOOS == "windows" {
+		home, _ := os.UserHomeDir()
+		fmt.Printf("In PowerShell (not as administrator), run this to remove Takt from this machine:\n\n  %s\n\n", install.WindowsUninstallLine(os.Getenv("LOCALAPPDATA"), os.Getenv("APPDATA"), home))
+		fmt.Println("A coordinator forgets a machine with takt remove <machine>; this one goes offline until then.")
+		return
+	}
+	stateDir := coord.DefaultStateDir()
+	removed, notes, err := install.Uninstall(exe, func() bool { return coordinatorRuns(stateDir) })
+	if err != nil {
+		fatal(err)
+	}
+	for _, p := range removed {
+		fmt.Println("takt: removed " + p)
+	}
+	for _, n := range notes {
+		fmt.Println("takt: " + n)
+	}
+	fmt.Println("takt: Takt is gone from this machine. If it was a worker of another machine's coordinator, takt remove <machine> there forgets it.")
 }
 
 // coordinatorRuns says whether a coordinator answers on this machine.

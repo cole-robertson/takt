@@ -126,3 +126,11 @@ takt skill install --agents claude,codex,cursor
 ```
 
 Every MCP tool description says: *Takt queues work across your machines; it never vetoes a task.* Agents submit heavy builds and tests instead of running them in their session, or skipping them when a machine is busy.
+
+## 5. Uninstall
+
+```sh
+takt uninstall
+```
+
+On Linux and macOS it stops and removes the coordinator's and the worker's services (and on Linux the `takt.slice` slices), Takt's state, caches and config, the agent skills `takt setup` installed, and `takt` itself when it lives in your home (a package manager's `takt` is the package manager's to remove). A `takt serve` you started yourself must stop first; it says so. On Windows it prints the PowerShell line that removes the Scheduled Tasks, `%LOCALAPPDATA%\takt`, `%APPDATA%\takt`, the skills and the PATH entry, since `takt.exe` touches no Scheduled Task itself. A coordinator forgets a machine with `takt remove <machine>`, which also uninstalls that machine's worker when it next connects.
