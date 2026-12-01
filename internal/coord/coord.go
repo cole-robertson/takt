@@ -1416,6 +1416,7 @@ func (c *Coordinator) handleInfraFailure(j model.Job, m model.Machine, reason st
 
 	if j.Retries < 1 {
 		j.TriedMachines = append(j.TriedMachines, m.Name)
+		j.TriedAt = now
 		// Only requeue for retry elsewhere if another online machine can statically fit this job.
 		hasAlternative := false
 		if machines, merr := c.store.ListMachines(); merr == nil {
@@ -2112,6 +2113,8 @@ func shortState(r sched.Refusal) string {
 		return "starting"
 	case strings.HasPrefix(s, "already tried"):
 		return "failed there once"
+	case strings.HasPrefix(s, "runs ") && strings.Contains(s, "Windows VMs already"):
+		return fmt.Sprintf("at its %d Windows VMs", sched.MaxWindowsVMs)
 	case r.Busy:
 		return "full"
 	case r.Need != "":
