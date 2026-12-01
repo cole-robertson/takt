@@ -135,22 +135,30 @@ func ensureLinuxVMRunning(ctx context.Context, out io.Writer, canary bool) error
 	}
 	if !linuxVMAnswers(ctx) {
 		growLinuxVMDisk(ctx, out)
-		fmt.Fprintln(out, "takt: starting the Linux VM")
-		if err := startLinuxVMAgent(); err != nil {
+		if err := bootLinuxVM(ctx, out); err != nil {
 			return err
-		}
-		deadline := time.Now().Add(4 * time.Minute)
-		for !linuxVMAnswers(ctx) {
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			if time.Now().After(deadline) {
-				return fmt.Errorf("the VM didn't answer within 4 minutes")
-			}
-			time.Sleep(2 * time.Second)
 		}
 	}
 	return provisionLinuxVM(ctx, out, canary)
+}
+
+// bootLinuxVM starts the stopped VM and waits until it answers.
+func bootLinuxVM(ctx context.Context, out io.Writer) error {
+	fmt.Fprintln(out, "takt: starting the Linux VM")
+	if err := startLinuxVMAgent(); err != nil {
+		return err
+	}
+	deadline := time.Now().Add(4 * time.Minute)
+	for !linuxVMAnswers(ctx) {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("the VM didn't answer within 4 minutes")
+		}
+		time.Sleep(2 * time.Second)
+	}
+	return nil
 }
 
 // growLinuxVMDisk gives the stopped VM a bigger disk when its last reading
@@ -158,25 +166,190 @@ func ensureLinuxVMRunning(ctx context.Context, out io.Writer, canary bool) error
 // with it (Tart only grows a disk, and only while the VM is stopped). The
 // provisioning grows the VM's filesystem into it as the VM boots.
 func growLinuxVMDisk(ctx context.Context, out io.Writer) {
-	d, ok := loadVMDisk()
-	if !ok || !vmDiskShort(d) {
+	cur, to, ok := vmDiskGrowTarget(ctx, out)
+	if !ok {
 		return
 	}
-	cur := tartDiskGB(ctx)
-	macFree, macSize, _, okMac := statDisk(tartHome())
-	if cur <= 0 || !okMac {
-		return
-	}
-	to := planVMDiskGrowth(cur, macFree, macSize)
-	if to <= cur {
-		fmt.Fprintf(out, "takt: the Linux VM's disk is short (%d%% free), and this Mac hasn't the room to grow it\n", d.FreePercent())
-		return
-	}
-	if _, err := tart(ctx, "set", LinuxVMName, "--disk-size", fmt.Sprint(to)); err != nil {
+	if err := vmOps.setDisk(ctx, to); err != nil {
 		fmt.Fprintf(out, "takt: growing the Linux VM's disk to %d GB: %v\n", to, err)
 		return
 	}
-	fmt.Fprintf(out, "takt: grew the Linux VM's disk from %d GB to %d GB (it had %d%% free)\n", cur, to, d.FreePercent())
+	vmDiskGrown(ctx, out, cur, to)
+}
+
+// vmDiskGrowTarget is the size to grow the VM's disk to, from cur GB: ok
+// when its last reading is short, was taken since the disk last grew (one
+// from before still counts the old size), and the Mac has the room.
+func vmDiskGrowTarget(ctx context.Context, out io.Writer) (cur, to int, ok bool) {
+	d, have := loadVMDisk()
+	if !have || !vmDiskShort(d) || !d.At.After(lastVMDiskGrowth()) {
+		return 0, 0, false
+	}
+	cur = vmOps.diskGB(ctx)
+	macFree, macSize, okMac := vmOps.hostDisk()
+	if cur <= 0 || !okMac {
+		return 0, 0, false
+	}
+	if to = planVMDiskGrowth(cur, macFree, macSize); to <= cur {
+		fmt.Fprintf(out, "takt: the Linux VM's disk is short (%d%% free), and this Mac hasn't the room to grow it\n", d.FreePercent())
+		return 0, 0, false
+	}
+	return cur, to, true
+}
+
+// vmDiskGrown records that the VM's disk grew, and says so in the log and
+// the coordinator's event log.
+func vmDiskGrown(ctx context.Context, out io.Writer, from, to int) {
+	p := filepath.Join(linuxVMStateDir(), "disk-grown")
+	_ = os.MkdirAll(filepath.Dir(p), 0o755)
+	_ = os.WriteFile(p, []byte(time.Now().Format(time.RFC3339Nano)), 0o644)
+	tartDiskCache.Lock()
+	tartDiskCache.at = time.Time{} // the probe asks Tart again
+	tartDiskCache.Unlock()
+	fmt.Fprintf(out, "takt: grew the Linux VM's disk from %d GB to %d GB\n", from, to)
+	if ReportEvent != nil {
+		_ = ReportEvent(ctx, "disk", fmt.Sprintf("grew the Linux VM's disk on %s from %d GB to %d GB", tidyMachineName(), from, to))
+	}
+}
+
+// lastVMDiskGrowth is when Takt last grew the VM's disk, or the zero time.
+func lastVMDiskGrowth() time.Time {
+	b, err := os.ReadFile(filepath.Join(linuxVMStateDir(), "disk-grown"))
+	if err != nil {
+		return time.Time{}
+	}
+	t, _ := time.Parse(time.RFC3339Nano, strings.TrimSpace(string(b)))
+	return t
+}
+
+// linuxVMOps is what growing the running VM's disk does to the VM and
+// asks of the Mac; tests replace it.
+type linuxVMOps struct {
+	running  func(ctx context.Context) bool
+	diskGB   func(ctx context.Context) int
+	hostDisk func() (free, size uint64, ok bool)
+	stop     func(ctx context.Context) error
+	setDisk  func(ctx context.Context, gb int) error
+	boot     func(ctx context.Context, out io.Writer) error
+	read     func(ctx context.Context) (free, size uint64, err error)
+}
+
+var vmOps = linuxVMOps{
+	running: linuxVMRunning,
+	diskGB:  tartDiskGB,
+	hostDisk: func() (uint64, uint64, bool) {
+		free, size, _, ok := statDisk(tartHome())
+		return free, size, ok
+	},
+	stop: stopLinuxVMForGrowth,
+	setDisk: func(ctx context.Context, gb int) error {
+		_, err := tart(ctx, "set", LinuxVMName, "--disk-size", fmt.Sprint(gb))
+		return err
+	},
+	boot: func(ctx context.Context, out io.Writer) error {
+		if err := bootLinuxVM(ctx, out); err != nil {
+			return err
+		}
+		return provisionLinuxVM(ctx, out, false) // grows the filesystem into the new space
+	},
+	read: readVMDiskNow,
+}
+
+// growRunningLinuxVMDisk grows the running VM's disk when its reading is
+// still short after a pass and the Mac has the room, rather than waiting
+// for the VM to stop on its own, which it rarely does on a busy Mac. Only
+// with no job in the VM: it stops the VM, grows its disk and starts it
+// again, and the provisioning grows its filesystem as it boots. Meanwhile
+// the probe says the VM is growing its disk, so the coordinator places no
+// container job here, and one sent anyway waits for the boot lock.
+func growRunningLinuxVMDisk(ctx context.Context, out io.Writer) {
+	unlock := lockFile(filepath.Join(linuxVMStateDir(), "boot.lock"))
+	defer unlock()
+	if !vmOps.running(ctx) {
+		return // stopped: it grows as it next starts (growLinuxVMDisk)
+	}
+	cur, to, ok := vmDiskGrowTarget(ctx, out)
+	if !ok {
+		return
+	}
+	// Under the boot lock: a job marks itself before it takes the lock, so
+	// one that comes now waits for the VM to be back.
+	if linuxVMJobRunning() {
+		fmt.Fprintf(out, "takt: the Linux VM's disk is short; Takt grows it to %d GB once no job runs in it\n", to)
+		return
+	}
+	state := filepath.Join(linuxVMStateDir(), "growing.json")
+	b, _ := json.Marshal(vmDiskGrowth{From: cur, To: to, PID: os.Getpid(), At: time.Now()})
+	if err := os.WriteFile(state, b, 0o644); err != nil {
+		return
+	}
+	defer os.Remove(state)
+	// The idle check leaves the VM alone while it grows.
+	mark := filepath.Join(linuxVMStateDir(), "jobs", "disk-grow")
+	_ = os.MkdirAll(filepath.Dir(mark), 0o755)
+	_ = os.WriteFile(mark, []byte(fmt.Sprint(os.Getpid())), 0o644)
+	defer os.Remove(mark)
+	fmt.Fprintf(out, "takt: stopping the Linux VM to grow its disk from %d GB to %d GB\n", cur, to)
+	if err := vmOps.stop(ctx); err != nil {
+		fmt.Fprintf(out, "takt: stopping the Linux VM: %v\n", err)
+	} else if err := vmOps.setDisk(ctx, to); err != nil {
+		fmt.Fprintf(out, "takt: growing the Linux VM's disk to %d GB: %v\n", to, err)
+	} else {
+		vmDiskGrown(ctx, out, cur, to)
+	}
+	if err := vmOps.boot(ctx, out); err != nil {
+		fmt.Fprintf(out, "takt: starting the Linux VM again: %v\n", err)
+		return
+	}
+	if free, size, err := vmOps.read(ctx); err == nil {
+		saveVMDisk(free, size)
+	}
+}
+
+// linuxVMJobRunning says whether a job (or a pass) runs in the VM now.
+func linuxVMJobRunning() bool {
+	entries, _ := os.ReadDir(filepath.Join(linuxVMStateDir(), "jobs"))
+	for _, e := range entries {
+		if markerAlive(filepath.Join(linuxVMStateDir(), "jobs", e.Name())) {
+			return true
+		}
+	}
+	return false
+}
+
+// loadVMDiskGrowing is the growth under way, when the process doing it
+// still runs.
+func loadVMDiskGrowing() (vmDiskGrowth, bool) {
+	b, err := os.ReadFile(filepath.Join(linuxVMStateDir(), "growing.json"))
+	if err != nil {
+		return vmDiskGrowth{}, false
+	}
+	var g vmDiskGrowth
+	if json.Unmarshal(b, &g) != nil || g.PID <= 0 || g.To <= 0 || syscall.Kill(g.PID, 0) != nil {
+		return vmDiskGrowth{}, false
+	}
+	return g, true
+}
+
+// stopLinuxVMForGrowth stops the VM and waits until Tart says it stopped,
+// since Tart grows only a stopped VM's disk.
+func stopLinuxVMForGrowth(ctx context.Context) error {
+	_, _ = tart(ctx, "stop", LinuxVMName) // a clean shutdown first
+	stopLinuxVM()
+	deadline := time.Now().Add(2 * time.Minute)
+	for {
+		out, err := tart(ctx, "get", LinuxVMName, "--format", "json")
+		if err == nil && !parseTartGet(out).Running {
+			return nil
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("the VM didn't stop within 2 minutes")
+		}
+		time.Sleep(2 * time.Second)
+	}
 }
 
 // grownDiskGB is the size a VM disk of cur GB grows to: half again, in
@@ -203,18 +376,20 @@ func tartDiskGB(ctx context.Context) int {
 	if err != nil {
 		return 0
 	}
-	return parseTartDiskGB(out)
+	return parseTartGet(out).Disk
 }
 
-// parseTartDiskGB reads `tart get <vm> --format json`: its "Disk" in GB.
-func parseTartDiskGB(out string) int {
-	var v struct {
-		Disk int `json:"Disk"`
-	}
-	if json.Unmarshal([]byte(out), &v) != nil {
-		return 0
-	}
-	return v.Disk
+// tartVM is what `tart get <vm> --format json` says of a VM: its disk in
+// GB as set, and whether it runs.
+type tartVM struct {
+	Disk    int  `json:"Disk"`
+	Running bool `json:"Running"`
+}
+
+func parseTartGet(out string) tartVM {
+	var v tartVM
+	_ = json.Unmarshal([]byte(out), &v)
+	return v
 }
 
 func linuxVMAnswers(ctx context.Context) bool {
@@ -364,7 +539,10 @@ root=$(findmnt -no SOURCE / 2>/dev/null || true)
 if [ -n "$root" ] && [ "$(findmnt -no FSTYPE / 2>/dev/null || true)" = ext4 ] && command -v growpart >/dev/null; then
   part=/sys/class/block/$(basename "$root")
   if [ -f "$part/partition" ]; then
-    sudo growpart "/dev/$(basename "$(readlink -f "$part/..")")" "$(cat "$part/partition")" >/dev/null 2>&1 && sudo resize2fs "$root" >/dev/null 2>&1 || true
+    # growpart says NOCHANGE once the partition fills the disk (cloud-init
+    # may have grown it at boot); resize2fs then still fills the partition.
+    sudo growpart "/dev/$(basename "$(readlink -f "$part/..")")" "$(cat "$part/partition")" >/dev/null 2>&1 || true
+    sudo resize2fs "$root" >/dev/null 2>&1 || true
   fi
 fi
 sudo systemctl start docker

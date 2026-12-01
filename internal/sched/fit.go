@@ -250,7 +250,14 @@ func FeaturesFit(m model.Machine, n model.Needs) bool {
 	return r == Refusal{} || r.Busy
 }
 
+// VMDiskGrowingState is why a container job waits while its Mac has its
+// Linux VM stopped to grow the VM's disk, a minute or two.
+const VMDiskGrowingState = "Linux VM is growing its disk"
+
 func refuseNow(m model.Machine, u Usage, j model.Job, n model.Needs) Refusal {
+	if InDockerVM(m, j) && m.VMDiskGrowing() {
+		return Refusal{State: VMDiskGrowingState, Busy: true}
+	}
 	if takesOnlyMacJobs(m) && isMacVMJob(j) && u.MacJobs >= MaxMacVMs {
 		return Refusal{State: "runs two macOS VMs already, the most Apple allows", Busy: true}
 	}

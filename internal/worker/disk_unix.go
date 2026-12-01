@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -904,23 +905,78 @@ func readVMDiskNow(ctx context.Context) (free, size uint64, err error) {
 	return free, size, nil
 }
 
-// vmDiskGrowFix says how to give the Mac's Linux VM a bigger disk. Takt
-// does it by itself when the VM next starts while the Mac has room
-// (growLinuxVMDisk); this is the command for when it hasn't.
-func vmDiskGrowFix(d model.VMDisk) string {
-	if runtime.GOOS != "darwin" {
-		return ""
+// vmDiskGrowPlan says what happens to the Mac's short Linux VM disk: Takt
+// grows it by itself while the Mac has the room (growRunningLinuxVMDisk),
+// and only when it hasn't does the note give the command.
+func vmDiskGrowPlan(d model.VMDisk) vmGrowPlan {
+	// A reading from before Takt last grew it still counts the old size.
+	if runtime.GOOS != "darwin" || !vmDiskShort(d) || !d.At.After(lastVMDiskGrowth()) {
+		return vmGrowPlan{}
 	}
-	return fmt.Sprintf("tart stop %s; tart set %s --disk-size %d", LinuxVMName, LinuxVMName, grownDiskGB(int((d.SizeBytes+(1<<30)-1)>>30)))
+	cur := cachedTartDiskGB()
+	if cur <= 0 { // Tart can't say: the filesystem's size, which is a little less
+		cur = int((d.SizeBytes + 1e9 - 1) / 1e9)
+	}
+	free, size, ok := vmOps.hostDisk()
+	account := ""
+	if sys, isSys := paths.SystemInstall(); isSys {
+		account = sys.Account
+	}
+	return vmDiskGrowPlanFor(cur, free, size, ok, tartBin(), account)
+}
+
+// vmDiskGrowPlanFor plans growing a VM disk of cur GB on a Mac with
+// hostFree of hostSize bytes free (hostOK when it could tell). The command
+// names Tart by its path (bin), which a plain shell or ssh's PATH often
+// lacks, and runs as Takt's account on a system install, whose Tart has
+// the VM.
+func vmDiskGrowPlanFor(cur int, hostFree, hostSize uint64, hostOK bool, bin, account string) vmGrowPlan {
+	if hostOK {
+		if to := planVMDiskGrowth(cur, hostFree, hostSize); to > cur {
+			return vmGrowPlan{From: cur, To: to}
+		}
+	}
+	t := "tart"
+	if bin != "" {
+		t = shellQuote(bin)
+	}
+	if account != "" {
+		t = "sudo -u " + account + " -H " + t
+	}
+	return vmGrowPlan{
+		Fix: fmt.Sprintf("%s stop %s; %s set %s --disk-size %d", t, LinuxVMName, t, LinuxVMName, grownDiskGB(cur)),
+		Why: fmt.Sprintf("; this Mac hasn't the room to grow it and keep %d%% of its own disk free: make room on the Mac, then", keepFreePercent),
+	}
+}
+
+var tartDiskCache struct {
+	sync.Mutex
+	gb int
+	at time.Time
+}
+
+// cachedTartDiskGB is the VM's disk size as Tart set it, asked at most
+// every vmDiskStale, for the probe.
+func cachedTartDiskGB() int {
+	tartDiskCache.Lock()
+	defer tartDiskCache.Unlock()
+	if time.Since(tartDiskCache.at) > vmDiskStale {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		tartDiskCache.gb, tartDiskCache.at = vmOps.diskGB(ctx), time.Now()
+		cancel()
+	}
+	return tartDiskCache.gb
 }
 
 // tidyElsewhere tidies what this machine runs jobs in besides itself: a
-// Mac's Linux VM.
+// Mac's Linux VM, whose disk Takt grows when it is still short after that.
 func tidyElsewhere(ctx context.Context, log io.Writer) tidyReport {
 	if runtime.GOOS != "darwin" {
 		return tidyReport{}
 	}
-	return tidyInLinuxVM(ctx, log)
+	rep := tidyInLinuxVM(ctx, log)
+	growRunningLinuxVMDisk(ctx, log)
+	return rep
 }
 
 // dockerDiskShort says whether Docker's disk has less than keepFreePercent free.
