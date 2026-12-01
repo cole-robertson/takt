@@ -1447,6 +1447,8 @@ function notUsedTag(m) {
 }
 // What a machine runs besides containers, as its capabilities say, with a
 // line on what each does.
+// Why a machine can show more cores reserved than it has.
+const overcommitNote = 'More reserved than it has: Takt lets jobs share cores while the CPU is less than 85% busy';
 const capNotes = {
   windows_vms: [`Windows jobs, each in a fresh VM. It keeps a 25 GB Windows image; turning this off deletes it`, `Turn on to run Windows jobs here, each in a fresh VM; it first gets the 25 GB Windows image`],
   macos_vms: [`macOS jobs, each in a fresh VM`, `Takt sends this Mac no macOS jobs and downloads no macOS images`],
@@ -2009,7 +2011,7 @@ function renderAlloc(m, rows) {
   return `
     <span class="alloc-lbl">CPU</span>
     <div class="strip" aria-label="cores reserved by job">${a.coreSegs}</div>
-    <span class="alloc-cap"><strong>${a.resCores}</strong> / ${m.cores || 0} cores reserved</span>
+    <span class="alloc-cap"${a.resCores > (m.cores || 0) ? ` title="${esc(overcommitNote)}"` : ''}><strong>${a.resCores}</strong> / ${m.cores || 0} cores reserved${a.resCores > (m.cores || 0) ? ' · sharing idle CPU' : ''}</span>
     <span class="alloc-lbl">MEM</span>
     <div class="strip" aria-label="memory reserved by job">${a.memSegs}</div>
     <span class="alloc-cap"><strong>${fmtMem(a.resMem)}</strong> / ${fmtMem(m.mem_total_mb)} reserved</span>`;
@@ -2287,7 +2289,7 @@ function renderCompact(running, machines, nowMs) {
     const usedTag = machineState(m).paused ? notUsedTag(m) : '';
     return `<div class="c-mrow" data-machine="${esc(m.name)}" data-group="${machineGroup(m)}" tabindex="0" aria-label="${esc(machineLabel(m))}: Alt+Up or Alt+Down moves it">
       <div class="c-id"><span class="dot ${dotClass}"></span><span class="c-name">${esc(machineLabel(m))}</span>${stateTag}${usedTag}${machineCtls(m)}</div>
-      <div class="c-bar"><span class="alloc-lbl">CPU</span><div class="strip" aria-label="cores reserved by job">${a.coreSegs}</div><span class="alloc-cap" title="${a.resCores} of ${m.cores || 0} cores reserved"><strong>${a.resCores}</strong>/${m.cores || 0}</span></div>
+      <div class="c-bar"><span class="alloc-lbl">CPU</span><div class="strip" aria-label="cores reserved by job">${a.coreSegs}</div><span class="alloc-cap" title="${a.resCores} of ${m.cores || 0} cores reserved${a.resCores > (m.cores || 0) ? '. ' + overcommitNote : ''}"><strong>${a.resCores}</strong>/${m.cores || 0}</span></div>
       <div class="c-bar"><span class="alloc-lbl">MEM</span><div class="strip" aria-label="memory reserved by job">${a.memSegs}</div><span class="alloc-cap" title="${fmtMem(a.resMem)} of ${fmtMem(m.mem_total_mb)} reserved"><strong>${fmtMem(a.resMem)}</strong>/${fmtMem(m.mem_total_mb)}</span></div>
       <div class="c-count">${count}</div>
       ${menu ? `<div class="c-power">${menu}</div>` : ''}
