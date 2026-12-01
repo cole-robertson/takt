@@ -114,7 +114,7 @@ func minGrant(cores int) int {
 // what the job asks can still run it.
 func refuseStatic(m model.Machine, j model.Job, n model.Needs, now time.Time) Refusal {
 	switch {
-	case m.Paused():
+	case StoppedFor(m, j):
 		return Refusal{State: "stopped since " + SinceClock(m.PausedSince, now) + "; it runs jobs once someone uses it again"}
 	case m.EphemeralJob != "":
 		return Refusal{State: "a Windows job's own VM"} // it runs that job only, never one placed there
@@ -179,6 +179,20 @@ func refuseStatic(m model.Machine, j model.Job, n model.Needs, now time.Time) Re
 		return Refusal{State: fmt.Sprintf("has %s GPU memory in all", fmtGB(total)), Need: fmtGB(n.GPUMemMB)}
 	}
 	return Refusal{}
+}
+
+// StoppedFor says whether m, not used (Run jobs here off), turns j away. It
+// takes only a job sent to it by name (takt run --machine) from the
+// coordinator's machine: whoever sits there tests the machine before using
+// it for the fleet.
+func StoppedFor(m model.Machine, j model.Job) bool {
+	return m.Paused() && !PinnedFromCoordinator(m, j)
+}
+
+// PinnedFromCoordinator says whether j was sent to m by name (takt run
+// --machine) from the coordinator's own machine, over its socket.
+func PinnedFromCoordinator(m model.Machine, j model.Job) bool {
+	return j.PinMachine != "" && j.Submitter == "" && !j.Here && m.HasFeature("on:"+j.PinMachine)
 }
 
 // refuseFeatures says which of the features n asks for m lacks. A Mac that

@@ -36,11 +36,13 @@ takt serve [--web 127.0.0.1:7742] [--link :7743]
 Runs the coordinator in the foreground: the Unix socket for the CLI and MCP, the dashboard on `--web`, and the port workers dial in on (`--link`). `TAKT_STATE_DIR` moves its state and `TAKT_CACHE_DIR` its registry (see [Files](#files)).
 
 ```sh
-takt join-command
+takt join-command [--windows] [--not-used] [--host <address>]
 takt remove <machine>
 ```
 
-`takt join-command` prints a one-line installer with a fresh token, for Linux and macOS and, in PowerShell, for Windows (`--windows` prints only that one); run it on a machine to join it. `takt remove` revokes a machine's token and cancels its running jobs; its worker uninstalls itself when it next connects. See [Machines](/machines/).
+`takt join-command` prints a one-line installer with a fresh token, for Linux and macOS and, in PowerShell, for Windows (`--windows` prints only that one); run it on a machine to join it. Add `--name <name>` at the end of the sh line (`-Name <name>` in PowerShell) to choose the machine's name. `--not-used` joins the machine with Run jobs here off, set in the same step that first records it, so no fleet job lands there before you test it with `takt run --machine`. `--host` puts a coordinator address first, for a tunnel or a tailnet: the line fetches the installer from it and the worker tries it first (`--host 100.64.0.7`, or with a port, `--host tunnel.example:443`).
+
+`takt remove` revokes a machine's token and cancels its running jobs. Its worker uninstalls itself when it next connects: its service, Takt's slices, files and caches, and the containers, images and volumes Takt made in Docker. It keeps the base images Takt's builds pulled and Docker's build cache, which other projects may share (`docker image prune -a` and `docker builder prune` remove what nothing uses), and on a Mac, Tart and its images in `~/.tart`. See [Machines](/machines/).
 
 ```sh
 takt machines
@@ -66,7 +68,7 @@ windows        available: win
 rocm           unavailable: no machine has an AMD GPU that ROCm supports
 ```
 
-`--json` prints what the MCP `capabilities` tool returns. A job that asks for features no machine can ever have (on its own or together) is refused at submit with the reason. One that a setting would let run waits, and its wait reason names the setting and the command (`needs darwin: macOS VMs are off on mini (takt machine set mini --macos on)`).
+`--json` prints what the MCP `capabilities` tool returns. A job that asks for features no machine can ever have (on its own or together) is refused at submit with the reason, and so is one that asks for more memory than any machine that can run it will ever give one job: its RAM less the memory Takt keeps free there (5% of it, 512 MB to 2 GB, or 4 GB in Interactive mode), the same numbers the dashboard and placement use, or a Docker VM's memory. One that a setting would let run waits, and its wait reason names the setting and the command (`needs darwin: macOS VMs are off on mini (takt machine set mini --macos on)`).
 
 ```sh
 takt sleep <machine>
@@ -146,6 +148,7 @@ If the coordinator can't be reached, `takt run` runs the command on this machine
 | `--gpu-mem` | `0` | GPU memory in MB |
 | `--feature` | none | What the job needs, comma-separated, never a machine: `darwin` (a fresh macOS VM), `xcode`, `ios-simulator`, `windows` (a Windows machine, or a fresh Windows 11 VM; the command goes to `cmd.exe` as it is), `arm64`, `amd64`, or a GPU capability (`cuda`, `nvenc`, `vaapi`, `vulkan`, `opengl`, `rocm`, `metal`; plain `gpu` still means `cuda`, with a note). A machine name is refused |
 | `--here` | off | Run on this machine, in the working directory as it is, capped at `--mem`. Only for this machine's running services (a dev server, the local database, a browser against the local app) or attached devices |
+| `--machine` | none | Run on this machine only, to test it. A machine that is not used (Run jobs here off) takes such a job only from the coordinator's machine; from anywhere else it is refused with what to do. Jobs otherwise say what they need, never a machine |
 | `--cwd` | current directory | The directory to run from |
 | `--env` | none | A plain environment variable, `NAME` or `NAME=VALUE` (repeatable). Secrets go in `takt.yml` |
 | `--artifact` | none | A path or glob to copy back to the working directory after the job (repeatable) |

@@ -587,6 +587,9 @@ func (c *Coordinator) Submit(j model.Job) (model.Job, error) {
 		j.DedupeKey = hex.EncodeToString(sum[:8])
 	}
 	if machines, err := c.store.ListMachines(); err == nil {
+		if err := refusePin(machines, j); err != nil {
+			return j, err
+		}
 		// A job nothing can ever run is refused, not queued forever.
 		if why := RefuseImpossible(machines, j); why != "" {
 			return j, errors.New(why)
@@ -1550,8 +1553,17 @@ func (c *Coordinator) addRoutes(mux *http.ServeMux, remote bool) {
 		writeJSON(w, ms, err)
 	}))
 	mux.HandleFunc("POST /join-command", withVersion(admin(func(w http.ResponseWriter, r *http.Request) {
-		lines, err := c.JoinCommand()
-		writeJSON(w, map[string]any{"line": lines.Sh, "windows_line": lines.PowerShell, "hosts": linkHosts()}, err)
+		var opts JoinOptions
+		if r.ContentLength != 0 {
+			if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&opts); err != nil && !errors.Is(err, io.EOF) {
+				http.Error(w, err.Error(), 400)
+				return
+			}
+		}
+		lines, err := c.JoinCommand(opts)
+		// not_used and host echo what the line does, so a client can tell
+		// a coordinator from before them, which ignores both.
+		writeJSON(w, map[string]any{"line": lines.Sh, "windows_line": lines.PowerShell, "hosts": joinHosts(opts), "not_used": opts.NotUsed, "host": opts.Host}, err)
 	})))
 	mux.HandleFunc("POST /join-self", withVersion(admin(func(w http.ResponseWriter, r *http.Request) {
 		cfg, err := c.joinSelf(r.URL.Query().Get("name"))

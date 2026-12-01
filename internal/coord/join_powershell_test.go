@@ -38,7 +38,7 @@ func TestWindowsJoinLinePinsTheCoordinatorsKey(t *testing.T) {
 		t.Fatalf("pin %s, from parts %s (hash %s)", pin, got, hash)
 	}
 
-	lines, tok, err := c.joinLine()
+	lines, tok, err := c.joinLine(JoinOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

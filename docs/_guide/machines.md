@@ -31,7 +31,9 @@ Run that line on the machine you want to add. You can paste it in a terminal the
 - installs Tart on a Mac,
 - installs the worker as a service and joins.
 
-The download is pinned to the coordinator's key, so the line only works against your coordinator. Running it twice changes nothing. A token that nobody uses expires after a day.
+The download is pinned to the coordinator's key, so the line only works against your coordinator. Running it twice changes nothing. A token that nobody uses expires after a day. Add `--name <name>` at the end of the line to choose the machine's name.
+
+To try a new machine before it takes the fleet's jobs (a cloud VM, say), print the line with `takt join-command --not-used`. The machine joins with Run jobs here off, set in the same step that first records it, so no queued job lands there first. Test it with `takt run --machine <name> -- <command>` from the coordinator's machine, then turn Run jobs here on (`takt use-again <name>`, or its ⋯ menu).
 
 Linux and macOS machines can join. A Linux worker needs Docker with Compose and buildx that its user can use:
 
@@ -57,7 +59,7 @@ On Linux, Takt keeps jobs from taking the memory your agent sessions need with t
 What each machine applies depends on its distribution, and Takt says what is missing with the command that fixes it:
 
 - `MemoryLow`, `CPUWeight` and `IOWeight` need the memory, cpu and io cgroup controllers delegated to your user. Current Arch, Fedora, Debian and Ubuntu do; on an older systemd, `takt setup` prints the drop-in that delegates them.
-- Stopping jobs under memory pressure needs systemd-oomd running. Fedora and Ubuntu run it out of the box; on Arch, `sudo systemctl enable --now systemd-oomd`; on Debian, `sudo apt install systemd-oomd` first. Without it the `MemoryLow` guarantee still shields sessions.
+- Stopping jobs under memory pressure needs systemd-oomd running. Fedora and Ubuntu's desktop run it out of the box (Ubuntu Server and cloud images don't: `sudo apt install systemd-oomd` there); on Arch, `sudo systemctl enable --now systemd-oomd`; on Debian, `sudo apt install systemd-oomd` first. Without it the `MemoryLow` guarantee still shields sessions.
 - Without a systemd user manager at all (a container, or a distribution without systemd), jobs still run with their memory caps, and Takt reserves headroom for sessions when it places jobs.
 
 macOS and Windows have no slices: Takt reserves memory for running agent sessions when it places jobs, and jobs run in VMs (macOS) or Job Objects (Windows) with their own memory caps.
@@ -68,11 +70,11 @@ macOS and Windows have no slices: Takt reserves memory for running agent session
 takt remove gpubox
 ```
 
-This revokes the machine's token and cancels its running jobs. The worker uninstalls itself the next time it connects.
+This revokes the machine's token and cancels its running jobs. The worker uninstalls itself the next time it connects: its service, Takt's slices, its files and caches, and the containers, images and volumes Takt made in Docker. The base images Takt's builds pulled and Docker's build cache stay, as other projects may use them; `docker image prune -a` and `docker builder prune` remove what nothing uses. On a Mac, Tart and its images in `~/.tart` stay; `takt remove` says so with the command.
 
 ## Networks
 
-The worker's connection is TLS, trusted by the coordinator's pinned key rather than its name or address. Any route works: the LAN, Tailscale, or both. The join line carries every address the coordinator answers at (its `.local` name when it announces one over mDNS, its LAN addresses, and its Tailscale name and address when Tailscale is up), and the worker tries them in order. A Linux server without mDNS (Ubuntu Server has no avahi) can't be reached by its `.local` name, so its join line names its LAN address instead. `TAKT_LINK_HOSTS` on the coordinator overrides that list.
+The worker's connection is TLS, trusted by the coordinator's pinned key rather than its name or address. Any route works: the LAN, Tailscale, or both. The join line carries every address the coordinator answers at (its `.local` name when it announces one over mDNS, its LAN addresses, and its Tailscale name and address when Tailscale is up), and the worker tries them in order. A Linux server without mDNS (Ubuntu Server has no avahi) can't be reached by its `.local` name, so its join line names its LAN address instead. `TAKT_LINK_HOSTS` on the coordinator overrides that list. For a machine that reaches the coordinator another way (an SSH tunnel, a tailnet address the coordinator doesn't list), `takt join-command --host <address>` puts that address first in the line, with the link port unless you give one.
 
 The coordinator listens for workers on port 7743. Open it in the coordinator's firewall for every network its workers use.
 
@@ -108,7 +110,7 @@ With auto-sleep on, a machine goes to sleep after 30 minutes without jobs, when 
 
 Takt reads a machine's power settings and never changes them. It reads them again at least every 2 minutes, so a fix shows without restarting anything. When the machine can't be woken over the network, or can't suspend without a password, `takt sleep` refuses and prints the commands that fix it. Takt never sleeps the coordinator's machine or a machine that is running jobs.
 
-Wake-on-LAN packets don't cross routers or Tailscale. Another awake machine on the sleeping machine's network sends the packet for the coordinator.
+Wake-on-LAN packets don't cross routers or Tailscale. Another awake machine on the sleeping machine's network sends the packet for the coordinator. A virtual machine (a cloud VM) can't be woken by Wake-on-LAN, so Takt doesn't sleep it and offers no fixes for it, and it never takes a public address for a broadcast address.
 
 ## Interactive mode
 
@@ -138,6 +140,8 @@ sudo takt machine setup-interactive --user $USER
 It writes `/etc/systemd/system/takt-containers.slice`, a system slice Takt starts its job containers and their sidecars in (`docker --cgroup-parent`), and `/etc/polkit-1/rules.d/50-takt-containers.rules`, a polkit rule that lets that user change the slice's properties (`systemctl set-property takt-containers.slice`, the `set-property` verb of `org.freedesktop.systemd1.manage-units`, for that one unit and nothing else) without a password. It needs only systemd and polkit, so it is the same on Arch, Fedora, Debian and Ubuntu. Containers started before it ran stay where they are; the next ones start in the slice.
 
 It works with Docker's systemd cgroup driver, the default on current distributions. With the cgroupfs driver, or rootless Docker, containers stay in Docker's own cgroup: `takt machines` notes it, and jobs in place and VMs still yield. Until the setup runs, a container job in Interactive mode still gets Docker's lowest weights, against other containers only. Docker's image builds run inside the Docker daemon itself, so they don't yield either way.
+
+A machine nobody sits at, a virtual machine or a Linux server with no display connected and nobody logged in at its own keyboard, gets none of this mode's setup advice.
 
 ## Use
 

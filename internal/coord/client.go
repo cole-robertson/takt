@@ -305,14 +305,27 @@ func (c *Client) CancelGroup(ctx context.Context, groupID string) error {
 // JoinCommand asks the coordinator for the lines that join a machine (one
 // token for both), and the addresses it answers at. PowerShell is empty
 // from a coordinator older than Windows workers.
-func (c *Client) JoinCommand(ctx context.Context) (JoinLines, []string, error) {
+func (c *Client) JoinCommand(ctx context.Context, opts JoinOptions) (JoinLines, []string, error) {
 	var out struct {
 		Line        string   `json:"line"`
 		WindowsLine string   `json:"windows_line"`
 		Hosts       []string `json:"hosts"`
+		NotUsed     bool     `json:"not_used"`
+		Host        string   `json:"host"`
 	}
-	err := c.doJSON(ctx, "POST", "/join-command", nil, &out)
-	return JoinLines{Sh: out.Line, PowerShell: out.WindowsLine}, out.Hosts, err
+	var body any
+	if opts != (JoinOptions{}) {
+		body = opts
+	}
+	if err := c.doJSON(ctx, "POST", "/join-command", body, &out); err != nil {
+		return JoinLines{}, nil, err
+	}
+	// A coordinator from before these options ignores them, and its line
+	// would join a machine that takes fleet jobs at once: say so instead.
+	if (opts.NotUsed && !out.NotUsed) || (opts.Host != "" && out.Host != opts.Host) {
+		return JoinLines{}, nil, errors.New("this coordinator runs an older Takt that can't make that join line (--not-used, --host); update it first")
+	}
+	return JoinLines{Sh: out.Line, PowerShell: out.WindowsLine}, out.Hosts, nil
 }
 
 // JoinSelf is the worker config that joins the coordinator's own machine,
