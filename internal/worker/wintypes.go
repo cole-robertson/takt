@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"takt.now/takt/internal/registry"
@@ -103,27 +102,10 @@ func (e *WinSetupError) Error() string {
 	return fmt.Sprintf("%s (exit %d)", where, e.Code)
 }
 
-// WinProjectRepo is the registry repository of project's Windows images.
-func WinProjectRepo(project string) string {
-	var b strings.Builder
-	dash := false
-	for _, c := range strings.ToLower(project) {
-		ok := c >= 'a' && c <= 'z' || c >= '0' && c <= '9'
-		switch {
-		case ok:
-			b.WriteRune(c)
-			dash = false
-		case !dash && b.Len() > 0:
-			b.WriteByte('-')
-			dash = true
-		}
-	}
-	name := strings.TrimSuffix(b.String(), "-")
-	if name == "" {
-		name = "project"
-	}
-	return "takt/windows-setup/" + name
-}
+// WinProjectRepo is the registry repository of the project image key: by
+// its content alone, so every checkout of every repository whose takt.yml
+// asks for the same thing shares it, whatever its folder is called.
+func WinProjectRepo(key string) string { return "takt/windows-setup/" + key }
 
 // WinProjectTag is the tag of a project's Windows image of key for arch.
 func WinProjectTag(key, arch string) string { return key + "-" + arch }

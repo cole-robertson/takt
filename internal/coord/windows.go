@@ -166,7 +166,7 @@ func (c *Coordinator) runWindowsVMJob(ctx context.Context, j model.Job, host mod
 	}
 	spec := worker.WinVMStart{Machine: name, JobID: j.ID, Attempt: j.Attempt(), Cores: req.Cores, MemMB: req.MemMB,
 		URLs: c.vmLinkURLs(host), Pin: c.linkPin, Token: token, Interactive: req.Interactive, Owner: c.id,
-		Setup: j.WindowsSetup, Env: j.WindowsEnv, Project: j.Project, Host: host.Name}
+		Setup: j.WindowsSetup, Env: j.WindowsEnv, Project: j.Project, Host: machineLabelFor(host)}
 	start := time.Now()
 	// However the attempt ends (done, failed, cancelled, retried, sent back
 	// to the queue), its VM goes and its worker is forgotten. A coordinator
@@ -224,7 +224,7 @@ func (c *Coordinator) runWindowsVMJob(ctx context.Context, j model.Job, host mod
 		reason := err.Error()
 		if !setupErr.Cached {
 			_, _ = c.addEvent(host.Name, WorkerEvent{Kind: "windows-setup", Text: fmt.Sprintf(
-				"%s on %s; its Windows jobs fail until takt.yml's windows or the Windows image changes (the log is job %s's)", reason, host.Name, j.ID)})
+				"%s on %s; its Windows jobs fail until takt.yml's windows or the Windows image changes (the log is job %s's)", reason, machineLabelFor(host), j.ID)})
 		}
 		c.finishJob(j.ID, model.StateFailed, 1, 0, 0, 0, reason, "", host)
 		return true
@@ -246,7 +246,7 @@ func (c *Coordinator) runWindowsVMJob(ctx context.Context, j model.Job, host mod
 		time.Sleep(250 * time.Millisecond)
 		vm, ok, _ = c.store.GetMachine(name)
 	}
-	fmt.Fprintf(logFile, "takt: the Windows VM on %s is up after %.0fs (takt %s on Windows); running the job there\n", host.Name, time.Since(start).Seconds(), vm.Version)
+	fmt.Fprintf(logFile, "takt: the Windows VM on %s is up after %.0fs (takt %s on Windows); running the job there\n", machineLabelFor(host), time.Since(start).Seconds(), vm.Version)
 	if j.SnapshotRef != "" && j.RepoID != "" {
 		if err := c.shipBundle(ctx, vm, j); err != nil {
 			c.handleInfraFailure(j, host, "ship git bundle to the Windows VM: "+err.Error(), 0)
@@ -535,7 +535,7 @@ func (c *Coordinator) windowsImageLease(from string, req worker.WinLeaseRequest,
 		if req.Key == "" {
 			return worker.WinLeaseReply{Action: "build"}
 		}
-		if c.registry != nil && c.registry.HasTag(worker.WinProjectRepo(req.Project), worker.WinProjectTag(req.Key, req.Arch)) {
+		if c.registry != nil && c.registry.HasTag(worker.WinProjectRepo(req.Key), worker.WinProjectTag(req.Key, req.Arch)) {
 			return reply(worker.WinLeaseReply{Action: "pull", Tag: worker.WinProjectTag(req.Key, req.Arch)})
 		}
 		return worker.WinLeaseReply{Action: "build", Share: c.registry != nil && c.windowsVMHosts(from) > 0}

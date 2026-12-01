@@ -27,7 +27,7 @@ func TestWindowsProjectImageLease(t *testing.T) {
 		t.Fatalf("share: %+v", r)
 	}
 	// It pushed: workstation pulls it.
-	tags := filepath.Join(c.registry.Dir, "repos", "takt", "windows-setup", "ruby-llm", "_tags")
+	tags := filepath.Join(c.registry.Dir, "repos", "takt", "windows-setup", "0123456789abcdef", "_tags")
 	if err := os.MkdirAll(tags, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -60,12 +60,21 @@ func TestWindowsProjectImageLease(t *testing.T) {
 	}
 }
 
-// The repository names a project's images by its name, as the registry
-// takes names.
+// The repository names a project's image by its content, never by the
+// project (a worktree's folder name would split one image into many).
 func TestWinProjectRepo(t *testing.T) {
-	for in, want := range map[string]string{"ruby_llm": "takt/windows-setup/ruby-llm", "Spotifast": "takt/windows-setup/spotifast", "--": "takt/windows-setup/project", "a..b": "takt/windows-setup/a-b"} {
-		if got := worker.WinProjectRepo(in); got != want {
-			t.Errorf("%q: %q, want %q", in, got, want)
+	if got := worker.WinProjectRepo("0123456789abcdef"); got != "takt/windows-setup/0123456789abcdef" {
+		t.Fatalf("%q", got)
+	}
+	// Asked under another project's name, the same image is there to pull.
+	c := leaseCoordinator(t)
+	tags := filepath.Join(c.registry.Dir, "repos", "takt", "windows-setup", "0123456789abcdef", "_tags")
+	_ = os.MkdirAll(tags, 0o755)
+	_ = os.WriteFile(filepath.Join(tags, "0123456789abcdef-amd64"), []byte("sha256:x"), 0o644)
+	for _, project := range []string{"spotifast", "spotifast-egui037"} {
+		r := c.windowsImageLease("gpubox", worker.WinLeaseRequest{Op: "project", Arch: "amd64", Key: "0123456789abcdef", Project: project}, time.Now())
+		if r.Action != "pull" {
+			t.Fatalf("%s: %+v", project, r)
 		}
 	}
 }

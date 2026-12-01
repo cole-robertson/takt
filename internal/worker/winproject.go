@@ -101,15 +101,12 @@ func normalizeSetup(s string) string {
 	return strings.TrimSpace(strings.Join(lines, "\n"))
 }
 
-// winProjectKey keys a project image: its setup, its env and its base.
+// winProjectKey keys a project image: the script its setup VM runs (the
+// project's setup and env, and what Takt runs around them, so a fix there
+// builds images again, a failed setup included) and its base.
 func winProjectKey(setup string, env []string, base winImage) string {
-	env = append([]string(nil), env...)
-	sort.Strings(env)
 	h := sha256.New()
-	fmt.Fprintf(h, "takt windows project image v1\x00%s\x00%s\x00", winBaseVersion(base), normalizeSetup(setup))
-	for _, kv := range env {
-		fmt.Fprintf(h, "%s\x00", kv)
-	}
+	fmt.Fprintf(h, "takt windows project image\x00%s\x00%s", winBaseVersion(base), winSetupScript(splitSetupSteps(setup), env))
 	return hex.EncodeToString(h.Sum(nil))[:16]
 }
 
@@ -189,6 +186,8 @@ const winSetupMarker = "##takt-setup-step "
 // made usable, then each step, stopping at the first that fails, with PATH
 // read again after each.
 func winSetupScript(steps, env []string) string {
+	env = append([]string(nil), env...)
+	sort.Strings(env)
 	var b strings.Builder
 	b.WriteString(`$ProgressPreference = 'SilentlyContinue'
 $ErrorActionPreference = 'Stop'
@@ -200,6 +199,21 @@ function Update-TaktPath {
 # never has: register it for this one.
 if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
   try { Add-AppxPackage -RegisterByFamilyName -MainPackage Microsoft.DesktopAppInstaller_8wekyb3d8bbwe -ErrorAction Stop } catch { Write-Output ("takt: winget isn't available: " + $_) }
+}
+# Nor has it the index of winget's own source, without which every search
+# fails with "Data required by the source is missing" (0x8a15000f).
+try {
+  $src = Join-Path $env:TEMP 'winget-source.msix'
+  Invoke-WebRequest -UseBasicParsing -Uri https://cdn.winget.microsoft.com/cache/source.msix -OutFile $src
+  Add-AppxPackage -Path $src -ErrorAction Stop
+  Remove-Item $src
+} catch { Write-Output ("takt: couldn't install winget's source index: " + $_) }
+if (Get-Command winget -ErrorAction SilentlyContinue) {
+  # The Store's source asks for its agreement and the machine's region on
+  # first use, which no one answers here: setups install from winget's own.
+  winget source remove --name msstore --disable-interactivity *> $null
+  winget source update --name winget --disable-interactivity
+  $global:LASTEXITCODE = 0
 }
 `)
 	for _, kv := range env {
@@ -611,7 +625,7 @@ func pullWinProjectImage(ctx context.Context, reply WinLeaseReply, base winImage
 		return err
 	}
 	defer os.RemoveAll(tmp)
-	repo := WinProjectRepo(project)
+	repo := WinProjectRepo(key)
 	cfg, err := pullWinArtifact(ctx, "http://"+addr, repo, reply.Tag, tmp, nil)
 	if err != nil {
 		return err
@@ -679,7 +693,7 @@ func shareWinProjectImage(ctx context.Context, root, key string, log io.Writer) 
 		return err
 	}
 	defer closeProxy()
-	repo := WinProjectRepo(p.Project)
+	repo := WinProjectRepo(key)
 	tag := WinProjectTag(key, runtime.GOARCH)
 	if err := pushWinArtifact(ctx, "http://"+addr, repo, tag, winImageConfig{Image: *base, Project: p},
 		[]string{"disk.qcow2"}, map[string]string{"disk.qcow2": out}, shareDir, nil); err != nil {

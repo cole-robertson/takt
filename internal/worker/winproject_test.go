@@ -99,6 +99,7 @@ func TestWinSetupScript(t *testing.T) {
 		"Write-Output '##takt-setup-step 1'\n$global:LASTEXITCODE = 0\nwinget install ruby\nif ($LASTEXITCODE) { exit $LASTEXITCODE }\nUpdate-TaktPath\n",
 		"Write-Output '##takt-setup-step 2'\n$global:LASTEXITCODE = 0\ngem install bundler\n",
 		"[Environment]::GetEnvironmentVariable('Path', 'Machine')",
+		"Add-AppxPackage -Path $src", // winget's source index, which searches need
 	} {
 		if !strings.Contains(s, want) {
 			t.Errorf("no %q in\n%s", want, s)
@@ -283,6 +284,25 @@ func TestWinProjectImageBuildsOnceAndRemembersFailures(t *testing.T) {
 	// The env reaches the VM's script.
 	if !strings.Contains(h.boots[0].script, "$env:A = '1'") {
 		t.Fatalf("script:\n%s", h.boots[0].script)
+	}
+}
+
+// The image is keyed by what it holds, not by the project: two worktrees of
+// one repository (folders "spotifast" and "spotifast-egui037"), or two
+// repositories with the same setup, share one image and one build.
+func TestWinProjectImageIsSharedAcrossWorktrees(t *testing.T) {
+	h := newProjectHarness(t)
+	base := testBase(t.TempDir(), time.Now())
+	setup := "winget install --id Microsoft.VisualStudio.2022.BuildTools -e --silent"
+	env := []string{`VCPKG_INSTALLATION_ROOT=C:\vcpkg`}
+	var log bytes.Buffer
+	a, _, err := ensureWinProjectImage(context.Background(), h.root, base, winProjectSpec{Project: "spotifast", Host: "flow", Setup: setup, Env: env, Cores: 2, MemMB: 4096}, &log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, sec, err := ensureWinProjectImage(context.Background(), h.root, base, winProjectSpec{Project: "spotifast-egui037", Host: "flow", Setup: setup, Env: env, Cores: 2, MemMB: 4096}, &log)
+	if err != nil || len(h.boots) != 1 || a.Disk != b.Disk || sec != 0 {
+		t.Fatalf("%v boots %d %s %s", err, len(h.boots), a.Disk, b.Disk)
 	}
 }
 
