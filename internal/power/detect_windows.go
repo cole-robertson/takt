@@ -28,8 +28,12 @@ func Detect() *Info {
 	}
 	p := WindowsPower{StandbyNetwork: -1}
 	p.S3, p.ModernStandby, p.CapsRead = sleepStates()
-	if v, ok := standbyNetwork(); ok {
+	if v, ok := acPowerSetting(subNone, connectivityInStandby); ok {
 		p.StandbyNetwork = v
+	}
+	p.IdleSleepSec = -1
+	if v, ok := acPowerSetting(subSleep, standbyIdle); ok {
+		p.IdleSleepSec = v
 	}
 	if a.Name != "" && !a.Wireless {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -64,11 +68,21 @@ func sleepStates() (s3, modernStandby, ok bool) {
 	return caps[5] != 0, caps[20] != 0, true
 }
 
-// standbyNetwork reads "Networking connectivity in Standby" (SUB_NONE,
-// CONNECTIVITYINSTANDBY) in the active power plan, on AC power.
-func standbyNetwork() (int, bool) {
-	sub, err1 := windows.GUIDFromString("{fea3413e-7e05-4911-9a71-700331f1c294}")
-	setting, err2 := windows.GUIDFromString("{f15576e8-98b7-4186-b944-eafa664402d9}")
+// The power plan settings Takt reads: "Networking connectivity in Standby"
+// (SUB_NONE, CONNECTIVITYINSTANDBY) and "Sleep after" (SUB_SLEEP,
+// STANDBYIDLE, in seconds).
+const (
+	subNone               = "{fea3413e-7e05-4911-9a71-700331f1c294}"
+	connectivityInStandby = "{f15576e8-98b7-4186-b944-eafa664402d9}"
+	subSleep              = "{238c9fa8-0aad-41ed-83f4-97be242c8f20}"
+	standbyIdle           = "{29f6c1db-86da-48c5-9fdb-f2b67b1f44da}"
+)
+
+// acPowerSetting reads a setting of the active power plan, on AC power,
+// as any user may.
+func acPowerSetting(subgroup, setting string) (int, bool) {
+	sub, err1 := windows.GUIDFromString(subgroup)
+	set, err2 := windows.GUIDFromString(setting)
 	if err1 != nil || err2 != nil {
 		return 0, false
 	}
@@ -78,7 +92,7 @@ func standbyNetwork() (int, bool) {
 	}
 	defer windows.LocalFree(windows.Handle(unsafe.Pointer(scheme)))
 	var v uint32
-	if r, _, _ := procPowerReadACValueIndex.Call(0, uintptr(unsafe.Pointer(scheme)), uintptr(unsafe.Pointer(&sub)), uintptr(unsafe.Pointer(&setting)), uintptr(unsafe.Pointer(&v))); r != 0 {
+	if r, _, _ := procPowerReadACValueIndex.Call(0, uintptr(unsafe.Pointer(scheme)), uintptr(unsafe.Pointer(&sub)), uintptr(unsafe.Pointer(&set)), uintptr(unsafe.Pointer(&v))); r != 0 {
 		return 0, false
 	}
 	return int(v), true

@@ -1373,7 +1373,10 @@ function machineCtls(m) {
 // Auto-sleep is a toggle: pressed and quietly filled when on.
 function autoBtn(m) {
   const on = !!m.auto_sleep;
-  const tip = on ? 'Auto-sleep on: Takt sleeps it after 30 idle minutes and wakes it for work' : 'Auto-sleep off: Takt never puts it to sleep. Turn on to sleep it after 30 idle minutes and wake it for work';
+  const p = m.power || {};
+  // A Windows machine whose only sleep is Modern Standby sleeps by its own timer.
+  const when = p.sleeps_itself ? `by Windows' own timer after ${p.idle_sleep_min} idle minutes` : 'after 30 idle minutes';
+  const tip = on ? `Auto-sleep on: it sleeps ${when}, and Takt wakes it for work` : `Auto-sleep off: Takt never puts it to sleep. Turn on to let it sleep ${when} and wake it for work`;
   return `<button class="wake-btn" type="button" data-autosleep="${esc(m.name)}" aria-pressed="${on}" title="${esc(tip)}">Auto-sleep</button>`;
 }
 // Interactive says someone uses the machine: Takt keeps cores and memory free

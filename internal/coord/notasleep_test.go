@@ -61,3 +61,45 @@ func TestAMachineThatStillAnswersDidntSleep(t *testing.T) {
 		}
 	}
 }
+
+// A Windows machine whose only sleep is Modern Standby sleeps by its own
+// idle timer: Takt never asks it to sleep, and when its link drops while
+// idle it is asleep, woken by a magic packet as any other.
+func TestAMachineThatSleepsByItsOwnTimer(t *testing.T) {
+	c, slept, _ := powerCoord(t)
+	defer func(d time.Duration) { DozedAfter = d }(DozedAfter)
+	DozedAfter = 10 * time.Millisecond
+	p := ready()
+	p.SleepsItself, p.IdleSleepMin = true, 30
+	now := time.Now()
+	m := model.Machine{Name: "zenbook-windows", OS: "windows", Link: true, Online: true, Cores: 24, MemTotalMB: 31865, MemAvailMB: 23000,
+		Features: []string{"windows"}, Power: p, AutoSleep: true}
+	_ = c.store.UpsertMachine(m)
+	c.mu.Lock()
+	c.powerTickLocked([]model.Machine{m}, nil, nil, nil, now)
+	c.lastBusy[m.Name] = now.Add(-AutoSleepAfter - time.Hour)
+	c.powerTickLocked([]model.Machine{m}, nil, nil, nil, now)
+	c.mu.Unlock()
+	if n := got(slept); n != "" {
+		t.Fatalf("Takt asked %s to sleep", n)
+	}
+	if err := c.Sleep(m.Name); err == nil || !strings.Contains(err.Error(), "own timer after 30 idle minutes") {
+		t.Fatalf("sleep on demand: %v", err)
+	}
+
+	c.mu.Lock()
+	c.hbState[m.Name] = &machineHeartbeat{lastSeen: now}
+	c.mu.Unlock()
+	c.probeFn = func(context.Context, model.Machine) (model.Machine, error) {
+		return model.Machine{}, context.DeadlineExceeded
+	}
+	c.linkDisconnected(m.Name)
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if cur, _, _ := c.store.GetMachine(m.Name); cur.Asleep() {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("its link dropped while idle and it isn't asleep")
+}

@@ -629,7 +629,8 @@ func (c *Coordinator) linkDisconnected(name string) {
 		return
 	}
 	// An idle auto-sleep machine that drops off has almost surely gone back
-	// to sleep (a Mac ending a maintenance wake): show it asleep, not offline.
+	// to sleep (a Mac ending a maintenance wake, a Windows machine its own
+	// idle timer put into Modern Standby): show it asleep, not offline.
 	// Queued work it can run wakes it either way.
 	// A worker restarting to update is back within seconds, so wait first.
 	if m.AutoSleep && m.Power.Ready() && !m.Asleep() && !c.hasRunningJobs(name) {
@@ -642,7 +643,11 @@ func (c *Coordinator) linkDisconnected(name string) {
 				m.AsleepSince = time.Now()
 				m.Online = false
 				_ = c.store.UpsertMachine(m)
-				fmt.Fprintf(os.Stderr, "takt: %s went back to sleep\n", name)
+				if m.Power.SleepsItself {
+					fmt.Fprintf(os.Stderr, "takt: %s is asleep (by its own idle timer)\n", name)
+				} else {
+					fmt.Fprintf(os.Stderr, "takt: %s went back to sleep\n", name)
+				}
 			}
 		}()
 	}

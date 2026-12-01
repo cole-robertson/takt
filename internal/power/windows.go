@@ -32,6 +32,9 @@ type WindowsPower struct {
 	// StandbyNetwork is "Networking connectivity in Standby" in the active
 	// power plan on AC power: 0 off, 1 on, 2 managed by Windows, -1 unknown.
 	StandbyNetwork int
+	// IdleSleepSec is "Sleep after" in the active power plan on AC power,
+	// in seconds: 0 never, -1 unknown.
+	IdleSleepSec int
 }
 
 // WindowsWake fills in whether a magic packet wakes the machine through a,
@@ -100,9 +103,21 @@ func windowsSuspend(info *Info, p WindowsPower) {
 	case !p.S3:
 		// Modern Standby is entered only by the power button, the lid, the
 		// Start menu or Windows' own sleep timer; SetSuspendState fails with
-		// ERROR_NOT_SUPPORTED, and Microsoft documents no other call.
-		info.SuspendReason = "its only sleep is Modern Standby, which Windows doesn't let a program start (SetSuspendState fails with ERROR_NOT_SUPPORTED); only the power button, the lid, the Start menu or Windows' own sleep timer start it"
-		info.SuspendFix = "none from Takt: if its firmware offers S3 sleep, turn that on; otherwise Takt can't put it to sleep"
+		// ERROR_NOT_SUPPORTED, and Microsoft documents no other call. So
+		// Windows' timer sleeps it: the worker holds it awake only while it
+		// runs a job, and Takt wakes it for work.
+		const why = "its only sleep is Modern Standby, which no program can start (SetSuspendState fails with ERROR_NOT_SUPPORTED), so only Windows' own sleep timer can sleep it when idle"
+		switch {
+		case p.IdleSleepSec > 0:
+			info.CanSuspend, info.SleepsItself = true, true
+			info.IdleSleepMin = (p.IdleSleepSec + 59) / 60
+		case p.IdleSleepSec == 0:
+			info.SuspendReason = why + ", and that timer is set to never when plugged in"
+			info.SuspendFix = "in Settings > System > Power & battery > Screen, sleep & hibernate timeouts, set \"Make my device sleep after\" when plugged in (30 minutes, say)"
+		default:
+			info.SuspendReason = why + ", and Takt couldn't read that timer"
+			info.SuspendFix = "none known"
+		}
 	default:
 		info.CanSuspend = true
 	}

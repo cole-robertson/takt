@@ -85,15 +85,35 @@ func TestRegistryMagicPacket(t *testing.T) {
 	}
 }
 
-func TestModernStandbyOnlyCantSleep(t *testing.T) {
+// A Modern-Standby-only machine sleeps by Windows' own idle timer: Takt
+// can auto-sleep it when that timer is set, and says to set it when it is
+// "never" (or couldn't be read).
+func TestModernStandbySleepsByItsOwnTimer(t *testing.T) {
 	p := zenbookPower
 	p.MagicPacket, p.StandbyNetwork = "Enabled", 1 // with Carmine's fixes applied
+
+	p.IdleSleepSec = 1800
 	info := &Info{}
 	WindowsWake(info, zenbookEthernet, p)
-	if !info.Wakeable || info.CanSuspend || info.Ready() {
+	if !info.Ready() || !info.SleepsItself || info.IdleSleepMin != 30 {
 		t.Fatalf("%+v", info)
 	}
-	if why := info.WhyNot(); !strings.Contains(why, "only sleep is Modern Standby") || !strings.Contains(why, "ERROR_NOT_SUPPORTED") {
-		t.Fatalf("why not: %q", why)
+
+	for sec, want := range map[int]string{0: "set to never when plugged in", -1: "couldn't read that timer"} {
+		p.IdleSleepSec = sec
+		info := &Info{}
+		WindowsWake(info, zenbookEthernet, p)
+		if !info.Wakeable || info.CanSuspend || info.SleepsItself || info.Ready() {
+			t.Fatalf("%d: %+v", sec, info)
+		}
+		why := info.WhyNot()
+		for _, w := range []string{"only sleep is Modern Standby", "ERROR_NOT_SUPPORTED", want} {
+			if !strings.Contains(why, w) {
+				t.Errorf("%d: why not %q lacks %q", sec, why, w)
+			}
+		}
+		if sec == 0 && !strings.Contains(info.SuspendFix, "Make my device sleep after") {
+			t.Errorf("fix %q", info.SuspendFix)
+		}
 	}
 }

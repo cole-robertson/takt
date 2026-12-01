@@ -60,6 +60,9 @@ func (c *Coordinator) Sleep(name string) error {
 	if m.Asleep() {
 		return fmt.Errorf("%s is already asleep (since %s)", name, m.AsleepSince.Local().Format("15:04"))
 	}
+	if m.Power != nil && m.Power.SleepsItself {
+		return fmt.Errorf("%s sleeps by Windows' own timer after %d idle minutes; no program can put it to sleep on demand", name, m.Power.IdleSleepMin)
+	}
 	if !m.Online || !m.Link || !c.hub.Connected(name) {
 		return fmt.Errorf("%s isn't connected, so Takt can't put it to sleep", name)
 	}
@@ -321,8 +324,8 @@ func (c *Coordinator) powerTickLocked(machines []model.Machine, running, unplace
 		if !m.AutoSleep || m.Paused() || m.Asleep() || !m.Online || busy[m.Name] || !m.Power.Ready() || m.Name == "local" {
 			continue
 		}
-		if now.Sub(c.lastBusy[m.Name]) < AutoSleepAfter {
-			continue
+		if m.Power.SleepsItself || now.Sub(c.lastBusy[m.Name]) < AutoSleepAfter {
+			continue // one that sleeps by its own timer goes when idle, by itself
 		}
 		wanted := false
 		for _, j := range unplaced {
