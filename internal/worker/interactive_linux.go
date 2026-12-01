@@ -15,6 +15,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"takt.now/takt/internal/sysinstall"
 )
 
 // interactiveHost is what applying Interactive mode touches on this machine; tests
@@ -210,7 +212,7 @@ func RunSetupInteractive(args []string) int {
 		return 1
 	}
 	if *name == "" {
-		*name = os.Getenv("SUDO_USER")
+		*name = sysinstall.InvokingUser()
 	}
 	if *name == "" || *name == "root" {
 		fmt.Fprintln(os.Stderr, "takt machine setup-interactive: say which user Takt's worker runs as: --user <name>")

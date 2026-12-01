@@ -53,6 +53,14 @@ func Install(o Options) (paths.System, Result, error) {
 		sys = paths.SystemLayout("linux")
 	}
 	sys.Users = addUser(sys.Users, o.person())
+	cache, note, err := applyCacheOption(o.Cache, sys.Cache)
+	if err != nil {
+		return sys, res, err
+	}
+	sys.Cache = cache
+	if note != "" {
+		res.Notes = append(res.Notes, note)
+	}
 
 	uid, gid, err := ensureAccount(sys)
 	if err != nil {
@@ -484,6 +492,10 @@ func migrateLinux(o Options, sys *paths.System) (migration, error) {
 			}
 		}
 	}
+	// Where the per-user install really kept its things: its units say
+	// first, then its running worker's environment, its user manager's
+	// (environment.d included), and the environment.d files themselves.
+	overrides = firstDirs(overrides, personWorkerEnv(u), parseEnvLines(userSystemctlOutput(u, "show-environment"), home), environmentD(home))
 	oldState := filepath.Join(home, ".local", "state", "takt")
 	if d := overrides["TAKT_STATE_DIR"]; d != "" {
 		oldState = d
@@ -540,10 +552,18 @@ func migrateLinux(o Options, sys *paths.System) (migration, error) {
 
 	// 3. The cache: kept where an override put it, else moved when it is
 	// on the same disk (a rename), else left for Takt to rebuild.
+	oldCache := filepath.Join(home, ".cache", "takt")
 	if d := overrides["TAKT_CACHE_DIR"]; d != "" {
-		sys.Cache = d
-		m.moved = append(m.moved, "the cache stays in "+d)
-	} else if oldCache := filepath.Join(home, ".cache", "takt"); exists(oldCache) {
+		oldCache = d
+	}
+	if o.Cache != "" {
+		if filepath.Clean(oldCache) != filepath.Clean(sys.Cache) && exists(oldCache) {
+			m.notes = append(m.notes, fmt.Sprintf("%s's cache in %s stays as it is: Takt's cache is %s (--cache); delete the old one when you like", o.person(), oldCache, sys.Cache))
+		}
+	} else if keepCacheInPlace(overrides["TAKT_CACHE_DIR"], home) {
+		sys.Cache = overrides["TAKT_CACHE_DIR"]
+		m.notes = append(m.notes, cacheNote(sys.Cache))
+	} else if exists(oldCache) {
 		if isEmptyDir(sys.Cache) {
 			_ = os.Remove(sys.Cache)
 			if err := os.MkdirAll(filepath.Dir(sys.Cache), 0o755); err != nil {
@@ -583,6 +603,37 @@ func migrateLinux(o Options, sys *paths.System) (migration, error) {
 	}
 	m.notes = append(m.notes, "Docker images Takt built for "+o.person()+"'s uid stay; jobs build their own for "+sys.Account+" once")
 	return m, nil
+}
+
+// userSystemctlOutput is what systemctl --user args prints in person's user
+// manager ("" when it can't be asked).
+func userSystemctlOutput(u *user.User, args ...string) string {
+	out, err := exec.Command("systemctl", append([]string{"--user", "--machine=" + u.Username + "@.host"}, args...)...).Output()
+	if err == nil {
+		return string(out)
+	}
+	if _, err := os.Stat("/run/user/" + u.Uid); err != nil {
+		return ""
+	}
+	cmd := exec.Command("runuser", append([]string{"-u", u.Username, "--", "systemctl", "--user"}, args...)...)
+	cmd.Env = append(os.Environ(), "XDG_RUNTIME_DIR=/run/user/"+u.Uid, "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/"+u.Uid+"/bus")
+	out, _ = cmd.Output()
+	return string(out)
+}
+
+// personWorkerEnv is the environment the person's running worker (or
+// coordinator) has, read from /proc as root: the dirs it really uses.
+func personWorkerEnv(u *user.User) map[string]string {
+	for _, unit := range []string{"takt-worker.service", "takt.service"} {
+		pid := strings.TrimSpace(userSystemctlOutput(u, "show", "-p", "MainPID", "--value", unit))
+		if pid == "" || pid == "0" {
+			continue
+		}
+		if data, err := os.ReadFile("/proc/" + pid + "/environ"); err == nil {
+			return parseEnviron(data)
+		}
+	}
+	return nil
 }
 
 // userSystemctl runs systemctl --user in person's user manager, from root.

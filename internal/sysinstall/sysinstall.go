@@ -28,7 +28,8 @@ import (
 // Options say what to install.
 type Options struct {
 	Coordinator bool      // run the coordinator here too (takt setup)
-	Person      string    // who ran the installer (SUDO_USER); "" or root for none
+	Person      string    // who ran the installer (InvokingUser: sudo or pkexec); "" or root for none
+	Cache       string    // the cache dir to use (takt setup --cache); "" keeps the install's, or the person's own
 	Exe         string    // the takt program to install: the running one
 	Out         io.Writer // what the installer says
 }

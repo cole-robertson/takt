@@ -63,6 +63,14 @@ func Install(o Options) (paths.System, Result, error) {
 		sys = paths.SystemLayout("darwin")
 	}
 	sys.Users = addUser(sys.Users, o.person())
+	cache, note, err := applyCacheOption(o.Cache, sys.Cache)
+	if err != nil {
+		return sys, res, err
+	}
+	sys.Cache = cache
+	if note != "" {
+		res.Notes = append(res.Notes, note)
+	}
 	uid, gid, err := ensureMacAccount(sys)
 	if err != nil {
 		return sys, res, err
@@ -434,8 +442,10 @@ func migrateMac(o Options, sys *paths.System, uid, gid int) (migration, error) {
 	}
 	agents := filepath.Join(home, "Library", "LaunchAgents")
 	var labels []string
+	var plists []map[string]string
 	for _, l := range []string{WorkerLabel, CoordinatorLabel, "now.takt.linuxvm"} {
-		if exists(filepath.Join(agents, l+".plist")) {
+		if b, err := os.ReadFile(filepath.Join(agents, l+".plist")); err == nil {
+			plists = append(plists, plistEnv(string(b)))
 			labels = append(labels, l)
 			if l == CoordinatorLabel {
 				m.coordinator = true
@@ -497,8 +507,14 @@ func migrateMac(o Options, sys *paths.System, uid, gid int) (migration, error) {
 	}
 	_ = os.Chmod(filepath.Join(sys.State, "worker.json"), 0o640)
 
-	// 3. The cache (a rename on the same volume, else Takt rebuilds it).
-	if oldCache := filepath.Join(home, "Library", "Caches", "takt"); exists(oldCache) && isEmptyDir(sys.Cache) {
+	// 3. The cache: kept where the person put it on a disk of its own
+	// (TAKT_CACHE_DIR in their LaunchAgent), else a rename on the same
+	// volume, else Takt rebuilds it.
+	overrides := firstDirs(plists...)
+	if o.Cache == "" && keepCacheInPlace(overrides["TAKT_CACHE_DIR"], home) {
+		sys.Cache = overrides["TAKT_CACHE_DIR"]
+		m.notes = append(m.notes, cacheNote(sys.Cache))
+	} else if oldCache := filepath.Join(home, "Library", "Caches", "takt"); exists(oldCache) && isEmptyDir(sys.Cache) {
 		_ = os.Remove(sys.Cache)
 		_ = os.MkdirAll(filepath.Dir(sys.Cache), 0o755)
 		if err := os.Rename(oldCache, sys.Cache); err == nil {

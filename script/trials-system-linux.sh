@@ -91,6 +91,9 @@ scp $(echo "$SSHOPTS" | sed 's/-p /-P /') "$TAKT_BIN" ann@127.0.0.1:/tmp/takt >/
 # 1. Per user, as before.
 vm install-user 'mkdir -p ~/.local/bin && install -m 755 /tmp/takt ~/.local/bin/takt && ~/.local/bin/takt version'
 P='export PATH=$HOME/.local/bin:/usr/local/bin:$PATH;'
+# Its cache on a disk of its own, as a person sets it for their session
+# (environment.d, which their user manager has too).
+vm cache-elsewhere 'sudo mkdir -p /srv/takt-cache && sudo chown "$(id -un)" /srv/takt-cache && mkdir -p ~/.config/environment.d && echo TAKT_CACHE_DIR=/srv/takt-cache >~/.config/environment.d/takt.conf && systemctl --user set-environment TAKT_CACHE_DIR=/srv/takt-cache'
 vm setup-user "$P takt setup --user"
 waitfor 60 q "$P takt machines | grep -v offline | grep -q trialbox"
 vm user-job "$P mkdir -p ~/proj && cd ~/proj && takt run --here --name 'per-user job' -- echo per-user-ok"
@@ -101,6 +104,10 @@ KEY=$(q 'sha256sum ~/.local/state/takt/worker.key | cut -c1-16')
 # 2. For the whole machine: takt setup (sudo once) moves the per-user
 # install in.
 vm setup-system "$P takt setup"
+expect cache-kept-said "stays in /srv/takt-cache"
+vm cache-kept 'grep "\"cache\"" /etc/takt/system.json; stat -c "%U %n" /srv/takt-cache; test ! -e /var/cache/takt/registry && echo no-new-cache'
+expect cache-kept-in-place '"cache": "/srv/takt-cache"'
+expect cache-given-to-takt 'takt /srv/takt-cache'
 vm services-active 'systemctl is-active takt.service takt-worker.service'
 vm worker-account 'ps -o user= -p "$(systemctl show -p MainPID --value takt-worker.service)"'
 expect worker-runs-as-takt takt

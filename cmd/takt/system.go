@@ -22,15 +22,28 @@ import (
 // make one when an administrator is at hand (sudo, once), and keep the
 // per-user install with --user.
 
-// asAdmin runs this takt again under sudo with args, and exits with its
-// status. It returns only when sudo isn't there.
+// asAdmin runs this takt again as an administrator with args, and exits
+// with its status: through sudo, or pkexec (polkit's password window, or
+// its prompt on a terminal), as elevation picks. It returns only when
+// neither is there.
 func asAdmin(args []string) {
-	sudo, err := exec.LookPath("sudo")
-	if err != nil {
+	tool := elevation(isTerminal(), os.Getenv("TAKT_ELEVATE"), lookPath, func(q string) string {
+		fmt.Print(q)
+		line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+		return strings.TrimSpace(line)
+	})
+	if tool == "" {
 		return
 	}
 	exe, _ := os.Executable()
-	cmd := exec.Command(sudo, append([]string{"--", exe}, args...)...)
+	var cmd *exec.Cmd
+	if filepath.Base(tool) == "pkexec" {
+		// pkexec clears the environment and says who ran it in PKEXEC_UID
+		// (sysinstall.InvokingUser reads it); it needs the program's path.
+		cmd = exec.Command(tool, append([]string{exe}, args...)...)
+	} else {
+		cmd = exec.Command(tool, append([]string{"--", exe}, args...)...)
+	}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if err := cmd.Run(); err != nil {
 		var ee *exec.ExitError
@@ -42,17 +55,53 @@ func asAdmin(args []string) {
 	os.Exit(0)
 }
 
+func lookPath(name string) string {
+	p, _ := exec.LookPath(name)
+	return p
+}
+
+// elevation picks how to become an administrator: TAKT_ELEVATE (sudo or
+// pkexec) when set, else on a terminal with both there it asks (sudo here,
+// or pkexec's window), else whichever is there, sudo first, pkexec only
+// where a desktop can show its window.
+func elevation(terminal bool, want string, look func(string) string, ask func(string) string) string {
+	sudo, pkexec := look("sudo"), look("pkexec")
+	switch want {
+	case "sudo":
+		return sudo
+	case "pkexec":
+		return pkexec
+	}
+	desktop := os.Getenv("DISPLAY") != "" || os.Getenv("WAYLAND_DISPLAY") != ""
+	switch {
+	case sudo != "" && pkexec != "" && terminal:
+		a := strings.ToLower(ask("Enter the administrator password with sudo here (1), or in polkit's window (2)? [1] "))
+		if a == "2" || strings.HasPrefix(a, "w") || strings.HasPrefix(a, "p") {
+			return pkexec
+		}
+		return sudo
+	case sudo != "":
+		if !terminal && pkexec != "" && desktop && exec.Command(sudo, "-n", "true").Run() != nil {
+			return pkexec // no terminal for sudo to ask on, but a desktop for polkit's window
+		}
+		return sudo
+	case pkexec != "" && (terminal || desktop):
+		return pkexec
+	}
+	return ""
+}
+
 // systemSetup is takt setup on a machine that can have a system install:
 // the coordinator and this machine's worker as Takt's account, from boot.
-func systemSetup(noAgents bool, args []string) {
+func systemSetup(noAgents bool, cache string, args []string) {
 	if os.Geteuid() != 0 {
-		fmt.Println("takt: setting Takt up for the whole machine, so it runs from boot with no one logged in; this needs an administrator once (sudo). takt setup --user sets it up for you alone instead.")
+		fmt.Println("takt: setting Takt up for the whole machine, so it runs from boot with no one logged in; this needs an administrator once (sudo or pkexec). takt setup --user sets it up for you alone instead.")
 		asAdmin(append([]string{"setup"}, args...))
-		fatal(fmt.Errorf("sudo isn't installed: run takt setup as root, or takt setup --user to set Takt up for you alone"))
+		fatal(fmt.Errorf("neither sudo nor pkexec is here: run takt setup as root, or takt setup --user to set Takt up for you alone"))
 	}
 	exe, _ := os.Executable()
-	person := os.Getenv("SUDO_USER")
-	sys, res, err := sysinstall.Install(sysinstall.Options{Coordinator: true, Person: person, Exe: exe, Out: os.Stdout})
+	person := sysinstall.InvokingUser()
+	sys, res, err := sysinstall.Install(sysinstall.Options{Coordinator: true, Person: person, Exe: exe, Cache: cache, Out: os.Stdout})
 	if err != nil {
 		fatal(err)
 	}
@@ -102,19 +151,20 @@ func runSystem(args []string) {
 	case "install":
 		fs := flag.NewFlagSet("system install", flag.ExitOnError)
 		coordinator := fs.Bool("coordinator", false, "Run the coordinator here too")
-		person := fs.String("person", os.Getenv("SUDO_USER"), "Who uses Takt here (default: who ran sudo)")
+		person := fs.String("person", sysinstall.InvokingUser(), "Who uses Takt here (default: who ran sudo or pkexec)")
 		url := fs.String("url", "", "Join: the coordinator's URL")
 		urls := fs.String("urls", "", "Join: every address the coordinator answers at")
 		token := fs.String("token", "", "Join: the token from takt join-command")
 		pin := fs.String("pin", "", "Join: the coordinator's key pin")
 		name := fs.String("name", "", "Join: this machine's name")
+		cache := fs.String("cache", "", "Keep Takt's cache in this folder, on a disk of your choice")
 		noAgents := fs.Bool("no-agents", false, "Don't teach the person's coding agents to use Takt")
 		_ = fs.Parse(args[1:])
 		if os.Geteuid() != 0 {
 			fatal(sysinstall.ErrNeedAdmin)
 		}
 		exe, _ := os.Executable()
-		sys, res, err := sysinstall.Install(sysinstall.Options{Coordinator: *coordinator, Person: *person, Exe: exe, Out: os.Stdout})
+		sys, res, err := sysinstall.Install(sysinstall.Options{Coordinator: *coordinator, Person: *person, Exe: exe, Cache: *cache, Out: os.Stdout})
 		if err != nil {
 			fatal(err)
 		}

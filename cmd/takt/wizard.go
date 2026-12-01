@@ -62,7 +62,7 @@ type wizard struct {
 	fleet   string // join the found fleet by this name or address
 	script  string // Windows: where to write the PowerShell the installer runs
 	system  bool   // Takt runs for the whole machine (sysinstall)
-	person  string // who runs the installer (Unix: SUDO_USER under sudo)
+	person  string // who runs the installer (Unix: under sudo or pkexec, sysinstall.InvokingUser)
 	answers struct {
 		jobs, autoSleep, interactive, agents string // "on", "off" or "" to ask
 	}
@@ -122,7 +122,7 @@ func (w *wizard) say(format string, a ...any) { fmt.Fprintf(w.out, format+"\n", 
 // under sudo.
 func (w *wizard) wholeMachine(perUser, elevated bool, args []string) bool {
 	if elevated {
-		w.person = os.Getenv("SUDO_USER")
+		w.person = sysinstall.InvokingUser()
 		return true
 	}
 	if perUser {
@@ -157,7 +157,7 @@ func (w *wizard) wholeMachine(perUser, elevated bool, args []string) bool {
 		return true
 	}
 	if os.Geteuid() == 0 {
-		w.person = os.Getenv("SUDO_USER")
+		w.person = sysinstall.InvokingUser()
 		return true
 	}
 	if _, err := exec.LookPath("sudo"); err != nil {
