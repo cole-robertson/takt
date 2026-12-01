@@ -87,6 +87,7 @@ func SocketPath(stateDir string) string {
 }
 
 type Coordinator struct {
+	capabilitiesSends sync.Map   // machine name -> *sync.Mutex: one settings send at a time
 	win               *winLeases // the Windows image's build lease (windows.go)
 	winOnce           sync.Once
 	stateDir          string
