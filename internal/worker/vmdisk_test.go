@@ -116,7 +116,20 @@ func TestTheVMDiskGrowsWhenTheMacHasRoom(t *testing.T) {
 	if got := planVMDiskGrowth(120, 200*gb, 1000*gb); got != 120 {
 		t.Fatalf("200 GB free less 60 is under 15%% of 1 TB: %d", got)
 	}
-	if got := parseTartDiskGB(`{"CPU":6,"Disk":120,"Memory":8192,"OS":"linux","Running":false}`); got != 120 {
+	// What tart get printed for a Mac's Linux VM.
+	tartGet := `{
+  "DiskFormat" : "raw",
+  "CPU" : 6,
+  "State" : "running",
+  "Memory" : 8192,
+  "Size" : "95.400",
+  "OS" : "linux",
+  "MACAddress" : "32:8e:55:26:30:63",
+  "Disk" : 120,
+  "Display" : "1024x768",
+  "Running" : true
+}`
+	if got := parseTartDiskGB(tartGet); got != 120 {
 		t.Fatalf("tart get: %d", got)
 	}
 	if free, size, ok := parseDF("     Avail     1B-blocks\n3221225472 115964116992\n"); !ok || free != 3*gb || size != 108*gb {
