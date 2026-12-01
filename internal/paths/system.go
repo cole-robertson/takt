@@ -86,7 +86,14 @@ var (
 
 // SystemInstall is this machine's system install, when it has one.
 func SystemInstall() (System, bool) {
-	sysOnce.Do(func() { sysVal, sysOK = readSystem(SystemMarker()) })
+	sysOnce.Do(func() {
+		// A job VM's one-job worker (and what it runs) keeps its own files,
+		// whatever a job installs on its VM.
+		if os.Getenv("TAKT_EPHEMERAL_WORKER") != "" {
+			return
+		}
+		sysVal, sysOK = readSystem(SystemMarker())
+	})
 	return sysVal, sysOK
 }
 

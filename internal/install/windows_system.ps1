@@ -51,10 +51,16 @@ public static class TaktLsa {
 }
 
 # The folders of a system install (internal/paths SystemLayout).
-function Get-TaktSystemLayout {
+function Get-TaktSystemLayout([string]$Account = '') {
   $root = Join-Path $env:ProgramData 'takt'
+  if (-not $Account) {
+    # The account an earlier install made, else takt.
+    $Account = 'takt'
+    $marker = Join-Path $root 'system.json'
+    if (Test-Path $marker) { try { $a = (Get-Content -Raw $marker | ConvertFrom-Json).account; if ($a) { $Account = $a } } catch { } }
+  }
   [pscustomobject]@{
-    Account = 'takt'
+    Account = $Account
     Root    = $root
     State   = Join-Path $root 'state'
     Cache   = Join-Path $root 'cache'
@@ -102,11 +108,12 @@ function Install-TaktSystem {
     [Parameter(Mandatory = $true)][string]$Version,
     [string]$Person = '', # who uses Takt here (DOMAIN\name); who runs this when empty
     [switch]$Coordinator, # run the coordinator here too
-    [string[]]$JoinArgs = @() # takt worker join's arguments, from the join line
+    [string[]]$JoinArgs = @(), # takt worker join's arguments, from the join line
+    [string]$Account = '' # the services' account: takt unless named
   )
   $ErrorActionPreference = 'Stop'
   Assert-TaktAdmin
-  $L = Get-TaktSystemLayout
+  $L = Get-TaktSystemLayout $Account
   $me = [Security.Principal.WindowsIdentity]::GetCurrent()
   if (-not $Person) { $Person = $me.Name }
   $personSid = (New-Object Security.Principal.NTAccount $Person).Translate([Security.Principal.SecurityIdentifier]).Value
@@ -118,7 +125,12 @@ function Install-TaktSystem {
   $plain = New-TaktPassword
   $secure = ConvertTo-SecureString $plain -AsPlainText -Force
   $about = 'Takt: runs the jobs Takt sends this machine (takt uninstall removes it)'
-  if (Get-LocalUser -Name $L.Account -ErrorAction SilentlyContinue) {
+  $existing = Get-LocalUser -Name $L.Account -ErrorAction SilentlyContinue
+  if ($existing -and $existing.Description -ne $about) {
+    # Someone's own account by that name: never take it over.
+    throw "takt: a local account $($L.Account) is here already, and Takt didn't make it; name another for Takt's services with -Account <name>"
+  }
+  if ($existing) {
     Set-LocalUser -Name $L.Account -Password $secure -PasswordNeverExpires $true -Description $about
   } else {
     New-LocalUser -Name $L.Account -Password $secure -PasswordNeverExpires -UserMayNotChangePassword -AccountNeverExpires -Description $about | Out-Null
@@ -316,6 +328,7 @@ function Uninstall-TaktSystem {
   $ErrorActionPreference = 'Continue'
   Assert-TaktAdmin
   $L = Get-TaktSystemLayout
+  $about = 'Takt: runs the jobs Takt sends this machine (takt uninstall removes it)'
   Set-Location $env:SystemRoot
   [Environment]::CurrentDirectory = $env:SystemRoot
   foreach ($s in 'takt-worker', 'takt-coordinator') {
@@ -330,6 +343,7 @@ function Uninstall-TaktSystem {
   while ((Get-Date) -lt $deadline -and (& $ours).Count -gt 0) { Start-Sleep -Milliseconds 500 }
   & $ours | ForEach-Object { Stop-Process -Id $_.Id -Force }
   $user = Get-LocalUser -Name $L.Account -ErrorAction SilentlyContinue
+  if ($user -and $user.Description -ne $about) { $user = $null } # not Takt's: it stays
   # The account's Linux VM (its WSL distro) goes as that account.
   if ($user -and (Get-Command wsl.exe -ErrorAction SilentlyContinue)) {
     try {

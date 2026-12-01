@@ -15,7 +15,8 @@ function Join-Takt {
   param(
     [Parameter(Mandatory = $true)][string]$Token,
     [string]$Name = '',
-    [switch]$User # for this user alone, at logon, with no administrator
+    [switch]$User, # for this user alone, at logon, with no administrator
+    [string]$Account = '' # the services' account, when not takt
   )
   $ErrorActionPreference = 'Stop'
   $url = '[[.URL]]'
@@ -62,6 +63,7 @@ function Join-Takt {
         $me = [Security.Principal.WindowsIdentity]::GetCurrent().Name
         $cmd = "& $(& $q (Join-Path $tmp 'takt.exe')) system script | Out-String | Invoke-Expression; " +
           "Install-TaktSystem -Source $(& $q $tmp) -Version '[[.Version]]' -Person $(& $q $me) -JoinArgs @($(($join | ForEach-Object { & $q $_ }) -join ','))"
+        if ($Account) { $cmd += " -Account $(& $q $Account)" }
         $admin = (New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
         if ($admin) {
           Invoke-Expression $cmd
