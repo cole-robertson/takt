@@ -134,22 +134,10 @@ func runInMacVM(ctx context.Context, req ExecRequest, checkout string, out io.Wr
 	if rel, err := filepath.Rel(checkout, req.WorkDir); err == nil && rel != "." && !strings.HasPrefix(rel, "..") {
 		dir = macVMShare + "/" + filepath.ToSlash(rel)
 	}
-	var script strings.Builder
-	script.WriteString("set -e\n")
-	for _, kv := range req.Env {
-		if k, v, ok := strings.Cut(kv, "="); ok && validEnvName(k) {
-			fmt.Fprintf(&script, "export %s=%s\n", k, shellQuote(v))
-		}
-	}
-	fmt.Fprintf(&script, "cd %s\n", shellQuote(dir))
-	if req.PrepareCmd != "" {
-		fmt.Fprintf(&script, "%s\n", req.PrepareCmd)
-	}
-	script.WriteString("set +e\n")
-	fmt.Fprintf(&script, "%s\n", req.Command)
+	script := macVMScript(req.Env, dir, req.PrepareCmd, req.Command)
 	// The script goes on stdin so secrets never show in a process list.
 	ex := exec.CommandContext(ctx, tartBin(), "exec", "-i", vm, "/bin/bash", "-l", "-s")
-	ex.Stdin = strings.NewReader(script.String())
+	ex.Stdin = strings.NewReader(script)
 	ex.Stdout = out
 	ex.Stderr = out
 	err := ex.Run()
@@ -166,6 +154,23 @@ func runInMacVM(ctx context.Context, req ExecRequest, checkout string, out io.Wr
 		res.InfraError = "macOS VM: " + err.Error()
 	}
 	return res
+}
+
+// macVMScript is what bash runs in a job's macOS VM: its environment, its
+// directory, then prepare and the command (posixPrepared).
+func macVMScript(env []string, dir, prepare, command string) string {
+	var script strings.Builder
+	for _, kv := range env {
+		if k, v, ok := strings.Cut(kv, "="); ok && validEnvName(k) {
+			fmt.Fprintf(&script, "export %s=%s\n", k, shellQuote(v))
+		}
+	}
+	fmt.Fprintf(&script, "cd %s || exit 1\n", shellQuote(dir))
+	if prepare != "" {
+		fmt.Fprintf(&script, "echo %s\n", shellQuote("takt: preparing: "+prepare))
+	}
+	script.WriteString(posixPrepared(prepare, command) + "\n")
+	return script.String()
 }
 
 func validEnvName(k string) bool {

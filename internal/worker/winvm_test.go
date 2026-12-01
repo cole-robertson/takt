@@ -294,7 +294,7 @@ func TestWindowsJobScript(t *testing.T) {
 		"Set-Location -LiteralPath 'C:\\w'\n",
 		"git reset -q",
 		"Set-Location -LiteralPath 'C:\\w\\crates\\app'\n",
-		"$env:TAKT_PREPARE = 'cargo fetch'\ncmd.exe --% /d /s /c \"%TAKT_PREPARE%\"\nif ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }\n",
+		"$env:TAKT_PREPARE = 'cargo fetch'\ncmd.exe --% /d /s /c \"%TAKT_PREPARE%\"\nif ($LASTEXITCODE -ne 0) { Write-Output \"takt: prepare failed (exit $LASTEXITCODE)\"; exit $LASTEXITCODE }\n",
 		"$env:TAKT_COMMAND = 'cargo build'\ncmd.exe --% /d /s /c \"%TAKT_COMMAND%\"\nexit $LASTEXITCODE\n",
 	} {
 		if !strings.Contains(s, want) {
