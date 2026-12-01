@@ -10,8 +10,8 @@ import (
 // off and Modern Standby as its only sleep, the network off in standby.
 var (
 	laptopEthernet = WindowsAdapter{Name: "Ethernet", Description: "Realtek Gaming USB 2.5GbE Family Controller"}
-	zenbookArmed   = "USB4 Root Router (1.0)\r\nUSB4 Root Router (1.0) (001)\r\nRealtek Gaming USB 2.5GbE Family Controller\r\n"
-	laptopPower    = WindowsPower{Armed: zenbookArmed, ArmedRead: true, MagicPacket: "Disabled", CapsRead: true, ModernStandby: true, StandbyNetwork: 0}
+	laptopArmed    = "USB4 Root Router (1.0)\r\nUSB4 Root Router (1.0) (001)\r\nRealtek Gaming USB 2.5GbE Family Controller\r\n"
+	laptopPower    = WindowsPower{Armed: laptopArmed, ArmedRead: true, MagicPacket: "Disabled", CapsRead: true, ModernStandby: true, StandbyNetwork: 0}
 )
 
 // Takt puts a Windows machine to sleep only where it has S3: Modern
@@ -20,7 +20,7 @@ var (
 func TestWindowsWake(t *testing.T) {
 	ready := laptopPower
 	ready.MagicPacket, ready.StandbyNetwork = "Enabled", 1
-	s3 := WindowsPower{Armed: zenbookArmed, ArmedRead: true, MagicPacket: "Enabled", CapsRead: true, S3: true, StandbyNetwork: -1}
+	s3 := WindowsPower{Armed: laptopArmed, ArmedRead: true, MagicPacket: "Enabled", CapsRead: true, S3: true, StandbyNetwork: -1}
 	cases := []struct {
 		name    string
 		a       WindowsAdapter

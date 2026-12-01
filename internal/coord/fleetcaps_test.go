@@ -76,7 +76,7 @@ func TestFleetCapabilitiesAcrossAMixedFleet(t *testing.T) {
 	fc := Capabilities(mixedFleet())
 
 	any := capNamed(t, fc, "any")
-	if got := availableNames(any); got != "tower,flow,mini,ultrabook" {
+	if got := availableNames(any); got != "flow,mini,tower,ultrabook" {
 		t.Errorf("plain jobs run on %q", got)
 	}
 	for _, m := range any.Available {
