@@ -22,7 +22,7 @@ func TestWindowsSystemWorkerLine(t *testing.T) {
 		t.Errorf("a worker's move installs a coordinator:\n%s", line)
 	}
 	s := WindowsSystemScript
-	for _, want := range []string{"[switch]$WorkerOnly", "-not $WorkerOnly", "--import-in-place", "versions\\takt-$v.exe"} {
+	for _, want := range []string{"[switch]$WorkerOnly", "-not $WorkerOnly", "--import-in-place", "versions\\takt-$v.exe", "/setowner \"*$sid\" /T"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("the script lacks %q", want)
 		}

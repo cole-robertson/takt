@@ -26,7 +26,7 @@ func (c *Coordinator) shipBundle(ctx context.Context, m model.Machine, j model.J
 	if j.BaseRef != "" {
 		refs = append(refs, j.BaseRef)
 	}
-	bundleCmd := exec.CommandContext(ctx, "git", append([]string{"-C", bareRepo, "bundle", "create", "-"}, refs...)...)
+	bundleCmd := exec.CommandContext(ctx, "git", append([]string{"-c", "safe.directory=*", "-C", bareRepo, "bundle", "create", "-"}, refs...)...) // its own store, whoever owns its files (a moved state)
 	var bundleBuf, errBuf bytes.Buffer
 	bundleCmd.Stdout = &bundleBuf
 	bundleCmd.Stderr = &errBuf

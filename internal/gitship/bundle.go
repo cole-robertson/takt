@@ -76,7 +76,7 @@ func BundleSnapshot(repoRoot, ref, sha string, haves []string, w io.Writer) (emp
 		return false, err
 	}
 	defer func() { _ = runGitEnv(repoRoot, os.Environ(), "update-ref", "-d", ref) }()
-	cmd := exec.Command("git", append([]string{"-C", repoRoot, "bundle", "create", "-q", "-", ref}, not...)...)
+	cmd := exec.Command("git", append(append(ownRepoArgs(repoRoot), "bundle", "create", "-q", "-", ref), not...)...)
 	cmd.Stdout = w
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -92,7 +92,7 @@ func knownCommits(repoRoot string, haves []string) []string {
 	if len(haves) == 0 {
 		return nil
 	}
-	cmd := exec.Command("git", "-C", repoRoot, "cat-file", "--batch-check=%(objectname) %(objecttype)")
+	cmd := exec.Command("git", append(ownRepoArgs(repoRoot), "cat-file", "--batch-check=%(objectname) %(objecttype)")...)
 	cmd.Stdin = strings.NewReader(strings.Join(haves, "\n") + "\n")
 	out, err := cmd.Output()
 	if err != nil {

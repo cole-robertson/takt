@@ -304,8 +304,16 @@ func WorkerClone(cacheBase, repoID, remoteURL, refName, jobID string) (workDir, 
 	return workDir, objectsDir, nil
 }
 
+// ownRepoArgs open the git command line for one of Takt's own repositories
+// (mirrors, bare stores, checkouts) in dir: safe whoever owns its files, as
+// after a move to the system install where a moved cache can keep the
+// person as owner, which git otherwise refuses ("dubious ownership").
+func ownRepoArgs(dir string) []string {
+	return []string{"-c", "safe.directory=*", "-C", dir}
+}
+
 func runGitEnv(dir string, env []string, args ...string) error {
-	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	cmd := exec.Command("git", append(ownRepoArgs(dir), args...)...)
 	cmd.Env = env
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -316,7 +324,7 @@ func runGitEnv(dir string, env []string, args ...string) error {
 }
 
 func outputGitEnv(dir string, env []string, args ...string) (string, error) {
-	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	cmd := exec.Command("git", append(ownRepoArgs(dir), args...)...)
 	cmd.Env = env
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout

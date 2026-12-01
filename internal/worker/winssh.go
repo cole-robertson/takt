@@ -195,7 +195,7 @@ func shipToWindows(ctx context.Context, cl *ssh.Client, checkout, baseBranch, sc
 func shallowGitDir(checkout, dst, baseBranch string) error {
 	_ = os.RemoveAll(dst)
 	git := func(args ...string) error {
-		cmd := exec.Command("git", append([]string{"-C", dst}, args...)...)
+		cmd := exec.Command("git", append([]string{"-c", "safe.directory=*", "-C", dst}, args...)...)
 		cmd.Env = append(os.Environ(), "GIT_LFS_SKIP_SMUDGE=1")
 		if out, err := cmd.CombinedOutput(); err != nil {
 			return fmt.Errorf("git %s: %v: %s", args[0], err, strings.TrimSpace(string(out)))
@@ -215,7 +215,7 @@ func shallowGitDir(checkout, dst, baseBranch string) error {
 			_ = git("symbolic-ref", "refs/remotes/origin/HEAD", ref)
 		}
 	}
-	out, err := exec.Command("git", "-C", dst, "rev-parse", "refs/takt/head").Output()
+	out, err := exec.Command("git", "-c", "safe.directory=*", "-C", dst, "rev-parse", "refs/takt/head").Output()
 	if err != nil {
 		return err
 	}

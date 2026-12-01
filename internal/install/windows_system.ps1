@@ -264,6 +264,9 @@ function Install-TaktSystem {
   # What moved in keeps no access of its own: it inherits the folder's.
   foreach ($d in $L.State, $L.Cache, $L.Builds) {
     if (Get-ChildItem -Force $d -ErrorAction SilentlyContinue) { Invoke-TaktNative { & icacls.exe "$d\*" /reset /T /C /Q } | Out-Null }
+    # And it is the account's: a moved file keeps its owner (the person),
+    # which git, for one, refuses in a repository ("dubious ownership").
+    Invoke-TaktNative { & icacls.exe $d /setowner "*$sid" /T /C /Q } | Out-Null
   }
   # The person's WSL distro, now the account's: the same disk registered
   # for it, so Linux jobs keep their Docker images and caches.
