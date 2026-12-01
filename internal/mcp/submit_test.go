@@ -130,7 +130,7 @@ func TestSubmitNotesInToolResult(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "takt.yml"), []byte(yml), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	text, isErr := callText(t, cs, "submit", map[string]any{"job": "test", "work_dir": dir, "features": []string{"sparc"}})
+	text, isErr := callText(t, cs, "run", map[string]any{"job": "test", "work_dir": dir, "features": []string{"sparc"}})
 	// No image, so it runs --here, and this test's machine runs no worker.
 	if !isErr || !strings.Contains(text, "run takt setup") {
 		t.Errorf("refused: %q", text)

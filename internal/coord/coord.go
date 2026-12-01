@@ -1530,7 +1530,7 @@ func (c *Coordinator) addRoutes(mux *http.ServeMux, remote bool) {
 				name = from
 			}
 			if name == "" {
-				http.Error(w, "name the machine (takt stop-using <machine>)", 400)
+				http.Error(w, "name the machine (takt machine set <machine> --jobs off)", 400)
 				return
 			}
 			if !onlyItself(w, r, name) {

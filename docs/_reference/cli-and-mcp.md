@@ -2,7 +2,7 @@
 layout: default
 title: CLI and MCP reference
 nav_order: 1
-description: Every Takt command, the flags of takt run and takt submit, and the MCP tools.
+description: Every Takt command, the flags of takt run, and the MCP tools.
 ---
 
 # CLI and MCP reference
@@ -42,11 +42,7 @@ takt remove <machine>
 
 `takt join-command` prints a one-line installer with a fresh token, for Linux and macOS and, in PowerShell, for Windows (`--windows` prints only that one); run it on a machine to join it. `takt remove` revokes a machine's token and cancels its running jobs; its worker uninstalls itself when it next connects. See [Machines](/machines/).
 
-```sh
-takt machines
-```
-
-Lists every machine with its state (online, getting ready, stopped since, asleep since, offline since, waiting for login, cooldown), cores, available memory and features, plus anything it still needs and the command that fixes it.
+`takt status` lists every machine with its state (online, getting ready, stopped since, asleep since, offline since, waiting for login), OS and architecture, cores and memory, plus anything it still needs and the command that fixes it, then the running and queued jobs.
 
 ```sh
 takt capabilities [--json]
@@ -55,7 +51,7 @@ takt capabilities [--json]
 What the fleet can run, by what a job can ask for: plain jobs (`any`) and each feature Takt knows (`linux`, `darwin`, `xcode`, `ios-simulator`, `windows`, `amd64`, `arm64`, `docker`, `kvm`, `browser` and the GPU capabilities). For each one:
 
 - **available**: the machines that run it now, online and ready, or asleep with auto-sleep on (Takt wakes them for the job).
-- **possible**: the machines that could once something changes, with the reason and the command: a setting (`takt machine set workstation --windows on`), a machine not used for jobs (`takt use-again laptop`, or the dashboard's ⋯ menu → Run jobs here), one offline or waiting for login, one that needs setup (the fix its note gives), or one getting ready by itself (an image downloading or building).
+- **possible**: the machines that could once something changes, with the reason and the command: a setting (`takt machine set workstation --windows on`), a machine not used for jobs (`takt machine set laptop --jobs on`, or the dashboard's ⋯ menu → Run jobs here), one offline or waiting for login, one that needs setup (the fix its note gives), or one getting ready by itself (an image downloading or building).
 - **unavailable**: why no machine ever can, e.g. `cuda: no machine has an NVIDIA GPU`.
 - **at most**: the most cores, memory and GPU memory one job asking for it gets on those machines.
 
@@ -80,7 +76,7 @@ Put a machine to sleep, wake it with a Wake-on-LAN packet (waiting up to 3 minut
 takt machine set <machine> --interactive on|off
 ```
 
-Interactive: someone is using this machine; Takt keeps 2 cores and 4 GB free and runs jobs at the lowest priority. In detail, Takt keeps 2 of its cores (1 on a machine with 4 or fewer) and 4 GB of memory unbooked for them, stops overcommitting its cores once measured CPU reaches the rest's share, and runs jobs there at the lowest CPU and IO priority (on Linux, a CPU and IO weight of 1 for `takt-jobs.slice` and, once `takt machine setup-interactive` ran, for `takt-containers.slice`, and nice 19 for jobs in place). It takes effect at once, for the jobs already running too: the machine's worker sets the slices' weights as soon as it is told. It is on by default for laptops (a machine with a battery) and off for the rest, until someone sets it. A joined machine can set its own; the coordinator's machine can set any machine's. `takt machines` marks the machines in Interactive mode with `interactive`.
+Interactive: someone is using this machine; Takt keeps 2 cores and 4 GB free and runs jobs at the lowest priority. In detail, Takt keeps 2 of its cores (1 on a machine with 4 or fewer) and 4 GB of memory unbooked for them, stops overcommitting its cores once measured CPU reaches the rest's share, and runs jobs there at the lowest CPU and IO priority (on Linux, a CPU and IO weight of 1 for `takt-jobs.slice` and, once `takt machine setup-interactive` ran, for `takt-containers.slice`, and nice 19 for jobs in place). It takes effect at once, for the jobs already running too: the machine's worker sets the slices' weights as soon as it is told. It is on by default for laptops (a machine with a battery) and off for the rest, until someone sets it. A joined machine can set its own; the coordinator's machine can set any machine's. `takt status` marks the machines in Interactive mode with `interactive`.
 
 ```sh
 sudo takt machine setup-interactive --user <user>
@@ -95,12 +91,10 @@ takt machine check <machine>
 Read a machine's power settings again now, after fixing what kept it from sleeping or waking, and say whether it can auto-sleep. Takt also reads them again on its own at least every 2 minutes.
 
 ```sh
-takt stop-using [machine]
-takt use-again [machine]
 takt machine set <machine> --jobs on|off
 ```
 
-Turn Run jobs here off or on for a machine (in its ⋯ menu on the dashboard). Stopping takes effect at once: the jobs running there are stopped and go back to the queue under the same id, with no failure or retry counted, and run on another machine with room. Jobs only that machine can run wait until it is used again. Takt neither sleeps nor wakes a stopped machine. With no machine, on a joined machine, they act on that machine. Another joined machine can't stop it; the coordinator's machine can stop any. The MCP `machines` tool shows each machine's `state` (`stopped`) and, since when, `paused_since`. See [Machines](/machines/#use).
+Turn Run jobs here off or on for a machine (in its ⋯ menu on the dashboard). Stopping takes effect at once: the jobs running there are stopped and go back to the queue under the same id, with no failure or retry counted, and run on another machine with room. Jobs only that machine can run wait until it is used again. Takt neither sleeps nor wakes a stopped machine. With no machine, on a joined machine, it acts on that machine. Another joined machine can't stop it; the coordinator's machine can stop any. The MCP `status` tool shows each machine's `state` (`stopped`) and, since when, `paused_since`. See [Machines](/machines/#use).
 
 ```sh
 takt machine set <machine> --windows on|off
@@ -127,11 +121,10 @@ Prints this build's version; `takt status` shows the coordinator's too.
 ```sh
 takt run [flags] -- <command>
 takt run [flags] <job>
-takt submit [flags] -- <command>
-takt submit [flags] <job>
+takt run --detach [flags] -- <command>
 ```
 
-`takt run` submits, waits, prints the log and exits with the job's exit code. If the agent that ran it goes away, the job is cancelled. `takt submit` prints `<job-id> <state>` at once, and the job keeps running on its own.
+`takt run` queues the job, waits, streams its log and exits with the job's exit code. If the agent that ran it goes away, the job is cancelled. With `--detach` it prints `<job-id> <state>` at once, and the job keeps running on its own; `takt wait <id>` waits for it.
 
 `<job>` is a job named in the project's [`takt.yml`](/takt-yml/): one word with no `--` before it. Any other word is a command. Flags you give win over the job's keys.
 
@@ -181,12 +174,11 @@ Start the stdio MCP server with `takt mcp`. Every tool that runs work says: *Tak
 
 | Tool | What it does |
 | :--- | :--- |
-| `submit` | Queue a job: `command`, or `job` (a job named in `takt.yml`), with `work_dir`, `name`, `cores`, `mem_mb`, `gpu_mem_mb`, `features`, `here`, `priority`, `env`, `artifacts`, `group_id`, `supersede_key`, `timeout_sec`. Returns the result inline if the job ends within 10 seconds, otherwise `job_id` and `state`. |
+| `run` | Queue a job: `command`, or `job` (a job named in `takt.yml`), with `work_dir`, `name`, `cores`, `mem_mb`, `gpu_mem_mb`, `features`, `here`, `priority`, `env`, `artifacts`, `group_id`, `supersede_key`, `timeout_sec`. Returns the result inline if the job ends within 10 seconds, otherwise `job_id` and `state`. |
 | `wait` | Block until `job_id` ends; returns exit code, machine, duration, peak memory and the last 60 lines of its log. |
-| `status` | Fleet snapshot: machines, running and queued jobs, latency, and wasted machine-hours. |
+| `status` | Fleet snapshot: machines (state, OS, features, resources, what each still needs), running and queued jobs, latency, and wasted machine-hours. |
 | `logs` | The last `lines` (default 100) of a job's log. |
 | `cancel` | Cancel a `job_id`, or every job in a `group_id`. |
-| `machines` | Machines with their features and live resources. |
 | `capabilities` | What the fleet can run, as `takt capabilities --json`: for each capability the machines that run it now, the ones that could after a change (with `setting` when an agent may turn it on, or `ask_user` when only the person can: a machine not used for jobs, offline, waiting for login or needing setup), and why none can. Agents check it before submitting a job with special needs. |
 | `machine_setting` | Turn a machine's `windows`, `macos` or `linux_vm` setting on or off (`machine`, `setting`, `on`). Agents turn one on when a job needs it; off only when the user asks. Whether a machine runs jobs at all, Interactive and auto-sleep stay the person's. The coordinator logs the change as `from MCP (<client> in <directory>)`, or with `TAKT_SESSION` when set. |
 | `sleep`, `wake` | Put a machine to sleep, or wake it. |

@@ -635,7 +635,7 @@ type Job struct {
 	WindowsEnv    []string          `json:"windows_env,omitempty"`   // takt.yml windows.env, as sorted NAME=value
 	Container     *Container        `json:"container,omitempty"`     // Set when the job runs in a Docker container
 	Artifacts     []string          `json:"artifacts,omitempty"`
-	Detached      bool              `json:"detached,omitempty"` // True for `takt submit`; false for waiting `takt run`
+	Detached      bool              `json:"detached,omitempty"` // True for `takt run --detach`; false for a waiting `takt run`
 	Canary        string            `json:"canary,omitempty"`   // run with this staged takt build (deploy canary)
 	NoCache       bool              `json:"no_cache,omitempty"` // run afresh: attach to no identical job, and run a failed Windows setup again
 	SubmitterPID  int               `json:"submitter_pid,omitempty"`

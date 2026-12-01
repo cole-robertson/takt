@@ -43,7 +43,7 @@ Takt is one scheduler across all your machines that fixes Stage 1 and Stage 2 to
 - **Isolation.** Every job runs in the project's own container image, or in a fresh macOS VM, with your uncommitted changes. Nothing is installed on the machines' hosts.
 - **Fail-fast groups and supersede keys.** A shared `group_id` with `fail_fast` cancels doomed siblings across every machine; `supersede_key` cancels stale runs the moment a newer one arrives. Identical jobs already in flight are joined, not run twice.
 - **Infrastructure retries.** A lost machine, a signal exit or a known crash pattern retries once on another machine, and is never blamed on the commit.
-- **Push, not poll.** Commands finishing under 10 seconds return inline from MCP `submit`; longer runs unblock `takt run` or `takt wait` when they end.
+- **Push, not poll.** Commands finishing under 10 seconds return inline from MCP `run`; longer runs unblock `takt run` or `takt wait` when they end.
 
 ## Why not just SSH?
 

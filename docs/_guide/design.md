@@ -43,7 +43,7 @@ Around that:
 - **Sizing.** A job that names no size is sized from its own history of peak memory and cores. A request no machine can ever give is clamped to the most the biggest fitting machine can give, and the job says so.
 - **Retries.** A job killed at its memory cap is retried once with more. A job lost to the infrastructure (its machine dropped, its process killed by a signal) is retried once on another machine.
 - **Waste.** A failure in a group cancels its siblings on every machine. A newer job with the same supersede key cancels the older one. An identical job already in flight is joined.
-- **Ownership.** When the agent that ran `takt run` goes away, its job is cancelled. `takt submit` jobs are detached and keep running.
+- **Ownership.** When the agent that ran `takt run` goes away, its job is cancelled. `takt run --detach` jobs keep running on their own.
 
 ## Workers and transport
 

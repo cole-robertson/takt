@@ -3,7 +3,7 @@ name: takt
 description: Run heavy builds, tests, browsers, renders, and evals through Takt across your machines instead of locally in the agent session.
 license: AGPL-3.0-only
 metadata:
-  version: "0.3.12"
+  version: "0.4.0"
 ---
 
 # Work with Takt
@@ -14,7 +14,7 @@ At the start of a session run `takt protect --self` (or the MCP `protect` tool),
 
 ## Send heavy work to Takt, never run it in your session
 
-Test suites, compilers, game builds, browsers, renders and evals go through `takt run` (or MCP `submit`), with a clear `--name` and a realistic size:
+Test suites, compilers, game builds, browsers, renders and evals go through `takt run` (or MCP `run`), with a clear `--name` and a realistic size:
 
 ```sh
 takt run --name "Chat with Work: full CI" --cores 8 --mem 14G -- bin/ci
@@ -25,7 +25,7 @@ Quick commands stay in your session: `ls`, `git status`, a search, reading a fil
 
 Repeated jobs with the same `--name` can drop `--mem` and `--cores`: Takt sizes them from history. Every result says what the job used next to what it asked.
 
-When the project has a `takt.yml` with `jobs:`, run them by name: `takt run test` (MCP `submit` with `job: "test"`) runs that job's command with its needs, size, env and secrets; flags you add win. Use them before retyping their commands. `takt run -- <command>` still runs anything, and a word `takt.yml` doesn't name is a command as always.
+When the project has a `takt.yml` with `jobs:`, run them by name: `takt run test` (MCP `run` with `job: "test"`) runs that job's command with its needs, size, env and secrets; flags you add win. Use them before retyping their commands. `takt run -- <command>` still runs anything, and a word `takt.yml` doesn't name is a command as always.
 
 ## Where it runs
 
@@ -35,12 +35,12 @@ When the project has a `takt.yml` with `jobs:`, run them by name: `takt run test
 - **Describe needs, not machines:** `--feature darwin` for macOS (a fresh macOS VM per job), `--feature xcode` or `ios-simulator` when it needs Xcode, `--feature windows` for Windows (a Windows machine of the fleet, or a fresh Windows 11 VM per job; the command goes to `cmd.exe` as it is, so quote one with `&&` as a single string; for Windows jobs, declare what they need in takt.yml `windows.setup`, a PowerShell script such as `winget install ...`, and `windows.env`: such a project's jobs run only in VMs from its own image, built on its first job, and `--feature windows-native` runs one on a Windows machine as it is instead), for a GPU the capability the job uses: `--feature cuda`, `nvenc`, `vaapi`, `vulkan`, `opengl`, `rocm` or `metal` (macOS VM jobs), never plain `gpu` (it means `cuda`), plus `--gpu-mem 8000` for its memory, `arm64`/`amd64` for an architecture. Takt refuses a machine name.
 - **`--here` only for this machine's running services or devices:** a job that talks to the dev server you started, the local development database, a browser against the app running here, or a device plugged in. It runs in your checkout as it is, on this machine only, while the others idle, so never use it for tests or builds, or because the code is here (Takt ships the code).
 - A request bigger than any fitting machine runs with the most that machine can give, and the result says so.
-- A wait reason like "waits for mac to be used again" means a person stopped using that machine: wait, or tell them; never `takt use-again` it yourself unless asked. When someone stops a machine, the jobs running there go back to the queue and run elsewhere under the same id: keep waiting on it.
+- A wait reason like "waits for mac to be used again" means a person stopped using that machine: wait, or tell them; never `takt machine set <machine> --jobs on` it yourself unless asked. When someone stops a machine, the jobs running there go back to the queue and run elsewhere under the same id: keep waiting on it.
 - A machine marked Interactive has someone using it: Takt keeps 2 cores and 4 GB free there and runs jobs at the lowest priority, so jobs there can be slower and a wait can say "kept for interactive use". Never turn it off (`takt machine set <m> --interactive off`) yourself unless asked.
 - **Special needs: check `takt capabilities` (MCP `capabilities`) first.** For each feature it lists the machines that run it now, the ones that could after a change (with the command), and why none can. A job no machine can ever run is refused at submit with that reason.
   - **Unavailable** (e.g. "cuda: no machine has an NVIDIA GPU"): tell the user plainly that the fleet can't run it and why; don't submit it or look for workarounds.
   - **Possible through a setting** (Windows VMs, macOS VMs, the Linux VM for containers on a Mac or Windows; the route names `setting`): turn it on with MCP `machine_setting`, or without MCP tell the user the command (`takt machine set <m> --windows on`). The machine then gets ready by itself (a Windows image takes about an hour) and the job waits for it. Turn a setting off only when the user asks (Windows off deletes that machine's Windows image).
-  - **Possible, ask the user** (`ask_user`: a machine not used for jobs, offline, waiting for login, or needing setup): only they can change it. Ask, e.g. "laptop could run this but isn't used for jobs; can you turn it on?" (`takt use-again laptop`, or the dashboard's ⋯ menu → Run jobs here). Never use a machine again yourself.
+  - **Possible, ask the user** (`ask_user`: a machine not used for jobs, offline, waiting for login, or needing setup): only they can change it. Ask, e.g. "laptop could run this but isn't used for jobs; can you turn it on?" (`takt machine set laptop --jobs on`, or the dashboard's ⋯ menu → Run jobs here). Never use a machine again yourself.
 
 When the project has no Dockerfile or devcontainer, its jobs run `--here` and `takt run` says so: add one (the tools only, the checkout is mounted at run time) rather than install things on machines. When detection is ambiguous, `takt.yml` takes one line: `image: ci/Dockerfile` or `image: ruby:3.4`.
 
@@ -54,4 +54,4 @@ Secrets go in `takt.yml`'s `secrets:` (`RAILS_MASTER_KEY: { from_file: config/ma
 
 ## Never poll
 
-`takt run` and `takt wait <id>` block until the job ends; MCP `submit` answers inline within 10 seconds or tells you when it finishes. Don't loop on `takt status`.
+`takt run` and `takt wait <id>` block until the job ends; MCP `run` answers inline within 10 seconds or tells you when it finishes. Don't loop on `takt status`.
