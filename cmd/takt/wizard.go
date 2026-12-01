@@ -179,8 +179,30 @@ func (w *wizard) choose(stateDir string) {
 				picked = append(picked, o)
 			}
 		}
+		if len(picked) == 0 {
+			// Not heard on this network (multicast blocked, another subnet):
+			// ask the name itself.
+			addr := w.fleet
+			if _, _, err := net.SplitHostPort(addr); err != nil {
+				addr = net.JoinHostPort(strings.Trim(addr, "[]"), "7743")
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			pin, name, err := probeCoordinator(ctx, addr)
+			cancel()
+			debugDiscover("asked %s directly: name %q, err %v", addr, name, err)
+			if err == nil {
+				picked = append(picked, offer{name: name, addr: addr, pin: pin, via: "its address"})
+			}
+		}
 		if len(picked) != 1 {
-			fatal(fmt.Errorf("found no single fleet named %s here (found %d)", w.fleet, len(picked)))
+			var names []string
+			for _, o := range offers {
+				names = append(names, o.name+" ("+o.addr+")")
+			}
+			if len(names) == 0 {
+				names = []string{"none"}
+			}
+			fatal(fmt.Errorf("found no single fleet named %s here (found: %s)", w.fleet, strings.Join(names, ", ")))
 		}
 		w.joinByApproval(picked[0])
 		return
@@ -231,8 +253,15 @@ func (w *wizard) choose(stateDir string) {
 // findCoordinators browses the local network (DNS-SD) and the tailnet's
 // peers for coordinators, and reads each one's key over TLS.
 func findCoordinators(wait time.Duration) []offer {
-	ctx, cancel := context.WithTimeout(context.Background(), wait+2*time.Second)
+	// The browse takes wait; each probe after it gets its own time, so a
+	// busy coordinator isn't dropped for the time the browse used.
+	ctx, cancel := context.WithTimeout(context.Background(), wait+time.Second)
 	defer cancel()
+	probe := func(addr string) (string, string, error) {
+		pctx, pcancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer pcancel()
+		return probeCoordinator(pctx, addr)
+	}
 	var mu sync.Mutex
 	var out []offer
 	seen := map[string]bool{}
@@ -249,18 +278,27 @@ func findCoordinators(wait time.Duration) []offer {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		found, _ := discover.Browse(ctx, wait)
+		found, err := discover.Browse(ctx, wait)
+		debugDiscover("browse: %d answers (%v)", len(found), err)
+		var pw sync.WaitGroup
 		for _, f := range found {
-			for _, a := range f.Addrs {
-				addr := net.JoinHostPort(a, strconv.Itoa(f.Port))
-				pin, name, err := probeCoordinator(ctx, addr)
-				if err != nil || (f.TXT["pin"] != "" && f.TXT["pin"] != pin) {
-					continue // not the coordinator it said it was
+			f := f
+			pw.Add(1)
+			go func() {
+				defer pw.Done()
+				for _, a := range f.Addrs {
+					addr := net.JoinHostPort(a, strconv.Itoa(f.Port))
+					pin, name, err := probe(addr)
+					debugDiscover("%s at %s: name %q, err %v, pin matches %v", f.Name, addr, name, err, f.TXT["pin"] == "" || f.TXT["pin"] == pin)
+					if err != nil || (f.TXT["pin"] != "" && f.TXT["pin"] != pin) {
+						continue // not the coordinator it said it was
+					}
+					add(offer{name: name, addr: addr, pin: pin, via: "this network"})
+					return
 				}
-				add(offer{name: name, addr: addr, pin: pin, via: "this network"})
-				break
-			}
+			}()
 		}
+		pw.Wait()
 	}()
 	for _, ip := range tailnetPeers(ctx) {
 		ip := ip
@@ -268,13 +306,20 @@ func findCoordinators(wait time.Duration) []offer {
 		go func() {
 			defer wg.Done()
 			addr := net.JoinHostPort(ip, "7743")
-			if pin, name, err := probeCoordinator(ctx, addr); err == nil {
+			if pin, name, err := probe(addr); err == nil {
 				add(offer{name: name, addr: addr, pin: pin, via: "tailnet"})
 			}
 		}()
 	}
 	wg.Wait()
 	return out
+}
+
+// debugDiscover says what discovery saw, with TAKT_DEBUG_DISCOVER=1.
+func debugDiscover(format string, a ...any) {
+	if os.Getenv("TAKT_DEBUG_DISCOVER") == "1" {
+		fmt.Fprintf(os.Stderr, "takt discover: "+format+"\n", a...)
+	}
 }
 
 // probeCoordinator reads addr's key pin over TLS and its name.
