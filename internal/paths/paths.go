@@ -147,7 +147,7 @@ func localAppData(e env) string {
 // unit starts from the user manager's environment, not ours.
 func Overrides() []string {
 	var out []string
-	for _, k := range []string{"TAKT_STATE_DIR", "TAKT_CACHE_DIR"} {
+	for _, k := range []string{"TAKT_STATE_DIR", "TAKT_CACHE_DIR", systemMarkerEnv} {
 		if v := os.Getenv(k); v != "" {
 			out = append(out, k+"="+v)
 		}

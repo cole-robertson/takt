@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sync"
+	"testing"
 )
 
 // System is a machine-level install: Takt's services run as an account of
@@ -80,11 +81,40 @@ func programData() string {
 }
 
 // SystemMarker is where a system install describes itself.
+//
+// TAKT_SYSTEM_MARKER names another file ("none": no system install, for
+// tests and the processes they start, which must never use the machine's
+// real install). Under go test it is "none" unless a test sets it.
 func SystemMarker() string {
+	if v := os.Getenv(systemMarkerEnv); v != "" {
+		if v == "none" {
+			return filepath.Join(os.TempDir(), "takt-no-system-install", "system.json")
+		}
+		return v
+	}
 	if runtime.GOOS == "windows" {
 		return filepath.Join(programData(), "takt", "system.json")
 	}
 	return "/etc/takt/system.json"
+}
+
+// systemMarkerEnv overrides SystemMarker.
+const systemMarkerEnv = "TAKT_SYSTEM_MARKER"
+
+func init() {
+	// A test binary, and every takt it starts (they inherit this), never
+	// reads the machine's real system install: its paths are the machine's
+	// live Takt's.
+	if testing.Testing() && os.Getenv(systemMarkerEnv) == "" {
+		IgnoreSystemInstall()
+	}
+}
+
+// IgnoreSystemInstall makes this process, and those it starts, see no
+// system install (tests' TestMain call it too, to say so).
+func IgnoreSystemInstall() {
+	os.Setenv(systemMarkerEnv, "none")
+	ReloadSystem()
 }
 
 var (

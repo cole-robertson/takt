@@ -8,6 +8,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"takt.now/takt/internal/paths"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -24,6 +26,7 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	os.Setenv("TAKT_CACHE_DIR", dir)
+	paths.IgnoreSystemInstall() // never the machine's real system install (/etc/takt/system.json)
 	os.Setenv("TAKT_WINDOWS_VMS", "off")
 	code := m.Run()
 	_ = os.RemoveAll(dir)

@@ -3,6 +3,7 @@ package paths
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -123,5 +124,30 @@ func TestReadSystem(t *testing.T) {
 	}
 	if _, ok := readSystem(p); ok {
 		t.Fatal("a marker without dirs counts")
+	}
+}
+
+// Under go test, and in the takt processes a test starts, the machine's
+// own system install is never read; a test names its own marker.
+func TestRealMarkerIgnoredInTests(t *testing.T) {
+	if os.Getenv(systemMarkerEnv) != "none" {
+		t.Fatalf("%s is %q under go test", systemMarkerEnv, os.Getenv(systemMarkerEnv))
+	}
+	if m := SystemMarker(); m == "/etc/takt/system.json" || strings.Contains(m, "ProgramData") {
+		t.Fatalf("the real marker under go test: %s", m)
+	}
+	p := filepath.Join(t.TempDir(), "system.json")
+	if err := os.WriteFile(p, []byte(`{"account":"takt","state":"/s","cache":"/c"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(systemMarkerEnv, p)
+	ReloadSystem()
+	if s, ok := SystemInstall(); !ok || s.State != "/s" {
+		t.Fatalf("a named marker: %+v %v", s, ok)
+	}
+	t.Setenv(systemMarkerEnv, "none")
+	ReloadSystem()
+	if _, ok := SystemInstall(); ok {
+		t.Fatal("a marker read under none")
 	}
 }
