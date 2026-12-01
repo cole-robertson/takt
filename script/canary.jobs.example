@@ -7,7 +7,7 @@
 #
 # One job per line, fields separated by " | ":
 #   name | machine | project | features | mem | cores | env | command
-# A machine is a machine's name in Takt ("local" is the coordinator's own),
+# A machine is a machine's name in Takt (the coordinator's own has its real name),
 # or "@feature": whichever ready machine advertises that feature; with none,
 # the job is skipped. Jobs on machines that are offline are skipped, not
 # failed.
@@ -17,10 +17,10 @@
 # repo NAME SOURCE REFSPEC [SETUP: a shell command run in the clone after checkout]
 # For example, a project of yours checked out on this machine:
 # repo myapp       ~/src/myapp                          refs/remotes/origin/main
-# myapp tests      | local    | repo:myapp        |        | 8G | 4 |  | bin/test
+# myapp tests      | tower    | repo:myapp        |        | 8G | 4 |  | bin/test
 
 # Bubblewrap as the job's non-root user. Add a line per Linux machine.
-sandbox probe         | local    | fixture:sandbox   |        | 1G | 1 |  | id -u && bwrap --unshare-all --ro-bind / / --proc /proc --dev /dev true
+sandbox probe         | tower    | fixture:sandbox   |        | 1G | 1 |  | id -u && bwrap --unshare-all --ro-bind / / --proc /proc --dev /dev true
 
 # GPUs in a container on whichever machine offers the capability. The cuda
 # probe asks through the devcontainer's hostRequirements.gpu; the vaapi one
