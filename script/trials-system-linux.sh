@@ -100,10 +100,17 @@ vm user-job "$P mkdir -p ~/proj && cd ~/proj && takt run --here --name 'per-user
 expect user-job-output per-user-ok
 KEY=$(q 'sha256sum ~/.local/state/takt/worker.key | cut -c1-16')
 [ -n "$KEY" ] && rec user-worker-key ok 0 "$KEY" || rec user-worker-key FAIL 0 "no worker key"
+# A dev server runs (--here, detached) while the machine moves: the move
+# waits for it, then stops it to run again under the system install.
+vm dev-server "$P cd ~/proj && takt run --detach --here --name 'dev server' -- python3 -m http.server 8999"
+DEV=$(printf '%s\n' "$OUT" | awk 'NR == 1 { print $1 }')
+waitfor 30 q 'curl -fsS -o /dev/null http://127.0.0.1:8999/'
 
 # 2. For the whole machine: takt setup (sudo once) moves the per-user
 # install in.
-vm setup-system "$P takt setup"
+vm setup-system "$P takt setup --wait 5s --running requeue"
+expect move-waited-for-the-job "the move waits"
+expect move-stopped-the-job "they run again once the system install is up"
 expect cache-kept-said "stays in /srv/takt-cache"
 vm cache-kept 'grep "\"cache\"" /etc/takt/system.json; stat -c "%U %n" /srv/takt-cache; test ! -e /var/cache/takt/registry && echo no-new-cache'
 expect cache-kept-in-place '"cache": "/srv/takt-cache"'
@@ -134,6 +141,21 @@ expect here-job-as-person "here-user=ann"
 vm here-partial-oom "$P cd ~/proj && takt run --here --mem 128M --name 'partial oom' -- sh -c 'head -c 600M /dev/zero | tail -n 1 >/dev/null; echo partial-oom-survived'"
 expect here-oom-seen "killed at its memory cap"
 expect here-oom-job-went-on "partial-oom-survived"
+# The dev server that ran during the move runs again, as ann, once.
+if waitfor 90 q 'curl -fsS -o /dev/null http://127.0.0.1:8999/'; then rec dev-server-runs-again ok 0 ""; else rec dev-server-runs-again FAIL 0 "nothing serves 8999 after the move"; fi
+vm dev-server-state "$P takt status --json | python3 -c 'import json,sys; f=lambda o: [x for v in (o.values() if isinstance(o,dict) else o if isinstance(o,list) else []) for x in f(v)] + ([o] if isinstance(o,dict) and o.get(\"id\")==sys.argv[1] else []); print(\"state=\"+f(json.load(sys.stdin))[0][\"state\"])' $DEV; ps -o user= -C python3 | sort | uniq -c"
+expect dev-server-running 'state=running'
+expect dev-server-as-ann ' ann'
+vm dev-server-stop "$P takt cancel $DEV"
+# A restart of the worker service (a deploy) leaves a --here job running,
+# and the coordinator gets its end.
+vm restart-job "$P cd ~/proj && takt run --detach --here --name 'across a restart' -- sh -c 'sleep 15; echo survived-the-restart'"
+RJ=$(printf '%s\n' "$OUT" | awk 'NR == 1 { print $1 }')
+sleep 3
+vm restart-worker 'sudo systemctl restart takt-worker.service && systemctl is-active takt-worker.service'
+vm restart-job-wait "$P takt wait $RJ; takt logs $RJ | tail -3"
+expect restart-job-done "$RJ done"
+expect restart-job-output "survived-the-restart"
 TAKT_UID=$(q 'id -u takt')
 vm container-job "$P mkdir -p ~/cproj && cd ~/cproj && git init -q 2>/dev/null; printf 'FROM debian:stable-slim\n' >Dockerfile && git add -A && git -c user.name=t -c user.email=t@example.invalid commit -qm c 2>/dev/null; takt run --name 'container as takt' --timeout 1800 -- sh -c 'echo container-uid=\$(id -u)'"
 expect container-job-as-takt "container-uid=$TAKT_UID"

@@ -107,6 +107,12 @@ func Attach(ctx context.Context, jobID string, attempt int, offset int64, out io
 	dir := JobRuntimeDir(jobID, attempt)
 	logPath := filepath.Join(dir, "output.log")
 	resPath := filepath.Join(dir, "result.json")
+	if _, err := os.Stat(dir); os.IsNotExist(err) {
+		// It ran in the per-user install this machine moved from.
+		if m, ok := movedJob(jobID, attempt); ok {
+			return movedResult(m), true
+		}
+	}
 
 	pos := offset
 	drainLog := func() {

@@ -61,7 +61,8 @@ func isDetachedRunnerAlive(dir, jobID string, attempt int) bool {
 	if pid <= 0 {
 		return false
 	}
-	return syscall.Kill(pid, 0) == nil
+	err := syscall.Kill(pid, 0)
+	return err == nil || err == syscall.EPERM // another user's process still runs
 }
 
 // spawnPush starts `takt worker push-image <req>` outside the job's runner,

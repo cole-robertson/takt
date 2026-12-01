@@ -93,7 +93,7 @@ func elevation(terminal bool, want string, look func(string) string, ask func(st
 
 // systemSetup is takt setup on a machine that can have a system install:
 // the coordinator and this machine's worker as Takt's account, from boot.
-func systemSetup(noAgents bool, cache string, args []string) {
+func systemSetup(noAgents bool, cache string, move moveFlags, args []string) {
 	if os.Geteuid() != 0 {
 		fmt.Println("takt: setting Takt up for the whole machine, so it runs from boot with no one logged in; this needs an administrator once (sudo or pkexec). takt setup --user sets it up for you alone instead.")
 		asAdmin(append([]string{"setup"}, args...))
@@ -101,7 +101,8 @@ func systemSetup(noAgents bool, cache string, args []string) {
 	}
 	exe, _ := os.Executable()
 	person := sysinstall.InvokingUser()
-	sys, res, err := sysinstall.Install(sysinstall.Options{Coordinator: true, Person: person, Exe: exe, Cache: cache, Out: os.Stdout})
+	moved, keys := prepareMove(person, move)
+	sys, res, err := sysinstall.Install(sysinstall.Options{Coordinator: true, Person: person, Exe: exe, Cache: cache, Moved: moved, MovedKeys: keys, Out: os.Stdout})
 	if err != nil {
 		fatal(err)
 	}
@@ -159,12 +160,14 @@ func runSystem(args []string) {
 		name := fs.String("name", "", "Join: this machine's name")
 		cache := fs.String("cache", "", "Keep Takt's cache in this folder, on a disk of your choice")
 		noAgents := fs.Bool("no-agents", false, "Don't teach the person's coding agents to use Takt")
+		move := addMoveFlags(fs)
 		_ = fs.Parse(args[1:])
 		if os.Geteuid() != 0 {
 			fatal(sysinstall.ErrNeedAdmin)
 		}
 		exe, _ := os.Executable()
-		sys, res, err := sysinstall.Install(sysinstall.Options{Coordinator: *coordinator, Person: *person, Exe: exe, Cache: *cache, Out: os.Stdout})
+		moved, keys := prepareMove(*person, move)
+		sys, res, err := sysinstall.Install(sysinstall.Options{Coordinator: *coordinator, Person: *person, Exe: exe, Cache: *cache, Moved: moved, MovedKeys: keys, Out: os.Stdout})
 		if err != nil {
 			fatal(err)
 		}

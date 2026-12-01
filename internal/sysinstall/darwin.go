@@ -130,6 +130,11 @@ func Install(o Options) (paths.System, Result, error) {
 		res.Notes = append(res.Notes, err.Error())
 	}
 	res.Notes = append(res.Notes, GrantPeople(sys)...)
+	// Before the services start: the jobs that ran during the move are
+	// requeued or marked, never followed into the person's home.
+	if err := RecordMovedJobs(sys, o.Moved, o.MovedKeys); err != nil {
+		res.Notes = append(res.Notes, "couldn't record the jobs that ran during the move: "+err.Error())
+	}
 	if out, err := exec.Command("fdesetup", "isactive").Output(); err == nil && strings.TrimSpace(string(out)) == "true" {
 		res.Notes = append(res.Notes, "FileVault is on: after a restart Takt starts once someone unlocks the disk at the Mac's screen (no login needed); before a planned restart, sudo fdesetup authrestart unlocks it once by itself")
 	}

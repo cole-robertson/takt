@@ -27,12 +27,27 @@ import (
 
 // Options say what to install.
 type Options struct {
-	Coordinator bool      // run the coordinator here too (takt setup)
-	Person      string    // who ran the installer (InvokingUser: sudo or pkexec); "" or root for none
-	Cache       string    // the cache dir to use (takt setup --cache); "" keeps the install's, or the person's own
-	Exe         string    // the takt program to install: the running one
-	Out         io.Writer // what the installer says
+	Coordinator bool       // run the coordinator here too (takt setup)
+	Person      string     // who ran the installer (InvokingUser: sudo or pkexec); "" or root for none
+	Cache       string     // the cache dir to use (takt setup --cache); "" keeps the install's, or the person's own
+	Moved       []MovedJob // what became of the jobs that ran in the per-user install during the move
+	MovedKeys   []string   // their runtime directories' names
+	Exe         string     // the takt program to install: the running one
+	Out         io.Writer  // what the installer says
 }
+
+// MovedJob is what became of a job that ran in the person's per-user install
+// when it moved (movejobs.go); the system's worker reads them back
+// (worker/movedjobs.go) from MovedJobsFile in the system state.
+type MovedJob struct {
+	JobID   string `json:"job_id"`
+	Attempt int    `json:"attempt"`
+	How     string `json:"how"`              // "requeue" or "left"
+	Detail  string `json:"detail,omitempty"` // left: how to stop it
+}
+
+// MovedJobsFile is where the installer records them.
+const MovedJobsFile = "moved-jobs.json"
 
 // ErrNeedAdmin is returned when the installer doesn't run as root.
 var ErrNeedAdmin = errors.New("installing Takt for the whole machine needs an administrator once: run it with sudo (or install for yourself only with --user)")

@@ -143,6 +143,11 @@ func Install(o Options) (paths.System, Result, error) {
 	// The group reaches the people's sessions only from their next login:
 	// until then ACLs and the polkit rule name them, so they deploy now.
 	res.Notes = append(res.Notes, GrantPeople(sys)...)
+	// Before the services start: the jobs that ran during the move are
+	// requeued or marked, never followed into the person's home.
+	if err := RecordMovedJobs(sys, o.Moved, o.MovedKeys); err != nil {
+		res.Notes = append(res.Notes, "couldn't record the jobs that ran during the move: "+err.Error())
+	}
 
 	units := map[string]string{"takt.slice": SystemSlice, "takt-worker.service": WorkerUnit(sys, uid)}
 	if coordinator {

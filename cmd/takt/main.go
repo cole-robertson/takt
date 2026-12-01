@@ -332,9 +332,10 @@ func runMachineSetup(args []string) {
 	}
 	noAgents := fs.Bool("no-agents", false, "Don't install Takt's skill and MCP server for this machine's coding agents")
 	cache := fs.String("cache", "", "For the whole machine: keep Takt's cache (images, build caches, VM images) in this folder, on a disk of your choice")
+	move := addMoveFlags(fs)
 	_ = fs.Parse(args)
 	if !*perUser && sysinstall.Supported() == nil {
-		systemSetup(*noAgents, *cache, args)
+		systemSetup(*noAgents, *cache, move, args)
 		return
 	}
 	exe, _ := os.Executable()

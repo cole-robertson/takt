@@ -1231,6 +1231,18 @@ func (c *Coordinator) handleInfraFailure(j model.Job, m model.Machine, reason st
 		// this run ending is no failure, and uses up no retry.
 		return
 	}
+	// It ran in the per-user install this machine moved from (worker/movedjobs.go).
+	if strings.HasPrefix(reason, worker.MovedLeft) {
+		c.finishJob(j.ID, model.StateLost, 1, peakMemMB, 0, 0, reason, "", m)
+		return
+	}
+	if strings.HasPrefix(reason, worker.MovedRequeue) {
+		backToQueue(&j) // a new attempt, with no failure or retry counted
+		j.Reason = reason
+		_ = c.store.SaveJob(j)
+		c.triggerTick()
+		return
+	}
 	now := time.Now()
 	dur := now.Sub(j.StartedAt).Seconds()
 	_ = c.store.RecordRun(store.Run{Project: j.Project, Kind: j.Kind, Machine: m.Name, DurationSec: dur, PeakMemMB: peakMemMB, Outcome: "infra", At: now})
