@@ -778,7 +778,11 @@ func runStatus(stateDir string, args []string) {
 	}
 	fmt.Printf("Coordinator: %s  Client: %s\n", st.CoordinatorVersion, model.BuildVersion)
 	if st.CoordinatorVersion != model.BuildVersion {
-		fmt.Fprintf(os.Stderr, "takt: the coordinator runs %s, this is %s; restart it with takt drain && systemctl --user restart takt.service\n", st.CoordinatorVersion, model.BuildVersion)
+		restart := "systemctl --user restart takt.service"
+		if _, ok := paths.SystemInstall(); ok {
+			restart = "systemctl restart takt.service"
+		}
+		fmt.Fprintf(os.Stderr, "takt: the coordinator runs %s, this is %s; restart it with takt drain && %s\n", st.CoordinatorVersion, model.BuildVersion, restart)
 	}
 	fmt.Printf("Machines (%d):\n", len(st.Machines))
 	for _, m := range st.Machines {

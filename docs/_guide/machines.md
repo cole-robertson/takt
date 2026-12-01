@@ -25,11 +25,14 @@ It prints one line like this, with a fresh token:
 curl -fsSk --pinnedpubkey 'sha256//…' https://workstation.local:7743/install | sh -s -- --token tkj_…
 ```
 
-Run that line on the machine you want to add. You can paste it in a terminal there, or run it over plain ssh: `ssh gpubox.local '<line>'`. The installer:
+Run that line on the machine you want to add. You can paste it in a terminal there, or run it over ssh: `ssh -t gpubox.local '<line>'`. The installer:
 
-- downloads the matching `takt` binary from the coordinator into `~/.local/bin`,
+- asks for an administrator once (sudo; none as root),
+- downloads the matching `takt` binary from the coordinator,
 - installs Tart on a Mac,
-- installs the worker as a service and joins.
+- installs the worker as a machine-level service that starts at boot with no one logged in, as the account `takt`, and joins (see [Services](#services)).
+
+With `--user` at the end of the line it installs for the machine's user alone, with no administrator, into `~/.local/bin`, as a user service.
 
 The download is pinned to the coordinator's key, so the line only works against your coordinator. Running it twice changes nothing. A token that nobody uses expires after a day.
 
@@ -42,9 +45,19 @@ sudo apt install docker.io docker-compose-v2 docker-buildx            # Debian, 
 sudo systemctl enable --now docker && sudo usermod -aG docker $USER
 ```
 
-Install it before joining: the worker runs as a service that keeps running after you log out, so a group added later only reaches it after a reboot. `takt machines` says what is missing and the command that fixes it.
+Install it before joining, and the installer puts the `takt` account in the `docker` group. Added later, `sudo usermod -aG docker takt && sudo systemctl restart takt-worker` does it. `takt machines` says what is missing and the command that fixes it.
 
 Joining a Linux machine also writes the systemd user slices its jobs run in (`takt.slice`, `takt-agents.slice` and `takt-jobs.slice`, see [protecting agent sessions](#protecting-agent-sessions)); nothing needs setting up by hand. A Windows machine joins with the PowerShell line `takt join-command` also prints, and runs Windows jobs natively (see [Windows](#windows)).
+
+## Services
+
+A machine-level install (the default) runs Takt's services as an unprivileged account of their own, `takt`, from the OS's service manager:
+
+- Linux: system units `takt.service` (the coordinator) and `takt-worker.service`, in `takt.slice`. The `takt` account lingers, so its user manager runs from boot and holds the jobs' scopes (`takt-jobs.slice`) and libvirt's session (`qemu:///session`) for Windows VMs. Docker's containers run in `takt-containers.slice`. Logs: `journalctl -u takt-worker`.
+
+The account owns Takt's state, caches and programs, and runs the jobs: container jobs run as its uid, and a `--here` job runs as the person whose checkout it works in. The people the install names (`sudo takt system add-user <name>` adds one) reach the coordinator's socket, read the worker's config, deploy builds and restart the services. A machine removed with `takt remove` keeps its services installed but stopped; `sudo takt uninstall` removes them.
+
+The `takt` account is in the `docker` group, which on Linux is as good as root on that machine; it is what running containers takes.
 
 ## Protecting agent sessions
 
@@ -68,7 +81,7 @@ macOS and Windows have no slices: Takt reserves memory for running agent session
 takt remove gpubox
 ```
 
-This revokes the machine's token and cancels its running jobs. The worker uninstalls itself the next time it connects.
+This revokes the machine's token and cancels its running jobs. A per-user worker uninstalls itself the next time it connects; a machine-level one forgets the coordinator and stays stopped until it joins again, since removing services is an administrator's (`sudo takt uninstall`).
 
 ## Networks
 

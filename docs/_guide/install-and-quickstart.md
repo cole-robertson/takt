@@ -28,9 +28,9 @@ curl -fsSL https://takt.now/install | sh
 takt setup
 ```
 
-The installer puts `takt` in your user's directory with no administrator, `~/.local/bin` on Linux and macOS and `%LOCALAPPDATA%\takt\bin` on Windows, and on your PATH (on Windows in your user's PATH, for every new window). On Windows without Git, `irm https://takt.now/install.ps1 | iex` in PowerShell does the same. `takt setup`:
+The installer puts `takt` in your user's directory with no administrator, `~/.local/bin` on Linux and macOS and `%LOCALAPPDATA%\takt\bin` on Windows, and on your PATH (on Windows in your user's PATH, for every new window). On Windows without Git, `irm https://takt.now/install.ps1 | iex` in PowerShell does the same. `takt setup` asks for an administrator once (sudo) and sets Takt up for the whole machine (see [For the whole machine](#for-the-whole-machine)):
 
-1. installs and starts the coordinator as a user service (`systemd --user` on Linux, `launchd` on macOS); on Linux it turns on lingering (`loginctl enable-linger`), so the coordinator keeps running after you log out and starts at boot,
+1. installs the coordinator and this machine's worker as system services that start at boot with no one logged in, running as an account of their own, `takt`,
 2. on Linux, writes and starts the `takt.slice` systemd user slices that keep agent sessions safe from jobs, and says what this machine can't apply (for example systemd-oomd not running) with the command that fixes it (see [protecting agent sessions](/machines/#protecting-agent-sessions)),
 3. installs the Takt skill for your coding agents,
 4. prints the commands that add Takt's MCP server to Claude Code and Codex,
@@ -42,6 +42,18 @@ The coordinator listens on a Unix socket for the CLI and MCP (Windows has them t
 
 Package managers: `brew install crmne/tap/takt` on macOS, `yay -S takt-bin` on Arch, and `.deb`, `.rpm` and `.apk` packages on the [GitHub releases](https://github.com/crmne/takt/releases) page.
 
+### For the whole machine
+
+By default Takt runs as a machine-level service, so a machine needs no login: reboot it and Takt is on, and headless boxes and cloud VMs just work.
+
+- A system account `takt` runs the services and the jobs, and owns Takt's state (`/var/lib/takt/state`), caches (`/var/cache/takt`) and programs (`/usr/local/lib/takt`, with `/usr/local/bin/takt` pointing there). Jobs never run as you, so a job can't read your home.
+- You (the person who ran the installer) are in the group `takt`. Your agents reach the coordinator over its socket as before; it lets you in by who you are, so even sessions started before the install work. A `--here` job runs as you, in your checkout (the installer adds a sudo rule for exactly that). Add someone else with `sudo takt system add-user <name>`.
+- On Linux, `takt.service` and `takt-worker.service` are system units in `takt.slice`. The jobs' own scopes and libvirt's session for Windows VMs live in the `takt` account's user manager, which runs from boot (it lingers), in its `takt-jobs.slice`; container jobs run in `takt-containers.slice`. Your agent sessions stay in your `takt-agents.slice`.
+- An existing per-user install of yours moves in place: its services stop and go, and its worker key, token, machine name, settings, the coordinator's database, the caches (when on the same disk) and the builds the coordinator serves move to the system folders. Let running jobs finish first (`takt drain`): a job that runs during the move loses its result.
+- Updates work as before: the `takt` account owns its programs and replaces them with an atomic rename. Members of the group `takt` may deploy builds and restart Takt's services without a password.
+
+Without an administrator, `takt setup --user` (and `--user` at the end of the join line) sets Takt up for you alone, as before: user services with lingering on Linux, a launchd agent on macOS, Scheduled Tasks on Windows. Those start only once you have logged in (Linux: at boot, through lingering).
+
 ## 2. Join your other machines
 
 On the coordinator:
@@ -50,7 +62,7 @@ On the coordinator:
 takt join-command
 ```
 
-Run the line it prints on each machine you want to add, in a terminal there or over ssh (`ssh gpubox.local '<line>'`). The machine installs `takt` from the coordinator (which fetches the build for another OS or architecture from its own release the first time one joins), starts its worker and dials in. Then check the fleet:
+Run the line it prints on each machine you want to add, in a terminal there or over ssh (`ssh -t gpubox.local '<line>'`, so sudo can ask for your password once; as root it needs none). Add `--user` at the end of the line to install for that machine's user alone, with no administrator. The machine installs `takt` from the coordinator (which fetches the build for another OS or architecture from its own release the first time one joins), starts its worker and dials in. Then check the fleet:
 
 ```sh
 takt machines
@@ -133,4 +145,6 @@ Every MCP tool description says: *Takt queues work across your machines; it neve
 takt uninstall
 ```
 
-On Linux and macOS it stops and removes the coordinator's and the worker's services (and on Linux the `takt.slice` slices), Takt's state, caches and config, the agent skills `takt setup` installed, and `takt` itself when it lives in your home (a package manager's `takt` is the package manager's to remove). A `takt serve` you started yourself must stop first; it says so. On Windows it prints the PowerShell line that removes the Scheduled Tasks, `%LOCALAPPDATA%\takt`, `%APPDATA%\takt`, the skills and the PATH entry, since `takt.exe` touches no Scheduled Task itself. A coordinator forgets a machine with `takt remove <machine>`, which also uninstalls that machine's worker when it next connects.
+For the whole machine (sudo once), it stops and removes the services and units, the sudo and polkit rules, Takt's folders and programs, the agent skills, and the `takt` account (it asks; `--keep-account` or `--remove-account` say so up front). Docker's images stay, and it says so.
+
+Per user, on Linux and macOS it stops and removes the coordinator's and the worker's services (and on Linux the `takt.slice` slices), Takt's state, caches and config, the agent skills `takt setup` installed, and `takt` itself when it lives in your home (a package manager's `takt` is the package manager's to remove). A `takt serve` you started yourself must stop first; it says so. On Windows it prints the PowerShell line that removes the Scheduled Tasks, `%LOCALAPPDATA%\takt`, `%APPDATA%\takt`, the skills and the PATH entry, since `takt.exe` touches no Scheduled Task itself. A coordinator forgets a machine with `takt remove <machine>`, which also uninstalls that machine's worker when it next connects.
