@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"takt.now/takt/internal/model"
 	"takt.now/takt/internal/paths"
 	"takt.now/takt/internal/registry"
 	"takt.now/takt/internal/worker"
@@ -41,8 +42,32 @@ func (c *Coordinator) setUpRegistry(stateDir string) {
 			_ = c.store.RecordImageUse(repo, tag, machine, pushed, time.Now())
 		},
 		OnRemove: func(repo, tag string) { _ = c.store.ForgetImageTag(repo, tag) },
+		InUse:    c.imagesInUse,
 	}
 	go c.registry.GC()
+}
+
+// imagesInUse lists, for each registry repository, the image builds that
+// queued and running jobs (waiting, held, or being placed, too) will pull:
+// garbage collection keeps their tags, so such a job never has to build an
+// image the registry had.
+func (c *Coordinator) imagesInUse() (map[string]map[string]bool, error) {
+	jobs, err := c.store.ListJobsByStates(model.StateQueued, model.StateRunning)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]map[string]bool{}
+	for _, j := range jobs {
+		repo := j.BuiltImageRepo()
+		if repo == "" || j.Container.ImageHash == "" {
+			continue
+		}
+		if out[repo] == nil {
+			out[repo] = map[string]bool{}
+		}
+		out[repo][j.Container.ImageHash] = true
+	}
+	return out, nil
 }
 
 // registryAuth names the machine behind a registry request's token.

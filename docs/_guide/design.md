@@ -53,7 +53,7 @@ Takt doesn't use SSH. `takt join-command` prints a line that installs `takt` fro
 
 The coordinator serves a container registry on the workers' TLS port. The first machine that needs an image builds it and pushes it as `takt/<project>:<hash>-<arch>`, where the hash covers the Dockerfile, its lockfiles and the files it copies. Other machines of the same architecture pull it. Workers reach the registry through a local proxy over their own connection, so Docker needs no registry setup.
 
-If the registry doesn't answer or a pull fails, the worker builds the image itself. Pushing never holds up the job. The registry keeps the newest 3 tags per project and architecture.
+If the registry doesn't answer or a pull fails, the worker builds the image itself. Pushing never holds up the job. The registry keeps the newest 3 tags per project and architecture (only the newest when its disk is short), every tag a queued or running job needs (`takt run` works out the hash when it submits), and every tag pushed in the last 30 minutes, so a push racing the submit of a job that needs it stays.
 
 ## Secrets
 

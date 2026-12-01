@@ -46,6 +46,15 @@ type Server struct {
 	// KeepPerArch is how many tags of each repository and architecture
 	// garbage collection keeps, newest first (default 3).
 	KeepPerArch int
+	// InUse lists the builds (tags without their architecture, see
+	// TagBuild) of each repository that a queued or running job names:
+	// garbage collection keeps their tags whatever their age. When it
+	// fails, garbage collection drops no tag that round.
+	InUse func() (map[string]map[string]bool, error)
+	// KeepRecent keeps every tag pushed this recently, so a push racing
+	// the submit of a job that needs it isn't collected (default
+	// RecentGrace).
+	KeepRecent time.Duration
 	// MinFreeBytes refuses new uploads when the disk holding Dir has less
 	// free: workers then keep their own build (default a tenth of the
 	// disk, at most 50 GB).
@@ -71,6 +80,18 @@ func TagArch(tag string) string {
 	}
 	return ""
 }
+
+// TagBuild is a tag without its architecture ("<hash>"): one build's inputs.
+func TagBuild(tag string) string {
+	if a := TagArch(tag); a != "" {
+		return strings.TrimSuffix(tag, "-"+a)
+	}
+	return tag
+}
+
+// RecentGrace is how long garbage collection keeps a freshly pushed tag
+// by default, whatever else it would drop.
+const RecentGrace = 30 * time.Minute
 
 var (
 	nameRe   = regexp.MustCompile(`^[a-z0-9]+(?:[._-][a-z0-9]+)*(?:/[a-z0-9]+(?:[._-][a-z0-9]+)*)*$`)
@@ -577,9 +598,11 @@ func (s *Server) repos() []string {
 }
 
 // GC keeps the newest KeepPerArch tags of each repository and architecture,
-// then removes manifests and blobs no kept tag reaches, and stale uploads.
-// When its disk has less than paths.KeepFreePercent free, the same rule
-// the workers keep, it keeps only the newest of each.
+// every tag a queued or running job names (InUse), and every tag pushed in
+// the last KeepRecent; then it removes manifests and blobs no kept tag
+// reaches, and stale uploads. When its disk has less than
+// paths.KeepFreePercent free, the same rule the workers keep, it keeps only
+// the newest of each, besides those jobs' tags and the recent ones.
 func (s *Server) GC() {
 	s.gcMu.Lock()
 	defer s.gcMu.Unlock()
@@ -589,6 +612,18 @@ func (s *Server) GC() {
 	}
 	if s.short() {
 		keep = 1
+	}
+	recent := s.KeepRecent
+	if recent <= 0 {
+		recent = RecentGrace
+	}
+	var inUse map[string]map[string]bool
+	dropTags := true
+	if s.InUse != nil {
+		var err error
+		if inUse, err = s.InUse(); err != nil {
+			dropTags = false // not knowing what jobs need, keep every tag
+		}
 	}
 	s.mu.Lock()
 	var live []string
@@ -600,7 +635,7 @@ func (s *Server) GC() {
 		for _, ts := range byArch {
 			sort.Slice(ts, func(i, j int) bool { return ts[i].at.After(ts[j].at) })
 			for i, t := range ts {
-				if i < keep {
+				if i < keep || !dropTags || inUse[repo][TagBuild(t.name)] || time.Since(t.at) < recent {
 					live = append(live, t.digest)
 					continue
 				}

@@ -95,6 +95,10 @@ type Container struct {
 	// for each that sets none. SidecarsDeclared means every one set a limit.
 	SidecarMemMB     int  `json:"sidecar_mem_mb,omitempty"`
 	SidecarsDeclared bool `json:"sidecars_declared,omitempty"`
+	// ImageHash is the tag (without its architecture) the client expects
+	// the image built from Dockerfile to have (container.ImageHash): the
+	// coordinator's registry keeps that tag while the job waits or runs.
+	ImageHash string `json:"image_hash,omitempty"`
 }
 
 // DockerEngine is what a machine's Docker daemon offers. On a Mac it is the

@@ -135,6 +135,7 @@ func ShipProject(ctx context.Context, cl *Client, machines []model.Machine, j *m
 		}
 		spec.Project = gitship.ProjectKey(repoRoot)
 		container.MeasureSidecars(repoRoot, spec)
+		spec.ImageHash = container.ImageHash(repoRoot, spec)
 		j.Container = spec
 	}
 	// [prepare] runs before the job, in its container or macOS VM. It is

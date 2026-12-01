@@ -6,8 +6,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -243,29 +241,15 @@ func resolveCompose(ctx context.Context, repoRoot string, c *model.Container) (s
 	return sidecars, unlimited, env, svc.runOptions(), nil
 }
 
-// imageTag names the image built from c: the repo, then a hash of the
-// Dockerfile, its lockfiles and COPY sources, target and build args.
+// imageTag names the image built from c: the repo, then container.ImageHash
+// (a hash of the Dockerfile, its lockfiles and COPY sources, target and
+// build args).
 func imageTag(repoRoot, repoID string, c *model.Container) string {
-	h := sha256.New()
-	fmt.Fprintf(h, "dockerfile=%s\ncontext=%s\ntarget=%s\n", c.Dockerfile, c.Context, c.Target)
-	keys := make([]string, 0, len(c.BuildArgs))
-	for k := range c.BuildArgs {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	for _, k := range keys {
-		fmt.Fprintf(h, "arg %s=%s\n", k, c.BuildArgs[k])
-	}
-	for _, rel := range container.HashInputs(repoRoot, c) {
-		data, _ := os.ReadFile(filepath.Join(repoRoot, rel))
-		fmt.Fprintf(h, "file %s %d\n", rel, len(data))
-		h.Write(data)
-	}
 	name := lowerName(repoID)
 	if name == "" {
 		name = "project"
 	}
-	return "takt/" + name + ":" + hex.EncodeToString(h.Sum(nil))[:16]
+	return "takt/" + name + ":" + container.ImageHash(repoRoot, c)
 }
 
 // ensureImage returns an image for c on this machine, pulling it, or

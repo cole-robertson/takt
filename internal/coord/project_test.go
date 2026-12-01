@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"takt.now/takt/internal/container"
 	"takt.now/takt/internal/gitship"
 
 	"takt.now/takt/internal/model"
@@ -106,6 +107,10 @@ func TestPrepareGoesIntoTheImageJob(t *testing.T) {
 	}
 	if j.Container == nil || j.PrepareCmd != "bundle install" {
 		t.Fatalf("container=%v prepare=%q", j.Container != nil, j.PrepareCmd)
+	}
+	// It names the build the worker tags, so the registry keeps it meanwhile.
+	if want := container.ImageHash(dir, j.Container); j.Container.ImageHash == "" || j.Container.ImageHash != want {
+		t.Fatalf("image hash %q, want %q", j.Container.ImageHash, want)
 	}
 }
 
