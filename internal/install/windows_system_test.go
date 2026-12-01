@@ -8,7 +8,7 @@ import (
 func TestWindowsSystemLines(t *testing.T) {
 	setup := WindowsSystemSetupLine(`C:\Users\o'neil\AppData\Local\takt\bin\takt.exe`, "1.2.3", `PC\o'neil`)
 	for _, want := range []string{
-		`& 'C:\Users\o''neil\AppData\Local\takt\bin\takt.exe' system script | Out-String | Invoke-Expression; `,
+		`(& 'C:\Users\o''neil\AppData\Local\takt\bin\takt.exe' system script) -join [Environment]::NewLine | Invoke-Expression; `,
 		`Install-TaktSystem -Coordinator -Source 'C:\Users\o''neil\AppData\Local\takt\bin' -Version '1.2.3' -Person 'PC\o''neil'`,
 	} {
 		if !strings.Contains(setup, want) {

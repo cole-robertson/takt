@@ -19,7 +19,7 @@ func psQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + 
 
 // windowsSystemPrelude loads the script from takt.exe exe into PowerShell.
 func windowsSystemPrelude(exe string) string {
-	return "& " + psQuote(exe) + " system script | Out-String | Invoke-Expression; "
+	return "(& " + psQuote(exe) + " system script) -join [Environment]::NewLine | Invoke-Expression; "
 }
 
 // WindowsSystemSetupLine is what takt setup prints for a PowerShell run as

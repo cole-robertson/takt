@@ -66,7 +66,7 @@ $personFull = "$env:COMPUTERNAME\$person"
 $zip = Get-ChildItem dist -Filter 'takt_*_windows_amd64.zip' | Select-Object -First 1
 Expand-Archive -Force -Path $zip.FullName -DestinationPath "$dir\rel"
 $relExe = (Get-ChildItem -Recurse "$dir\rel" -Filter takt.exe | Select-Object -First 1).FullName
-& $relExe system script | Out-String -Width 4096 | Invoke-Expression
+(& $relExe system script) -join [Environment]::NewLine | Invoke-Expression
 Initialize-TaktLsa
 [TaktLsa]::Add((Get-LocalUser -Name $person).SID.Value, 'SeBatchLogonRight')
 
@@ -143,7 +143,7 @@ Step 'setup-prints-line' { & "$personBin\takt.exe" setup }
 Check 'setup-line' ($Out -match 'Install-TaktSystem -Coordinator') 'takt setup printed no Install-TaktSystem line'
 $version = (& "$personBin\takt.exe" version).Trim()
 Step 'system-install' {
-  & "$personBin\takt.exe" system script | Out-String -Width 4096 | Invoke-Expression
+  (& "$personBin\takt.exe" system script) -join [Environment]::NewLine | Invoke-Expression
   Install-TaktSystem -Coordinator -Source $personBin -Version $version -Person $personFull -Account $account
 }
 $env:Path = "$env:ProgramData\takt\bin;$env:Path"
