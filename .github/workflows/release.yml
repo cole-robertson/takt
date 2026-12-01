@@ -49,6 +49,10 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      # The dashboard tests run the runner's Chromium, whose sandbox
+      # aborts while Ubuntu's AppArmor forbids it user namespaces.
+      - name: Let Chromium sandbox itself
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: go test ./...
       - name: Build every OS and architecture
         run: script/release-build "${GITHUB_REF_NAME#v}" dist
