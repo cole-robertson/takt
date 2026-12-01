@@ -1,6 +1,7 @@
 package coord
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -42,5 +43,30 @@ func TestJobsThatRanDuringTheMove(t *testing.T) {
 		if tc.state == model.StateQueued && got.Attempt() != 1 {
 			t.Fatalf("requeued on attempt %d, want a new one", got.Attempt())
 		}
+	}
+}
+
+// A state directory that moved keeps its database's old log paths: the
+// coordinator points them at its own logs, or a job attached again after
+// the move ends lost ("open log").
+func TestLogsFollowAMovedStateDir(t *testing.T) {
+	state := socketDir(t)
+	c, err := New(Config{StateDir: state})
+	if err != nil {
+		t.Fatal(err)
+	}
+	j := model.Job{ID: "moved-log", State: model.StateRunning, LogPath: "/home/someone/.local/state/takt/logs/moved-log.log"}
+	if err := c.store.SaveJob(j); err != nil {
+		t.Fatal(err)
+	}
+	c.Close()
+	c, err = New(Config{StateDir: state})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	got, _, _ := c.store.GetJob("moved-log")
+	if got.LogPath != filepath.Join(state, "logs", "moved-log.log") {
+		t.Fatalf("log path %q", got.LogPath)
 	}
 }
