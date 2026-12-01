@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"runtime"
 	"syscall"
@@ -79,14 +80,31 @@ func probeFeatures() []string {
 	return feats
 }
 
-// Exec would run a job in place (--here); a Windows worker runs the jobs
-// it is sent in a fresh checkout instead (winnative_windows.go).
-func Exec(_ context.Context, _ ExecRequest, out io.Writer) ExecResult {
-	msg := "jobs run in place (--here) only on Linux; a Windows machine runs Windows jobs (--feature windows) in a checkout of their own"
-	if out != nil {
-		fmt.Fprintln(out, "takt:", msg)
+// Exec runs a job in place (--here), in its working directory as it is,
+// as cmd.exe runs it, in a Job Object capped at its memory, as a Windows
+// job runs in its checkout (winnative_windows.go).
+func Exec(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
+	if out == nil {
+		out = io.Discard
 	}
-	return ExecResult{ExitCode: 1, InfraError: msg}
+	if req.WorkDir != "" {
+		if st, err := os.Stat(req.WorkDir); err != nil || !st.IsDir() {
+			msg := fmt.Sprintf("working directory does not exist: %s", req.WorkDir)
+			fmt.Fprintln(out, "takt worker:", msg)
+			return ExecResult{ExitCode: 2, InfraError: msg}
+		}
+	}
+	if req.TimeoutSec > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, time.Duration(req.TimeoutSec)*time.Second)
+		defer cancel()
+	}
+	// Takt sends no prepare command for --here.
+	res := runCapped(ctx, jobObjectName(req.JobID, req.Attempt), winCommandLine(req.Command), req.WorkDir, req.Env, req.MemMB, req.Interactive, out)
+	if ctx.Err() == context.DeadlineExceeded {
+		res.ExitCode, res.InfraError = 124, "timeout"
+	}
+	return res
 }
 
 func hasSystemdUser() bool { return false }
