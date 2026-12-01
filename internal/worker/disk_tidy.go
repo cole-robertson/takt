@@ -193,6 +193,8 @@ type tidyEnv struct {
 	cacheDisk  *tidyDisk
 	dockerDisk *tidyDisk
 	vmDisk     *tidyDisk // where VM images live
+	// ownedVM: this is a VM Takt owns, whose Docker is all Takt's.
+	ownedVM bool
 	// vmImages lists the VM image items of this OS (Windows on Linux, Tart on a Mac).
 	vmImages func(e *tidyEnv, ctx context.Context) []tidyItem
 }
@@ -371,12 +373,20 @@ func tidyBeforeJob(out io.Writer) {
 	reportTidy(ctx, tidyMachineName(), rep)
 }
 
-// runTidyDiskCLI is `takt worker tidy-disk`: one pass, then what it freed
-// as JSON on stdout. The Mac runs it in its Linux VM.
-func runTidyDiskCLI() int {
+// runTidyDiskCLI is `takt worker tidy-disk [--vm]`: one pass, then what it
+// freed and Docker's disk as JSON on stdout. A Mac runs it in its Linux VM
+// and a Windows machine in its WSL distro, with --vm: everything in that
+// VM's Docker is Takt's.
+func runTidyDiskCLI(args []string) int {
+	for _, a := range args {
+		if a == "--vm" {
+			ownedVM = true
+		}
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Minute)
 	defer cancel()
 	rep := tidyDisks(ctx, os.Stderr, true)
+	rep.DiskFree, rep.DiskSize, _ = dockerDiskSpace(ctx)
 	if rep.total() > 0 && runtime.GOOS == "linux" {
 		// Hand freed blocks back to the disk image (the Mac's, in its VM).
 		_ = exec.CommandContext(ctx, "sudo", "-n", "fstrim", "-a").Run()

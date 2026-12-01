@@ -38,8 +38,8 @@ func RunCLI(args []string) int {
 		return runPushImage(args[1])
 	case "vm-container": // inside a Mac's Linux VM
 		return runVMContainer()
-	case "tidy-disk": // inside a Mac's Linux VM
-		return runTidyDiskCLI()
+	case "tidy-disk": // inside a Mac's Linux VM or a Windows machine's WSL distro
+		return runTidyDiskCLI(args[1:])
 	case "windows-image":
 		return runWindowsImageCLI(args[1:])
 	case "windows-run":
