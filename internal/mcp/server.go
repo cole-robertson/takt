@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -10,7 +11,6 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"takt.now/takt/internal/config"
 	"takt.now/takt/internal/coord"
 	"takt.now/takt/internal/model"
 	"takt.now/takt/internal/protect"
@@ -67,8 +67,12 @@ type MachineSettingInput struct {
 }
 
 // ServeStdio runs the Takt MCP server over stdin/stdout.
+// It runs for as long as the agent session that started it, often days,
+// while updates install new takt builds: a submit goes through the takt
+// installed then (see build.replaced), and every tool result says when the
+// coordinator runs another version.
 func ServeStdio(ctx context.Context, stateDir string) error {
-	return newServer(coord.NewClient(stateDir)).Run(ctx, &mcp.StdioTransport{})
+	return newServer(coord.NewClient(stateDir), startedBuild()).Run(ctx, &mcp.StdioTransport{})
 }
 
 // sessionLabel names the agent session calling, for the coordinator's log
@@ -90,81 +94,44 @@ func sessionLabel(req *mcp.CallToolRequest) string {
 	return label
 }
 
-func newServer(client *coord.Client) *mcp.Server {
+// newServer serves the tools through client; started is the takt executable
+// the server runs from (nil when there is none to watch, as in tests).
+func newServer(client *coord.Client, started *build) *mcp.Server {
 	srv := mcp.NewServer(&mcp.Implementation{
 		Name:    "takt",
 		Version: "0.1.0",
 	}, nil)
+	srv.AddReceivingMiddleware(versionMiddleware(client))
 
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "submit",
 		Description: "Queue a command; Takt places it wherever there is room by what it needs, never on a named machine. Linux jobs run in the project's own container (its devcontainer or Dockerfile); darwin and xcode jobs run in a fresh macOS VM. Give job to run a job named in the project's takt.yml instead of a command. Leave features empty by default. Use here only for this machine's running services or attached devices. For special needs, check the capabilities tool first: a job no machine can ever run is refused with the reason. Returns immediately with the final result if it finishes within 10s, otherwise returns job_id and state. " + queueNeverVetoes,
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in SubmitInput) (*mcp.CallToolResult, any, error) {
-		named, err := resolveJob(&in)
-		if err != nil {
-			return nil, nil, err
-		}
-		prio, err := model.ParsePriority(in.Priority)
-		if err != nil {
-			return nil, nil, err
-		}
-		effectiveKind := in.Kind
-		if effectiveKind == "" {
-			effectiveKind = in.Name
-		}
-		here := in.Here || hasFeature(in.Features, "local")
 		requester := "MCP"
 		if req != nil && req.Session != nil {
 			if params := req.Session.InitializeParams(); params != nil && params.ClientInfo != nil && params.ClientInfo.Name != "" {
 				requester = params.ClientInfo.Name
 			}
 		}
-		project := ""
-		if in.WorkDir != "" {
-			project = filepath.Base(in.WorkDir)
-		}
-		job := model.Job{
-			Command:      in.Command,
-			WorkDir:      in.WorkDir,
-			Env:          in.Env,
-			Artifacts:    in.Artifacts,
-			Kind:         effectiveKind,
-			Project:      project,
-			RequestedBy:  requester,
-			Priority:     prio,
-			GroupID:      in.GroupID,
-			FailFast:     in.FailFast,
-			SupersedeKey: in.SupersedeKey,
-			NoCache:      in.NoCache,
-			TimeoutSec:   in.TimeoutSec,
-			Here:         here,
-			// It returns while the job may still be queued, and the agent
-			// waits later: a job without a waiter mustn't count as abandoned.
-			Detached: true,
-			Needs: model.Needs{
-				Cores:     in.Cores,
-				MemMB:     in.MemMB,
-				GPUMemMB:  in.GPUMemMB,
-				Features:  in.Features,
-				Exclusive: in.Exclusive,
-			},
-		}
-		if named != nil {
-			named.Apply(&job)
-		}
-		var aliased bool
-		job.Needs.Features, aliased = model.CanonicalFeatures(job.Needs.Features)
-		if !job.Here {
-			machines, _ := client.Machines(ctx)
-			sealed, err := coord.ShipProject(ctx, client, machines, &job)
-			if err != nil {
-				return nil, nil, err
+		var j model.Job
+		var notes []string
+		var err error
+		if exe, ok := started.replaced(); ok {
+			// An update installed a new takt since this server started:
+			// that build reads takt.yml and ships the project, not this one.
+			j, notes, err = submitThrough(ctx, exe, in, requester)
+			if errors.Is(err, errNoInstalledSubmit) {
+				notes = append([]string{fmt.Sprintf("the takt installed at %s couldn't take this submit (%v), so this server's older build (%s) did", exe, err, model.BuildVersion)}, notes...)
+				var more []string
+				j, more, err = submitJob(ctx, client, in, requester)
+				notes = append(notes, more...)
 			}
-			job.SealedSecrets = sealed
+		} else {
+			j, notes, err = submitJob(ctx, client, in, requester)
 		}
-		j, err := client.Submit(ctx, job)
 		if err != nil {
-			return nil, nil, err
+			res := &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: err.Error()}}}
+			return withNotes(res, notes), nil, nil
 		}
 		// Short-command fast path: wait up to 10s inline to save an agent turn.
 		if !j.State.Terminal() {
@@ -175,11 +142,7 @@ func newServer(client *coord.Client) *mcp.Server {
 				j = done
 			}
 		}
-		res := jsonResult(j)
-		if aliased {
-			res.Content = append(res.Content, &mcp.TextContent{Text: model.GPUAliasNote})
-		}
-		return res, nil, nil
+		return withNotes(jsonResult(j), notes), nil, nil
 	})
 
 	mcp.AddTool(srv, &mcp.Tool{
@@ -330,41 +293,6 @@ func newServer(client *coord.Client) *mcp.Server {
 	})
 
 	return srv
-}
-
-// resolveJob finds the takt.yml job a submit names, from work_dir (else
-// the server's directory), and takes its priority unless one was given.
-// A submit gives a command or a job, never both.
-func resolveJob(in *SubmitInput) (*config.Job, error) {
-	if in.Job == "" {
-		if strings.TrimSpace(in.Command) == "" {
-			return nil, fmt.Errorf("give a command, or job: the name of a job in the project's takt.yml")
-		}
-		return nil, nil
-	}
-	if in.Command != "" {
-		return nil, fmt.Errorf("give command or job, not both (job %s runs the command takt.yml gives it)", in.Job)
-	}
-	dir := in.WorkDir
-	if dir == "" {
-		dir, _ = os.Getwd()
-		in.WorkDir = dir
-	}
-	cfg, _, err := config.FindAndLoad(dir)
-	if err != nil {
-		return nil, err
-	}
-	j, ok := cfg.Job(in.Job)
-	if !ok {
-		if names := cfg.JobNames(); len(names) > 0 {
-			return nil, fmt.Errorf("no job %q in takt.yml (jobs: %s)", in.Job, strings.Join(names, ", "))
-		}
-		return nil, fmt.Errorf("no job %q: %s has no takt.yml with jobs", in.Job, dir)
-	}
-	if in.Priority == "" {
-		in.Priority = j.Priority
-	}
-	return &j, nil
 }
 
 func jsonResult(v any) *mcp.CallToolResult {

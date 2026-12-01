@@ -66,7 +66,7 @@ func agentSession(t *testing.T) (*mcp.ClientSession, *coord.Coordinator) {
 	time.Sleep(100 * time.Millisecond)
 
 	ct, st := mcp.NewInMemoryTransports()
-	if _, err := newServer(coord.NewClient(stateDir)).Connect(ctx, st, nil); err != nil {
+	if _, err := newServer(coord.NewClient(stateDir), nil).Connect(ctx, st, nil); err != nil {
 		t.Fatal(err)
 	}
 	cs, err := mcp.NewClient(&mcp.Implementation{Name: "test-agent", Version: "1"}, nil).Connect(ctx, ct, nil)

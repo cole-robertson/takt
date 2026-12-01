@@ -3,7 +3,6 @@ package coord
 import (
 	"context"
 	"fmt"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -53,12 +52,12 @@ func ShipProject(ctx context.Context, cl *Client, machines []model.Machine, j *m
 	repoRoot, rerr := gitship.RepoRoot(j.WorkDir)
 	cfg, cfgRoot, cfgErr := config.FindAndLoad(j.WorkDir)
 	if cfgErr != nil {
-		fmt.Fprintf(os.Stderr, "takt: warning: ignoring the project's config: %v\n", cfgErr)
+		note(ctx, "warning: ignoring the project's config: %v", cfgErr)
 		cfg = nil
 	}
 	if cfg != nil {
 		for _, w := range cfg.Warnings {
-			fmt.Fprintf(os.Stderr, "takt: %s\n", w)
+			note(ctx, "%s", w)
 		}
 	}
 	if (rerr != nil || repoRoot == "") && cfgRoot != "" {
@@ -68,7 +67,7 @@ func ShipProject(ctx context.Context, cl *Client, machines []model.Machine, j *m
 		return nil, fmt.Errorf("a Windows job copies its git checkout into the VM, and %s is not in a git repository (git init there)", j.WorkDir)
 	}
 	if repoRoot == "" {
-		runHere(j, j.WorkDir+" is not in a git repository", "Run git init there, and add a Dockerfile with the project's tools, to run it on any machine.")
+		runHere(ctx, j, j.WorkDir+" is not in a git repository", "Run git init there, and add a Dockerfile with the project's tools, to run it on any machine.")
 		return nil, nil
 	}
 
@@ -82,8 +81,8 @@ func ShipProject(ctx context.Context, cl *Client, machines []model.Machine, j *m
 			return nil, err
 		}
 		if spec == nil {
-			runHere(j, filepath.Base(repoRoot)+" has no image (no .devcontainer, Dockerfile or takt.yml image)", "Add a Dockerfile with the project's tools to run it on any machine.")
-			return sealSecrets(cfg, repoRoot, machines, j), nil
+			runHere(ctx, j, filepath.Base(repoRoot)+" has no image (no .devcontainer, Dockerfile or takt.yml image)", "Add a Dockerfile with the project's tools to run it on any machine.")
+			return sealSecrets(ctx, cfg, repoRoot, machines, j), nil
 		}
 	}
 
@@ -92,8 +91,8 @@ func ShipProject(ctx context.Context, cl *Client, machines []model.Machine, j *m
 		return nil, fmt.Errorf("snapshot %s for its Windows VM: %w", filepath.Base(repoRoot), err)
 	}
 	if err != nil {
-		runHere(j, "Takt couldn't snapshot "+filepath.Base(repoRoot)+" ("+err.Error()+")", "")
-		return sealSecrets(cfg, repoRoot, machines, j), nil
+		runHere(ctx, j, "Takt couldn't snapshot "+filepath.Base(repoRoot)+" ("+err.Error()+")", "")
+		return sealSecrets(ctx, cfg, repoRoot, machines, j), nil
 	}
 	repoID := gitship.RepoID(repoRoot)
 	snapRef := fmt.Sprintf("refs/takt/snap-%d", time.Now().UnixNano())
@@ -149,28 +148,28 @@ func ShipProject(ctx context.Context, cl *Client, machines []model.Machine, j *m
 		}
 		sort.Strings(j.WindowsEnv)
 	}
-	return sealSecrets(cfg, repoRoot, machines, j), nil
+	return sealSecrets(ctx, cfg, repoRoot, machines, j), nil
 }
 
 // runHere makes j a --here job, saying why: Takt has nothing else to run it in.
-func runHere(j *model.Job, why, fix string) {
+func runHere(ctx context.Context, j *model.Job, why, fix string) {
 	j.Here = true
 	if fix != "" {
 		fix = " " + fix
 	}
-	fmt.Fprintf(os.Stderr, "takt: %s, so this job runs here (--here), in this checkout as it is.%s\n", why, fix)
+	note(ctx, "%s, so this job runs here (--here), in this checkout as it is.%s", why, fix)
 }
 
 // sealSecrets resolves the secrets the project's config gives j (its own
 // and, for a takt.yml job, the job's) and seals them to each machine's key,
 // naming them on j; nil when there are none.
-func sealSecrets(cfg *config.Config, repoRoot string, machines []model.Machine, j *model.Job) map[string]string {
+func sealSecrets(ctx context.Context, cfg *config.Config, repoRoot string, machines []model.Machine, j *model.Job) map[string]string {
 	if cfg == nil {
 		return nil
 	}
 	plain, serr := config.ResolveSecrets(repoRoot, cfg.SecretsFor(j.NamedJob))
 	if serr != nil {
-		fmt.Fprintf(os.Stderr, "takt: warning: the job runs without its secrets: %v\n", serr)
+		note(ctx, "warning: the job runs without its secrets: %v", serr)
 		return nil
 	}
 	if len(plain) == 0 {
