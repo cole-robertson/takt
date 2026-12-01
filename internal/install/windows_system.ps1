@@ -203,7 +203,8 @@ function Install-TaktSystem {
         Move-Item -Force $oldCache $L.Cache
         Write-Host "takt: moved $oldCache to $($L.Cache)"
       } else {
-        $notes += "$oldCache stays where it is (another disk): Takt rebuilds what it needs in $($L.Cache); delete the old one when you like"
+        $why = if ($empty) { "on another disk" } else { "$($L.Cache) has a cache already" }
+        $notes += "$oldCache stays where it is ($why): Takt rebuilds what it needs in $($L.Cache); delete the old one when you like"
       }
     }
     $oldBuilds = Join-Path $profileDir '.local\share\takt\bin'
