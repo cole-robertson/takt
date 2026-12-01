@@ -21,6 +21,10 @@ type Info struct {
 	Fix        string `json:"fix,omitempty"`         // the command(s) that make it wakeable
 	CanSuspend bool   `json:"can_suspend"`           // the worker may put it to sleep without a password
 	SuspendFix string `json:"suspend_fix,omitempty"` // what lets it
+
+	// SuspendReason is why the worker can't put it to sleep, where that
+	// isn't a missing permission (a Windows machine with no sleep state).
+	SuspendReason string `json:"suspend_reason,omitempty"`
 }
 
 // Ready says whether Takt may put the machine to sleep: it can suspend it,
@@ -38,7 +42,11 @@ func (i *Info) WhyNot() string {
 		why = append(why, fmt.Sprintf("it can't be woken over the network: %s. Fix: %s", i.Reason, i.Fix))
 	}
 	if !i.CanSuspend {
-		why = append(why, "its worker can't put it to sleep without a password. Fix: "+i.SuspendFix)
+		if i.SuspendReason != "" {
+			why = append(why, fmt.Sprintf("its worker can't put it to sleep: %s. Fix: %s", i.SuspendReason, i.SuspendFix))
+		} else {
+			why = append(why, "its worker can't put it to sleep without a password. Fix: "+i.SuspendFix)
+		}
 	}
 	return strings.Join(why, "; and ")
 }

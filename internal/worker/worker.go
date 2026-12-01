@@ -397,7 +397,7 @@ func RunCLI(args []string) int {
 		}
 		return 0
 	case "sleep":
-		return runSleep()
+		return runSleep(len(args) > 1 && args[1] == "--now")
 	case "version":
 		fmt.Println(model.BuildVersion)
 		return 0
