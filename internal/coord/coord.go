@@ -14,7 +14,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -1685,15 +1684,8 @@ func (c *Coordinator) Status() (model.StatusSummary, error) {
 		usageByMachine[m.Name] = u
 		ms = append(ms, item)
 	}
-	// Always place the local machine first, then the rest alphabetically.
-	sort.SliceStable(ms, func(i, j int) bool {
-		li := ms[i].SSHHost == "local" || ms[i].Name == "local"
-		lj := ms[j].SSHHost == "local" || ms[j].Name == "local"
-		if li != lj {
-			return li
-		}
-		return ms[i].Name < ms[j].Name
-	})
+	order := c.machineOrder(machines)
+	model.SortMachines(ms, func(m model.MachineStatus) model.Machine { return m.Machine }, order)
 	for i := range queued {
 		w := waitWordsFor(queued[i], ms, usageByMachine, held[queued[i].ID], history, draining, now)
 		queued[i].WaitReason, queued[i].WaitRoom, queued[i].WaitShort = w.why, w.room, w.short
@@ -1715,6 +1707,7 @@ func (c *Coordinator) Status() (model.StatusSummary, error) {
 	return model.StatusSummary{
 		CoordinatorVersion: model.BuildVersion,
 		Machines:           ms,
+		Order:              order,
 		Running:            running,
 		Queued:             queued,
 		Recent:             recent,
@@ -1789,6 +1782,7 @@ func (c *Coordinator) addRoutes(mux *http.ServeMux, remote bool) {
 		for i := range ms {
 			ms[i].State = ms[i].MachineState()
 		}
+		model.SortMachines(ms, func(m model.Machine) model.Machine { return m }, c.machineOrder(ms))
 		writeJSON(w, ms, err)
 	}))
 	mux.HandleFunc("GET /capabilities", withVersion(func(w http.ResponseWriter, r *http.Request) {

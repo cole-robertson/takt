@@ -5,6 +5,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"strconv"
@@ -171,6 +172,30 @@ func (c *Coordinator) WebHandler() http.Handler {
 			return
 		}
 		writeJSON(w, map[string]any{"machine": req.Machine, "seconds": int(took.Seconds())}, nil)
+	})
+	// The order of the machines, as someone dragged them on the dashboard:
+	// kept on the coordinator, so every browser shows the same.
+	mux.HandleFunc("POST /api/machine-order", func(w http.ResponseWriter, r *http.Request) {
+		host, _, _ := net.SplitHostPort(r.RemoteAddr)
+		if ip := net.ParseIP(host); ip == nil || !ip.IsLoopback() || r.Header.Get("X-Takt") != "1" {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusForbidden)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "ordering machines works only from this machine's dashboard"})
+			return
+		}
+		var req struct {
+			Names []string `json:"names"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&req); err != nil || req.Names == nil {
+			http.Error(w, `{"error":"which order? send {\"names\": [...]}"}`, http.StatusBadRequest)
+			return
+		}
+		order, err := c.SetMachineOrder(req.Names)
+		if err != nil {
+			conflict(w, err)
+			return
+		}
+		writeJSON(w, map[string]any{"order": order}, nil)
 	})
 	// The event log: dismiss a line, or retry what failed (the machine
 	// starts it again now).
