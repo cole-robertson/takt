@@ -335,9 +335,11 @@ func moveToUser(noAgents bool, args []string) {
 		fatal(sysinstall.ErrNeedAdmin)
 	}
 	person := sysinstall.InvokingUser()
+	fmt.Printf("takt: moving this Mac's Takt from the whole machine back to %s (keeping its worker, settings and caches)\n", person)
 	hadCoordinator, err := sysinstall.MoveToUser(person, func(s string) { fmt.Println("takt: " + s) })
 	if err != nil {
-		fatal(err)
+		fmt.Fprintf(os.Stderr, "\ntakt: ERROR: this Mac stays set up for the whole machine: %v\n", err)
+		os.Exit(1)
 	}
 	home, uid, _, err := sysinstall.LookupPerson(person)
 	if err != nil {

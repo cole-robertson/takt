@@ -38,6 +38,25 @@ func MoveToUser(person string, out func(string)) (hadCoordinator bool, err error
 	}
 	hadCoordinator = exists(DaemonPlistPath(CoordinatorLabel)) && WorkerOf(person) == ""
 
+	moves := []struct{ src, dst, what string }{
+		// The state holds the worker's config too: a Mac's per-user config
+		// folder is its Application Support.
+		{sys.State, filepath.Join(home, "Library", "Application Support", "takt"), "state"},
+		{sys.Cache, filepath.Join(home, "Library", "Caches", "takt"), "cache"},
+		{filepath.Join(sys.Home, "builds"), filepath.Join(home, ".local", "share", "takt", "bin"), "builds"},
+	}
+	// 0. Nothing moves, and nothing stops, when a file both sides hold
+	// would be lost: the person's folders may hold what Takt kept for them
+	// while it ran for the whole machine (agents.json), which merges.
+	for _, m := range moves {
+		if !exists(m.src) || isEmptyDir(m.src) || !exists(m.dst) {
+			continue
+		}
+		if c := mergeConflicts(m.src, m.dst, personFolderRules); len(c) > 0 {
+			return hadCoordinator, conflictError(m.dst, c)
+		}
+	}
+
 	// 1. The daemons stop, and the Linux VM with them.
 	for _, label := range []string{WorkerLabel, CoordinatorLabel} {
 		_ = exec.Command("launchctl", "bootout", "system/"+label).Run()
@@ -47,23 +66,12 @@ func MoveToUser(person string, out func(string)) (hadCoordinator bool, err error
 	}
 	time.Sleep(2 * time.Second)
 
-	moves := []struct{ src, dst, what string }{
-		// The state holds the worker's config too: a Mac's per-user config
-		// folder is its Application Support.
-		{sys.State, filepath.Join(home, "Library", "Application Support", "takt"), "state"},
-		{sys.Cache, filepath.Join(home, "Library", "Caches", "takt"), "cache"},
-		{filepath.Join(sys.Home, "builds"), filepath.Join(home, ".local", "share", "takt", "bin"), "builds"},
-	}
 	for _, m := range moves {
 		if !exists(m.src) || isEmptyDir(m.src) {
 			continue
 		}
-		if !isEmptyDir(m.dst) {
-			return hadCoordinator, fmt.Errorf("%s has files already: move them aside, then run this again (nothing was changed but the stopped daemons; sudo launchctl bootstrap system %s starts the worker again)", m.dst, DaemonPlistPath(WorkerLabel))
-		}
-		_ = os.Remove(m.dst)
-		if err := cloneMove(m.src, m.dst); err != nil {
-			return hadCoordinator, fmt.Errorf("moving the %s back: %w (nothing was removed)", m.what, err)
+		if err := mergeMove(m.src, m.dst, personFolderRules); err != nil {
+			return hadCoordinator, fmt.Errorf("moving the %s back: %w (the daemons are stopped and nothing was removed: sudo launchctl bootstrap system %s starts the worker again)", m.what, err, DaemonPlistPath(WorkerLabel))
 		}
 		_ = os.Remove(filepath.Join(m.dst, "coord.sock"))
 		out("moved " + m.src + " -> " + m.dst)

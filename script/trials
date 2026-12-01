@@ -280,6 +280,9 @@ PIDS=""
 sleep 2
 step whole-machine sudo -n "$HOME/.local/bin/takt" setup --whole-machine
 check whole-machine-daemons "the LaunchDaemons aren't there" sh -c 'ls /Library/LaunchDaemons/now.takt.worker.plist'
+# What Takt keeps in the person's folder while it runs for the whole
+# machine (a real Mac's move back stopped on these): they merge.
+mkdir -p "$STATE" && printf '{}' >"$STATE/agents.json" && printf 'off' >"$STATE/interactive"
 step back-to-user sudo -n /usr/local/bin/takt setup --user
 check back-no-daemons "the LaunchDaemons stay" sh -c '! ls /Library/LaunchDaemons/now.takt.* 2>/dev/null'
 check back-account-gone "the account takt stays" sh -c '! id takt'
