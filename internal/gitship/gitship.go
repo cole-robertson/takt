@@ -240,21 +240,37 @@ func fetchIntoMirror(cacheBase, repoID, remoteURL, refName string) (mirrorDir st
 	return mirrorDir, env, nil
 }
 
+// JobRoot is where a worker checks job jobID of repository repoID out: its
+// checkout, or the folder that holds it and the repositories it builds
+// against (Layout). Artifacts are collected from it.
+func JobRoot(cacheBase, repoID, jobID string) string {
+	if cacheBase == "" {
+		cacheBase = paths.CacheDir()
+	}
+	return filepath.Join(cacheBase, "worktrees", repoID, jobID)
+}
+
 // WorkerCheckout checks refName out for jobID as a clean detached worktree
 // of the worker's mirror.
 func WorkerCheckout(cacheBase, repoID, remoteURL, refName, jobID string) (string, error) {
+	workDir := JobRoot(cacheBase, repoID, jobID)
+	return workDir, WorkerCheckoutAt(cacheBase, repoID, remoteURL, refName, workDir)
+}
+
+// WorkerCheckoutAt checks refName out at workDir as a clean detached
+// worktree of the worker's mirror of repoID.
+func WorkerCheckoutAt(cacheBase, repoID, remoteURL, refName, workDir string) error {
 	if cacheBase == "" {
 		cacheBase = paths.CacheDir()
 	}
 	mirrorDir, fetchEnv, err := fetchIntoMirror(cacheBase, repoID, remoteURL, refName)
 	if err != nil {
-		return "", err
+		return err
 	}
-	workDir := filepath.Join(cacheBase, "worktrees", repoID, jobID)
 	_ = os.RemoveAll(workDir)
 	_ = runGitEnv(mirrorDir, fetchEnv, "worktree", "prune")
 	if err := os.MkdirAll(filepath.Dir(workDir), 0o755); err != nil {
-		return "", err
+		return err
 	}
 	if err := runGitEnv(mirrorDir, fetchEnv,
 		"-c", "filter.lfs.process=",
@@ -263,9 +279,9 @@ func WorkerCheckout(cacheBase, repoID, remoteURL, refName, jobID string) (string
 		"-c", "filter.lfs.required=false",
 		"worktree", "add", "--force", "--detach", "-q", workDir, refName,
 	); err != nil {
-		return "", fmt.Errorf("worktree add: %w", err)
+		return fmt.Errorf("worktree add: %w", err)
 	}
-	return workDir, nil
+	return nil
 }
 
 // WorkerClone checks refName out for jobID like WorkerCheckout, but as a
@@ -274,38 +290,47 @@ func WorkerCheckout(cacheBase, repoID, remoteURL, refName, jobID string) (string
 // touching the mirror. It returns the checkout and the mirror's objects
 // directory, which the container needs to see (read-only is enough).
 func WorkerClone(cacheBase, repoID, remoteURL, refName, jobID string) (workDir, objectsDir string, err error) {
+	workDir = JobRoot(cacheBase, repoID, jobID)
+	if objectsDir, err = WorkerCloneAt(cacheBase, repoID, remoteURL, refName, workDir); err != nil {
+		return "", "", err
+	}
+	return workDir, objectsDir, nil
+}
+
+// WorkerCloneAt is WorkerClone into workDir. It returns the mirror's
+// objects directory the checkout borrows.
+func WorkerCloneAt(cacheBase, repoID, remoteURL, refName, workDir string) (objectsDir string, err error) {
 	if cacheBase == "" {
 		cacheBase = paths.CacheDir()
 	}
 	mirrorDir, env, err := fetchIntoMirror(cacheBase, repoID, remoteURL, refName)
 	if err != nil {
-		return "", "", err
+		return "", err
 	}
 	sha, err := outputGitEnv(mirrorDir, env, "rev-parse", "--verify", refName+"^{commit}")
 	if err != nil {
-		return "", "", fmt.Errorf("resolve %s: %w", refName, err)
+		return "", fmt.Errorf("resolve %s: %w", refName, err)
 	}
 	sha = strings.TrimSpace(sha)
 	objectsDir = filepath.Join(mirrorDir, "objects")
-	workDir = filepath.Join(cacheBase, "worktrees", repoID, jobID)
 	_ = os.RemoveAll(workDir)
 	if err := os.MkdirAll(workDir, 0o755); err != nil {
-		return "", "", err
+		return "", err
 	}
 	if err := runGitEnv(workDir, env, "init", "-q"); err != nil {
-		return "", "", fmt.Errorf("init checkout: %w", err)
+		return "", fmt.Errorf("init checkout: %w", err)
 	}
 	alt := filepath.Join(workDir, ".git", "objects", "info", "alternates")
 	if err := os.WriteFile(alt, []byte(objectsDir+"\n"), 0o644); err != nil {
-		return "", "", err
+		return "", err
 	}
 	if err := runGitEnv(workDir, env,
 		"-c", "filter.lfs.process=", "-c", "filter.lfs.smudge=", "-c", "filter.lfs.clean=", "-c", "filter.lfs.required=false",
 		"checkout", "-q", "--detach", sha,
 	); err != nil {
-		return "", "", fmt.Errorf("checkout: %w", err)
+		return "", fmt.Errorf("checkout: %w", err)
 	}
-	return workDir, objectsDir, nil
+	return objectsDir, nil
 }
 
 // ownRepoArgs open the git command line for one of Takt's own repositories

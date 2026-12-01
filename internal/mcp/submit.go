@@ -162,6 +162,7 @@ func submitJob(ctx context.Context, client *coord.Client, in SubmitInput, reques
 		WorkDir:      in.WorkDir,
 		Env:          in.Env,
 		Artifacts:    in.Artifacts,
+		WithDirs:     in.With,
 		Kind:         in.Name,
 		Project:      project,
 		RequestedBy:  requester,

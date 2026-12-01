@@ -3,7 +3,9 @@ package coord
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -117,6 +119,13 @@ func ShipProject(ctx context.Context, cl *Client, machines []model.Machine, j *m
 	if rel, relErr := filepath.Rel(repoRoot, j.WorkDir); relErr == nil && rel != "." && !strings.HasPrefix(rel, "..") {
 		j.WorkSubdir = rel
 	}
+	var withDirs []string
+	if cfg != nil {
+		withDirs = cfg.With
+	}
+	if err := shipWith(ctx, cl, repoRoot, snapRef, append(slices.Clone(withDirs), j.WithDirs...), j); err != nil {
+		return nil, err
+	}
 
 	if spec != nil {
 		// spec.GPU means Docker's NVIDIA runtime (--gpus all): cuda and
@@ -154,6 +163,55 @@ func ShipProject(ctx context.Context, cl *Client, machines []model.Machine, j *m
 		sort.Strings(j.WindowsEnv)
 	}
 	return sealSecrets(ctx, cfg, repoRoot, machines, j), nil
+}
+
+// shipWith snapshots each repository in dirs (takt.yml's with: and takt
+// run --with; relative ones are from j.WorkDir) exactly as it ships the
+// job's own, uncommitted and untracked files included, and ships it beside
+// it under snapRef in a mirror of its own. It records them on j, with where
+// each sits under the job's root (gitship.Layout): there the worker checks
+// each one out.
+func shipWith(ctx context.Context, cl *Client, repoRoot, snapRef string, dirs []string, j *model.Job) error {
+	if len(dirs) == 0 {
+		return nil
+	}
+	var roots []string
+	seen := map[string]bool{}
+	for _, d := range dirs {
+		if !filepath.IsAbs(d) {
+			d = filepath.Join(j.WorkDir, d)
+		}
+		d = filepath.Clean(d)
+		if st, err := os.Stat(d); err != nil || !st.IsDir() {
+			return fmt.Errorf("--with %s: no such folder", d)
+		}
+		root, err := gitship.RepoRoot(d)
+		if err != nil || root == "" {
+			return fmt.Errorf("--with %s is not in a git repository; Takt ships a repository's snapshot, so run git init there", d)
+		}
+		if root = filepath.Clean(root); !seen[root] {
+			seen[root] = true
+			roots = append(roots, root)
+		}
+	}
+	repoPath, places, err := gitship.Layout(repoRoot, roots)
+	if err != nil {
+		return err
+	}
+	j.WithDirs, j.With = roots, nil
+	for i, root := range roots {
+		sha, err := gitship.SnapshotCommit(root)
+		if err != nil {
+			return fmt.Errorf("snapshot --with %s: %w", root, err)
+		}
+		id := gitship.RepoID(root)
+		if err := cl.PushSnapshot(ctx, root, id, snapRef, sha); err != nil {
+			return fmt.Errorf("ship --with %s: %w", root, err)
+		}
+		j.With = append(j.With, model.WithRepo{Dir: root, Path: places[i], RepoID: id, SnapshotRef: snapRef, Commit: sha})
+	}
+	j.RepoPath = repoPath
+	return nil
 }
 
 // runHere makes j a --here job, saying why: Takt has nothing else to run it in.

@@ -50,6 +50,8 @@ type vmJobRequest struct {
 	Request    ExecRequest `json:"request"`
 	RepoRoot   string      `json:"repo_root,omitempty"` // the checkout, shared into the VM (a Mac)
 	ObjectsDir string      `json:"objects_dir,omitempty"`
+	// WithObjects are the objects of the --with repositories' mirrors (a Mac).
+	WithObjects []string `json:"with_objects,omitempty"`
 	// Mirror is the host's mirror of the job's repository as the VM sees it:
 	// the VM checks the job out on its own disk from it (Windows).
 	Mirror string `json:"mirror,omitempty"`

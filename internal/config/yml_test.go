@@ -153,7 +153,7 @@ func TestLoadYAMLErrorsNameFileLineAndKey(t *testing.T) {
 		"secrets:\n  A: { from_env: X, from_file: y }\n":         "takt.yml:2: secrets.A: set from_env or from_file, not both",
 		"secrets:\n  A: ''\n":                                    "takt.yml:2: secrets.A: is empty",
 		"jobs:\n  test:\n    run: x\n   mem: 1G\n":               "takt.yml: line ",
-		"- just\n- a list\n":                                     "takt.yml:1: expected keys (image, prepare, secrets, windows, jobs) at the top",
+		"- just\n- a list\n":                                     "takt.yml:1: expected keys (image, prepare, secrets, windows, with, jobs) at the top",
 		"jobs:\n  test:\n    run: x\n    env: [A=1]\n":           "takt.yml:4: jobs.test.env: expected NAME: value pairs",
 		"jobs:\n  test:\n    run: x\n    here: sometimes\n":      "takt.yml:4: jobs.test.here: expected true or false",
 		"secrets:\n  A: { from_vault: x }\n":                     `takt.yml:2: secrets.A: unknown key "from_vault"`,
@@ -222,6 +222,29 @@ func TestApplyNamedJobFlagsWin(t *testing.T) {
 	if flags.Kind != "my name" || flags.Needs.Cores != 8 || flags.Needs.MemMB != 6144 || flags.TimeoutSec != 60 ||
 		!reflect.DeepEqual(flags.Env, []string{"A=1", "B=2", "A=9"}) || !reflect.DeepEqual(flags.Needs.Features, []string{"gpu", "arm64"}) {
 		t.Fatalf("flags should win: %+v", flags)
+	}
+}
+
+func TestLoadYAMLWithIsFromTheFilesFolder(t *testing.T) {
+	dir := writeFiles(t, map[string]string{"takt.yml": "with: ../lib\njobs:\n  test:\n    run: cargo test\n    with: [../ui, /abs/tools]\n"})
+	cfg, _, err := FindAndLoad(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent := filepath.Dir(dir)
+	if !reflect.DeepEqual(cfg.With, []string{filepath.Join(parent, "lib")}) {
+		t.Fatalf("with %v", cfg.With)
+	}
+	if !reflect.DeepEqual(cfg.Jobs["test"].With, []string{filepath.Join(parent, "ui"), "/abs/tools"}) {
+		t.Fatalf("job with %v", cfg.Jobs["test"].With)
+	}
+	j := model.Job{WithDirs: []string{"../x"}}
+	cfg.Jobs["test"].Apply(&j)
+	if !reflect.DeepEqual(j.WithDirs, []string{filepath.Join(parent, "ui"), "/abs/tools", "../x"}) {
+		t.Fatalf("applied %v", j.WithDirs)
+	}
+	if _, err := LoadYAML(filepath.Join(writeFiles(t, map[string]string{"takt.yml": "with: ~/lib\n"}), "takt.yml")); err == nil || !strings.Contains(err.Error(), "relative to takt.yml") {
+		t.Fatalf("~ path: %v", err)
 	}
 }
 

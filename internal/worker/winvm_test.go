@@ -336,7 +336,7 @@ func TestWindowsCommandReachesCmdExeAsWritten(t *testing.T) {
 		if line := cmdExeLine(got); line != `cmd.exe /d /s /c "`+want+`"` {
 			t.Errorf("%s: command line %s", in, line)
 		}
-		script := winJobScript(nil, "", "", got)
+		script := winJobScript(nil, nil, "", "", got)
 		if !strings.Contains(script, "$env:TAKT_COMMAND = "+psQuote(want)+"\ncmd.exe --% /d /s /c \"%TAKT_COMMAND%\"\n") {
 			t.Errorf("%s: script\n%s", in, script)
 		}
@@ -344,7 +344,7 @@ func TestWindowsCommandReachesCmdExeAsWritten(t *testing.T) {
 }
 
 func TestWindowsJobScript(t *testing.T) {
-	s := winJobScript([]string{"TAKT_JOB_ID=x", "API_KEY=it's\nmultiline", "PATH=/usr/bin", "bad-name=1"}, "crates/app", "cargo fetch", "cargo build")
+	s := winJobScript([]string{"TAKT_JOB_ID=x", "API_KEY=it's\nmultiline", "PATH=/usr/bin", "bad-name=1"}, nil, "crates/app", "cargo fetch", "cargo build")
 	for _, want := range []string{
 		"$env:TAKT_JOB_ID = 'x'\n",
 		"$env:API_KEY = 'it''s\nmultiline'\n",
@@ -410,7 +410,7 @@ func TestWriteJobTar(t *testing.T) {
 	gd := t.TempDir()
 	_ = os.WriteFile(filepath.Join(gd, "HEAD"), []byte("abc\n"), 0o644)
 	var buf bytes.Buffer
-	if err := writeJobTar(&buf, co, gd, "exit 0\n"); err != nil {
+	if err := writeJobTar(&buf, []jobTarPart{{dir: co, gitDir: gd, prefix: "w"}}, "exit 0\n"); err != nil {
 		t.Fatal(err)
 	}
 	files := map[string]string{}

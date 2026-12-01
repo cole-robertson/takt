@@ -16,6 +16,7 @@ type Config struct {
 	Secrets    map[string]SecretSource // resolved by the submitter, sealed to the worker
 	Jobs       map[string]Job          // named jobs, run with `takt run <name>`
 	Windows    WindowsConfig           // what the project's Windows jobs need
+	With       []string                // other local repositories every job builds against, absolute
 
 	// Warnings are one-line notes for the submitter (keys Takt doesn't
 	// read), never errors.

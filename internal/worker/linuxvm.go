@@ -19,7 +19,6 @@ import (
 	"syscall"
 	"time"
 
-	"takt.now/takt/internal/gitship"
 	"takt.now/takt/internal/model"
 	"takt.now/takt/internal/paths"
 )
@@ -95,7 +94,7 @@ func runContainerInLinuxVM(ctx context.Context, req ExecRequest, repoRoot string
 	// The VM has no link config of its own: it reaches the registry with the
 	// Mac's, which travels on stdin only like the secrets.
 	req.Registry = registryFor(req)
-	payload, _ := json.Marshal(vmJobRequest{Request: req, RepoRoot: repoRoot, ObjectsDir: req.objectsDir})
+	payload, _ := json.Marshal(vmJobRequest{Request: req, RepoRoot: repoRoot, ObjectsDir: req.objectsDir, WithObjects: req.withObjects})
 	// The job's log comes back on stderr, its result alone on stdout.
 	cmd := exec.CommandContext(ctx, tartBin(), "exec", "-i", LinuxVMName, vmBin, "worker", "vm-container")
 	cmd.Stdin = strings.NewReader(string(payload))
@@ -627,23 +626,23 @@ func runVMJob(ctx context.Context, vr vmJobRequest, out io.Writer) ExecResult {
 		return ExecResult{ExitCode: 1, InfraError: why}
 	}
 	req := vr.Request
-	req.objectsDir = vr.ObjectsDir
+	req.objectsDir, req.withObjects = vr.ObjectsDir, vr.WithObjects
 	repoRoot := vr.RepoRoot
 	if vr.Mirror != "" {
-		root, objects, err := gitship.WorkerClone("", req.RepoID, vr.Mirror, req.SnapshotRef, req.JobID)
+		// The repositories it builds against (--with) come from their
+		// mirrors beside the job's own.
+		root, checkout, objects, err := checkoutJob("", req, vr.Mirror, true, out)
 		if err != nil {
 			return ExecResult{ExitCode: 1, InfraError: "git checkout in the Linux VM: " + err.Error()}
 		}
 		defer os.RemoveAll(root) // the VM's disk keeps no checkouts; artifacts go back first
-		if err := gitship.SetBase("", req.RepoID, vr.Mirror, req.BaseRef, req.BaseBranch, root); err != nil {
-			fmt.Fprintf(out, "takt: no origin/%s in this checkout: %v\n", req.BaseBranch, err)
-		}
-		repoRoot, req.objectsDir = root, objects
-		req.WorkDir = jobWorkDir(root, req.WorkSubdir)
+		repoRoot, req.objectsDir, req.withObjects = checkout, objects[0], objects[1:]
+		req.WorkDir = jobWorkDir(checkout, req.WorkSubdir)
 	}
 	res := runInContainerFn(ctx, req, repoRoot, out)
 	if vr.ArtifactsTo != "" && len(req.Artifacts) > 0 {
-		if n, err := copyArtifacts(repoRoot, vr.ArtifactsTo, req.Artifacts); err != nil {
+		// Patterns are from the job's root, as the coordinator collects them.
+		if n, err := copyArtifacts(jobRootOf(repoRoot, req), vr.ArtifactsTo, req.Artifacts); err != nil {
 			fmt.Fprintf(out, "takt: copying artifacts out of the Linux VM: %v\n", err)
 		} else if n > 0 {
 			fmt.Fprintf(out, "takt: copied %d artifact file(s) out of the Linux VM\n", n)

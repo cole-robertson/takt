@@ -20,6 +20,8 @@ Git carries the code, as it would be committed: tracked files, their uncommitted
 
 `--here` jobs skip all of this: they run in your checkout as it is.
 
+A job can take other local repositories along, unpushed changes included: `takt run --with ../lib` ships the library the same way and checks it out beside the job's own, where it sits relative to it on your machine, so a relative path between them (a Cargo `[patch]`, an npm `file:` dependency, a `go.work`) works in the job. See [Build against another local repository](/takt-yml/#build-against-another-local-repository).
+
 ## Images
 
 Takt builds the project's image once, on the first machine that needs it, and pushes it to the coordinator's registry. Other machines of the same architecture pull it. The tag is a hash of the Dockerfile, its lockfiles and the files it copies, so a changed lockfile means a new image. Package and build caches (cargo, Gradle, npm, pnpm, yarn, pip, uv, Go, ccache) persist in per-project volumes on each machine.

@@ -14,8 +14,6 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
-
-	"takt.now/takt/internal/gitship"
 )
 
 // A Windows worker runs a job natively, whether it is a Windows machine
@@ -33,13 +31,11 @@ func runNativeWindowsJob(ctx context.Context, req ExecRequest, out io.Writer) Ex
 	// Takt can't start itself): never while it works.
 	defer keepSystemAwake()()
 	tidyBeforeJob(out) // a checkout needs room
-	repoRoot, _, err := gitship.WorkerClone("", req.RepoID, req.RemoteGitURL, req.SnapshotRef, req.JobID)
+	root, repoRoot, _, err := checkoutJob("", req, req.RemoteGitURL, true, out)
 	if err != nil {
 		return ExecResult{ExitCode: 1, InfraError: "git checkout: " + err.Error()}
 	}
-	if err := gitship.SetBase("", req.RepoID, req.RemoteGitURL, req.BaseRef, req.BaseBranch, repoRoot); err != nil {
-		fmt.Fprintf(out, "takt: no origin/%s in this checkout: %v\n", req.BaseBranch, err)
-	}
+	req.Env = append(req.Env, withEnv(req, root, hostJoin)...)
 	dir := repoRoot
 	if sub := filepath.Clean(req.WorkSubdir); req.WorkSubdir != "" && !filepath.IsAbs(sub) && !strings.HasPrefix(sub, "..") {
 		dir = filepath.Join(repoRoot, sub)

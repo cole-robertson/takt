@@ -153,6 +153,7 @@ If the coordinator can't be reached, `takt run` runs the command on this machine
 | `--cwd` | current directory | The directory to run from |
 | `--env` | none | A plain environment variable, `NAME` or `NAME=VALUE` (repeatable). Secrets go in `takt.yml` |
 | `--artifact` | none | A path or glob to copy back to the working directory after the job (repeatable) |
+| `--with` | none | Another local git repository the job builds against (repeatable): shipped with its uncommitted changes and checked out where it sits relative to the job's own, so relative paths between them resolve. See [Build against another local repository](/takt-yml/#build-against-another-local-repository) |
 | `--group` | none | A group ID shared by related jobs: when one fails, Takt cancels the others |
 | `--supersede` | none | Cancel older queued or running jobs with the same key |
 | `--timeout` | `3600` | Timeout in seconds |
@@ -185,7 +186,7 @@ Start the stdio MCP server with `takt mcp`. Every tool that runs work says: *Tak
 
 | Tool | What it does |
 | :--- | :--- |
-| `run` | Queue a job: `command`, or `job` (a job named in `takt.yml`), with `work_dir`, `name`, `cores`, `mem_mb`, `gpu_mem_mb`, `features`, `here`, `priority`, `env`, `artifacts`, `group_id`, `supersede_key`, `timeout_sec`. Returns the result inline if the job ends within 10 seconds, otherwise `job_id` and `state`. |
+| `run` | Queue a job: `command`, or `job` (a job named in `takt.yml`), with `work_dir`, `name`, `cores`, `mem_mb`, `gpu_mem_mb`, `features`, `here`, `priority`, `env`, `artifacts`, `with`, `group_id`, `supersede_key`, `timeout_sec`. Returns the result inline if the job ends within 10 seconds, otherwise `job_id` and `state`. |
 | `wait` | Block until `job_id` ends; returns exit code, machine, duration, peak memory and the last 60 lines of its log. |
 | `status` | Fleet snapshot: machines (state, OS, features, resources, what each still needs), running and queued jobs, latency, and wasted machine-hours. |
 | `logs` | The last `lines` (default 100) of a job's log. |

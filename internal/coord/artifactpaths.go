@@ -22,13 +22,21 @@ import (
 // artifactSubdir is the slash-separated subdirectory of the checkout j's
 // patterns are relative to, "" for its root. A job without a snapshot runs
 // in its WorkDir itself.
+// A job with repositories beside its own (--with) has its checkout at
+// RepoPath under the root, so that comes first.
 func artifactSubdir(j model.Job) string {
-	if j.SnapshotRef == "" || j.RepoID == "" || j.WorkSubdir == "" {
+	if j.SnapshotRef == "" || j.RepoID == "" {
 		return ""
 	}
-	sub := path.Clean(filepath.ToSlash(j.WorkSubdir))
-	if sub == "." || sub == ".." || path.IsAbs(sub) || strings.HasPrefix(sub, "../") {
-		return ""
+	sub := ""
+	if j.WorkSubdir != "" {
+		sub = path.Clean(filepath.ToSlash(j.WorkSubdir))
+		if sub == "." || sub == ".." || path.IsAbs(sub) || strings.HasPrefix(sub, "../") {
+			sub = ""
+		}
+	}
+	if len(j.With) > 0 && j.RepoPath != "" {
+		sub = path.Join(j.RepoPath, sub)
 	}
 	return sub
 }

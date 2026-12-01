@@ -177,14 +177,20 @@ func powershellCommand(script string) string {
 // a CI checkout with fetch-depth 1, and the job's script as C:\takt\job.ps1.
 // A tar stream over SSH: Windows has tar.exe built in, and it needs no
 // shared folder (Windows' virtiofs would need WinFsp in the image).
-func shipToWindows(ctx context.Context, cl *ssh.Client, checkout, baseBranch, script string) error {
-	gitDir := checkout + ".wingit"
-	defer os.RemoveAll(gitDir)
-	if err := shallowGitDir(checkout, gitDir, baseBranch); err != nil {
-		return fmt.Errorf("shallow git: %w", err)
+// A job that builds against other repositories (--with) gets each of them
+// the same way, at its place under C:\w beside its own checkout.
+func shipToWindows(ctx context.Context, cl *ssh.Client, repos []winRepo, script string) error {
+	var parts []jobTarPart
+	for _, r := range repos {
+		gitDir := r.dir + ".wingit" // beside the checkout, never in a folder the tar walks
+		defer os.RemoveAll(gitDir)
+		if err := shallowGitDir(r.dir, gitDir, r.baseBranch); err != nil {
+			return fmt.Errorf("shallow git of %s: %w", path.Join("w", r.place), err)
+		}
+		parts = append(parts, jobTarPart{dir: r.dir, gitDir: gitDir, prefix: path.Join("w", r.place)})
 	}
 	pr, pw := io.Pipe()
-	go func() { pw.CloseWithError(writeJobTar(pw, checkout, gitDir, script)) }()
+	go func() { pw.CloseWithError(writeJobTar(pw, parts, script)) }()
 	_, err := winRunOutput(ctx, cl, `tar -xf - -C C:/`, pr)
 	pr.Close()
 	return err
@@ -228,10 +234,20 @@ func shallowGitDir(checkout, dst, baseBranch string) error {
 	return git("config", "core.bare", "false")
 }
 
-// writeJobTar writes the checkout as w/..., its shallow git as w/.git/...,
-// and the job's script as takt/job.ps1. A symlink becomes a file holding
-// its target, as Git for Windows checks symlinks out by default.
-func writeJobTar(w io.Writer, checkout, gitDir, script string) error {
+// winRepo is a checkout shipToWindows copies in: dir on this machine, at
+// place under C:\w (slash-separated; "" for C:\w itself), with origin/
+// baseBranch in its shallow git when baseBranch is set.
+type winRepo struct{ dir, place, baseBranch string }
+
+// jobTarPart is a checkout in the job's tar: dir as prefix/..., its
+// shallow git gitDir as prefix/.git/...
+type jobTarPart struct{ dir, gitDir, prefix string }
+
+// writeJobTar writes each checkout as w/... (or w/<place>/...), its shallow
+// git as .git/... in it, and the job's script as takt/job.ps1. A symlink
+// becomes a file holding its target, as Git for Windows checks symlinks out
+// by default.
+func writeJobTar(w io.Writer, parts []jobTarPart, script string) error {
 	tw := tar.NewWriter(w)
 	now := time.Now()
 	add := func(root, prefix string, skipGit bool) error {
@@ -282,12 +298,14 @@ func writeJobTar(w io.Writer, checkout, gitDir, script string) error {
 			return nil // sockets and such stay behind
 		})
 	}
-	if err := add(checkout, "w", true); err != nil {
-		return err
-	}
-	if gitDir != "" {
-		if err := add(gitDir, "w/.git", false); err != nil {
+	for _, p := range parts {
+		if err := add(p.dir, p.prefix, true); err != nil {
 			return err
+		}
+		if p.gitDir != "" {
+			if err := add(p.gitDir, p.prefix+"/.git", false); err != nil {
+				return err
+			}
 		}
 	}
 	// A BOM, so Windows PowerShell reads the script as UTF-8.
@@ -313,8 +331,10 @@ func psQuote(s string) string {
 // the prepare step and the command, each run by cmd.exe exactly as given
 // (`cmd /c` semantics; PowerShell is there as powershell.exe). PowerShell
 // sets the environment because it quotes any value; --% hands the command
-// line to cmd.exe untouched.
-func winJobScript(env []string, sub, prepare, cmdline string) string {
+// line to cmd.exe untouched. repos are the places of the checkouts under
+// C:\w whose index it reads (the job's own and those it builds against);
+// none means C:\w itself.
+func winJobScript(env, repos []string, sub, prepare, cmdline string) string {
 	var b strings.Builder
 	b.WriteString("$ErrorActionPreference = 'Continue'\n")
 	for _, kv := range env {
@@ -324,8 +344,13 @@ func winJobScript(env []string, sub, prepare, cmdline string) string {
 		}
 		fmt.Fprintf(&b, "$env:%s = %s\n", k, psQuote(v))
 	}
-	b.WriteString("Set-Location -LiteralPath 'C:\\w'\n")
-	b.WriteString("if (Test-Path -LiteralPath '.git') { git reset -q }\n")
+	if len(repos) == 0 {
+		repos = []string{""}
+	}
+	for _, r := range repos {
+		fmt.Fprintf(&b, "Set-Location -LiteralPath %s\n", psQuote(winJoin(`C:\w`, r)))
+		b.WriteString("if (Test-Path -LiteralPath '.git') { git reset -q }\n")
+	}
 	if sub != "" {
 		fmt.Fprintf(&b, "Set-Location -LiteralPath %s\n", psQuote(`C:\w\`+strings.ReplaceAll(sub, "/", `\`)))
 	}

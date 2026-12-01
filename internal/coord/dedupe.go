@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"takt.now/takt/internal/gitship"
 	"takt.now/takt/internal/model"
 )
 
@@ -18,7 +19,9 @@ import (
 // means the same code (GitCommit, the snapshot of the submitter's working
 // tree, uncommitted and untracked files included), run the same way: the
 // same command, in the same subdirectory, with the same prepare step,
-// features, environment, Windows image and artifact patterns.
+// features, environment, Windows image and artifact patterns, and the same
+// snapshots of the repositories it builds against (--with) in the same
+// places.
 
 // dedupeKey is what makes two jobs one run, or "" when j never shares one:
 // without a snapshot there is no code identity, and a --here job runs in
@@ -43,8 +46,47 @@ func dedupeKey(j model.Job) string {
 	if j.WindowsDeclared() { // another Windows image is another run
 		key += "\x00" + j.WindowsSetup + "\x00" + strings.Join(j.WindowsEnv, "\x01")
 	}
+	if len(j.With) > 0 { // the code it builds against, and where it sits
+		key += "\x00with\x00" + j.RepoPath
+		for _, w := range j.With {
+			key += "\x00" + w.Path + "\x01" + w.Commit
+		}
+	}
 	sum := sha256.Sum256([]byte(key))
 	return hex.EncodeToString(sum[:8])
+}
+
+// checkWith refuses a job whose --with repositories a worker couldn't
+// place safely: names that leave the coordinator's repos directory or the
+// job's root. A --here job runs where it is, so it drops them.
+func checkWith(j *model.Job) error {
+	if j.Here || j.SnapshotRef == "" {
+		// The repositories are where they are already; the job still
+		// learns where (TAKT_WITH_<NAME>), as in any other job.
+		j.With, j.RepoPath = nil, ""
+		for _, d := range j.WithDirs {
+			if !filepath.IsAbs(d) && j.WorkDir != "" {
+				d = filepath.Join(j.WorkDir, d)
+			}
+			j.Env = append(j.Env, model.WithEnvName(filepath.ToSlash(filepath.Clean(d)))+"="+filepath.Clean(d))
+		}
+		return nil
+	}
+	if len(j.With) == 0 {
+		j.RepoPath = ""
+		return nil
+	}
+	if !gitship.ValidPlace(j.RepoPath) {
+		return fmt.Errorf("bad place %q for the job's checkout", j.RepoPath)
+	}
+	places := map[string]bool{j.RepoPath: true}
+	for _, w := range j.With {
+		if !gitship.ValidRepoID.MatchString(w.RepoID) || !gitship.ValidSnapRef.MatchString(w.SnapshotRef) || !gitship.ValidPlace(w.Path) || places[w.Path] {
+			return fmt.Errorf("bad --with repository %q at %q", w.RepoID, w.Path)
+		}
+		places[w.Path] = true
+	}
+	return nil
 }
 
 // attachReason says, in the attached job's reason and to its submitter,

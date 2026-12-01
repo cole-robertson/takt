@@ -30,8 +30,6 @@ var (
 // MaxMacVMs is how many macOS VMs Apple's licence lets one Mac run at once.
 const MaxMacVMs = 2
 
-const macVMShare = "/Volumes/My Shared Files/work"
-
 // macVMReady says whether this Mac can run macOS jobs in VMs: Tart is
 // installed and an image is downloaded.
 func macVMReady() bool {

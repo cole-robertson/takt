@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"path"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -17,7 +18,6 @@ import (
 	"sync"
 	"time"
 
-	"takt.now/takt/internal/gitship"
 	"takt.now/takt/internal/model"
 	"takt.now/takt/internal/paths"
 )
@@ -574,14 +574,11 @@ func runWindowsJob(ctx context.Context, req ExecRequest, out io.Writer) ExecResu
 		}
 		img = &pimg
 	}
-	checkout, _, err := gitship.WorkerClone("", req.RepoID, req.RemoteGitURL, req.SnapshotRef, req.JobID)
+	root, _, _, err := checkoutJob("", req, req.RemoteGitURL, true, out)
 	if err != nil {
 		return ExecResult{ExitCode: 1, InfraError: "git checkout: " + err.Error()}
 	}
-	if err := gitship.SetBase("", req.RepoID, req.RemoteGitURL, req.BaseRef, req.BaseBranch, checkout); err != nil {
-		fmt.Fprintf(out, "takt: no origin/%s in this checkout: %v\n", req.BaseBranch, err)
-	}
-	return runInWindowsVM(ctx, *img, filepath.Join(dir, "jobs"), req, checkout, out)
+	return runInWindowsVM(ctx, *img, filepath.Join(dir, "jobs"), req, root, out)
 }
 
 // runInWindowsVM runs req in a fresh VM from img, with checkout as its
@@ -618,8 +615,24 @@ func runInWindowsVM(ctx context.Context, img winImage, jobsDir string, req ExecR
 	if s := filepath.ToSlash(filepath.Clean(req.WorkSubdir)); req.WorkSubdir != "" && s != "." && !filepath.IsAbs(s) && s != ".." && !strings.HasPrefix(s, "../") {
 		sub = s
 	}
-	script := winJobScript(req.Env, sub, req.PrepareCmd, winCommandLine(req.Command))
-	if err := shipToWindows(ctx, cl, checkout, req.BaseBranch, script); err != nil {
+	// checkout is the job's root: with repositories it builds against
+	// (--with), its own checkout is at RepoPath in it, and each of them at
+	// its place.
+	repos := []winRepo{{dir: checkout, baseBranch: req.BaseBranch}}
+	if own := jobRepoRoot(checkout, req); own != checkout {
+		repos[0] = winRepo{dir: own, place: req.RepoPath, baseBranch: req.BaseBranch}
+		sub = path.Join(req.RepoPath, sub)
+		for _, w := range req.With {
+			repos = append(repos, winRepo{dir: hostJoin(checkout, w.Path), place: w.Path})
+		}
+	}
+	places := make([]string, 0, len(repos))
+	for _, r := range repos {
+		places = append(places, r.place)
+	}
+	env := append(slices.Clone(req.Env), withEnv(req, `C:\w`, winJoin)...)
+	script := winJobScript(env, places, sub, req.PrepareCmd, winCommandLine(req.Command))
+	if err := shipToWindows(ctx, cl, repos, script); err != nil {
 		if ctx.Err() != nil {
 			return ExecResult{ExitCode: 124, InfraError: "timeout"}
 		}

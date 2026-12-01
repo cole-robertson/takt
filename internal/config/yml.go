@@ -31,6 +31,7 @@ type Job struct {
 	Env        map[string]string
 	Secrets    map[string]SecretSource
 	Artifacts  []string
+	With       []string // other local repositories it builds against, absolute
 }
 
 var jobNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:-]*$`)
@@ -60,7 +61,7 @@ func LoadYAML(path string) (*Config, error) {
 		return cfg, nil
 	}
 	if root.Kind != yaml.MappingNode {
-		return nil, p.errf(root, "", "expected keys (image, prepare, secrets, windows, jobs) at the top")
+		return nil, p.errf(root, "", "expected keys (image, prepare, secrets, windows, with, jobs) at the top")
 	}
 	for i := 0; i+1 < len(root.Content); i += 2 {
 		k, v := root.Content[i], root.Content[i+1]
@@ -87,6 +88,10 @@ func LoadYAML(path string) (*Config, error) {
 			}
 		case "windows":
 			if cfg.Windows, err = p.windows(v); err != nil {
+				return nil, err
+			}
+		case "with":
+			if cfg.With, err = p.dirs(v, "with"); err != nil {
 				return nil, err
 			}
 		default:
@@ -149,6 +154,29 @@ func (p *ymlParser) list(n *yaml.Node, key string) ([]string, error) {
 			return nil, p.errf(item, key, "expected a list of values")
 		}
 		out = append(out, strings.TrimSpace(item.Value))
+	}
+	return out, nil
+}
+
+// dirs takes folders like list, each relative to takt.yml's folder or
+// absolute, and gives them absolute.
+func (p *ymlParser) dirs(n *yaml.Node, key string) ([]string, error) {
+	l, err := p.list(n, key)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, d := range l {
+		if d == "" {
+			continue
+		}
+		if strings.HasPrefix(d, "~") {
+			return nil, p.errf(n, key, "%s: give a path relative to takt.yml's folder (as ../lib), or an absolute one", d)
+		}
+		if !filepath.IsAbs(d) {
+			d = filepath.Join(p.dir, d)
+		}
+		out = append(out, filepath.Clean(d))
 	}
 	return out, nil
 }
@@ -359,6 +387,8 @@ func (p *ymlParser) job(name string, n *yaml.Node) (Job, error) {
 			j.Secrets, err = p.secrets(v, key)
 		case "artifacts":
 			j.Artifacts, err = p.list(v, key)
+		case "with":
+			j.With, err = p.dirs(v, key)
 		default:
 			p.unknown(key)
 		}
@@ -476,6 +506,7 @@ func (nj Job) Apply(j *model.Job) {
 	j.Here = j.Here || nj.Here
 	j.Needs.Features = union(nj.RunsOn, j.Needs.Features)
 	j.Artifacts = union(nj.Artifacts, j.Artifacts)
+	j.WithDirs = union(nj.With, j.WithDirs)
 	if len(nj.Env) > 0 {
 		names := make([]string, 0, len(nj.Env))
 		for k := range nj.Env {
