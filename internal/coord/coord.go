@@ -109,7 +109,8 @@ type Coordinator struct {
 	interactiveFn     func(ctx context.Context, m model.Machine, on bool) error // tests replace applying Interactive mode on a machine
 	capabilitiesFn    func(ctx context.Context, m model.Machine, caps worker.Capabilities) error
 	draining          bool
-	drainGen          int // which drain draining belongs to, so an old one's timer lifts nothing newer
+	pairs             pairings // machines asking to join through the installer (pair.go)
+	drainGen          int      // which drain draining belongs to, so an old one's timer lifts nothing newer
 	stopping          bool
 	startedAt         time.Time
 	reapInterval      time.Duration
@@ -1430,6 +1431,7 @@ func (c *Coordinator) Status() (model.StatusSummary, error) {
 		WasteHours:         waste,
 		DedupeHits:         dedupeHits,
 		Events:             events,
+		Pairs:              pairsForStatus(c.PendingPairs()),
 	}, nil
 }
 
@@ -1565,6 +1567,28 @@ func (c *Coordinator) addRoutes(mux *http.ServeMux, remote bool) {
 		// not_used and host echo what the line does, so a client can tell
 		// a coordinator from before them, which ignores both.
 		writeJSON(w, map[string]any{"line": lines.Sh, "windows_line": lines.PowerShell, "hosts": joinHosts(opts), "not_used": opts.NotUsed, "host": opts.Host}, err)
+	})))
+	// Machines asking to join through the installer: list them, and approve
+	// or deny one by its code (takt approve, takt deny).
+	mux.HandleFunc("GET /pairs", withVersion(admin(func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, c.PendingPairs(), nil)
+	})))
+	mux.HandleFunc("POST /pairs/{code}/{decision}", withVersion(admin(func(w http.ResponseWriter, r *http.Request) {
+		d := r.PathValue("decision")
+		if d != "approve" && d != "deny" {
+			http.NotFound(w, r)
+			return
+		}
+		out, err := c.DecidePair(r.PathValue("code"), d == "approve")
+		writeJSON(w, out, err)
+	})))
+	mux.HandleFunc("POST /join-code", withVersion(admin(func(w http.ResponseWriter, r *http.Request) {
+		var opts JoinOptions
+		if r.ContentLength != 0 {
+			_ = json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&opts)
+		}
+		code, err := c.JoinCode(opts)
+		writeJSON(w, map[string]string{"code": code}, err)
 	})))
 	mux.HandleFunc("POST /join-self", withVersion(admin(func(w http.ResponseWriter, r *http.Request) {
 		cfg, err := c.joinSelf(r.URL.Query().Get("name"))

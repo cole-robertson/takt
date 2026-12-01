@@ -4,13 +4,16 @@
 #
 #   linux-debian, linux-fedora  a fresh container (Takt job, the image below)
 #   darwin                      a fresh macOS VM (--feature darwin)
-#   windows                     a fresh Windows VM (--feature windows): Git
+#   windows                     a fresh Windows VM (--feature windows-vm): Git
 #                               Bash, then PowerShell
 #
 # In each it serves the release over HTTP on 127.0.0.1, installs with the
-# one-line installer, runs takt setup as the coordinator, checks takt status
-# and takt capabilities, joins a worker (Linux: a second one too, with the line
-# takt join-command prints), runs a job and checks its output, uninstalls,
+# one-line installer and its wizard (--coordinator --yes: a new fleet),
+# checks takt status and takt capabilities, runs a job and checks its
+# output; on Linux a second machine runs the installer too, finds the fleet
+# on the network and joins once its code is approved (takt approve), and on
+# Debian a third goes through the wizard's questions at a terminal (expect);
+# then it uninstalls,
 # and checks nothing is left: services, Scheduled Tasks or LaunchAgents,
 # processes, files, PATH. Each step is timed; a step fails on a non-zero
 # exit, and is marked WARN when its output says warning, error or the like.
@@ -99,7 +102,7 @@ make_repo() {
   grep -F "$(ls "$dir/dist" | grep -E '\.(tar\.gz|zip)$')" "$dist/rel/checksums.txt" >"$dir/dist/checksums.txt"
   # A fresh machine of each kind, with what its desktop has: curl.
   case $env in
-    linux-debian) printf 'FROM debian:stable\nRUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates && rm -rf /var/lib/apt/lists/*\n' >"$dir/Dockerfile" ;;
+    linux-debian) printf 'FROM debian:stable\nRUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates expect && rm -rf /var/lib/apt/lists/*\n' >"$dir/Dockerfile" ;; # expect: the interactive trial
     linux-fedora) printf 'FROM fedora:latest\nRUN dnf install -y tar gzip findutils procps-ng && dnf clean all\n' >"$dir/Dockerfile" ;;
   esac
   trial_sh >"$dir/trial.sh"
@@ -209,9 +212,11 @@ esac
 background release-server "$SERVE" "$TRIAL/dist" "127.0.0.1:$PORT"
 waitfor 10 curl -fsS "http://127.0.0.1:$PORT/install.sh" || rec serve FAIL 0 "the release server didn't start"
 
-# 2. Install: curl -fsSL https://takt.now/install | sh
-install() { curl -fsSL "http://127.0.0.1:$PORT/install.sh" | TAKT_RELEASE_URL="http://127.0.0.1:$PORT" sh; }
+# 2. Install and start a fleet, in one command, as an agent would:
+# curl -fsSL https://takt.now/install | sh -s -- --coordinator --yes
+install() { curl -fsSL "http://127.0.0.1:$PORT/install.sh" | TAKT_RELEASE_URL="http://127.0.0.1:$PORT" sh -s -- --coordinator --yes; }
 step install install
+SETUP_OUT=$OUT
 case $OS in
   windows) BIN="$(cygpath -u "$LOCALAPPDATA")/takt/bin" ;;
   *) BIN="$HOME/.local/bin" ;;
@@ -219,59 +224,20 @@ esac
 # What the installer says to do about PATH, a person does.
 case ":$PATH:" in *":$BIN:"*) ;; *) PATH="$BIN:$PATH"; export PATH ;; esac
 step version takt version
-
-# 3. The coordinator.
-step setup takt setup
-SETUP_OUT=$OUT
 coordinator_up() { takt status >/dev/null 2>&1; }
-case $OS in
-  windows)
-    # takt setup prints the PowerShell line that registers the
-    # coordinator's Scheduled Task; a person runs it in PowerShell.
-    line=$(printf '%s\n' "$SETUP_OUT" | sed -n 's/^  \(\$u = .*\)$/\1/p' | head -1)
-    if [ -n "$line" ]; then
-      printf '%s\n' "$line" >"$LOGS/coordinator-task.ps1"
-      step coordinator-task powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$LOGS/coordinator-task.ps1")"
-    else
-      rec coordinator-task FAIL 0 "takt setup printed no PowerShell line"
-    fi
-    # A job's VM has no one logged on, so an at-logon task doesn't start:
-    # start what it runs instead.
-    if ! waitfor 15 coordinator_up; then
-      rec coordinator-task-start WARN 0 "the Scheduled Task didn't start (nobody logged on in a job's VM); started takt-worker.exe worker supervise coordinator as it would"
-      background coordinator "$BIN/takt-worker.exe" worker supervise coordinator
-    fi
-    ;;
-  *)
-    if ! waitfor 20 coordinator_up; then
-      if printf '%s\n' "$SETUP_OUT" | grep -q 'takt serve'; then
-        background coordinator takt serve # setup said to: no service manager here
-      fi
-    fi
-    ;;
-esac
-if waitfor 30 coordinator_up; then rec coordinator-up ok 0 ""; else rec coordinator-up FAIL 0 "takt status can't reach the coordinator"; fi
-if printf '%s\n' "$SETUP_OUT" | grep -qE 'takt setup again|run takt setup'; then
-  step setup-again takt setup
+if [ "$OS" != windows ] && ! coordinator_up && printf '%s\n' "$SETUP_OUT" | grep -q 'takt serve'; then
+  # No service manager here (a container): it said to keep takt serve
+  # running and to set up again.
+  background coordinator takt serve
+  waitfor 30 coordinator_up
+  step setup-again takt install-wizard --coordinator --yes
   SETUP_OUT=$OUT
 fi
-
-# 4. This machine's worker.
-case $OS in
-  windows)
-    line=$(printf '%s\n' "$SETUP_OUT" | sed -n "s/^  \(\\\$u = .*'takt-worker'.*\)$/\1/p" | head -1)
-    if [ -n "$line" ]; then
-      printf '%s\n' "$line" >"$LOGS/worker-task.ps1"
-      step worker-task powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$LOGS/worker-task.ps1")"
-      background worker "$BIN/takt-worker.exe" worker supervise
-    fi
-    ;;
-  *)
-    if printf '%s\n' "$SETUP_OUT" | grep -q 'takt worker serve'; then
-      background worker takt worker serve
-    fi
-    ;;
-esac
+if waitfor 30 coordinator_up; then rec coordinator-up ok 0 ""; else rec coordinator-up FAIL 0 "takt status can't reach the coordinator"; fi
+if [ "$OS" != windows ] && printf '%s\n' "$SETUP_OUT" | grep -q 'takt worker serve'; then
+  background worker takt worker serve
+fi
+printf '%s\n' "$SETUP_OUT" | grep -q 'Takt is set up on' && rec summary ok 0 "" || rec summary FAIL 0 "the wizard printed no summary"
 # A machine line in takt status: two spaces, its name, its state.
 machines_part() { takt status 2>/dev/null | awk '/^Machines/ { on = 1; next } /^$/ { on = 0 } on && /^  [^ ]/'; }
 machine_online() { machines_part | grep -v 'offline' | grep -q '[a-z]'; }
@@ -288,28 +254,70 @@ step capabilities takt capabilities
 step job takt run --here --name "first run" -- echo first-run-ok
 case $OUT in *first-run-ok*) ;; *) rec job-output FAIL 0 "the job's output didn't come back" ;; esac
 
-# 6. Linux: a second machine joins with the line takt join-command prints.
+# 6. Linux: a second machine runs the same installer, finds this fleet on
+# the network, asks to join, and gets in once its code is approved here;
+# on Debian a third does it at a terminal, through the questions.
+approve_pending() { # name: approve the request from that machine, by its code
+  code=$(takt approve 2>/dev/null | awk -v n="$1" '$2 == n { print $1 }' | head -1)
+  [ -n "$code" ] && takt approve "$code" >/dev/null 2>&1
+}
+join_by_wizard() { # name home: install there and join by approval
+  mname=$1 mhome=$2
+  echo "== join-$mname (left running until approved)"
+  ( HOME=$mhome PATH="$mhome/.local/bin:$PATH"; export HOME PATH
+    curl -fsSL "http://127.0.0.1:$PORT/install.sh" | TAKT_RELEASE_URL="http://127.0.0.1:$PORT" sh -s -- --fleet "$(uname -n)" --yes --name "$mname" ) >"$LOGS/join-$mname.log" 2>&1 &
+  jpid=$!
+  s=$(now)
+  if waitfor 60 approve_pending "$mname"; then rec "approve-$mname" ok "$(secs "$s" "$(now)")" ""; else rec "approve-$mname" FAIL 0 "$mname never asked to join"; fi
+  wait $jpid; rc=$?
+  sed 's/^/    | /' "$LOGS/join-$mname.log"
+  flag=$(grep -iE "warn|error|fail|couldn.t|can.t|denied|unknown|panic" "$LOGS/join-$mname.log" | head -1 | cut -c1-140)
+  if [ $rc -ne 0 ]; then rec "join-$mname" FAIL "$(secs "$s" "$(now)")" "exit $rc${flag:+: $flag}"
+  elif ! grep -q "Takt is set up on $mname" "$LOGS/join-$mname.log"; then rec "join-$mname" FAIL "$(secs "$s" "$(now)")" "no summary"
+  else rec "join-$mname" ok "$(secs "$s" "$(now)")" "$flag"; fi
+}
+check_machine() { # name home: it runs a job, then leaves cleanly
+  mname=$1 mhome=$2
+  if grep -q 'takt worker serve' "$LOGS/join-$mname.log"; then
+    background "$mname-worker" env HOME="$mhome" "$mhome/.local/bin/takt" worker serve
+  fi
+  m_online() { machines_part | grep "^  $mname " | grep -vq offline; }
+  if waitfor 60 m_online; then rec "$mname-online" ok 0 ""; else rec "$mname-online" FAIL 0 "$mname isn't online"; fi
+  step "$mname-job" env HOME="$mhome" "$mhome/.local/bin/takt" run --here --name "$mname machine" -- echo "$mname-ok"
+  case $OUT in *"$mname-ok"*) ;; *) rec "$mname-job-output" FAIL 0 "the job's output didn't come back" ;; esac
+  step "remove-$mname" takt remove "$mname"
+  gone() { [ ! -e "$mhome/.config/takt/worker.json" ]; }
+  if waitfor 30 gone; then rec "$mname-uninstalled" ok 0 ""; else rec "$mname-uninstalled" FAIL 0 "its worker config is still there"; fi
+  left=$(find "$mhome" -mindepth 1 2>/dev/null | grep -i takt | head -5 | tr '\n' ' ')
+  [ -z "$left" ] || rec "$mname-leftovers" FAIL 0 "$left"
+}
 if [ "$OS" = linux ]; then
-  step join-command takt join-command
-  line=$(printf '%s\n' "$OUT" | grep -m1 '^ *curl ' | sed 's/^ *//')
   H2=$(mktemp -d /tmp/home2.XXXXXX)
-  if [ -n "$line" ]; then
-    second() { HOME=$H2 PATH="$H2/.local/bin:$PATH" sh -c "$*"; }
-    step join-second second "$line --name second"
-    if printf '%s\n' "$OUT" | grep -q 'takt worker serve'; then
-      background second-worker env HOME="$H2" "$H2/.local/bin/takt" worker serve
+  join_by_wizard second "$H2"
+  check_machine second "$H2"
+  if command -v expect >/dev/null 2>&1; then
+    H3=$(mktemp -d /tmp/home3.XXXXXX)
+    cat >"$LOGS/interactive.exp" <<EXP
+set timeout 90
+spawn sh -c "curl -fsSL http://127.0.0.1:$PORT/install.sh | TAKT_RELEASE_URL=http://127.0.0.1:$PORT sh"
+expect -re {([0-9])\) Join the fleet on $(uname -n) } { set pick \$expect_out(1,string) }
+expect "Choose" { send "\$pick\r" }
+expect "name in the fleet" { send "third\r" }
+expect "Run the fleet's jobs" { send "\r" }
+expect "use this machine yourself" { send "n\r" }
+expect -re {code: ([A-Z0-9]{3}-[A-Z0-9]{3})} { set code \$expect_out(1,string) }
+exec env HOME=$HOME $BIN/takt approve \$code
+expect "Takt is set up on third"
+expect eof
+EXP
+    s=$(now)
+    if HOME=$H3 PATH="$H3/.local/bin:$PATH" expect "$LOGS/interactive.exp" >"$LOGS/join-third.log" 2>&1 && grep -q "Takt is set up on third" "$LOGS/join-third.log"; then
+      rec join-third-interactive ok "$(secs "$s" "$(now)")" ""
+    else
+      rec join-third-interactive FAIL "$(secs "$s" "$(now)")" "$(tail -3 "$LOGS/join-third.log" | tr '\n' ' ' | cut -c1-140)"
     fi
-    second_online() { machines_part | grep '^  second' | grep -vq offline; }
-    if waitfor 60 second_online; then rec second-online ok 0 ""; else rec second-online FAIL 0 "second isn't online"; fi
-    step second-job second "takt run --here --name 'second machine' -- echo second-ok"
-    case $OUT in *second-ok*) ;; *) rec second-job-output FAIL 0 "the second machine's job output didn't come back" ;; esac
-    step remove-second takt remove second
-    gone() { [ ! -e "$H2/.config/takt/worker.json" ]; }
-    if waitfor 30 gone; then rec second-uninstalled ok 0 ""; else rec second-uninstalled FAIL 0 "second's worker config is still there"; fi
-    left=$(find "$H2" -mindepth 1 2>/dev/null | grep -i takt | head -5 | tr '\n' ' ')
-    [ -z "$left" ] || rec second-leftovers FAIL 0 "$left"
-  else
-    rec join-second FAIL 0 "takt join-command printed no curl line"
+    sed 's/^/    | /' "$LOGS/join-third.log"
+    check_machine third "$H3"
   fi
 fi
 
@@ -410,24 +418,14 @@ function CoordinatorUp { $null = & takt status 2>&1; $LASTEXITCODE -eq 0 }
 $started += Start-Process -PassThru -WindowStyle Hidden -FilePath (Join-Path $PSScriptRoot 'serve.exe') -ArgumentList "`"$PSScriptRoot\dist`"", "127.0.0.1:$port"
 Start-Sleep 2
 
-# irm https://takt.now/install.ps1 | iex
-Step 'install' { $env:TAKT_RELEASE_URL = "http://127.0.0.1:$port"; Invoke-RestMethod "http://127.0.0.1:$port/install.ps1" | Invoke-Expression; Remove-Item env:TAKT_RELEASE_URL }
+# irm https://takt.now/install.ps1 | iex, starting a new fleet with no
+# questions, as an agent would: the wizard writes the PowerShell that
+# registers the tasks and the installer runs it, in two steps.
+Step 'install' { $env:TAKT_RELEASE_URL = "http://127.0.0.1:$port"; $env:TAKT_COORDINATOR = '1'; $env:TAKT_YES = '1'; Invoke-RestMethod "http://127.0.0.1:$port/install.ps1" | Invoke-Expression; Remove-Item env:TAKT_RELEASE_URL, env:TAKT_COORDINATOR, env:TAKT_YES }
 $bin = Join-Path $env:LOCALAPPDATA 'takt\bin'
+if ($Out -match 'Takt is set up on') { Rec 'summary' 'ok' 0 '' } else { Rec 'summary' 'FAIL' 0 'the wizard printed no summary' }
 Step 'version' { takt version }
-Step 'setup' { takt setup }
-$line = ($Out -split "`r?`n" | Where-Object { $_ -match '^\s+\$u = ' } | Select-Object -First 1)
-if ($line) { Step 'coordinator-task' { Invoke-Expression $line.Trim() } } else { Rec 'coordinator-task' 'FAIL' 0 'takt setup printed no PowerShell line' }
-if (-not (WaitFor 15 { CoordinatorUp })) {
-  Rec 'coordinator-task-start' 'WARN' 0 "the Scheduled Task didn't start (nobody logged on in a job's VM); started takt-worker.exe worker supervise coordinator as it would"
-  $started += Start-Process -PassThru -WindowStyle Hidden -FilePath (Join-Path $bin 'takt-worker.exe') -ArgumentList 'worker', 'supervise', 'coordinator'
-}
 if (WaitFor 30 { CoordinatorUp }) { Rec 'coordinator-up' 'ok' 0 '' } else { Rec 'coordinator-up' 'FAIL' 0 "takt status can't reach the coordinator" }
-Step 'setup-again' { takt setup }
-$line = ($Out -split "`r?`n" | Where-Object { $_ -match "^\s+\`$u = .*'takt-worker'" } | Select-Object -First 1)
-if ($line) {
-  Step 'worker-task' { Invoke-Expression $line.Trim() }
-  $started += Start-Process -PassThru -WindowStyle Hidden -FilePath (Join-Path $bin 'takt-worker.exe') -ArgumentList 'worker', 'supervise'
-}
 if (WaitFor 60 { (takt status 2>$null | Where-Object { $_ -match '^  \S' -and $_ -notmatch 'offline|Here \(|queued|here ' }) }) { Rec 'worker-online' 'ok' 0 '' } else { Rec 'worker-online' 'FAIL' 0 'no machine online in takt status' }
 Step 'status' { takt status }
 Step 'job' { takt run --here --name 'first run' -- echo first-run-ok }
@@ -463,7 +461,7 @@ for env in "${envs[@]}"; do
   case $env in
     linux-*) feat=() cmd="sh trial.sh $env" ;;
     darwin) feat=(--feature darwin) cmd="sh trial.sh darwin" ;;
-    windows) feat=(--feature windows) cmd="bash trial.sh windows-gitbash & powershell -NoProfile -ExecutionPolicy Bypass -File trial.ps1" ;;
+    windows) feat=(--feature windows-vm) cmd="bash trial.sh windows-gitbash & powershell -NoProfile -ExecutionPolicy Bypass -File trial.ps1" ;; # windows-vm: a fresh VM, never a Windows machine of the fleet
   esac
   echo "== submitting the $env trial"
   # submit: the fleet's own takt may be older than --detach (run --detach after this deploy).

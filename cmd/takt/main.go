@@ -46,6 +46,10 @@ func main() {
 		runMachineSetup(args)
 	case "uninstall":
 		runUninstall(args)
+	case "install-wizard": // hidden: what the one-line installers run once takt is installed
+		runWizard(args)
+	case "approve", "deny":
+		runApprove(stateDir, sub, args)
 	case "config":
 		runConfig(args)
 	case "machines": // hidden: takt status lists the machines too
@@ -183,6 +187,8 @@ Machines:
   takt machine check <machine> Read its power settings again
   takt sleep <machine>         Put a machine to sleep now
   takt wake <machine>          Wake a machine now
+  takt approve [code]          Let a machine join (no code: list those asking)
+  takt deny <code>             Turn a machine away
   takt remove <machine>        Remove a machine from the fleet
 
 Fleet setup:
@@ -240,6 +246,8 @@ func runServe(stateDir string, args []string) {
 			}
 		}()
 		fmt.Printf("takt workers dial in on %s\n", *linkAddr)
+		// The installer's wizard finds this coordinator on the local network.
+		go c.AdvertiseOnLAN(ctx)
 	}
 	go c.CollectRegistryGarbage(ctx)
 	fmt.Printf("takt coordinator listening on %s\n", coord.SocketPath(stateDir))
@@ -460,6 +468,12 @@ func runJoinCommand(stateDir string, args []string) {
 		fmt.Println()
 		fmt.Println(lines.PowerShell)
 	}
+	if code, err := coord.NewClient(stateDir).JoinCode(context.Background(), coord.JoinOptions{NotUsed: *notUsed, Host: *host}); err == nil && code != "" {
+		fmt.Println()
+		fmt.Println("Or install with the one-line installer there and paste this join code when it asks (it works once):")
+		fmt.Println()
+		fmt.Println(code)
+	}
 	if *notUsed {
 		fmt.Println()
 		fmt.Println(notUsedNote)
@@ -467,6 +481,39 @@ func runJoinCommand(stateDir string, args []string) {
 	if len(hosts) > 1 {
 		fmt.Println()
 		fmt.Printf("If %s doesn't reach this machine from there, replace it with %s, or print the line again with --host <address>. The worker tries every address.\n", hosts[0], strings.Join(hosts[1:], " or "))
+	}
+}
+
+// runApprove lets the machine asking to join with code in (takt approve),
+// or turns it away (takt deny); with no code it lists those asking.
+func runApprove(stateDir, sub string, args []string) {
+	client := coord.NewClient(stateDir)
+	if len(args) == 0 && sub == "approve" {
+		ps, err := client.PendingPairs(context.Background())
+		if err != nil {
+			fatal(err)
+		}
+		if len(ps) == 0 {
+			fmt.Println("takt: no machine is asking to join")
+			return
+		}
+		for _, p := range ps {
+			fmt.Printf("  %s  %s (%s/%s, from %s), asked %s ago\n", p.Code, p.Machine, p.OS, p.Arch, p.From, time.Since(p.At).Round(time.Second))
+		}
+		fmt.Println("Approve one only if that machine shows the same code: takt approve <code>")
+		return
+	}
+	if len(args) != 1 {
+		fatal(fmt.Errorf("usage: takt %s <code>", sub))
+	}
+	p, err := client.DecidePair(context.Background(), args[0], sub == "approve")
+	if err != nil {
+		fatal(err)
+	}
+	if sub == "approve" {
+		fmt.Printf("takt: %s may join; its installer finishes by itself\n", p.Machine)
+	} else {
+		fmt.Printf("takt: %s may not join\n", p.Machine)
 	}
 }
 
@@ -481,11 +528,16 @@ func coordinatorRuns(stateDir string) bool {
 // joinOwnWorker joins this machine's worker to the coordinator just set up,
 // over loopback, so this machine runs jobs like every other.
 func joinOwnWorker(stateDir string) error {
+	return joinOwnWorkerAs(stateDir, worker.DefaultMachineName())
+}
+
+// joinOwnWorkerAs is joinOwnWorker under name.
+func joinOwnWorkerAs(stateDir, name string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	client := coord.NewClient(stateDir)
 	for {
-		cfg, err := client.JoinSelf(ctx, worker.DefaultMachineName())
+		cfg, err := client.JoinSelf(ctx, name)
 		if err == nil {
 			cfg.VMsByDefault = runtime.GOOS == "windows" // its setup installs what its VMs need (setupWindows)
 			return worker.Join(cfg)

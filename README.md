@@ -21,13 +21,7 @@ One static Go binary and SQLite state. Every job runs in the project's own conta
 curl -fsSL https://takt.now/install | sh
 ```
 
-Set up the coordinator, then join your other machines:
-
-```sh
-takt setup          # coordinator service, agent skill
-takt join-command   # prints a line; run it on each machine (ssh <host> '<line>' works)
-takt status
-```
+Run it on each machine. The first one starts your fleet (it runs the coordinator); the next ones find it on the network or your tailnet and join once you approve the code they show (`takt approve <code>`, or the dashboard). Headless boxes join with the line or code `takt join-command` prints.
 
 Workers dial out to the coordinator over TLS; Takt uses no SSH and workers open no ports.
 

@@ -73,6 +73,26 @@ func (c *Coordinator) WebHandler() http.Handler {
 			writeJSON(w, map[string]any{"machine": res.Machine.Name, "paused_since": res.Machine.PausedSince, "requeued": res.Requeued}, nil)
 		}
 	}
+	// A machine asking to join through the installer: approve or deny it.
+	mux.HandleFunc("POST /api/pairs/{code}/{decision}", func(w http.ResponseWriter, r *http.Request) {
+		host, _, _ := net.SplitHostPort(r.RemoteAddr)
+		if ip := net.ParseIP(host); ip == nil || !ip.IsLoopback() || r.Header.Get("X-Takt") != "1" {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusForbidden)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "approving a machine works only from this machine's dashboard"})
+			return
+		}
+		d := r.PathValue("decision")
+		if d != "approve" && d != "deny" {
+			http.NotFound(w, r)
+			return
+		}
+		if _, err := c.DecidePair(r.PathValue("code"), d == "approve"); err != nil {
+			conflict(w, err)
+			return
+		}
+		writeJSON(w, map[string]string{"ok": d}, nil)
+	})
 	mux.HandleFunc("POST /api/pause", pause(true, "stopping a machine"))
 	mux.HandleFunc("POST /api/resume", pause(false, "using a machine again"))
 	// "Check again" on the Can't auto-sleep card: probe the machine now,

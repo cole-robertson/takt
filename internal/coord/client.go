@@ -410,6 +410,34 @@ func (c *Client) Drain(ctx context.Context) error {
 	return c.doJSON(ctx, "POST", "/drain", nil, nil)
 }
 
+// PendingPairs lists the machines asking to join.
+func (c *Client) PendingPairs(ctx context.Context) ([]PairRequest, error) {
+	var out []PairRequest
+	err := c.doJSON(ctx, "GET", "/pairs", nil, &out)
+	return out, err
+}
+
+// DecidePair approves or denies the machine asking to join with code.
+func (c *Client) DecidePair(ctx context.Context, code string, approve bool) (PairRequest, error) {
+	d := "deny"
+	if approve {
+		d = "approve"
+	}
+	var out PairRequest
+	err := c.doJSON(ctx, "POST", "/pairs/"+url.PathEscape(code)+"/"+d, nil, &out)
+	return out, err
+}
+
+// JoinCode mints a join code, the word the installer takes instead of
+// asking to join.
+func (c *Client) JoinCode(ctx context.Context, opts JoinOptions) (string, error) {
+	var out struct {
+		Code string `json:"code"`
+	}
+	err := c.doJSON(ctx, "POST", "/join-code", opts, &out)
+	return out.Code, err
+}
+
 // CancelDrain lets a drained coordinator start jobs again.
 func (c *Client) CancelDrain(ctx context.Context) error {
 	return c.doJSON(ctx, "POST", "/drain/cancel", nil, nil)

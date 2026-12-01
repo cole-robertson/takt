@@ -36,11 +36,15 @@ takt serve [--web 127.0.0.1:7742] [--link :7743]
 Runs the coordinator in the foreground: the Unix socket for the CLI and MCP, the dashboard on `--web`, and the port workers dial in on (`--link`). `TAKT_STATE_DIR` moves its state and `TAKT_CACHE_DIR` its registry (see [Files](#files)).
 
 ```sh
+takt approve [code]
+takt deny <code>
 takt join-command [--windows] [--not-used] [--host <address>]
 takt remove <machine>
 ```
 
-`takt join-command` prints a one-line installer with a fresh token, for Linux and macOS and, in PowerShell, for Windows (`--windows` prints only that one); run it on a machine to join it. Add `--name <name>` at the end of the sh line (`-Name <name>` in PowerShell) to choose the machine's name. `--not-used` joins the machine with Run jobs here off, set in the same step that first records it, so no fleet job lands there before you test it with `takt run --machine`. `--host` puts a coordinator address first, for a tunnel or a tailnet: the line fetches the installer from it and the worker tries it first (`--host 100.64.0.7`, or with a port, `--host tunnel.example:443`).
+A machine that runs the installer finds this coordinator on the network or the tailnet and asks to join, showing a short code; `takt approve` lists those asking, `takt approve <code>` lets one in (check the machine shows the same code) and `takt deny <code>` turns it away. The dashboard shows the same requests with Approve and Deny. Requests expire after 15 minutes.
+
+`takt join-command` prints a one-line installer with a fresh token, and a join code the installer takes (`--join <code>`), for Linux and macOS and, in PowerShell, for Windows (`--windows` prints only that one); run it on a machine to join it. Add `--name <name>` at the end of the sh line (`-Name <name>` in PowerShell) to choose the machine's name. `--not-used` joins the machine with Run jobs here off, set in the same step that first records it, so no fleet job lands there before you test it with `takt run --machine`. `--host` puts a coordinator address first, for a tunnel or a tailnet: the line fetches the installer from it and the worker tries it first (`--host 100.64.0.7`, or with a port, `--host tunnel.example:443`).
 
 `takt remove` revokes a machine's token and cancels its running jobs. Its worker uninstalls itself when it next connects: its service, Takt's slices, files and caches, and the containers, images and volumes Takt made in Docker. It keeps the base images Takt's builds pulled and Docker's build cache, which other projects may share (`docker image prune -a` and `docker builder prune` remove what nothing uses), and on a Mac, Tart and its images in `~/.tart`. See [Machines](/machines/).
 
