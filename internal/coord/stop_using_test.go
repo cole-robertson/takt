@@ -67,6 +67,7 @@ func processGone(t *testing.T, pidFile string) bool {
 }
 
 func TestStoppingAMachineSendsItsRunningJobToAnotherOne(t *testing.T) {
+	hostJobs(t)
 	c, err := New(Config{StateDir: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
@@ -129,6 +130,7 @@ func TestStoppingAMachineSendsItsRunningJobToAnotherOne(t *testing.T) {
 }
 
 func TestAHereJobWaitsForItsStoppedMachineAndRunsWhenUsedAgain(t *testing.T) {
+	hostJobs(t)
 	c, err := New(Config{StateDir: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)

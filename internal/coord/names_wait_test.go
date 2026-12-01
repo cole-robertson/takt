@@ -80,7 +80,7 @@ func TestExplainWaitReasonDrainingAndRealChecks(t *testing.T) {
 }
 
 func TestStatusAnswersDuringOrphanStartupSweep(t *testing.T) {
-	stateDir := t.TempDir()
+	stateDir := socketDir(t)
 	c, err := New(Config{StateDir: stateDir})
 	if err != nil {
 		t.Fatalf("New: %v", err)
@@ -136,7 +136,8 @@ type contextDeadlineErr struct{}
 func (contextDeadlineErr) Error() string { return "timed out waiting for startup sweep" }
 
 func TestWaitSurvivesCoordinatorRestart(t *testing.T) {
-	stateDir := t.TempDir()
+	hostJobs(t)
+	stateDir := socketDir(t)
 
 	// Coordinator #1 starts draining so the submitted job stays queued across restart.
 	c1, err := New(Config{StateDir: stateDir})

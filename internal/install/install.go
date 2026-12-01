@@ -31,8 +31,11 @@ func Init(binPath string) error {
 		if err := installLaunchd(home, binPath); err != nil {
 			fmt.Fprintf(os.Stderr, "warning: launchd setup: %v\n", err)
 		}
+	case "windows":
+		// takt setup prints the line that registers its Scheduled Task
+		// (windows.go): takt.exe registers none itself.
 	default:
-		fmt.Printf("Takt can't install the coordinator as a service on %s yet; run `takt serve` (for example from a scheduled task that starts at logon).\n", runtime.GOOS)
+		fmt.Printf("Takt can't install the coordinator as a service on %s; run `takt serve`.\n", runtime.GOOS)
 	}
 
 	// 2. Install embedded agent skill for all coding agents.

@@ -55,6 +55,7 @@ func remoteFleet(t *testing.T) (*Coordinator, link.WorkerConfig) {
 }
 
 func TestAnotherMachineSubmitsWaitsReadsLogsAndCancelsOverHTTPS(t *testing.T) {
+	hostJobs(t)
 	c, cfg := remoteFleet(t)
 	linkWorker(t, c, "workstation", true)
 	cl := NewRemoteClient(cfg)
@@ -279,7 +280,7 @@ func TestADroppedWaitFromAnotherMachineDoesntCancelItsQueuedJob(t *testing.T) {
 
 func TestAMachineThatNeverJoinedSaysSo(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setHome(t, home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 	t.Setenv("XDG_STATE_HOME", "")
 	t.Setenv("TAKT_STATE_DIR", "")
@@ -291,8 +292,9 @@ func TestAMachineThatNeverJoinedSaysSo(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 	// Joined: the worker's config makes it a remote client.
-	_ = os.MkdirAll(filepath.Join(home, ".config", "takt"), 0o700)
-	_ = os.WriteFile(filepath.Join(home, ".config", "takt", "worker.json"), []byte(`{"url":"https://workstation.local:7743","token":"tkj_x","pin":"sha256//x","name":"gpubox"}`), 0o600)
+	config, _ := os.UserConfigDir() // where the worker keeps its config
+	_ = os.MkdirAll(filepath.Join(config, "takt"), 0o700)
+	_ = os.WriteFile(filepath.Join(config, "takt", "worker.json"), []byte(`{"url":"https://workstation.local:7743","token":"tkj_x","pin":"sha256//x","name":"gpubox"}`), 0o600)
 	if !NewClient("").Remote() {
 		t.Fatal("a joined machine didn't use HTTPS")
 	}

@@ -287,7 +287,7 @@ func reapInterval(configured time.Duration) time.Duration {
 	if configured != 0 {
 		return configured
 	}
-	if strings.HasSuffix(os.Args[0], ".test") {
+	if strings.HasSuffix(strings.TrimSuffix(os.Args[0], ".exe"), ".test") {
 		return -1
 	}
 	return ReapInterval

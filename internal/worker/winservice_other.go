@@ -16,8 +16,8 @@ func installWindowsService(string) error {
 
 func uninstallWindowsService(string) {}
 
-func runSupervise() int {
-	fmt.Fprintln(os.Stderr, "takt worker supervise runs the worker service on Windows")
+func runSupervise([]string) int {
+	fmt.Fprintln(os.Stderr, "takt worker supervise runs Takt's services on Windows")
 	return 2
 }
 

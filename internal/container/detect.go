@@ -181,7 +181,16 @@ func composeFiles(raw json.RawMessage) []string {
 func inside(repoRoot, p string) (string, error) {
 	clean := filepath.Clean(p)
 	if filepath.IsAbs(clean) {
-		if rel, err := filepath.Rel(repoRoot, clean); err == nil {
+		// Through symlinks on both sides: git names a repository on macOS
+		// under /private/var where the path says /var.
+		root, abs := repoRoot, clean
+		if r, err := filepath.EvalSymlinks(root); err == nil {
+			root = r
+		}
+		if a, err := filepath.EvalSymlinks(abs); err == nil {
+			abs = a
+		}
+		if rel, err := filepath.Rel(root, abs); err == nil {
 			clean = rel
 		}
 	}

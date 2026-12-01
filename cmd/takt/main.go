@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -293,11 +295,34 @@ func runMachineSetup(args []string) {
 	if err := install.Init(exe); err != nil {
 		fatal(err)
 	}
+	if runtime.GOOS == "windows" {
+		setupWindows(filepath.Dir(exe))
+		return
+	}
 	if err := joinOwnWorker(coord.DefaultStateDir()); err != nil {
 		fmt.Fprintf(os.Stderr, "takt: this machine's worker didn't join: %v (run takt setup again once the coordinator is up)\n", err)
 	} else if hint := worker.ContainersSetupHint(); hint != "" {
 		fmt.Println(hint)
 	}
+}
+
+// setupWindows says how to start Takt's services on Windows, where takt.exe
+// registers no Scheduled Task itself (install/windows.go): first the
+// coordinator's, then, once it runs, this machine's worker's.
+func setupWindows(dir string) {
+	stateDir := coord.DefaultStateDir()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	_, err := coord.NewClient(stateDir).Status(ctx)
+	cancel()
+	if err != nil {
+		fmt.Printf("\nStart the coordinator at each logon: in PowerShell (not as administrator), run\n\n  %s\n\nthen run takt setup again, and this machine runs jobs too.\n", install.WindowsCoordinatorTask(dir))
+		return
+	}
+	if err := joinOwnWorker(stateDir); err != nil {
+		fmt.Fprintf(os.Stderr, "takt: this machine's worker didn't join: %v\n", err)
+		return
+	}
+	fmt.Printf("\nRun this machine's worker at each logon: in PowerShell (not as administrator), run\n\n  %s\n", install.WindowsWorkerTask(dir))
 }
 
 // joinOwnWorker joins this machine's worker to the coordinator just set up,

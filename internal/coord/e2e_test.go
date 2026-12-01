@@ -17,7 +17,8 @@ import (
 )
 
 func TestEndToEndTwoMachinesDedupeFailFastAndInfraRetry(t *testing.T) {
-	stateDir := t.TempDir()
+	hostJobs(t)
+	stateDir := socketDir(t)
 	c, err := New(Config{StateDir: stateDir})
 	if err != nil {
 		t.Fatalf("New: %v", err)
@@ -141,7 +142,8 @@ func TestEndToEndTwoMachinesDedupeFailFastAndInfraRetry(t *testing.T) {
 }
 
 func TestSealedSecretsNeverInDBLogsOrStatus(t *testing.T) {
-	stateDir := t.TempDir()
+	hostJobs(t)
+	stateDir := socketDir(t)
 	t.Setenv("TAKT_STATE_DIR", stateDir)
 	c, err := New(Config{StateDir: stateDir})
 	if err != nil {
@@ -234,7 +236,8 @@ func TestSealedSecretsNeverInDBLogsOrStatus(t *testing.T) {
 }
 
 func TestEnvForwardingAndDedupeIsolation(t *testing.T) {
-	stateDir := t.TempDir()
+	hostJobs(t)
+	stateDir := socketDir(t)
 	c, err := New(Config{StateDir: stateDir})
 	if err != nil {
 		t.Fatalf("New: %v", err)
@@ -292,7 +295,7 @@ func TestEnvForwardingAndDedupeIsolation(t *testing.T) {
 }
 
 func TestWebDashboardAndSSE(t *testing.T) {
-	stateDir := t.TempDir()
+	stateDir := socketDir(t)
 	c, err := New(Config{StateDir: stateDir})
 	if err != nil {
 		t.Fatalf("New: %v", err)
@@ -345,7 +348,7 @@ func TestWebDashboardAndSSE(t *testing.T) {
 }
 
 func TestOrphanQueuedJobDroppedAndWaitReasonShown(t *testing.T) {
-	stateDir := t.TempDir()
+	stateDir := socketDir(t)
 	c, err := New(Config{StateDir: stateDir})
 	if err != nil {
 		t.Fatalf("New: %v", err)
@@ -394,7 +397,8 @@ func TestOrphanQueuedJobDroppedAndWaitReasonShown(t *testing.T) {
 }
 
 func TestArtifactCollectionCopiesFilesBack(t *testing.T) {
-	stateDir := t.TempDir()
+	hostJobs(t)
+	stateDir := socketDir(t)
 	c, err := New(Config{StateDir: stateDir})
 	if err != nil {
 		t.Fatalf("New: %v", err)

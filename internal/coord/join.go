@@ -558,7 +558,7 @@ func BinDir() string {
 
 // The Windows build comes twice: takt.exe, and the windowless build of the
 // same code (-H windowsgui) a Windows machine's Scheduled Task runs.
-var binaryName = regexp.MustCompile(`^takt-(linux|darwin)-(amd64|arm64)$|^takt-(worker-)?windows-amd64\.exe$`)
+var binaryName = regexp.MustCompile(`^takt-(linux|darwin)-(amd64|arm64)$|^takt-(worker-)?windows-(amd64|arm64)\.exe$`)
 
 // binaryPath is the file served as takt-<os>-<arch>: the build in BinDir
 // when there is one, else the coordinator's own binary for its own OS and
@@ -569,7 +569,11 @@ func binaryPath(file string) (string, bool) {
 	if _, err := os.Stat(p); err == nil {
 		return p, true
 	}
-	if file != "takt-"+runtime.GOOS+"-"+runtime.GOARCH {
+	own := "takt-" + runtime.GOOS + "-" + runtime.GOARCH
+	if runtime.GOOS == "windows" {
+		own += ".exe"
+	}
+	if file != own {
 		return p, false
 	}
 	// /proc/self/exe is the running build even after a package upgrade

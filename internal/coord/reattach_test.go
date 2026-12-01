@@ -17,6 +17,7 @@ import (
 )
 
 func TestDetachedJobsSurviveCoordinatorRestart(t *testing.T) {
+	hostJobs(t)
 	stateDir := t.TempDir()
 	c1, err := New(Config{StateDir: stateDir})
 	if err != nil {
@@ -166,6 +167,7 @@ func TestRefusesToStartJobWithMissingSecretAfterRestart(t *testing.T) {
 }
 
 func TestFromFileSecretArrivesByteIdentical(t *testing.T) {
+	hostJobs(t)
 	stateDir := t.TempDir()
 	// Write a 32-byte hex key with a trailing newline (exact shape of Rails config/master.key).
 	repoDir := t.TempDir()

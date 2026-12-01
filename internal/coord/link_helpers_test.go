@@ -3,6 +3,8 @@ package coord
 import (
 	"context"
 	"io"
+	"os"
+	"path/filepath"
 	"runtime"
 	"testing"
 	"time"
@@ -64,6 +66,40 @@ func linkWorker(t *testing.T, c *Coordinator, name string, own bool) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	t.Fatalf("%s never came online", name)
+}
+
+// socketDir is a state directory for a test that serves the coordinator's
+// socket: Windows caps a socket's path at 108 bytes, which t.TempDir's
+// long names pass.
+func socketDir(t *testing.T) string {
+	dir, err := os.MkdirTemp("", "takt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return dir
+}
+
+// hostJobs skips a test whose jobs run in place on this machine's worker,
+// as POSIX shell, where a worker doesn't run them so: a Mac runs jobs in
+// VMs, and Windows runs them with cmd.exe.
+func hostJobs(t *testing.T) {
+	switch runtime.GOOS {
+	case "darwin":
+		t.Skip("its jobs run on the host; a Mac's worker runs jobs in VMs")
+	case "windows":
+		t.Skip("its jobs are POSIX shell; a Windows worker runs them with cmd.exe")
+	}
+}
+
+// setHome points this process's home (and on Windows its AppData) at dir.
+func setHome(t *testing.T, dir string) {
+	t.Setenv("HOME", dir)
+	if runtime.GOOS == "windows" {
+		t.Setenv("USERPROFILE", dir)
+		t.Setenv("APPDATA", filepath.Join(dir, "AppData", "Roaming"))
+		t.Setenv("LOCALAPPDATA", filepath.Join(dir, "AppData", "Local"))
+	}
 }
 
 func waitFor(t *testing.T, what string, within time.Duration, ok func() bool) {

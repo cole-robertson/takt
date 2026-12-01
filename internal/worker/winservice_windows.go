@@ -125,12 +125,18 @@ func serveOS(exe string, done <-chan struct{}) {
 	}()
 }
 
-// runSupervise is `takt worker supervise`, what the Scheduled Task runs
-// (as takt-worker.exe): it starts `takt.exe worker serve` beside it with no
-// window, its output in the worker's log, and starts it again whenever it
-// exits, putting an update in place first, until the machine leaves Takt
-// (its config is gone). One runs per user.
-func runSupervise() int {
+// runSupervise is `takt worker supervise`, what the worker's Scheduled Task
+// runs (as takt-worker.exe): it starts `takt.exe worker serve` beside it
+// with no window, its output in the worker's log, and starts it again
+// whenever it exits, putting an update in place first, until the machine
+// leaves Takt (its config is gone). One runs per user.
+//
+// `takt worker supervise coordinator`, the coordinator's task on a Windows
+// coordinator, keeps `takt.exe serve` running the same way, for good.
+func runSupervise(args []string) int {
+	if len(args) == 1 && args[0] == "coordinator" {
+		return superviseCoordinator()
+	}
 	name, _ := windows.UTF16PtrFromString(`Local\takt-worker-supervisor`)
 	m, err := windows.CreateMutex(nil, false, name)
 	if errors.Is(err, windows.ERROR_ALREADY_EXISTS) {
@@ -165,7 +171,7 @@ func runSupervise() int {
 			appendLog(logPath, fmt.Sprintf("takt worker supervise: putting the update in place: %v\n", err))
 		}
 		started := time.Now()
-		code := superviseOnce(exe, logPath, job)
+		code := superviseOnce(exe, []string{"worker", "serve"}, logPath, job)
 		if _, err := os.Stat(linkConfigPath()); err != nil {
 			return 0
 		}
@@ -182,14 +188,45 @@ func runSupervise() int {
 	}
 }
 
-func superviseOnce(exe, logPath string, job windows.Handle) int {
+// superviseCoordinator keeps `takt.exe serve` running, its output in
+// coordinator.log. Its jobs are its worker's, so it needs no Job Object.
+func superviseCoordinator() int {
+	name, _ := windows.UTF16PtrFromString(`Local\takt-coordinator-supervisor`)
+	m, err := windows.CreateMutex(nil, false, name)
+	if errors.Is(err, windows.ERROR_ALREADY_EXISTS) {
+		return 0
+	}
+	if err == nil {
+		defer windows.CloseHandle(m)
+	}
+	self, err := os.Executable()
+	if err != nil {
+		return 1
+	}
+	exe := filepath.Join(filepath.Dir(self), "takt.exe")
+	logPath := filepath.Join(filepath.Dir(windowsWorkerLog()), "coordinator.log")
+	backoff := 3 * time.Second
+	for {
+		started := time.Now()
+		code := superviseOnce(exe, []string{"serve"}, logPath, 0)
+		if time.Since(started) > time.Minute {
+			backoff = 3 * time.Second
+		} else if backoff < time.Minute {
+			backoff *= 2
+		}
+		appendLog(logPath, fmt.Sprintf("takt worker supervise: the coordinator exited (%d); starting it again in %s\n", code, backoff))
+		time.Sleep(backoff)
+	}
+}
+
+func superviseOnce(exe string, args []string, logPath string, job windows.Handle) int {
 	rotateLog(logPath)
 	f, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
 		return -1
 	}
 	defer f.Close()
-	cmd := exec.Command(exe, "worker", "serve")
+	cmd := exec.Command(exe, args...)
 	cmd.Stdout, cmd.Stderr = f, f
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: createNoWindow | windows.CREATE_SUSPENDED}
 	if err := cmd.Start(); err != nil {

@@ -3,6 +3,7 @@ package coord
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -47,10 +48,10 @@ func TestQueuedJobsSealedSecretsSurviveARestart(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sealed file: %v", err)
 	}
-	if st.Mode().Perm() != 0o600 {
+	if runtime.GOOS != "windows" && st.Mode().Perm() != 0o600 { // Windows keeps it private by its folder's ACL
 		t.Fatalf("sealed file mode %v, want 0600", st.Mode().Perm())
 	}
-	if dir, _ := os.Stat(filepath.Dir(path)); dir.Mode().Perm() != 0o700 {
+	if dir, _ := os.Stat(filepath.Dir(path)); runtime.GOOS != "windows" && dir.Mode().Perm() != 0o700 {
 		t.Fatalf("sealed dir mode %v, want 0700", dir.Mode().Perm())
 	}
 	raw, _ := os.ReadFile(path)
