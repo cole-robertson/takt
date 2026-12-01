@@ -466,7 +466,8 @@ for env in "${envs[@]}"; do
     windows) feat=(--feature windows) cmd="bash trial.sh windows-gitbash & powershell -NoProfile -ExecutionPolicy Bypass -File trial.ps1" ;;
   esac
   echo "== submitting the $env trial"
-  id=$(takt run --detach --cwd "$dir" --priority P2 --name "takt trials: first run, $env" --timeout 3600 "${feat[@]}" -- "$cmd" | awk 'NR==1 { print $1 }')
+  # submit: the fleet's own takt may be older than --detach (run --detach after this deploy).
+  id=$(takt submit --cwd "$dir" --priority P2 --name "takt trials: first run, $env" --timeout 3600 "${feat[@]}" -- "$cmd" | awk 'NR==1 { print $1 }')
   ids+=("$id")
   names+=("$env")
 done
