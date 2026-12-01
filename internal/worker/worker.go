@@ -250,6 +250,9 @@ func runExec(ctx context.Context, req ExecRequest, wrappedOut io.Writer) ExecRes
 
 // runMacJob checks the snapshot out and runs the job in a fresh macOS VM.
 func runMacJob(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
+	if why := macOSVMsBlocked(); why != "" {
+		return ExecResult{ExitCode: 1, InfraError: why}
+	}
 	if !macOSVMsOn() {
 		return ExecResult{ExitCode: 1, InfraError: "macOS VMs are off on this Mac"}
 	}

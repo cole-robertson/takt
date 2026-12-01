@@ -244,7 +244,13 @@ func macACLArgs(sys paths.System, u string) [][]string {
 	for _, d := range []string{sys.Bin, filepath.Join(sys.Home, "builds")} {
 		out = append(out, []string{"-R", "+a", write, d})
 	}
-	return append(out, []string{"+a", "user:" + u + " allow read", filepath.Join(sys.State, "worker.json")})
+	out = append(out, []string{"+a", "user:" + u + " allow read", filepath.Join(sys.State, "worker.json")})
+	// The services' logs, theirs to read without sudo (and the jobs' logs
+	// the coordinator keeps, those made later too); nothing else in the state.
+	for _, f := range []string{"worker.log", "coordinator.log"} {
+		out = append(out, []string{"+a", "user:" + u + " allow read,readattr,readextattr,readsecurity", filepath.Join(sys.State, f)})
+	}
+	return append(out, []string{"-R", "+a", "user:" + u + " allow list,search,read,readattr,readextattr,readsecurity,file_inherit,directory_inherit", filepath.Join(sys.State, "logs")})
 }
 
 // Uninstall removes the system install: daemons, rules, folders, the
