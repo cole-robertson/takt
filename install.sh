@@ -113,7 +113,8 @@ case ":${PATH}:" in
   *)
     if [ "$OS" = windows ]; then
       WIN_DIR=$(winpath "$INSTALL_DIR")
-      powershell.exe -NoProfile -Command "\$p = [Environment]::GetEnvironmentVariable('Path', 'User'); if (-not ((\$p -split ';') -contains '$WIN_DIR')) { [Environment]::SetEnvironmentVariable('Path', (@('$WIN_DIR') + @(\$p -split ';' | Where-Object { \$_ })) -join ';', 'User') }"
+      # Read and written as the registry keeps it, so %VARS% in it stay.
+      powershell.exe -NoProfile -Command "\$k = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', \$true); \$p = [string]\$k.GetValue('Path', '', 'DoNotExpandEnvironmentNames'); if (-not ((\$p -split ';') -contains '$WIN_DIR')) { \$k.SetValue('Path', (@('$WIN_DIR') + @(\$p -split ';' | Where-Object { \$_ })) -join ';', 'ExpandString'); [Environment]::SetEnvironmentVariable('TAKT_PATH_CHANGED', \$null, 'User') }; \$k.Close()"
       echo "Added $(cygpath -w "$INSTALL_DIR") to your PATH: new windows find takt."
     else
       echo "Note: ${INSTALL_DIR} is not on your PATH; add it (export PATH=\"${INSTALL_DIR}:\$PATH\"), or run ${INSTALL_DIR}/takt."

@@ -51,11 +51,16 @@ try {
   Remove-Item -Recurse -Force $TmpDir -ErrorAction SilentlyContinue
 }
 
-$UserPath = [Environment]::GetEnvironmentVariable("Path", "User")
+# Read and written as the registry keeps it, so %VARS% in it stay.
+$EnvKey = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey("Environment", $true)
+$UserPath = [string]$EnvKey.GetValue("Path", "", "DoNotExpandEnvironmentNames")
 if (-not (($UserPath -split ";") -contains $InstallDir)) {
-  [Environment]::SetEnvironmentVariable("Path", ((@($InstallDir) + @($UserPath -split ";" | Where-Object { $_ })) -join ";"), "User")
+  $EnvKey.SetValue("Path", ((@($InstallDir) + @($UserPath -split ";" | Where-Object { $_ })) -join ";"), "ExpandString")
+  # Setting a variable through .NET tells Windows the environment changed.
+  [Environment]::SetEnvironmentVariable("TAKT_PATH_CHANGED", $null, "User")
   Write-Host "Added $InstallDir to your PATH: new windows find takt."
 }
+$EnvKey.Close()
 if (-not (($env:Path -split ";") -contains $InstallDir)) { $env:Path = "$InstallDir;$env:Path" }
 Write-Host "Installed takt $Version to $(Join-Path $InstallDir 'takt.exe')"
 
