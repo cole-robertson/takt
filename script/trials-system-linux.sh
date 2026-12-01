@@ -66,7 +66,7 @@ users:
     shell: /bin/bash
     ssh_authorized_keys: ["$(cat "$W/key.pub")"]
 package_update: true
-packages: [curl, git, docker.io, polkitd]
+packages: [curl, git, docker.io, polkitd, acl]
 EOF
 printf 'instance-id: takt-trial\nlocal-hostname: trialbox\n' >"$W/meta-data"
 genisoimage -quiet -output "$W/seed.iso" -volid cidata -joliet -rock "$W/user-data" "$W/meta-data"
