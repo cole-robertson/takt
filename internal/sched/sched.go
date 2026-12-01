@@ -283,10 +283,8 @@ func Refuse(m model.Machine, u MachineUsage, j model.Job, n model.Needs, now tim
 	if j.Priority < m.Constraints.MinPriority {
 		return Refusal{State: fmt.Sprintf("priority %s < min %s", j.Priority.String(), m.Constraints.MinPriority.String())}
 	}
-	for _, tried := range j.TriedMachines {
-		if tried == m.Name {
-			return Refusal{State: "already tried after infra failure"}
-		}
+	if triedRecently(j, m, now) {
+		return Refusal{State: "already tried after infra failure"}
 	}
 	if !j.Here && j.SnapshotRef == "" && j.WorkDir != "" && m.SSHHost != "local" && m.Name != "local" {
 		return Refusal{State: "no git snapshot (local checkout only)"}
@@ -553,10 +551,8 @@ func MachineFitsStatic(m model.Machine, j model.Job, n model.Needs, now time.Tim
 	if j.Priority < m.Constraints.MinPriority {
 		return false
 	}
-	for _, tried := range j.TriedMachines {
-		if tried == m.Name {
-			return false
-		}
+	if triedRecently(j, m, now) {
+		return false
 	}
 	// A --here job runs in place on the machine it names (its submitter's),
 	// which may be any machine: placement pins it there.
@@ -616,6 +612,24 @@ func RunsKind(m model.Machine, j model.Job, n model.Needs) bool {
 		return false
 	}
 	return true
+}
+
+// TriedAvoidFor is how long a job keeps off a machine an attempt of it
+// failed on for the machine's sake: long enough for another machine to
+// take it, never so long that it waits for good while that machine idles.
+const TriedAvoidFor = 10 * time.Minute
+
+// triedRecently says whether j failed on m less than TriedAvoidFor ago.
+func triedRecently(j model.Job, m model.Machine, now time.Time) bool {
+	if j.TriedAt.IsZero() || now.Sub(j.TriedAt) >= TriedAvoidFor {
+		return false
+	}
+	for _, tried := range j.TriedMachines {
+		if tried == m.Name {
+			return true
+		}
+	}
+	return false
 }
 
 // WaitsForVMs says whether m is a Mac joined the v2 way, which stays stock

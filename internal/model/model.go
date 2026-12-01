@@ -630,6 +630,7 @@ type Job struct {
 	Requeues      int               `json:"requeues,omitempty"`    // times it went back to the queue because its machine was stopped
 	AskedCores    int               `json:"asked_cores,omitempty"` // the cores it asked for, when a machine granted fewer
 	TriedMachines []string          `json:"tried_machines,omitempty"`
+	TriedAt       time.Time         `json:"tried_at,omitempty"` // when the last of TriedMachines failed it
 	PeakMemMB     int               `json:"peak_mem_mb,omitempty"`
 	SidecarPeakMB int               `json:"sidecar_peak_mb,omitempty"` // compose sidecars' measured peak, summed
 	ReservedMemMB int               `json:"reserved_mem_mb,omitempty"`

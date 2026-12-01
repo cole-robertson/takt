@@ -188,6 +188,7 @@ func (c *Coordinator) runWindowsVMJob(ctx context.Context, j model.Job, host mod
 	}
 	var started worker.WinVMStarted
 	var setupErr *worker.WinSetupError
+	linkLost := false // the start itself was cut off: the host's worker went away mid-start
 	if host.SSHHost == "local" {
 		spec.BinaryPath = binary
 		sctx, cancel := context.WithTimeout(ctx, 5*time.Minute+budget)
@@ -207,6 +208,7 @@ func (c *Coordinator) runWindowsVMJob(ctx context.Context, j model.Job, host mod
 			return false // a worker from before ephemeral VMs: its SSH runner takes the job
 		}
 		started = parseWinVMStarted(stderr.String())
+		linkLost = err != nil
 		if err == nil && code != 0 {
 			err = errors.New(strings.TrimSpace(lastLines(withoutStartedLine(stderr.String()), 3)))
 			if code == worker.WinSetupExitCode || code == worker.WinSetupCachedExitCode {
@@ -231,7 +233,15 @@ func (c *Coordinator) runWindowsVMJob(ctx context.Context, j model.Job, host mod
 	}
 	if err != nil {
 		cleanup()
-		c.handleInfraFailure(j, host, "Windows VM: "+err.Error(), 0)
+		switch {
+		case c.isStopping():
+			// The coordinator is restarting: the next one sends the job back
+			// to the queue, with nothing counted against the host.
+		case linkLost && c.workerRestarted(host):
+			c.backToQueueAfterRestart(j, host, logFile)
+		default:
+			c.handleInfraFailure(j, host, "Windows VM: "+err.Error(), 0)
+		}
 		return true
 	}
 	defer cleanup()
@@ -269,6 +279,46 @@ func (c *Coordinator) runWindowsVMJob(ctx context.Context, j model.Job, host mod
 	_ = logFile.Close()
 	c.attachAndFinish(j, vm, 0, capMem)
 	return true
+}
+
+// WorkerRestartWait is how long a host whose link dropped mid-start has to
+// come back as a restarted worker (an update) for the attempt to count as
+// lost to Takt rather than to the host.
+var WorkerRestartWait = 90 * time.Second
+
+// workerRestarted says whether host's worker came back as another process
+// after its link dropped: Takt updated or restarted it, so what it ran
+// was lost to Takt itself, not to the machine.
+func (c *Coordinator) workerRestarted(host model.Machine) bool {
+	deadline := time.Now().Add(WorkerRestartWait)
+	for {
+		if m, ok, _ := c.store.GetMachine(host.Name); ok && m.Online && m.Version != "" && m.Version != host.Version {
+			return true
+		}
+		if time.Now().After(deadline) || c.isStopping() {
+			return false
+		}
+		time.Sleep(2 * time.Second)
+	}
+}
+
+// backToQueueAfterRestart sends j back to the queue after Takt itself ended
+// its attempt on host (a worker update cut off the build of its Windows
+// image): a new attempt, with no failure counted against the host and no
+// retry used, so the host may take it again.
+func (c *Coordinator) backToQueueAfterRestart(j model.Job, host model.Machine, logFile *os.File) {
+	c.mu.Lock()
+	cur, ok, _ := c.store.GetJob(j.ID)
+	if !ok || cur.State != model.StateRunning || cur.Attempt() != j.Attempt() {
+		c.mu.Unlock()
+		return
+	}
+	backToQueue(&cur)
+	cur.SetupSec, cur.Step = 0, ""
+	_ = c.store.SaveJob(cur)
+	c.mu.Unlock()
+	fmt.Fprintf(logFile, "\ntakt: %s's worker restarted (a Takt update) while starting this job's VM, so it went back to the queue\n", machineLabelFor(host))
+	c.triggerTick()
 }
 
 // setSetupSec records how long j's project image took to build (or may
