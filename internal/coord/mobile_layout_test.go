@@ -26,7 +26,7 @@ import (
 //     Check again; none of the sleep controls on the coordinator's machine;
 //     a machine not used says "not used" on its row, never "stopped since"
 //   - the ⋯ menu under the machine's head: Run jobs here, Containers, and
-//     Windows VMs, macOS VMs and the Linux VM as toggles, greyed with why
+//     only the VM settings the machine can have, as toggles
 //     where the machine can't have them; a toggle asks the coordinator,
 //     Escape and a click outside close it
 //   - the stats strip's CPU as usage and "load", memory as "% · free" and
@@ -671,8 +671,8 @@ func measure(t *testing.T, chromeBin, base, view string, width int, theme string
 	// The ⋯ menu: what the machine runs, with what it can't have greyed.
 	mm := m.Menu
 	check(mm.Open, "gpu-box's menu isn't open under its head with its button expanded")
-	check(mm.GPU == "Run jobs here(on),Containers,Windows VMs(on),macOS VMs(off: Only on a Mac.),Linux VM for containers(off: Only on a Mac (this machine runs containers itself).)", "gpu-box's menu %q", mm.GPU)
-	check(mm.Mac == "Run jobs here(on),Containers,Windows VMs(off: Needs a Linux machine with KVM.),macOS VMs(on),Linux VM for containers(on)", "mac-studio's menu %q", mm.Mac)
+	check(mm.GPU == "Run jobs here(on),Containers,Windows VMs(on)", "gpu-box's menu %q", mm.GPU)
+	check(mm.Mac == "Run jobs here(on),Containers,macOS VMs(on),Linux VM for containers(on)", "mac-studio's menu %q", mm.Mac)
 	check(mm.Thinkpad == "Run jobs here(off)", "thinkpad's menu starts %q, want Run jobs here off", mm.Thinkpad)
 	check(mm.NotUsed, "thinkpad's row doesn't say \"not used\", or gpu-box's does")
 	check(mm.Toggled, "turning Windows VMs off from the menu didn't ask the coordinator and say the image is deleted")
