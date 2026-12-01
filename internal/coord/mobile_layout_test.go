@@ -748,8 +748,8 @@ func measure(t *testing.T, chromeBin, base, view string, width int, theme string
 	// can't take it, never the room again.
 	check(!strings.Contains(q.SharedWhyText, "cores free") && strings.HasPrefix(q.SharedWhyText, "laptop: no Docker daemon"),
 		"a job waiting for the shared room says %q, want only what else stops it", q.SharedWhyText)
-	check(strings.Count(q.Canary, "gpu-box") == 1 && strings.Contains(q.Canary, "waits for gpu-box") && !strings.Contains(q.Canary, "cores free"),
-		"canary's row %q, want only \"waits for gpu-box\"", q.Canary)
+	check(strings.Count(q.Canary, "gpu-box") == 1 && strings.Contains(q.Canary, "gpu-box full") && !strings.Contains(q.Canary, "cores free"),
+		"canary's row %q, want only \"gpu-box full\"", q.Canary)
 	// The compact queue line leaves who asked to the details.
 	check((view == "compact" || strings.Contains(q.Worktree, "Claude · takt")) && !strings.Contains(q.Worktree, "agent-ad88") && !strings.Contains(q.Worktree, "pBZ"),
 		"worktree job %q, want Claude and the project takt, not the worktree or the pane", q.Worktree)
