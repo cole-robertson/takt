@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"takt.now/takt/internal/gitship"
+	"takt.now/takt/internal/install"
 	"takt.now/takt/internal/link"
 	"takt.now/takt/internal/model"
 	"takt.now/takt/internal/paths"
@@ -439,7 +440,7 @@ func selfUpdate(ctx context.Context, cfg link.WorkerConfig, exe string) bool {
 	return true
 }
 
-// uninstall removes the worker service, its config and the binary. Jobs it
+// uninstall removes the worker service, its config, files and the binary. Jobs it
 // started have already been stopped by the coordinator.
 func uninstall(exe string) {
 	home, _ := os.UserHomeDir()
@@ -457,6 +458,15 @@ func uninstall(exe string) {
 		_ = exec.Command("launchctl", "bootout", fmt.Sprintf("gui/%d/%s", os.Getuid(), launchdLabel)).Run()
 	case "windows":
 		uninstallWindowsService(exe)
+		return
+	}
+	// Its key, caches and config go too, unless this machine also runs the
+	// coordinator, whose database and registry live beside them.
+	if _, err := os.Stat(filepath.Join(paths.StateDir(), "takt.db")); err == nil {
+		return
+	}
+	for _, n := range install.RemoveOwnDirs() {
+		fmt.Fprintln(os.Stderr, "takt worker: "+n)
 	}
 }
 

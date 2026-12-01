@@ -93,6 +93,22 @@ func Uninstall(exe string, running func() bool) (removed, notes []string, err er
 	return removed, notes, nil
 }
 
+// RemoveOwnDirs removes Takt's state, caches, config and served builds
+// (ownDirs), as a worker removed from its coordinator does, and says what
+// it couldn't.
+func RemoveOwnDirs() (notes []string) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return []string{err.Error()}
+	}
+	for _, d := range ownDirs(home, &notes) {
+		if err := removeTree(d); err != nil {
+			notes = append(notes, fmt.Sprintf("couldn't remove %s: %v", d, err))
+		}
+	}
+	return notes
+}
+
 // ownDirs are the directories that are Takt's alone: its state, its
 // caches, its config and the builds the coordinator serves. A directory
 // TAKT_STATE_DIR or TAKT_CACHE_DIR names is removed only when its name
