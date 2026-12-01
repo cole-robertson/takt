@@ -27,13 +27,18 @@ func TestWaitShortSaysWhyInAFewWords(t *testing.T) {
 	}
 	gpu := plain
 	gpu.Needs.Features = []string{"cuda"}
-	if got := short(gpu, ""); got != "needs cuda · waits for server" {
+	if got := short(gpu, ""); got != "needs cuda · server full" {
 		t.Errorf("cuda: %q", got)
 	}
 	metal := plain
 	metal.Needs.Features = []string{"metal"}
 	if got := short(metal, ""); got != "needs metal" {
 		t.Errorf("metal: %q", got)
+	}
+	// One machine that could run it says why it waits, like several do.
+	vmFull := sched.Refusal{State: "its Linux VM has 0 of 8 GB memory free", Busy: true}
+	if got := shortState(vmFull); got != "Linux VM full" {
+		t.Errorf("Linux VM full: %q", got)
 	}
 	pinned := plain
 	pinned.Needs.Features = []string{"on:builder"}

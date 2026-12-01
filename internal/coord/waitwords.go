@@ -167,9 +167,15 @@ func refusalWords(j model.Job, n model.Needs, machines []model.MachineStatus, us
 			r.State = "its " + r.State
 		}
 		label := machineLabelFor(could[0].Machine)
+		// The queue line says why too, as for several machines
+		// ("mac-builder full", "mac-builder Linux VM full"), not only whose.
+		short := label + " " + shortState(r)
+		if st := shortState(r); st == "starting" || st == "can't run it" {
+			short = "waits for " + label
+		}
 		return waitWords{
 			why:   withNeeds("waits for "+label+": "+sched.Refusal{State: r.State, Need: r.Need}.String(), "; "),
-			short: withNeeds("waits for "+label, " · "),
+			short: withNeeds(short, " · "),
 		}
 	}
 
@@ -234,6 +240,8 @@ func shortState(r sched.Refusal) string {
 		return "joined after its secrets were sealed"
 	case strings.HasPrefix(s, "runs ") && strings.Contains(s, "Windows VMs already"):
 		return fmt.Sprintf("at its %d Windows VMs", sched.MaxWindowsVMs)
+	case r.Busy && (strings.HasPrefix(s, "Linux VM ") || strings.HasPrefix(s, "its Linux VM ")):
+		return "Linux VM full"
 	case r.Busy:
 		return "full"
 	case r.Need != "":
