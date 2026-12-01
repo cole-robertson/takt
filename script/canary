@@ -106,7 +106,7 @@ submit_job() {
   # A Windows VM's cmd.exe runs the command line as it is; there is no sh.
   local run=(sh -c "$cmd")
   case ",$features," in *,windows,*) run=("$cmd") ;; esac
-  (cd "$dir" && TAKT_OPERATOR=1 "$TAKT" submit --canary "$VER" --priority P0 --name "takt canary $VER: $name on $machine" \
+  (cd "$dir" && TAKT_OPERATOR=1 "$TAKT" submit --canary "$VER" --priority P1 --name "takt canary $VER: $name on $machine" \
     "${pin[@]}" --mem "$mem" --cores "$cores" --timeout 900 "${envargs[@]}" -- "${run[@]}" | awk '{print $1; exit}')
 }
 

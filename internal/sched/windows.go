@@ -36,7 +36,7 @@ func windowsPlacementRefusal(m model.Machine, j model.Job) string {
 	case native && !NativeWindows(m):
 		return "runs Windows jobs in VMs; this job asks for windows-native (a Windows machine)"
 	case !native && j.WindowsDeclared() && NativeWindows(m):
-		return "a Windows machine; " + WindowsVMsOnlyNote
+		return "its own Windows, not a fresh one for this project's setup; " + WindowsVMsOnlyNote
 	}
 	return ""
 }
