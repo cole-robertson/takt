@@ -172,6 +172,8 @@ func refuseStatic(m model.Machine, j model.Job, n model.Needs, now time.Time) Re
 		return Refusal{State: "a Mac runs only macOS jobs and container jobs (in its Linux VM)"}
 	case vmJob && !m.HasFeature("macos-vm"):
 		return Refusal{State: "its macOS image is still downloading", Busy: true}
+	case IsWindowsVMJob(j) && !m.HasFeature("windows-vm") && !NativeWindows(m) && WindowsImageWhy(m) != "":
+		return Refusal{State: WindowsImageWhy(m), Busy: true}
 	case IsWindowsVMJob(j) && !m.HasFeature("windows-vm") && !NativeWindows(m):
 		return Refusal{State: "runs no Windows VMs"}
 	}
@@ -229,6 +231,9 @@ func refuseFeatures(m model.Machine, n model.Needs) Refusal {
 		if !m.HasFeature(req) {
 			if why := GPUCapMissing(m, req); why != "" {
 				return Refusal{State: "needs " + model.GPUCapability(req) + ": " + why}
+			}
+			if why := WindowsImageWhy(m); why != "" && (req == "windows-vm" || req == "windows") {
+				return Refusal{State: why, Busy: true} // Windows VMs on, its image not ready yet
 			}
 			return Refusal{State: "missing feature " + req}
 		}

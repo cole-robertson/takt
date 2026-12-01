@@ -173,6 +173,12 @@ func (s winBuildState) progress() (string, int) {
 	switch s.Phase {
 	case "downloading":
 		what := strings.TrimSpace("downloading " + s.What)
+		if s.What == winPullWhat && s.Total > 0 {
+			// A pull says how much of the image is here, as the job
+			// waiting for it does.
+			pct := int(s.Done * 100 / s.Total)
+			return fmt.Sprintf("%s: %s of %s", what, humanGB(s.Done), humanBytes(s.Total)), pct
+		}
 		if s.Total > 0 {
 			pct := int(s.Done * 100 / s.Total)
 			return fmt.Sprintf("%s %d%% of %s", what, pct, humanBytes(s.Total)), pct
@@ -198,6 +204,12 @@ func (s winBuildState) progress() (string, int) {
 	}
 	return "starting", 0
 }
+
+// winPullWhat is what a host downloads when it pulls the image.
+const winPullWhat = "the Windows image"
+
+// humanGB is n in GB with one decimal, the unit a pull's total is in.
+func humanGB(n int64) string { return fmt.Sprintf("%.1f", float64(n)/(1<<30)) }
 
 func humanBytes(n int64) string {
 	switch {

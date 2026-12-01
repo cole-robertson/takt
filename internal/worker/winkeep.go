@@ -94,8 +94,10 @@ func planWindowsImage(now time.Time, cur *winImage, st winBuildState, busy bool,
 	case busy:
 		note(st.progress())
 	case st.Error != "" && now.Before(st.NextTry):
-		// A failure waits quietly for its retry; the coordinator's event
-		// log has it.
+		// A failure waits for its retry; the coordinator's event log has
+		// it once, and the note says it to the jobs waiting here. The next
+		// try counts from now, not by this host's clock, which may be off.
+		note(sched.ImageFailed+st.Error+"; next try in "+untilWords(st.NextTry.Sub(now)), 0)
 	default:
 		p.Need = true
 		if keeper.Detail != "" {
@@ -103,6 +105,20 @@ func planWindowsImage(now time.Time, cur *winImage, st winBuildState, busy bool,
 		}
 	}
 	return p
+}
+
+// untilWords says how long d is, to the minute: "9 min", "1 h 50 min".
+func untilWords(d time.Duration) string {
+	m := int((d + time.Minute - 1) / time.Minute)
+	switch {
+	case m < 1:
+		return "a moment"
+	case m < 60:
+		return fmt.Sprintf("%d min", m)
+	case m%60 == 0:
+		return fmt.Sprintf("%d h", m/60)
+	}
+	return fmt.Sprintf("%d h %d min", m/60, m%60)
 }
 
 // windowsReadiness is this machine's note about Windows VMs: what it needs
@@ -439,7 +455,7 @@ func PullWindowsImage(ctx context.Context, dir, tag string, log func(string, ...
 		}
 	}()
 	set(func(s *winBuildState) {
-		*s = winBuildState{Phase: "downloading", What: "the Windows image from the coordinator"}
+		*s = winBuildState{Phase: "downloading", What: winPullWhat}
 	})
 	log("downloading %s from the coordinator", tag)
 	img, err := pullWindowsImage(ctx, "http://"+addr, tag, vdir, func(done, total int64) {

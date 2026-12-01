@@ -16,6 +16,33 @@ const WindowsVMsOff = "needs windows: no machine has Windows VMs on (turn them o
 // machine advertises.
 const WindowsNative = "windows-native"
 
+// ImageFailed starts what a host says while its Windows image failed and
+// waits for its next try: "failed: <why>; next try in 9 min".
+const ImageFailed = "failed: "
+
+// WindowsImageWhy says why m, with Windows VMs on, doesn't run Windows VMs
+// yet, from what its worker says about its image: "the Windows image isn't
+// ready on laptop: the test VM didn't answer over SSH; next try in 9 min",
+// "downloading the Windows image: 3.1 of 9.3 GB". It is "" when its worker
+// says nothing.
+func WindowsImageWhy(m model.Machine) string {
+	if !m.WindowsVMsOn() {
+		return ""
+	}
+	for _, r := range m.Readiness {
+		switch {
+		case r.What == "Windows VMs":
+			return "needs setup for Windows VMs: " + r.Detail
+		case r.What != "Windows image":
+		case strings.HasPrefix(r.Detail, ImageFailed):
+			return "the Windows image isn't ready on " + m.Name + ": " + strings.TrimPrefix(r.Detail, ImageFailed)
+		default:
+			return r.Detail
+		}
+	}
+	return ""
+}
+
 // WaitingForImage starts what a host that can't build the Windows image
 // (a Windows host) says while there is none to pull and nobody builds it.
 const WaitingForImage = "waiting for the Windows image: "
@@ -40,6 +67,8 @@ func windowsPlacementRefusal(m model.Machine, j model.Job) string {
 	switch {
 	case native && !NativeWindows(m):
 		return "runs Windows jobs in VMs; this job asks for windows-native (a Windows machine)"
+	case !native && j.WindowsDeclared() && NativeWindows(m) && !m.HasFeature("windows-vm") && WindowsImageWhy(m) != "":
+		return WindowsImageWhy(m) // Windows VMs on, its image not ready yet
 	case !native && j.WindowsDeclared() && NativeWindows(m) && !m.HasFeature("windows-vm"):
 		return "its own Windows, not a fresh VM for this project's setup (Windows VMs are off); " + WindowsVMsOnlyNote
 	case !native && j.WindowsDeclared() && m.HasFeature("windows-vm") && !m.HasFeature(model.WindowsSetupFeature):
@@ -107,6 +136,8 @@ func WindowsWait(machines []model.Machine, j model.Job, features []string) (stri
 			switch {
 			case r.What == "Windows VMs":
 				other = append(other, m.Name+" needs setup for Windows VMs (see the note on "+m.Name+")")
+			case r.What == "Windows image" && strings.HasPrefix(r.Detail, ImageFailed):
+				other = append(other, WindowsImageWhy(m))
 			case r.What == "Windows image" && strings.HasPrefix(r.Detail, WaitingForImage):
 				other = append(other, m.Name+" is "+r.Detail) // a host that can't build it, with nothing to pull
 			case r.What != "Windows image", strings.HasPrefix(r.Detail, "waiting for "):

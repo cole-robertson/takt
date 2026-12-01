@@ -77,7 +77,7 @@ func readWHPXHost() whpxHost {
 		cands = append(cands, p)
 	}
 	for _, p := range cands {
-		if fileExists(p) {
+		if p = resolveCurrent(p); fileExists(p) {
 			h.QEMU = p
 			break
 		}
@@ -100,6 +100,25 @@ func readWHPXHost() whpxHost {
 	_, err = exec.LookPath("scoop")
 	h.Scoop = err == nil || fileExists(filepath.Join(os.Getenv("USERPROFILE"), "scoop", "shims", "scoop.cmd"))
 	return h
+}
+
+// resolveCurrent is p with a Scoop "current" junction in its folder
+// replaced by the version folder it points at. Windows may refuse to go
+// through a junction ("an untrusted mount point", for a program started
+// over SSH, say), and the version folder is QEMU's real place anyway.
+func resolveCurrent(p string) string {
+	dir := filepath.Dir(p)
+	if filepath.Base(dir) != "current" {
+		return p
+	}
+	target, err := os.Readlink(dir)
+	if err != nil {
+		return p
+	}
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(filepath.Dir(dir), target)
+	}
+	return filepath.Join(target, filepath.Base(p))
 }
 
 // whpxPresent asks the Windows Hypervisor Platform whether its hypervisor

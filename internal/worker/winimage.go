@@ -636,6 +636,12 @@ func checkWinImage(ctx context.Context, dir, stamp string, img *winImage, say fu
 	defer vm.stop()
 	tc, err := waitWinSSH(ctx, vm.port, img.key(), img.HostKey, 5*time.Minute, nil)
 	if err != nil {
+		// QEMU's own last words (a Windows host's VMs log there) say more
+		// than the SSH timeout does.
+		if raw, rerr := os.ReadFile(filepath.Join(vm.dir, "qemu.log")); rerr == nil && len(strings.TrimSpace(string(raw))) > 0 {
+			say("QEMU said:\n%s", strings.TrimSpace(lastLines(string(raw), 5)))
+			return fmt.Errorf("the test VM didn't answer over SSH (QEMU: %s): %w", firstLine(lastLines(string(raw), 1)), err)
+		}
 		return fmt.Errorf("the test VM didn't answer over SSH: %w", err)
 	}
 	defer tc.Close()

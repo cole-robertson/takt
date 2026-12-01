@@ -20,7 +20,7 @@ func TestQEMUCommandLineForAJobVM(t *testing.T) {
 	got := strings.Join(qemuArgs(d), " ")
 	for _, want := range []string{
 		"-name takt-winvm-20261201-101500-ab12cd34-r1 ",
-		"-machine q35 -accel whpx,kernel-irqchip=off ",
+		"-machine q35 -accel whpx -cpu max,-xsave,-svm,-vmx ",
 		"-smp 4,sockets=1,cores=4,threads=1 -m 8192 ",
 		`-drive if=pflash,format=raw,unit=0,readonly=on,file=C:\Program Files\qemu\share\edk2-x86_64-code.fd `,
 		`-drive if=pflash,format=raw,unit=1,file=C:\vm\vars.fd `,
@@ -33,7 +33,7 @@ func TestQEMUCommandLineForAJobVM(t *testing.T) {
 			t.Errorf("lacks %q:\n%s", want, got)
 		}
 	}
-	if strings.Contains(got, "bootindex=0") || strings.Contains(got, "hv-") || strings.Contains(got, "kvm") {
+	if strings.Contains(got, "bootindex=0") || strings.Contains(got, "hv-") || strings.Contains(got, "kvm") || strings.Contains(got, "irqchip") {
 		t.Errorf("a job's VM boots its disk, with no KVM options:\n%s", got)
 	}
 }
@@ -55,7 +55,7 @@ func TestQEMUCommandLineForAnInstallAndOddPaths(t *testing.T) {
 			t.Errorf("lacks %q:\n%s", want, got)
 		}
 	}
-	if i := slices.Index(args, "-accel"); i < 0 || args[i+1] != "whpx,kernel-irqchip=off" {
+	if i := slices.Index(args, "-accel"); i < 0 || args[i+1] != "whpx" || args[i+3] != "max,-xsave,-svm,-vmx" {
 		t.Errorf("accelerator: %v", args)
 	}
 }

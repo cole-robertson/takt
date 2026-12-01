@@ -33,8 +33,9 @@ func TestMain(m *testing.M) {
 
 // The image goes none (ask the coordinator) → downloading or building →
 // ready, and stays ready: Windows 11 Pro doesn't expire. A failure waits
-// for its retry without a note (the coordinator's event log has it), and
-// the note never blocks the machine: only Windows jobs wait for the image.
+// for its retry with a note saying why and when, for the jobs waiting
+// there, and the note never blocks the machine: only Windows jobs wait
+// for the image.
 func TestWindowsImageStateMachine(t *testing.T) {
 	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.Local)
 	cases := []struct {
@@ -50,11 +51,12 @@ func TestWindowsImageStateMachine(t *testing.T) {
 		{"none", nil, winBuildState{}, false, winKeeperNote{}, false, true, "", 0},
 		{"waiting on another host", nil, winBuildState{}, false, winKeeperNote{Detail: "waiting for workstation to build the Windows image (34%)"}, false, true, "waiting for workstation to build the Windows image (34%)", 0},
 		{"downloading", nil, winBuildState{Phase: "downloading", What: "Windows", Done: 34 << 20, Total: 100 << 20}, true, winKeeperNote{}, false, false, "downloading Windows 34% of 100 MB", 34},
-		{"pulling", nil, winBuildState{Phase: "downloading", What: "the Windows image from the coordinator", Done: 1 << 30, Total: 4 << 30}, true, winKeeperNote{}, false, false, "downloading the Windows image from the coordinator 25% of 4.0 GB", 25},
+		{"pulling", nil, winBuildState{Phase: "downloading", What: winPullWhat, Done: 3329 << 20, Total: 9523 << 20}, true, winKeeperNote{}, false, false, "downloading the Windows image: 3.3 of 9.3 GB", 34},
 		{"installing", nil, winBuildState{Phase: "installing", Done: 6 << 30}, true, winKeeperNote{}, false, false, "installing Windows, 6.0 GB written", 0},
 		{"ready", &winImage{Format: winImageFormat, BuiltAt: now.AddDate(0, -6, 0)}, winBuildState{}, false, winKeeperNote{}, true, false, "", 0},
 		{"older format", &winImage{Format: winImageFormat - 1, BuiltAt: now}, winBuildState{}, false, winKeeperNote{}, false, true, "", 0},
-		{"failed, retry later", nil, winBuildState{Error: "no disk", FailedAt: now.Add(-time.Minute), NextTry: now.Add(9 * time.Minute)}, false, winKeeperNote{}, false, false, "", 0},
+		{"failed, retry later", nil, winBuildState{Error: "no disk", FailedAt: now.Add(-time.Minute), NextTry: now.Add(9 * time.Minute)}, false, winKeeperNote{}, false, false, "failed: no disk; next try in 9 min", 0},
+		{"failed, retry in hours", nil, winBuildState{Error: "no disk", NextTry: now.Add(110 * time.Minute)}, false, winKeeperNote{}, false, false, "failed: no disk; next try in 1 h 50 min", 0},
 		{"failed, retry due", nil, winBuildState{Error: "no disk", FailedAt: now.Add(-11 * time.Minute), NextTry: now.Add(-time.Minute)}, false, winKeeperNote{}, false, true, "", 0},
 		{"retrying", nil, winBuildState{Phase: "downloading", What: "Windows"}, true, winKeeperNote{}, false, false, "downloading Windows", 0},
 	}
