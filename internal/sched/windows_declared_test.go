@@ -22,7 +22,7 @@ func TestDeclaredWindowsJobsRunOnlyInVMs(t *testing.T) {
 	if MachineFitsStatic(win, job, job.Needs, now) {
 		t.Fatal("a declared project's job placed on a Windows machine")
 	}
-	if why := ExplainRefusal(win, MachineUsage{}, job, job.Needs, now); !strings.Contains(why, "run in VMs from its own Windows image") {
+	if why := Refuse(win, Usage{}, job, job.Needs, now).String(); !strings.Contains(why, "run in VMs from its own Windows image") {
 		t.Fatalf("%q", why)
 	}
 	acts := Plan(Snapshot{Now: now, Machines: []model.Machine{host, win}, Queued: []model.Job{job}})
@@ -36,7 +36,7 @@ func TestDeclaredWindowsJobsRunOnlyInVMs(t *testing.T) {
 	if MachineFitsStatic(older, job, job.Needs, now) {
 		t.Fatal("a declared job placed on a host with an older worker")
 	}
-	if why := ExplainRefusal(older, MachineUsage{}, job, job.Needs, now); !strings.Contains(why, "worker is older") {
+	if why := Refuse(older, Usage{}, job, job.Needs, now).String(); !strings.Contains(why, "worker is older") {
 		t.Fatalf("%q", why)
 	}
 	acts = Plan(Snapshot{Now: now, Machines: []model.Machine{older, host}, Queued: []model.Job{job}})
@@ -58,12 +58,12 @@ func TestDeclaredWindowsJobsRunOnlyInVMs(t *testing.T) {
 	native := job
 	native.Needs.Features = []string{"windows-native"}
 	if !IsWindowsVMJob(native) || !MachineFitsStatic(win, native, native.Needs, now) {
-		t.Fatalf("windows-native refused by the Windows machine: %s", ExplainRefusal(win, MachineUsage{}, native, native.Needs, now))
+		t.Fatalf("windows-native refused by the Windows machine: %s", Refuse(win, Usage{}, native, native.Needs, now).String())
 	}
 	if MachineFitsStatic(host, native, native.Needs, now) {
 		t.Fatal("windows-native placed in a VM")
 	}
-	if why := ExplainRefusal(host, MachineUsage{}, native, native.Needs, now); !strings.Contains(why, "asks for windows-native") {
+	if why := Refuse(host, Usage{}, native, native.Needs, now).String(); !strings.Contains(why, "asks for windows-native") {
 		t.Fatalf("%q", why)
 	}
 	acts = Plan(Snapshot{Now: now, Machines: []model.Machine{host, win}, Queued: []model.Job{native}})

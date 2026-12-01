@@ -34,21 +34,10 @@ type Proxy struct {
 // ProbeTimeout bounds how long OpenProxy waits for each coordinator address.
 var ProbeTimeout = 5 * time.Second
 
-func transport(pin string) *http.Transport {
-	return &http.Transport{
-		TLSClientConfig: link.TLSConfigPinned(pin),
-		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			return (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 15 * time.Second}).DialContext(ctx, link.Network(addr), link.ResolveLocal(ctx, addr))
-		},
-		MaxIdleConnsPerHost: 8,
-		IdleConnTimeout:     90 * time.Second,
-	}
-}
-
 // OpenProxy finds a coordinator address whose registry answers and listens
 // on a free loopback port until Close or ctx ends.
 func OpenProxy(ctx context.Context, acc Access) (*Proxy, error) {
-	tr := transport(acc.Pin)
+	tr := link.PinnedTransport(acc.Pin)
 	var base *url.URL
 	var lastErr error
 	for _, u := range acc.URLs {

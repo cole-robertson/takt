@@ -7,7 +7,7 @@ description: Install the coordinator, join your other machines with one line, an
 
 # Install and quick start
 
-Takt is one static Go binary. One machine runs the coordinator; every other machine runs a worker that dials in to it. The coordinator runs on Linux or macOS.
+Takt is one static Go binary. One machine runs the coordinator; every other machine runs a worker that dials in to it. The coordinator runs on Linux, macOS or Windows.
 
 ## 1. Install the coordinator
 
@@ -21,21 +21,24 @@ sudo systemctl enable --now docker
 sudo usermod -aG docker $USER   # then log out and back in
 ```
 
-Then install Takt:
+Then install Takt, on any of the three (on Windows in Git Bash):
 
 ```sh
 curl -fsSL https://takt.now/install | sh
 takt setup
 ```
 
-The installer puts `takt` in `~/.local/bin`. `takt setup`:
+The installer puts `takt` in your user's directory with no administrator, `~/.local/bin` on Linux and macOS and `%LOCALAPPDATA%\takt\bin` on Windows, and on your PATH (on Windows in your user's PATH, for every new window). On Windows without Git, `irm https://takt.now/install.ps1 | iex` in PowerShell does the same. `takt setup`:
 
 1. installs and starts the coordinator as a user service (`systemd --user` on Linux, `launchd` on macOS); on Linux it turns on lingering (`loginctl enable-linger`), so the coordinator keeps running after you log out and starts at boot,
 2. on Linux, writes and starts the `takt.slice` systemd user slices that keep agent sessions safe from jobs, and says what this machine can't apply (for example systemd-oomd not running) with the command that fixes it (see [protecting agent sessions](/machines/#protecting-agent-sessions)),
 3. installs the Takt skill for your coding agents,
-4. prints the commands that add Takt's MCP server to Claude Code and Codex.
+4. prints the commands that add Takt's MCP server to Claude Code and Codex,
+5. joins this machine's own worker to the coordinator, over loopback, so this machine runs jobs like every other.
 
-The coordinator listens on a Unix socket for the CLI and MCP, on port 7743 for workers, and serves a live dashboard on `http://127.0.0.1:7742`. The CLI and MCP reach it through that socket on the coordinator's machine, and over port 7743 with the worker's token on every machine that has joined.
+On Windows, `takt.exe` never registers a program to run at logon itself (Windows Defender treats that as malware), so `takt setup` prints the PowerShell line that starts the coordinator at each logon as a Scheduled Task of yours; run it in a PowerShell that isn't elevated, then run `takt setup` again, and it prints the line for this machine's worker the same way. Both tasks run `takt-worker.exe`, Takt's windowless build, which keeps `takt serve` (or the worker) running with no window; the coordinator logs to `%LOCALAPPDATA%\takt\state\coordinator.log`. On a Mac, the coordinator is a launchd agent and this Mac's worker runs its jobs in Tart VMs like any Mac's, so `--here` jobs, which run in place, need a Linux coordinator.
+
+The coordinator listens on a Unix socket for the CLI and MCP (Windows has them too), on port 7743 for workers, and serves a live dashboard on `http://127.0.0.1:7742`. The CLI and MCP reach it through that socket on the coordinator's machine, and over port 7743 with the worker's token on every machine that has joined.
 
 Package managers: `brew install crmne/tap/takt` on macOS, `yay -S takt-bin` on Arch, and `.deb`, `.rpm` and `.apk` packages on the [GitHub releases](https://github.com/crmne/takt/releases) page.
 
@@ -72,11 +75,11 @@ takt run --name "myapp: ios" --feature xcode -- xcodebuild test
 takt run --name "film: render" --gpu-mem 8000 -- script/render
 ```
 
-Run a split suite in a fail-fast group, so one half failing stops the other:
+Run a split suite as a group, so one half failing stops the other:
 
 ```sh
-UNIT=$(takt submit --group check-1 --fail-fast -- go test ./... | awk '{print $1}')
-LINT=$(takt submit --group check-1 --fail-fast -- golangci-lint run | awk '{print $1}')
+UNIT=$(takt submit --group check-1 -- go test ./... | awk '{print $1}')
+LINT=$(takt submit --group check-1 -- golangci-lint run | awk '{print $1}')
 takt wait "$UNIT" & takt wait "$LINT" & wait
 ```
 

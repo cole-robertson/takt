@@ -53,17 +53,6 @@ func twoRunsCommand(dir string) string {
 	return fmt.Sprintf(`if [ -f %[1]s ]; then echo second run; else touch %[1]s; echo first run; sleep 120 & echo $! > %[2]s; wait; fi`, mark, pid)
 }
 
-func waitFor(t *testing.T, what string, within time.Duration, ok func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(within)
-	for !ok() {
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %s", what)
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-}
-
 func processGone(t *testing.T, pidFile string) bool {
 	raw, err := os.ReadFile(pidFile)
 	if err != nil {
@@ -78,6 +67,7 @@ func processGone(t *testing.T, pidFile string) bool {
 }
 
 func TestStoppingAMachineSendsItsRunningJobToAnotherOne(t *testing.T) {
+	hostJobs(t)
 	c, err := New(Config{StateDir: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
@@ -85,11 +75,9 @@ func TestStoppingAMachineSendsItsRunningJobToAnotherOne(t *testing.T) {
 	defer c.Close()
 	stops := &stopsOnWorker{}
 	c.stopFn = stops.stop
-	// Two more machines that run their jobs here, like the coordinator's own.
+	// Two machines whose workers run their jobs here.
 	for _, name := range []string{"worker-a", "worker-b"} {
-		if err := c.AddMachine(worker.Probe(name, "local")); err != nil {
-			t.Fatal(err)
-		}
+		linkWorker(t, c, name, false)
 	}
 	c.StartLoops()
 
@@ -102,8 +90,8 @@ func TestStoppingAMachineSendsItsRunningJobToAnotherOne(t *testing.T) {
 	var first model.Job
 	waitFor(t, "the first run to start", 30*time.Second, func() bool {
 		first, _, _ = c.store.GetJob(j.ID)
-		_, err := os.Stat(filepath.Join(dir, "pid"))
-		return first.State == model.StateRunning && err == nil
+		log, _ := os.ReadFile(first.LogPath) // streamed over the link
+		return first.State == model.StateRunning && strings.Contains(string(log), "first run")
 	})
 	stopped := first.Machine
 
@@ -139,12 +127,10 @@ func TestStoppingAMachineSendsItsRunningJobToAnotherOne(t *testing.T) {
 		strings.Index(string(log), want) > strings.Index(string(log), "second run") {
 		t.Fatalf("log:\n%s", log)
 	}
-	if m, _, _ := c.store.GetMachine(stopped); m.ConsecInfra != 0 || !m.CooldownUntil.IsZero() {
-		t.Fatalf("the stop counted against %s: %+v", stopped, m)
-	}
 }
 
 func TestAHereJobWaitsForItsStoppedMachineAndRunsWhenUsedAgain(t *testing.T) {
+	hostJobs(t)
 	c, err := New(Config{StateDir: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
@@ -153,7 +139,8 @@ func TestAHereJobWaitsForItsStoppedMachineAndRunsWhenUsedAgain(t *testing.T) {
 	stops := &stopsOnWorker{}
 	c.stopFn = stops.stop
 	// Another machine with room, which a --here job must never use.
-	_ = c.store.UpsertMachine(model.Machine{Name: "gpubox", Link: true, Online: true, OS: "linux", Cores: 12, MemTotalMB: 32000, MemAvailMB: 30000, Features: []string{"linux"}})
+	_ = c.store.UpsertMachine(model.Machine{Name: "gpubox", Online: true, OS: "linux", Cores: 12, MemTotalMB: 32000, MemAvailMB: 30000, Features: []string{"linux"}})
+	linkWorker(t, c, "workstation", true)
 	c.StartLoops()
 
 	dir := t.TempDir()
@@ -165,12 +152,11 @@ func TestAHereJobWaitsForItsStoppedMachineAndRunsWhenUsedAgain(t *testing.T) {
 	waitFor(t, "the --here job to start", 30*time.Second, func() bool {
 		cur, _, _ := c.store.GetJob(j.ID)
 		_, err := os.Stat(filepath.Join(dir, "pid"))
-		return cur.State == model.StateRunning && cur.Machine == "local" && err == nil
+		return cur.State == model.StateRunning && cur.Machine == "workstation" && err == nil
 	})
-	local, _, _ := c.store.GetMachine("local")
-	res, err := c.StopUsing(local.Hostname, true)
+	res, err := c.StopUsing("workstation", true)
 	if err != nil || res.Requeued != 1 {
-		t.Fatalf("stop using %s: %+v %v", local.Hostname, res, err)
+		t.Fatalf("stop using workstation: %+v %v", res, err)
 	}
 	reason := func() string {
 		st, _ := c.Status()
@@ -181,15 +167,15 @@ func TestAHereJobWaitsForItsStoppedMachineAndRunsWhenUsedAgain(t *testing.T) {
 		}
 		return ""
 	}
-	want := "waits for " + local.Hostname + " to be used again"
+	want := "waits for workstation to be used again"
 	waitFor(t, "the wait reason "+want, 20*time.Second, func() bool { return reason() == want })
 	waitFor(t, "the first run's process to end", 10*time.Second, func() bool { return processGone(t, filepath.Join(dir, "pid")) })
 	time.Sleep(500 * time.Millisecond) // several ticks: it still waits, and never on gpubox
 	if cur, _, _ := c.store.GetJob(j.ID); cur.State != model.StateQueued || reason() != want {
-		t.Fatalf("while %s is stopped: %+v, %q", local.Hostname, cur, reason())
+		t.Fatalf("while workstation is stopped: %+v, %q", cur, reason())
 	}
 
-	if _, err := c.StopUsing("local", false); err != nil {
+	if _, err := c.StopUsing("workstation", false); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -198,7 +184,7 @@ func TestAHereJobWaitsForItsStoppedMachineAndRunsWhenUsedAgain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if done.State != model.StateDone || done.Machine != "local" || done.Retries != 0 || done.Requeues != 1 {
+	if done.State != model.StateDone || done.Machine != "workstation" || done.Retries != 0 || done.Requeues != 1 {
 		t.Fatalf("after use again: %+v", done)
 	}
 }
@@ -221,9 +207,9 @@ func TestCheckAgainReadsAMachinesPowerSettingsNow(t *testing.T) {
 		}
 		return m, nil
 	}
-	_ = c.store.UpsertMachine(model.Machine{Name: "gpubox", Link: true, Online: true, Cores: 12,
+	_ = c.store.UpsertMachine(model.Machine{Name: "gpubox", Online: true, Cores: 12,
 		Power: &power.Info{Wakeable: true, MAC: "30:c5:99:a8:ed:44", SuspendFix: power.PolkitSuspendRule("dev")}})
-	_ = c.store.UpsertMachine(model.Machine{Name: "homeserver", Link: true, Online: false, Cores: 4})
+	_ = c.store.UpsertMachine(model.Machine{Name: "homeserver", Online: false, Cores: 4})
 
 	ms, err := c.CheckAgain("gpubox")
 	if err != nil || ms.SleepWhyNot == "" || ms.Power.CanSuspend {

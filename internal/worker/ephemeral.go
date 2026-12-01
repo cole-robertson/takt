@@ -55,16 +55,15 @@ func runEphemeral(args []string) int {
 		fmt.Fprintln(os.Stderr, "takt worker ephemeral:", err)
 		return 1
 	}
-	// The commands it runs (its probe among them) know they are in a job's
-	// VM, which runs no VMs of its own.
+	// What it runs (its probe among them) knows it is in a job's VM, which
+	// runs no VMs of its own.
 	_ = os.Setenv(ephemeralEnv, "1")
-	exe, _ := os.Executable()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	hello := link.Hello{Machine: j.Machine, Version: model.BuildVersion, OS: runtime.GOOS, Arch: runtime.GOARCH}
 	logf := func(f string, a ...any) { fmt.Fprintf(os.Stderr, f+"\n", a...) }
 	logf("takt worker: %s (one job) connecting to %v", j.Machine, j.URLs)
-	err = link.Serve(ctx, cfg, hello, link.ExecHandler(exe, LinkCommands), logf)
+	err = link.Serve(ctx, cfg, hello, Handler(j.Machine), logf)
 	if errors.Is(err, link.ErrRevoked) {
 		logf("takt worker: the job is over")
 		return 0

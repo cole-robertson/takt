@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -153,12 +152,7 @@ func fetchWindowsBinary(ctx context.Context, dst string) error {
 	if err != nil {
 		return err
 	}
-	client := &http.Client{Timeout: 5 * time.Minute, Transport: &http.Transport{
-		TLSClientConfig: link.TLSConfigPinned(cfg.Pin),
-		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			return (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, link.Network(addr), link.ResolveLocal(ctx, addr))
-		},
-	}}
+	client := &http.Client{Timeout: 5 * time.Minute, Transport: link.PinnedTransport(cfg.Pin)}
 	var lastErr error
 	for _, u := range cfg.Addresses() {
 		req, _ := http.NewRequestWithContext(ctx, "GET", strings.TrimRight(u, "/")+"/bin/"+WindowsBinary, nil)
@@ -183,41 +177,4 @@ func fetchWindowsBinary(ctx context.Context, dst string) error {
 		return err
 	}
 	return lastErr
-}
-
-// runWindowsVMCLI is `takt worker windows-vm start` (the spec on stdin) and
-// `takt worker windows-vm stop <job> <attempt>`, which the coordinator runs.
-func runWindowsVMCLI(args []string) int {
-	switch {
-	case len(args) == 1 && args[0] == "start":
-		var spec WinVMStart
-		if err := json.NewDecoder(os.Stdin).Decode(&spec); err != nil {
-			fmt.Fprintln(os.Stderr, "takt worker windows-vm start: the spec on stdin:", err)
-			return 2
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute+WinSetupBudget(spec))
-		defer cancel()
-		started, err := StartWindowsVM(ctx, spec, os.Stdout)
-		raw, _ := json.Marshal(started)
-		fmt.Fprintf(os.Stderr, "%s%s\n", WinVMStartedPrefix, raw)
-		if err != nil {
-			fmt.Fprintln(os.Stderr, "takt worker windows-vm start:", err)
-			var se *WinSetupError
-			if errors.As(err, &se) {
-				if se.Cached {
-					return WinSetupCachedExitCode
-				}
-				return WinSetupExitCode
-			}
-			return 1
-		}
-		return 0
-	case len(args) == 3 && args[0] == "stop":
-		var attempt int
-		fmt.Sscan(args[2], &attempt)
-		StopWindowsVM(args[1], attempt)
-		return 0
-	}
-	fmt.Fprintln(os.Stderr, "usage: takt worker windows-vm <start|stop JOB ATTEMPT>")
-	return 2
 }

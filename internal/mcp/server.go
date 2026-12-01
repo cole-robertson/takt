@@ -22,19 +22,16 @@ type SubmitInput struct {
 	Command      string   `json:"command,omitempty" jsonschema:"Shell command to execute (or give job instead)"`
 	Job          string   `json:"job,omitempty" jsonschema:"A job named in the project's takt.yml (e.g. test), instead of command: runs its command with its needs, size, env and secrets; other arguments given here win"`
 	WorkDir      string   `json:"work_dir,omitempty" jsonschema:"Working directory on the target machine"`
-	Kind         string   `json:"kind,omitempty" jsonschema:"Job kind/name for speed/RAM history and dashboard (e.g. rails-unit, rails-system)"`
-	Name         string   `json:"name,omitempty" jsonschema:"Job name (alias of kind)"`
+	Name         string   `json:"name,omitempty" jsonschema:"Job name for speed/RAM history and the dashboard (e.g. rails-unit, rails-system)"`
 	Cores        int      `json:"cores,omitempty" jsonschema:"CPU cores needed; omit to size from history (1 for a new kind)"`
 	MemMB        int      `json:"mem_mb,omitempty" jsonschema:"RAM needed in MB; omit to size from history (2048 for a new kind)"`
 	GPUMemMB     int      `json:"gpu_mem_mb,omitempty" jsonschema:"GPU VRAM needed in MB"`
 	Features     []string `json:"features,omitempty" jsonschema:"What the job needs, never a machine: e.g. darwin (macOS VM), xcode or ios-simulator, arm64 or amd64, or the GPU capability the job uses: cuda, nvenc, vaapi, vulkan, opengl, rocm or metal (plain gpu means cuda). Leave empty by default: jobs go wherever there is room"`
 	Here         bool     `json:"here,omitempty" jsonschema:"Run on this machine in the working directory as it is. Only for this machine's running services (a dev server you look at, the local database, a browser against the local app) or attached devices; never for tests or builds"`
-	Exclusive    bool     `json:"exclusive,omitempty" jsonschema:"Run alone on the machine (for benchmarks)"`
 	Priority     string   `json:"priority,omitempty" jsonschema:"Priority class: P0 (urgent/ship), P1 (check, default), P2 (explore), or P3 (idle)"`
-	GroupID      string   `json:"group_id,omitempty" jsonschema:"Shared group ID for related jobs"`
-	FailFast     bool     `json:"fail_fast,omitempty" jsonschema:"Cancel sibling jobs in group_id if this job fails"`
+	GroupID      string   `json:"group_id,omitempty" jsonschema:"Shared group ID for related jobs: when one fails, the others are cancelled"`
 	SupersedeKey string   `json:"supersede_key,omitempty" jsonschema:"Cancel older queued/running jobs with the same key"`
-	NoCache      bool     `json:"no_cache,omitempty" jsonschema:"Never attach to an identical job already running"`
+	NoCache      bool     `json:"no_cache,omitempty" jsonschema:"Run afresh: attach to no identical job already running, and run a project's Windows setup again even if it failed before"`
 	TimeoutSec   int      `json:"timeout_sec,omitempty" jsonschema:"Hard timeout in seconds"`
 	Env          []string `json:"env,omitempty" jsonschema:"Plain environment variables (NAME or NAME=VALUE) to forward; secrets stay in [secrets]"`
 	Artifacts    []string `json:"artifacts,omitempty" jsonschema:"Output artifact paths or globs to copy back to work_dir after completion"`
@@ -99,7 +96,7 @@ func sessionLabel(req *mcp.CallToolRequest) string {
 func newServer(client *coord.Client, started *build) *mcp.Server {
 	srv := mcp.NewServer(&mcp.Implementation{
 		Name:    "takt",
-		Version: "0.1.0",
+		Version: model.BuildVersion,
 	}, nil)
 	srv.AddReceivingMiddleware(versionMiddleware(client))
 
@@ -167,7 +164,7 @@ func newServer(client *coord.Client, started *build) *mcp.Server {
 		Name:        "protect",
 		Description: "Attach the calling agent session to its own protected systemd scope in takt-agents.slice (Linux) so runaway jobs in takt-jobs.slice are always OOM-killed before your session. Idempotent no-op if already protected; reports native headroom/watchdog status on macOS and Windows.",
 	}, func(_ context.Context, _ *mcp.CallToolRequest, _ EmptyInput) (*mcp.CallToolResult, any, error) {
-		res, err := protect.ProtectSelf(os.Getppid(), "")
+		res, err := protect.ProtectSelf(os.Getppid())
 		if err != nil {
 			return nil, nil, err
 		}
@@ -308,13 +305,4 @@ func tailLines(s string, n int) string {
 		return s
 	}
 	return fmt.Sprintf("... (%d lines omitted)\n%s", len(lines)-n, strings.Join(lines[len(lines)-n:], "\n"))
-}
-
-func hasFeature(list []string, f string) bool {
-	for _, x := range list {
-		if x == f {
-			return true
-		}
-	}
-	return false
 }

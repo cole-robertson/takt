@@ -6,7 +6,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"os"
 	"os/exec"
 	"runtime"
 	"syscall"
@@ -37,9 +36,9 @@ type memoryStatusEx struct {
 
 var procGetSystemTimes = kernel32.NewProc("GetSystemTimes")
 
-// probeCPUAndLoad measures CPU use over a quarter second (Windows has no
-// load average): the share of idle time GetSystemTimes counts, taken away.
-func probeCPUAndLoad() (float64, float64) {
+// probeCPU measures CPU use over a quarter second: the share of idle time
+// GetSystemTimes counts, taken away.
+func probeCPU() float64 {
 	read := func() (idle, total uint64, ok bool) {
 		var i, k, u windows.Filetime
 		r, _, _ := procGetSystemTimes.Call(uintptr(unsafe.Pointer(&i)), uintptr(unsafe.Pointer(&k)), uintptr(unsafe.Pointer(&u)))
@@ -50,10 +49,10 @@ func probeCPUAndLoad() (float64, float64) {
 	time.Sleep(250 * time.Millisecond)
 	i2, t2, ok2 := read()
 	if !ok1 || !ok2 || t2 <= t1 {
-		return 0, 0
+		return 0
 	}
 	busy := 100 * (1 - float64(i2-i1)/float64(t2-t1))
-	return max(0, min(100, busy)), 0
+	return max(0, min(100, busy))
 }
 
 func probeMemory() (totalMB, availMB int, psi float64) {
@@ -67,35 +66,10 @@ func probeMemory() (totalMB, availMB int, psi float64) {
 	return totalMB, availMB, 0
 }
 
-func probeFreeDiskGB() int {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		home = `C:\`
-	}
-	p, err := windows.UTF16PtrFromString(home)
-	if err != nil {
-		return 0
-	}
-	var free, total, totalFree uint64
-	if err := windows.GetDiskFreeSpaceEx(p, &free, &total, &totalFree); err != nil {
-		return 0
-	}
-	return int(free / (1024 * 1024 * 1024))
-}
-
 func probeFeatures() []string {
-	feats := []string{runtime.GOOS, runtime.GOARCH, "powershell"}
-	bins := map[string]string{
-		"git":    "git", // jobs are checked out with it (nativeWindowsRefusal)
-		"docker": "docker",
-		"go":     "go",
-		"node":   "node",
-		"ruby":   "ruby",
-	}
-	for name, bin := range bins {
-		if _, err := exec.LookPath(bin); err == nil {
-			feats = append(feats, name)
-		}
+	feats := []string{runtime.GOOS, runtime.GOARCH}
+	if _, err := exec.LookPath("git"); err == nil {
+		feats = append(feats, "git") // jobs are checked out with it (nativeWindowsRefusal)
 	}
 	if windowsVMReady() {
 		// and Windows jobs in fresh VMs here, from a project's own image when

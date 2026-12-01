@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"takt.now/takt/internal/model"
 )
 
 // Interactive mode was called Desktop mode and stored as "desktop": a
@@ -15,9 +17,9 @@ func TestAMachineStoredWithDesktopKeepsItsInteractiveSetting(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if _, err := s.db.Exec(`INSERT INTO machines (name, ssh_host, data) VALUES (?, '', ?), (?, '', ?)`,
-		"laptop", `{"name":"laptop","ssh_host":"","os":"linux","laptop":true,"desktop":false}`,
-		"box", `{"name":"box","ssh_host":"","os":"linux","desktop":true}`); err != nil {
+	if _, err := s.db.Exec(`INSERT INTO machines (name, data) VALUES (?, ?), (?, ?)`,
+		"laptop", `{"name":"laptop","os":"linux","laptop":true,"desktop":false}`,
+		"box", `{"name":"box","os":"linux","desktop":true}`); err != nil {
 		t.Fatal(err)
 	}
 	m, _, err := s.GetMachine("laptop")
@@ -46,15 +48,15 @@ func TestEarlyFailuresDontTeachSizing(t *testing.T) {
 	defer s.Close()
 	now := time.Now()
 	for i := 0; i < 3; i++ {
-		_ = s.RecordHistoryFull("spotifast", "full checks", "workstation", 0.2, 40, 0.1, 0.1, "failed", now)
+		_ = s.RecordRun(Run{Project: "spotifast", Kind: "full checks", Machine: "workstation", DurationSec: 0.2, PeakMemMB: 40, AvgCores: 0.1, PeakCores: 0.1, Outcome: "failed", At: now})
 	}
-	_ = s.RecordHistoryFull("spotifast", "full checks", "workstation", 30, 50, 0, 0, "infra", now)
+	_ = s.RecordRun(Run{Project: "spotifast", Kind: "full checks", Machine: "workstation", DurationSec: 30, PeakMemMB: 50, Outcome: "infra", At: now})
 	stats, _ := s.LoadHistoryStats()
 	if h := stats[HistoryKey("full checks", "workstation")]; h.SizeRuns != 0 || h.PeakMemMB != 0 {
 		t.Fatalf("early failures taught sizing: %+v", h)
 	}
-	_ = s.RecordHistoryFull("spotifast", "full checks", "workstation", 600, 14336, 0, 0, "oom", now)
-	_ = s.RecordHistoryFull("spotifast", "full checks", "workstation", 300, 9000, 6, 8, "failed", now)
+	_ = s.RecordRun(Run{Project: "spotifast", Kind: "full checks", Machine: "workstation", DurationSec: 600, PeakMemMB: 14336, Outcome: "oom", At: now})
+	_ = s.RecordRun(Run{Project: "spotifast", Kind: "full checks", Machine: "workstation", DurationSec: 300, PeakMemMB: 9000, AvgCores: 6, PeakCores: 8, Outcome: "failed", At: now})
 	stats, _ = s.LoadHistoryStats()
 	if h := stats[HistoryKey("full checks", "workstation")]; h.SizeRuns != 2 || h.PeakMemMB != 14336 {
 		t.Fatalf("real runs not counted: %+v", h)
@@ -68,9 +70,9 @@ func TestHistoryKeepsTheHighestSidecarPeak(t *testing.T) {
 	}
 	defer s.Close()
 	now := time.Now()
-	_ = s.RecordHistoryRun("cww", "rails test", "gpubox", 120, 3000, 900, 2, 4, "done", now)
-	_ = s.RecordHistoryRun("cww", "rails test", "gpubox", 130, 3100, 1400, 2, 4, "done", now)
-	_ = s.RecordHistoryRun("cww", "rails test", "gpubox", 2, 100, 5000, 0, 0, "failed", now) // too short to teach sizing
+	_ = s.RecordRun(Run{Project: "cww", Kind: "rails test", Machine: "gpubox", DurationSec: 120, PeakMemMB: 3000, SidecarPeakMB: 900, AvgCores: 2, PeakCores: 4, Outcome: "done", At: now})
+	_ = s.RecordRun(Run{Project: "cww", Kind: "rails test", Machine: "gpubox", DurationSec: 130, PeakMemMB: 3100, SidecarPeakMB: 1400, AvgCores: 2, PeakCores: 4, Outcome: "done", At: now})
+	_ = s.RecordRun(Run{Project: "cww", Kind: "rails test", Machine: "gpubox", DurationSec: 2, PeakMemMB: 100, SidecarPeakMB: 5000, Outcome: "failed", At: now}) // too short to teach sizing
 	h, _ := s.LoadHistoryStats()
 	if got := h[HistoryKey("rails test", "gpubox")].SidecarPeakMB; got != 1400 {
 		t.Fatalf("sidecar peak = %d, want 1400", got)
@@ -84,13 +86,55 @@ func TestHistorySizesCoresByAverageAndDropsImpossibleSamples(t *testing.T) {
 	}
 	defer s.Close()
 	now := time.Now()
-	_ = s.RecordHistoryRun("cww", "lint", "local", 120, 3000, 0, 1.5, 18.4, "done", now)
-	_ = s.RecordHistoryRun("cww", "lint", "local", 120, 3000, 0, 122212.8, 122212.8, "done", now)
+	_ = s.RecordRun(Run{Project: "cww", Kind: "lint", Machine: "local", DurationSec: 120, PeakMemMB: 3000, AvgCores: 1.5, PeakCores: 18.4, Outcome: "done", At: now})
+	_ = s.RecordRun(Run{Project: "cww", Kind: "lint", Machine: "local", DurationSec: 120, PeakMemMB: 3000, AvgCores: 122212.8, PeakCores: 122212.8, Outcome: "done", At: now})
 	h, err := s.LoadHistoryStats()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := h["lint\x00local"].P95AvgCores; got != 1.5 {
 		t.Fatalf("p95 average cores %.1f, want 1.5", got)
+	}
+}
+
+// Old finished jobs go, with all but the latest runs of each job's
+// history; jobs still queued or running and recent ones stay.
+func TestPruneKeepsWhatIsRecentOrUnfinished(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "takt.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	now := time.Now()
+	old := now.Add(-40 * 24 * time.Hour)
+	for _, j := range []model.Job{
+		{ID: "old", State: model.StateDone, CreatedAt: old, EndedAt: old},
+		{ID: "recent", State: model.StateFailed, CreatedAt: now, EndedAt: now},
+		{ID: "queued", State: model.StateQueued, CreatedAt: old},
+	} {
+		if err := s.SaveJob(j); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 0; i < HistoryRunsKept+5; i++ {
+		_ = s.RecordRun(Run{Project: "p", Kind: "k", Machine: "m", DurationSec: 1, PeakMemMB: 100, AvgCores: 1, PeakCores: 1, Outcome: "done", At: now.Add(time.Duration(i) * time.Second)})
+	}
+	ids, err := s.Prune(now.Add(-30 * 24 * time.Hour))
+	if err != nil || strings.Join(ids, ",") != "old" {
+		t.Fatalf("pruned %v %v", ids, err)
+	}
+	for id, want := range map[string]bool{"old": false, "recent": true, "queued": true} {
+		if _, ok, _ := s.GetJob(id); ok != want {
+			t.Errorf("%s kept=%v, want %v", id, ok, want)
+		}
+	}
+	var n int
+	_ = s.db.QueryRow(`SELECT COUNT(*) FROM job_history`).Scan(&n)
+	if n != HistoryRunsKept {
+		t.Fatalf("history rows %d, want %d", n, HistoryRunsKept)
+	}
+	ended, err := s.ListJobsEndedSince(now.Add(-time.Hour), model.StateDone, model.StateFailed)
+	if err != nil || len(ended) != 1 || ended[0].ID != "recent" {
+		t.Fatalf("ended since: %+v %v", ended, err)
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"takt.now/takt/internal/gitship"
+	"takt.now/takt/internal/paths"
 )
 
 // runWindowsRunCLI is `takt worker windows-run [--cores N] [--mem MB]
@@ -86,7 +87,7 @@ func runWindowsRunCLI(args []string) int {
 	}
 	fmt.Fprintf(os.Stderr, "takt: exit %d after %.0fs (VM start and copy %.0fs, command %.0fs)%s\n",
 		res.ExitCode, time.Since(start).Seconds(), res.PrepareSec, res.RunSec, why)
-	checkout := filepath.Join(gitship.WorkerCacheDir(), "worktrees", req.RepoID, req.JobID)
+	checkout := filepath.Join(paths.CacheDir(), "worktrees", req.RepoID, req.JobID)
 	if len(req.Artifacts) > 0 {
 		fmt.Fprintf(os.Stderr, "takt: artifacts land in %s\n", checkout)
 	} else {

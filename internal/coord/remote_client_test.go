@@ -55,7 +55,9 @@ func remoteFleet(t *testing.T) (*Coordinator, link.WorkerConfig) {
 }
 
 func TestAnotherMachineSubmitsWaitsReadsLogsAndCancelsOverHTTPS(t *testing.T) {
-	_, cfg := remoteFleet(t)
+	hostJobs(t)
+	c, cfg := remoteFleet(t)
+	linkWorker(t, c, "workstation", true)
 	cl := NewRemoteClient(cfg)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -83,9 +85,6 @@ func TestAnotherMachineSubmitsWaitsReadsLogsAndCancelsOverHTTPS(t *testing.T) {
 	if err != nil || done.State != model.StateDone {
 		t.Fatalf("wait: %v %+v", err, done)
 	}
-	if got, _ := cl.GetJob(ctx, j.ID); got.ID != j.ID {
-		t.Fatalf("get job: %+v", got)
-	}
 	var logs strings.Builder
 	if err := cl.StreamLogs(ctx, j.ID, &logs); err != nil {
 		t.Fatalf("logs: %v", err)
@@ -99,7 +98,7 @@ func TestAnotherMachineSubmitsWaitsReadsLogsAndCancelsOverHTTPS(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i := 0; i < 200; i++ {
-		if cur, _ := cl.GetJob(ctx, long.ID); cur.State == model.StateRunning {
+		if cur, _, _ := c.store.GetJob(long.ID); cur.State == model.StateRunning {
 			break
 		}
 		time.Sleep(25 * time.Millisecond)
@@ -160,7 +159,7 @@ func TestHereFromAnotherMachineIsPinnedToIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if j.Submitter != "gpubox" || !slices.Contains(j.Needs.Features, "on:gpubox") || slices.Contains(j.Needs.Features, "local") {
+	if j.Submitter != "gpubox" || !slices.Contains(j.Needs.Features, "on:gpubox") {
 		t.Fatalf("a --here job from gpubox: submitter %q features %v", j.Submitter, j.Needs.Features)
 	}
 	// gpubox has no live worker here, so the job waits for it, never moving
@@ -180,19 +179,22 @@ func TestHereFromAnotherMachineIsPinnedToIt(t *testing.T) {
 		}
 	}
 	if !found {
-		got, _ := cl.GetJob(ctx, j.ID)
+		got, _, _ := c.store.GetJob(j.ID)
 		t.Fatalf("the --here job left the queue: %+v", got)
 	}
 
 	// Over the coordinator's own socket, --here is the coordinator's machine.
 	local := model.Job{Here: true}
-	if err := placeByNeeds(&local); err != nil || !slices.Equal(local.Needs.Features, []string{"local"}) {
+	if err := placeByNeeds(&local, "workstation"); err != nil || !slices.Equal(local.Needs.Features, []string{"on:workstation"}) {
 		t.Fatalf("socket --here: %v %v", err, local.Needs.Features)
 	}
 	_ = c
 }
 
 func TestSnapshotsShipFromAnotherMachineAsBundles(t *testing.T) {
+	// Git's automatic maintenance after a fetch runs detached and would
+	// still be writing in the coordinator's repository when the test ends.
+	t.Setenv("GIT_CONFIG_PARAMETERS", "'gc.auto=0' 'maintenance.auto=false'")
 	c, cfg := remoteFleet(t)
 	cl := NewRemoteClient(cfg)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -268,7 +270,7 @@ func TestADroppedWaitFromAnotherMachineDoesntCancelItsQueuedJob(t *testing.T) {
 	_, _ = cl.Wait(wctx, j.ID)
 	wcancel()
 	time.Sleep(300 * time.Millisecond)
-	if got, _ := cl.GetJob(ctx, j.ID); got.State != model.StateQueued {
+	if got, _, _ := c.store.GetJob(j.ID); got.State != model.StateQueued {
 		t.Fatalf("a network blip cancelled the job: %+v", got)
 	}
 	c.mu.Lock()
@@ -281,7 +283,7 @@ func TestADroppedWaitFromAnotherMachineDoesntCancelItsQueuedJob(t *testing.T) {
 
 func TestAMachineThatNeverJoinedSaysSo(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setHome(t, home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 	t.Setenv("XDG_STATE_HOME", "")
 	t.Setenv("TAKT_STATE_DIR", "")
@@ -293,8 +295,9 @@ func TestAMachineThatNeverJoinedSaysSo(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 	// Joined: the worker's config makes it a remote client.
-	_ = os.MkdirAll(filepath.Join(home, ".config", "takt"), 0o700)
-	_ = os.WriteFile(filepath.Join(home, ".config", "takt", "worker.json"), []byte(`{"url":"https://workstation.local:7743","token":"tkj_x","pin":"sha256//x","name":"gpubox"}`), 0o600)
+	config, _ := os.UserConfigDir() // where the worker keeps its config
+	_ = os.MkdirAll(filepath.Join(config, "takt"), 0o700)
+	_ = os.WriteFile(filepath.Join(config, "takt", "worker.json"), []byte(`{"url":"https://workstation.local:7743","token":"tkj_x","pin":"sha256//x","name":"gpubox"}`), 0o600)
 	if !NewClient("").Remote() {
 		t.Fatal("a joined machine didn't use HTTPS")
 	}

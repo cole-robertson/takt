@@ -15,17 +15,16 @@ import (
 
 var procSetSuspendState = windows.NewLazySystemDLL("powrprof.dll").NewProc("SetSuspendState")
 
-// startSuspend starts `takt worker sleep --now` on its own, out of the
-// worker's Job Object where it may, and returns: SetSuspendState doesn't
-// return until the machine wakes, and the coordinator must hear back first.
-func startSuspend() int {
+// startSuspend starts `takt worker sleep` on its own, out of the worker's
+// Job Object where it may, and returns: SetSuspendState doesn't return
+// until the machine wakes, and the coordinator must hear back first.
+func startSuspend() error {
 	exe, err := workerExecutable()
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "takt worker sleep:", err)
-		return 1
+		return err
 	}
 	start := func(flags uint32) error {
-		cmd := exec.Command(exe, "worker", "sleep", "--now")
+		cmd := exec.Command(exe, "worker", "sleep")
 		cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: flags}
 		if err := cmd.Start(); err != nil {
 			return err
@@ -33,13 +32,9 @@ func startSuspend() int {
 		return cmd.Process.Release()
 	}
 	if err := start(createNewProcessGroup | createNoWindow | createBreakawayFromJob); err != nil {
-		if err := start(createNewProcessGroup | createNoWindow); err != nil {
-			fmt.Fprintln(os.Stderr, "takt worker sleep:", err)
-			return 1
-		}
+		return start(createNewProcessGroup | createNoWindow)
 	}
-	fmt.Println("going to sleep")
-	return 0
+	return nil
 }
 
 // suspendNow puts the machine to sleep two seconds from now: S3 where it

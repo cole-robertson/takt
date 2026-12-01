@@ -177,48 +177,6 @@ func TestEmptyTaktYMLIsNoConfig(t *testing.T) {
 	}
 }
 
-// Projects with only a takt.toml (Chat with Work, RubyLLM, fastframe,
-// ZapFast) read exactly as before; one that adds a takt.yml beside it gets
-// takt.yml's keys first and takt.toml's for the rest.
-func TestTaktTOMLAloneAndBesideTaktYML(t *testing.T) {
-	toml := "dockerfile = \"ci.Dockerfile\"\n[prepare]\ncommand = \"bin/setup\"\n[secrets]\nMASTER = { from_file = \"config/master.key\" }\nTOKEN = { from_env = \"OLD_TOKEN\" }\n"
-	dir := writeFiles(t, map[string]string{"takt.toml": toml, "ci.Dockerfile": "FROM alpine\n"})
-	cfg, _, err := FindAndLoad(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cfg.Dockerfile != "ci.Dockerfile" || cfg.Prepare.Command != "bin/setup" || len(cfg.Secrets) != 2 || len(cfg.Jobs) != 0 {
-		t.Fatalf("takt.toml alone: %+v", cfg)
-	}
-
-	dir = writeFiles(t, map[string]string{"takt.toml": toml, "ci.Dockerfile": "FROM alpine\n", "takt.yml": `
-secrets:
-  TOKEN: $NEW_TOKEN
-jobs:
-  test: bin/rails test
-`})
-	cfg, _, err = FindAndLoad(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cfg.Dockerfile != "ci.Dockerfile" || cfg.Prepare.Command != "bin/setup" {
-		t.Fatalf("takt.toml's image and prepare should fill in: %+v", cfg)
-	}
-	if cfg.Secrets["TOKEN"].Value != "$NEW_TOKEN" || cfg.Secrets["MASTER"].FromFile != "config/master.key" {
-		t.Fatalf("secrets %+v", cfg.Secrets)
-	}
-	if !reflect.DeepEqual(cfg.Files, []string{"takt.yml", "takt.toml"}) {
-		t.Fatalf("files %v", cfg.Files)
-	}
-
-	// takt.yml's image replaces takt.toml's dockerfile as one choice.
-	dir = writeFiles(t, map[string]string{"takt.toml": toml, "ci.Dockerfile": "FROM alpine\n", "takt.yml": "image: ruby:3.4\n"})
-	cfg, _, _ = FindAndLoad(dir)
-	if cfg.Image != "ruby:3.4" || cfg.Dockerfile != "" {
-		t.Fatalf("image %q dockerfile %q", cfg.Image, cfg.Dockerfile)
-	}
-}
-
 func TestResolveSecretsExpandsLikeDotenv(t *testing.T) {
 	dir := writeFiles(t, map[string]string{"key.txt": "from-a-file\n"})
 	t.Setenv("TAKT_TEST_TOKEN", "tok-1")
@@ -269,7 +227,6 @@ func TestApplyNamedJobFlagsWin(t *testing.T) {
 
 // windows: says what a project's Windows jobs need: a PowerShell setup
 // script, kept as written (one step a line), and variables for its jobs.
-// takt.toml has no such key: a [windows] table there is an unknown key.
 func TestLoadYAMLWindows(t *testing.T) {
 	dir := writeFiles(t, map[string]string{"takt.yml": `
 windows:
@@ -306,11 +263,5 @@ windows:
 		if _, _, err := FindAndLoad(dir); err == nil || !strings.Contains(err.Error(), wantErr) {
 			t.Errorf("%q:\n got %v\nwant %q", body, err, wantErr)
 		}
-	}
-
-	dir = writeFiles(t, map[string]string{"takt.toml": "[windows]\nsetup = \"winget install x\"\n"})
-	cfg, _, err = FindAndLoad(dir)
-	if err != nil || cfg.Windows.Declared() || len(cfg.Unknown) == 0 {
-		t.Fatalf("takt.toml windows: %+v %v", cfg, err)
 	}
 }

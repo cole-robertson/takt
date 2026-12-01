@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Builds takt for every OS and architecture Takt ships to, each in its own
+# directory with what its archive holds: DIR/takt_<version>_<os>_<arch>/.
+#   script/release-build <version> <dir>
+# Windows directories also get takt-worker.exe, the windowed build the
+# worker's Scheduled Task runs (signed beside takt.exe in a release).
+set -euo pipefail
+cd "$(dirname "$0")/.."
+version=${1:?version}
+out=${2:?output dir}
+ldflags="-s -w -X takt.now/takt/internal/model.BuildVersion=${version}"
+
+for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do
+  os=${target%/*} arch=${target#*/}
+  dir="$out/takt_${version}_${os}_${arch}"
+  mkdir -p "$dir"
+  cp README.md LICENSE "$dir/"
+  if [ "$os" = windows ]; then
+    GOOS=$os GOARCH=$arch CGO_ENABLED=0 go build -trimpath -ldflags "$ldflags" -o "$dir/takt.exe" ./cmd/takt
+    GOOS=$os GOARCH=$arch CGO_ENABLED=0 go build -trimpath -ldflags "$ldflags -H windowsgui" -o "$dir/takt-worker.exe" ./cmd/takt
+  else
+    GOOS=$os GOARCH=$arch CGO_ENABLED=0 go build -trimpath -ldflags "$ldflags" -o "$dir/takt" ./cmd/takt
+  fi
+  if [ "$os" = linux ]; then
+    mkdir -p "$dir/packaging/systemd"
+    cp packaging/systemd/* "$dir/packaging/systemd/"
+  fi
+done

@@ -80,7 +80,7 @@ func WindowsWait(machines []model.Machine, j model.Job, features []string) (stri
 	}
 	if asksNative(features) {
 		for _, m := range machines {
-			if NativeWindows(m) && m.Link {
+			if NativeWindows(m) {
 				return "", false
 			}
 		}
@@ -88,12 +88,12 @@ func WindowsWait(machines []model.Machine, j model.Job, features []string) (stri
 	}
 	vmOnly := j.WindowsDeclared() || slices.Contains(features, "windows-vm")
 	for _, m := range machines {
-		if m.HasFeature("windows-vm") || (!vmOnly && NativeWindows(m) && m.Link) {
+		if m.HasFeature("windows-vm") || (!vmOnly && NativeWindows(m)) {
 			return "", false // the usual reasons say why it waits for them
 		}
 	}
 	if !slices.ContainsFunc(machines, model.Machine.WindowsVMsOn) {
-		if vmOnly && slices.ContainsFunc(machines, func(m model.Machine) bool { return NativeWindows(m) && m.Link }) {
+		if vmOnly && slices.ContainsFunc(machines, func(m model.Machine) bool { return NativeWindows(m) }) {
 			return WindowsVMsOff + "; " + WindowsVMsOnlyNote, true
 		}
 		return WindowsVMsOff, true

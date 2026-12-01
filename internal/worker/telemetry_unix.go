@@ -10,7 +10,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"takt.now/takt/internal/model"
@@ -22,11 +21,12 @@ func probeTelemetry(memTotalMB, memAvailMB int, gpus []model.GPU) *model.Machine
 	now := time.Now().UnixMilli()
 
 	counterMu.Lock()
-	prev := loadCounters()
+	prev := lastCounters
 	cur := probeCounters{Timestamp: now}
 	dtSec := float64(now-prev.Timestamp) / 1000.0
 	validDelta := prev.Timestamp > 0 && dtSec >= 0.2 && dtSec <= 60.0
 
+	ps, _ := psSnapshot() // once a probe: CPU on macOS, and the top processes
 	if runtime.GOOS == "linux" {
 		probeLinuxCPU(t, &cur, prev, validDelta)
 		probeLinuxLoadUptime(t)
@@ -34,29 +34,17 @@ func probeTelemetry(memTotalMB, memAvailMB int, gpus []model.GPU) *model.Machine
 		probeLinuxDiskNet(t, &cur, prev, validDelta, dtSec)
 		probeLinuxSensors(t, gpus)
 	} else if runtime.GOOS == "darwin" {
-		probeDarwinCPUAndLoad(t)
+		probeDarwinCPUAndLoad(t, ps)
 		probeDarwinMem(t, memTotalMB, memAvailMB)
 		probeDarwinDiskNet(t, &cur, prev, validDelta, dtSec)
 	}
 
-	saveCounters(cur)
+	lastCounters = cur
 	counterMu.Unlock()
 
-	t.DiskTotalGB = probeTotalDiskGB()
-	t.TopCPU, t.TopMem = probeTopProcesses(runtime.NumCPU())
+	_, t.DiskTotalGB = homeDiskGB()
+	t.TopCPU = topProcesses(ps, runtime.NumCPU())
 	return t
-}
-
-func probeTotalDiskGB() int {
-	var st syscall.Statfs_t
-	home, err := os.UserHomeDir()
-	if err != nil {
-		home = "/"
-	}
-	if err := syscall.Statfs(home, &st); err != nil {
-		return 0
-	}
-	return int((uint64(st.Blocks) * uint64(st.Bsize)) / (1024 * 1024 * 1024))
 }
 
 func probeLinuxCPU(t *model.MachineTelemetry, cur *probeCounters, prev probeCounters, validDelta bool) {
@@ -320,7 +308,7 @@ func probeLinuxSensors(t *model.MachineTelemetry, gpus []model.GPU) {
 	t.Sensors = append(t.Sensors, fans...)
 }
 
-func probeDarwinCPUAndLoad(t *model.MachineTelemetry) {
+func probeDarwinCPUAndLoad(t *model.MachineTelemetry, ps []psRow) {
 	if l1, l5, l15, ok := sysctlLoadAvg(); ok {
 		t.Load1 = math.Round(l1*100) / 100
 		t.Load5 = math.Round(l5*100) / 100
@@ -329,9 +317,9 @@ func probeDarwinCPUAndLoad(t *model.MachineTelemetry) {
 	if boot, ok := sysctlBootTime(); ok {
 		t.UptimeSec = time.Now().Unix() - boot.Unix()
 	}
-	if rows, err := psSnapshot(); err == nil {
+	if len(ps) > 0 {
 		var sum float64
-		for _, r := range rows {
+		for _, r := range ps {
 			sum += r.CPUPct
 		}
 		if cores := float64(runtime.NumCPU()); cores > 0 {
@@ -361,13 +349,13 @@ func probeDarwinMem(t *model.MachineTelemetry, memTotalMB, memAvailMB int) {
 }
 
 func probeDarwinDiskNet(t *model.MachineTelemetry, cur *probeCounters, prev probeCounters, validDelta bool, dtSec float64) {
-	if out, err := liveOutput("ioreg", ioregDiskArgs...); err == nil {
+	if out, err := output("ioreg", ioregDiskArgs...); err == nil {
 		if r, w, ok := parseIORegBlockStorage(string(out)); ok {
 			cur.DiskReadB, cur.DiskWriteB = r, w
 			diskRates(t, *cur, prev, validDelta, dtSec)
 		}
 	}
-	if out, err := liveOutput("netstat", "-ibn"); err == nil {
+	if out, err := output("netstat", "-ibn"); err == nil {
 		var rx, tx uint64
 		seen := map[string]bool{}
 		for _, line := range strings.Split(string(out), "\n")[1:] {
@@ -391,11 +379,8 @@ func probeDarwinDiskNet(t *model.MachineTelemetry, cur *probeCounters, prev prob
 	}
 }
 
-func probeTopProcesses(cores int) (topCPU, topMem []model.ProcStat) {
-	rows, err := psSnapshot()
-	if err != nil {
-		return nil, nil
-	}
+// topProcesses groups ps rows by name and keeps the five busiest.
+func topProcesses(rows []psRow, cores int) (top []model.ProcStat) {
 	if cores <= 0 {
 		cores = 1
 	}
@@ -431,14 +416,8 @@ func probeTopProcesses(cores int) (topCPU, topMem []model.ProcStat) {
 	sort.Slice(all, func(i, j int) bool { return all[i].CPUPct > all[j].CPUPct })
 	for i := 0; i < len(all) && i < 5; i++ {
 		if all[i].CPUPct >= 0.2 {
-			topCPU = append(topCPU, all[i])
+			top = append(top, all[i])
 		}
 	}
-	sort.Slice(all, func(i, j int) bool { return all[i].MemMB > all[j].MemMB })
-	for i := 0; i < len(all) && i < 5; i++ {
-		if all[i].MemMB > 0 {
-			topMem = append(topMem, all[i])
-		}
-	}
-	return topCPU, topMem
+	return top
 }

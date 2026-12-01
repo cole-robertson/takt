@@ -1,7 +1,0 @@
-#!/usr/bin/env bash
-# Renders a short 3-second test MP4 video to renders/demo.mp4 using ffmpeg.
-set -euo pipefail
-mkdir -p renders
-ffmpeg -y -f lavfi -i testsrc=duration=3:size=1280x720:rate=30 \
-  -c:v libx264 -pix_fmt yuv420p -movflags +faststart renders/demo.mp4 >/dev/null 2>&1
-ls -lh renders/demo.mp4

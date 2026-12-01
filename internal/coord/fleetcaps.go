@@ -373,7 +373,7 @@ func fleetCapability(machines []model.Machine, j model.Job) FleetCapability {
 
 // sizeFor raises fc's most to what m gives one job like j.
 func sizeFor(fc *FleetCapability, m model.Machine, j model.Job) {
-	cores := m.EffectiveCores()
+	cores := m.Cores
 	mem := m.MemTotalMB - sched.SystemReserveMB(m)
 	if sched.InDockerVM(m, j) {
 		if m.Docker.CPUs > 0 {
@@ -580,7 +580,7 @@ func settingWait(machines []model.Machine, j model.Job, n model.Needs) (string, 
 // on the machine that submitted it, and that machine lacks something the job
 // asks for (seen: a --here job asking for powershell, sent from Linux).
 func refuseImpossibleHere(machines []model.Machine, j model.Job, asked []string) string {
-	where := "local"
+	where := ""
 	for _, f := range j.Needs.Features {
 		if name, ok := strings.CutPrefix(f, "on:"); ok {
 			where = name

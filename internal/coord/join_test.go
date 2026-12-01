@@ -79,7 +79,7 @@ func TestOnlyAJoinedTokenCanSayGoodbye(t *testing.T) {
 }
 
 func TestCanaryBuildsAreServedWithTheirVersion(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setHome(t, t.TempDir())
 	c, err := New(Config{StateDir: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
@@ -104,7 +104,7 @@ func TestCanaryBuildsAreServedWithTheirVersion(t *testing.T) {
 }
 
 func TestAFreshCoordinatorServesItsOwnBinaryToMachinesLikeIt(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setHome(t, t.TempDir())
 	c, err := New(Config{StateDir: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
@@ -117,7 +117,7 @@ func TestAFreshCoordinatorServesItsOwnBinaryToMachinesLikeIt(t *testing.T) {
 		c.serveBinary(rec, req)
 		return rec
 	}
-	own := "takt-" + runtime.GOOS + "-" + runtime.GOARCH
+	own := "takt-" + runtime.GOOS + "-" + runtime.GOARCH + exeSuffix()
 	self, _ := os.Executable()
 	want, _ := os.ReadFile(self)
 	if rec := get(own); rec.Code != 200 || rec.Body.Len() != len(want) {

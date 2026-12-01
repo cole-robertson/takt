@@ -39,21 +39,7 @@ func macVMReady() bool {
 }
 
 func macImagePulled(image string) bool {
-	if runtime.GOOS != "darwin" || tartBin() == "" {
-		return false
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	out, err := tart(ctx, "list", "--source", "oci", "--quiet")
-	if err != nil {
-		return false
-	}
-	for _, l := range strings.Fields(out) {
-		if l == image || strings.HasPrefix(l, strings.TrimSuffix(image, ":latest")+"@") {
-			return true
-		}
-	}
-	return false
+	return runtime.GOOS == "darwin" && tartHas(tartList("oci"), image)
 }
 
 // macImageFor picks the image a job runs in: Xcode's when it asks for
@@ -72,7 +58,7 @@ func macImageFor(features []string) string {
 
 // runInMacVM runs a job's prepare step and command in a fresh macOS VM.
 func runInMacVM(ctx context.Context, req ExecRequest, checkout string, out io.Writer) ExecResult {
-	vm := fmt.Sprintf("takt-%s-r%d", sanitizeUnit(req.JobID), req.Attempt)
+	vm := "takt-" + AttemptKey(req.JobID, req.Attempt)
 	start := time.Now()
 	_, _ = tart(context.Background(), "delete", vm) // left by an earlier try of this attempt
 	image := macImageFor(req.Features)
@@ -185,17 +171,12 @@ var ReapMacVMs = func(reapable func(job string) bool) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	out, err := tart(ctx, "list", "--source", "local", "--quiet")
-	if err != nil {
-		return
-	}
-	for _, name := range strings.Fields(out) {
+	for name := range tartList("local") {
 		rest, ok := strings.CutPrefix(name, "takt-")
 		if !ok {
 			continue
 		}
-		i := strings.LastIndex(rest, "-r")
-		if i <= 0 || !reapable(rest[:i]) {
+		if job, _, ok := splitAttemptKey(rest); !ok || !reapable(job) {
 			continue
 		}
 		_, _ = tart(ctx, "stop", name)

@@ -43,7 +43,7 @@ func TestAWindowsHostRunsDeclaredJobsInVMs(t *testing.T) {
 	}
 	for _, j := range []model.Job{plain, declared, vmAsk, native} {
 		if !MachineFitsStatic(laptop, j, j.Needs, now) {
-			t.Fatalf("%s refused: %s", j.ID, ExplainRefusal(laptop, MachineUsage{}, j, j.Needs, now))
+			t.Fatalf("%s refused: %s", j.ID, Refuse(laptop, Usage{}, j, j.Needs, now).String())
 		}
 	}
 	acts := Plan(Snapshot{Now: now, Machines: []model.Machine{laptop}, Queued: []model.Job{declared}})
@@ -56,7 +56,7 @@ func TestAWindowsHostRunsDeclaredJobsInVMs(t *testing.T) {
 	noGit := laptop
 	noGit.Features = []string{"windows", "amd64", "powershell", "windows-vm", model.WindowsSetupFeature}
 	if !MachineFitsStatic(noGit, declared, declared.Needs, now) {
-		t.Fatalf("a VM job needs the host's Git: %s", ExplainRefusal(noGit, MachineUsage{}, declared, declared.Needs, now))
+		t.Fatalf("a VM job needs the host's Git: %s", Refuse(noGit, Usage{}, declared, declared.Needs, now).String())
 	}
 	if MachineFitsStatic(noGit, plain, plain.Needs, now) {
 		t.Fatal("a native job placed without Git for Windows")
@@ -67,12 +67,12 @@ func TestAWindowsHostRunsDeclaredJobsInVMs(t *testing.T) {
 	if MachineFitsStatic(off, declared, declared.Needs, now) {
 		t.Fatal("a declared job placed on a Windows machine without Windows VMs")
 	}
-	if why := ExplainRefusal(off, MachineUsage{}, declared, declared.Needs, now); !strings.Contains(why, "Windows VMs are off") {
+	if why := Refuse(off, Usage{}, declared, declared.Needs, now).String(); !strings.Contains(why, "Windows VMs are off") {
 		t.Fatalf("%q", why)
 	}
 
 	// Two VMs at most, as on a KVM host; native jobs aren't held to it.
-	full := usage{jobs: 2, winJobs: 2, cores: 4, memMB: 8192}
+	full := Usage{Jobs: 2, WinJobs: 2, Cores: 4, MemMB: 8192}
 	if MachineFitsNow(laptop, full, declared, declared.Needs, now) {
 		t.Fatal("a third Windows VM started on a Windows machine")
 	}

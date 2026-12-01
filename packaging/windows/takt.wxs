@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Takt's Windows Installer package (WiX Toolset 5), built from a release's
+  Windows directory by msi.ps1 (native-packages runs it on every tag):
+
+    powershell -File packaging\windows\msi.ps1 PAYLOAD dist\takt.msi 1.2.3
+
+  It needs no administrator rights: takt.exe and takt-worker.exe go to
+  %LOCALAPPDATA%\takt\bin, which goes on the user's PATH, where the install
+  line puts them too. An update replaces them; uninstalling removes them
+  and the PATH entry. Takt's state and cache live elsewhere and stay.
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package
+    Name="Takt"
+    Manufacturer="Carmine Paolino"
+    Version="$(Version)"
+    UpgradeCode="{188BF189-1845-443E-8B79-B4BE94E032FA}"
+    Scope="perUser"
+    Language="1033">
+    <MajorUpgrade DowngradeErrorMessage="A newer Takt is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="TaktFolder" Name="takt">
+        <Directory Id="INSTALLFOLDER" Name="bin">
+          <!-- A per-user component keeps its place by a registry value. -->
+          <Component Id="Takt" Guid="{6F4B6E0B-2C1D-4E0A-9B1C-0D3E5A7C9F21}">
+            <File Id="TaktExe" Source="$(Payload)\takt.exe" />
+            <File Id="TaktWorkerExe" Source="$(Payload)\takt-worker.exe" />
+            <File Id="License" Source="$(Payload)\LICENSE" />
+            <File Id="Readme" Source="$(Payload)\README.md" />
+            <Environment Id="Path" Name="PATH" Value="[INSTALLFOLDER]" Part="last" Action="set" System="no" Permanent="no" />
+            <RegistryValue Root="HKCU" Key="Software\Takt" Name="InstallFolder" Type="string" Value="[INSTALLFOLDER]" KeyPath="yes" />
+            <RemoveFolder Id="RemoveBin" Directory="INSTALLFOLDER" On="uninstall" />
+            <RemoveFolder Id="RemoveTakt" Directory="TaktFolder" On="uninstall" />
+          </Component>
+        </Directory>
+      </Directory>
+    </StandardDirectory>
+
+    <Feature Id="Takt">
+      <ComponentRef Id="Takt" />
+    </Feature>
+  </Package>
+</Wix>

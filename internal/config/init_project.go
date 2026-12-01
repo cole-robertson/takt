@@ -37,10 +37,8 @@ jobs:
 // WriteStub writes a commented takt.yml at repoRoot when the project has
 // none, and says whether it did.
 func WriteStub(repoRoot string) (bool, error) {
-	for _, n := range yamlNames {
-		if isFile(filepath.Join(repoRoot, n)) {
-			return false, nil
-		}
+	if isFile(filepath.Join(repoRoot, "takt.yml")) {
+		return false, nil
 	}
 	if err := os.WriteFile(filepath.Join(repoRoot, "takt.yml"), []byte(stub), 0o644); err != nil {
 		return false, err

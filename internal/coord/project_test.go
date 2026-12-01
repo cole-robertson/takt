@@ -6,8 +6,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"takt.now/takt/internal/gitship"
 	"testing"
+
+	"takt.now/takt/internal/gitship"
 
 	"takt.now/takt/internal/model"
 )
@@ -45,10 +46,9 @@ func TestShipProjectPicksContainerMacVMOrHere(t *testing.T) {
 		{"no image runs here", map[string]string{"README": "x"}, nil, false, true},
 		{"darwin runs in a macOS VM", map[string]string{"Dockerfile": "FROM alpine\n"}, []string{"darwin"}, false, false},
 		{"darwin without an image still ships", map[string]string{"README": "x"}, []string{"xcode"}, false, false},
-		{"takt.toml requires is ignored", map[string]string{"Dockerfile": "FROM alpine\n", "takt.toml": "requires = [\"cargo\"]\n"}, nil, true, false},
-		{"[prepare] runs in the image", map[string]string{"Dockerfile": "FROM alpine\n", "takt.toml": "[prepare]\ncommand = \"bundle install\"\ninputs = [\"Gemfile.lock\"]\n"}, nil, true, false},
-		{"takt.toml dockerfile line wins", map[string]string{"ci.Dockerfile": "FROM alpine\n", "takt.toml": "dockerfile = \"ci.Dockerfile\"\nrequires = [\"cargo\"]\n"}, nil, true, false},
-		{"devcontainer wins", map[string]string{".devcontainer/devcontainer.json": `{"image": "alpine"}`, "takt.toml": "[prepare]\ncommand = \"x\"\n"}, nil, true, false},
+		{"prepare runs in the image", map[string]string{"Dockerfile": "FROM alpine\n", "takt.yml": "prepare: bundle install\n"}, nil, true, false},
+		{"takt.yml's Dockerfile wins", map[string]string{"ci.Dockerfile": "FROM alpine\n", "takt.yml": "image: ci.Dockerfile\n"}, nil, true, false},
+		{"devcontainer wins", map[string]string{".devcontainer/devcontainer.json": `{"image": "alpine"}`, "takt.yml": "prepare: x\n"}, nil, true, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -84,7 +84,7 @@ func TestShipProjectOutsideGitRunsHere(t *testing.T) {
 // project's Linux image, without the project's POSIX prepare step, and
 // never --here on whatever machine submitted it.
 func TestShipProjectSendsWindowsJobsToAVM(t *testing.T) {
-	dir := gitRepo(t, map[string]string{"Dockerfile": "FROM alpine\n", "takt.toml": "[prepare]\ncommand = \"bundle install\"\n"})
+	dir := gitRepo(t, map[string]string{"Dockerfile": "FROM alpine\n", "takt.yml": "prepare: bundle install\n"})
 	j := model.Job{Command: "cmd /c ver", WorkDir: dir, Needs: model.Needs{Features: []string{"windows"}}}
 	if _, err := ShipProject(context.Background(), NewClient(t.TempDir()), nil, &j); err != nil {
 		t.Fatal(err)
@@ -99,7 +99,7 @@ func TestShipProjectSendsWindowsJobsToAVM(t *testing.T) {
 }
 
 func TestPrepareGoesIntoTheImageJob(t *testing.T) {
-	dir := gitRepo(t, map[string]string{"Dockerfile": "FROM alpine\n", "takt.toml": "[prepare]\ncommand = \"bundle install\"\n"})
+	dir := gitRepo(t, map[string]string{"Dockerfile": "FROM alpine\n", "takt.yml": "prepare: bundle install\n"})
 	j := model.Job{Command: "bundle exec rspec", WorkDir: dir}
 	if _, err := ShipProject(context.Background(), NewClient(t.TempDir()), nil, &j); err != nil {
 		t.Fatal(err)

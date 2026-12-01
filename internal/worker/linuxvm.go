@@ -3,6 +3,7 @@
 package worker
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -18,8 +19,8 @@ import (
 	"syscall"
 	"time"
 
-	"takt.now/takt/internal/gitship"
 	"takt.now/takt/internal/model"
+	"takt.now/takt/internal/paths"
 )
 
 // A Mac runs Linux container jobs in one Linux VM that starts when a job
@@ -49,26 +50,16 @@ const (
 	vmTaktBin    = "/usr/local/bin/takt"
 )
 
-func linuxVMStateDir() string { return filepath.Join(gitship.WorkerCacheDir(), "linux-vm") }
+func linuxVMStateDir() string { return filepath.Join(paths.CacheDir(), "linux-vm") }
 
 // linuxVMAvailable says whether this Mac can run Linux jobs in its VM:
 // Tart is here and the VM, or the image it starts from, is downloaded.
 func linuxVMAvailable() bool {
-	if runtime.GOOS != "darwin" || tartBin() == "" {
+	if runtime.GOOS != "darwin" {
 		return false
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	out, err := tart(ctx, "list", "--quiet")
-	if err != nil {
-		return false
-	}
-	for _, l := range strings.Fields(out) {
-		if l == LinuxVMName || l == LinuxVMImage || strings.HasPrefix(l, strings.TrimSuffix(LinuxVMImage, ":latest")+"@") {
-			return true
-		}
-	}
-	return false
+	all := tartList("")
+	return all[LinuxVMName] || tartHas(all, LinuxVMImage)
 }
 
 // linuxVMDocker is the Docker engine the Mac offers through its VM.
@@ -109,13 +100,16 @@ func runContainerInLinuxVM(ctx context.Context, req ExecRequest, repoRoot string
 	// Mac's, which travels on stdin only like the secrets.
 	req.Registry = registryFor(req)
 	payload, _ := json.Marshal(vmJobRequest{Request: req, RepoRoot: repoRoot, ObjectsDir: req.objectsDir})
+	// The job's log comes back on stderr, its result alone on stdout.
 	cmd := exec.CommandContext(ctx, tartBin(), "exec", "-i", LinuxVMName, vmBin, "worker", "vm-container")
 	cmd.Stdin = strings.NewReader(string(payload))
-	cmd.Stdout = out
-	var stderr strings.Builder
-	cmd.Stderr = io.MultiWriter(&stderr, &markerFilter{w: out})
+	var result bytes.Buffer
+	tail := &tailBuffer{max: 4096}
+	cmd.Stdout = &result
+	cmd.Stderr = io.MultiWriter(out, tail)
 	err := cmd.Run()
-	if res, ok := ParseResultMarker(stderr.String()); ok {
+	var res ExecResult
+	if json.Unmarshal(result.Bytes(), &res) == nil {
 		return res
 	}
 	if ctx.Err() != nil {
@@ -125,21 +119,24 @@ func runContainerInLinuxVM(ctx context.Context, req ExecRequest, repoRoot string
 	if err != nil {
 		msg = err.Error()
 	}
-	return ExecResult{ExitCode: 1, InfraError: "Linux VM: " + msg + ": " + strings.TrimSpace(lastLines(stderr.String(), 3))}
+	return ExecResult{ExitCode: 1, InfraError: "Linux VM: " + msg + ": " + strings.TrimSpace(lastLines(tail.String(), 3))}
 }
 
-// markerFilter passes stderr through to the job log, except the result line.
-type markerFilter struct{ w io.Writer }
+// tailBuffer keeps the last max bytes written to it.
+type tailBuffer struct {
+	buf []byte
+	max int
+}
 
-func (f *markerFilter) Write(p []byte) (int, error) {
-	s := string(p)
-	if i := strings.Index(s, "__TAKT_RESULT__"); i >= 0 {
-		_, _ = io.WriteString(f.w, s[:i])
-		return len(p), nil
+func (t *tailBuffer) Write(p []byte) (int, error) {
+	t.buf = append(t.buf, p...)
+	if over := len(t.buf) - t.max; over > 0 {
+		t.buf = t.buf[over:]
 	}
-	_, err := f.w.Write(p)
-	return len(p), err
+	return len(p), nil
 }
+
+func (t *tailBuffer) String() string { return string(t.buf) }
 
 func touchLinuxVMActive() {
 	p := filepath.Join(linuxVMStateDir(), "last-active")
@@ -153,7 +150,7 @@ func ensureLinuxVMRunning(ctx context.Context, out io.Writer, canary bool) error
 	_ = os.MkdirAll(linuxVMStateDir(), 0o755)
 	unlock := lockFile(filepath.Join(linuxVMStateDir(), "boot.lock"))
 	defer unlock()
-	if !linuxVMExists(ctx) {
+	if !tartList("local")[LinuxVMName] {
 		fmt.Fprintf(out, "takt: creating the Linux VM from %s (once)\n", LinuxVMImage)
 		if _, err := tart(ctx, "clone", LinuxVMImage, LinuxVMName); err != nil {
 			return err
@@ -181,19 +178,6 @@ func ensureLinuxVMRunning(ctx context.Context, out io.Writer, canary bool) error
 	return provisionLinuxVM(ctx, out, canary)
 }
 
-func linuxVMExists(ctx context.Context) bool {
-	out, err := tart(ctx, "list", "--source", "local", "--quiet")
-	if err != nil {
-		return false
-	}
-	for _, l := range strings.Fields(out) {
-		if l == LinuxVMName {
-			return true
-		}
-	}
-	return false
-}
-
 func linuxVMAnswers(ctx context.Context) bool {
 	ectx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
@@ -216,7 +200,7 @@ func startLinuxVMAgent() error {
   <key>StandardErrorPath</key><string>%s/Library/Logs/takt-linux-vm.log</string>
 </dict>
 </plist>
-`, linuxVMAgent, tartBin(), vmShareTag, gitship.WorkerCacheDir(), LinuxVMName, home, home)
+`, linuxVMAgent, tartBin(), vmShareTag, paths.CacheDir(), LinuxVMName, home, home)
 	path := filepath.Join(home, "Library", "LaunchAgents", linuxVMAgent+".plist")
 	_ = os.MkdirAll(filepath.Dir(path), 0o755)
 	if err := os.WriteFile(path, []byte(plist), 0o644); err != nil {
@@ -239,7 +223,7 @@ func stopLinuxVM() {
 // the coordinator's name at its address, and installs Docker and this
 // takt build when they're missing. It's quick when all is in place.
 func provisionLinuxVM(ctx context.Context, out io.Writer, canary bool) error {
-	cache := gitship.WorkerCacheDir()
+	cache := paths.CacheDir()
 	var hostsLine string
 	if cfg, err := loadLinkConfig(); err == nil {
 		if u, err := url.Parse(cfg.URL); err == nil {
@@ -343,7 +327,8 @@ func stopIdleLinuxVM() {
 }
 
 // runVMContainer is `takt worker vm-container` inside the VM: it runs one
-// container job the Mac handed over on stdin.
+// container job the Mac handed over on stdin, writing the job's log to
+// stderr and its result to stdout.
 func runVMContainer() int {
 	var vr vmJobRequest
 	raw, err := io.ReadAll(os.Stdin)
@@ -359,8 +344,7 @@ func runVMContainer() int {
 		ctx, cancel = context.WithTimeout(ctx, time.Duration(req.TimeoutSec)*time.Second)
 		defer cancel()
 	}
-	res := runInContainer(ctx, req, vr.RepoRoot, os.Stdout)
-	b, _ := json.Marshal(res)
-	fmt.Fprintf(os.Stderr, "\n__TAKT_RESULT__%s\n", string(b))
-	return res.ExitCode
+	res := runInContainer(ctx, req, vr.RepoRoot, os.Stderr)
+	_ = json.NewEncoder(os.Stdout).Encode(res)
+	return 0
 }

@@ -9,7 +9,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -24,18 +23,9 @@ import (
 	"takt.now/takt/internal/gitship"
 	"takt.now/takt/internal/link"
 	"takt.now/takt/internal/model"
+	"takt.now/takt/internal/paths"
 	"takt.now/takt/internal/protect"
 )
-
-// LinkCommands are the `takt worker` subcommands a joined worker runs for
-// the coordinator, and nothing else.
-var LinkCommands = map[string]bool{
-	"probe": true, "start": true, "attach": true, "stop": true,
-	"reap": true, "receive-bundle": true, "collect-artifacts": true,
-	"fetch-canary": true, "version": true, "sleep": true, "send-wake": true, "stay-awake": true,
-	"interactive": true, "desktop": true, // desktop: the name before Interactive, for one release
-	"windows-vm": true, "windows-image": true, "capabilities": true,
-}
 
 const serviceName = "takt-worker"
 const launchdLabel = "now.takt.worker"
@@ -109,26 +99,36 @@ func runJoin(args []string) int {
 	if len(cfg.URLs) > 0 && !slices.Contains(cfg.URLs, cfg.URL) {
 		cfg.URLs = append([]string{cfg.URL}, cfg.URLs...)
 	}
-	data, _ := json.MarshalIndent(cfg, "", "  ")
-	path := linkConfigPath()
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	if err := Join(cfg); err != nil {
 		fmt.Fprintln(os.Stderr, "takt worker join:", err)
 		return 1
 	}
-	if err := os.WriteFile(path, data, 0o600); err != nil {
-		fmt.Fprintln(os.Stderr, "takt worker join:", err)
-		return 1
-	}
-	if err := installService(); err != nil {
-		fmt.Fprintln(os.Stderr, "takt worker join:", err)
-		return 1
-	}
-	fmt.Printf("takt: %s joined %s; the worker service connects on its own from now on\n", *name, *url)
 	if hint := ContainersSetupHint(); hint != "" {
 		fmt.Println(hint)
 	}
 	return 0
 }
+
+// Join makes this machine a worker of the coordinator cfg names: it keeps
+// cfg and installs the worker service, which dials in from then on.
+func Join(cfg link.WorkerConfig) error {
+	data, _ := json.MarshalIndent(cfg, "", "  ")
+	path := linkConfigPath()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		return err
+	}
+	if err := installService(); err != nil {
+		return err
+	}
+	fmt.Printf("takt: %s joined %s; the worker service connects on its own from now on\n", cfg.Name, cfg.URL)
+	return nil
+}
+
+// DefaultMachineName is the name a machine joins as unless told otherwise.
+func DefaultMachineName() string { return defaultMachineName() }
 
 // workerUnit is the worker's systemd user service. Its PATH covers the
 // usual places a user's tools live (~/.local/bin, mise's shims), since a
@@ -160,7 +160,7 @@ func installService() error {
 	case "linux":
 		// The slices jobs and agent sessions run in: Takt makes them itself,
 		// so a bare machine needs nothing set up by hand.
-		if res, err := protect.EnsureSlices(""); err != nil {
+		if res, err := protect.EnsureSlices(); err != nil {
 			fmt.Fprintf(os.Stderr, "takt: couldn't set up the systemd slices (%v); jobs still run, without their protection\n", err)
 		} else if res.Message != "" {
 			fmt.Println("takt: " + res.Message)
@@ -238,7 +238,7 @@ func runServe() int {
 	if runtime.GOOS == "linux" {
 		// A machine that joined before joining wrote the slices, or whose
 		// slices changed in this build, gets them now.
-		if res, err := protect.EnsureSlices(""); err != nil {
+		if res, err := protect.EnsureSlices(); err != nil {
 			fmt.Fprintf(os.Stderr, "takt worker: couldn't set up the systemd slices: %v\n", err)
 		} else if len(res.SlicesWritten) > 0 {
 			fmt.Fprintf(os.Stderr, "takt worker: wrote %s: %s\n", strings.Join(res.SlicesWritten, ", "), res.Message)
@@ -300,7 +300,7 @@ func runServe() int {
 		}
 	}
 	logf("takt worker: %s connecting to %s", cfg.Name, strings.Join(cfg.Addresses(), ", "))
-	err = link.Serve(ctx, cfg, hello, link.ExecHandler(exe, LinkCommands), logf)
+	err = link.Serve(ctx, cfg, hello, Handler(cfg.Name), logf)
 	if ctx.Err() != nil && systemShuttingDown() {
 		sayGoodbye(cfg)
 	}
@@ -334,10 +334,7 @@ func systemShuttingDown() bool {
 // sayGoodbye tells the coordinator the system is shutting down, so a
 // FileVault Mac shows as waiting for login rather than lost.
 func sayGoodbye(cfg link.WorkerConfig) {
-	client := &http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{TLSClientConfig: link.TLSConfigPinned(cfg.Pin),
-		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			return (&net.Dialer{Timeout: 2 * time.Second}).DialContext(ctx, link.Network(addr), link.ResolveLocal(ctx, addr))
-		}}}
+	client := &http.Client{Timeout: 2 * time.Second, Transport: link.PinnedTransport(cfg.Pin)}
 	for _, u := range cfg.Addresses() {
 		req, _ := http.NewRequest(http.MethodPost, strings.TrimRight(u, "/")+"/worker/bye", nil)
 		req.Header.Set("Authorization", "Bearer "+cfg.Token)
@@ -375,12 +372,7 @@ func getFromCoordinator(ctx context.Context, client *http.Client, cfg link.Worke
 // one (installUpdate), and reports whether this worker should exit for
 // its service to start the new one.
 func selfUpdate(ctx context.Context, cfg link.WorkerConfig, exe string) bool {
-	client := &http.Client{Timeout: 2 * time.Minute, Transport: &http.Transport{
-		TLSClientConfig: link.TLSConfigPinned(cfg.Pin),
-		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			return (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, link.Network(addr), link.ResolveLocal(ctx, addr))
-		},
-	}}
+	client := &http.Client{Timeout: 2 * time.Minute, Transport: link.PinnedTransport(cfg.Pin)}
 	get := func(path string) (*http.Response, error) {
 		return getFromCoordinator(ctx, client, cfg, path)
 	}
@@ -453,34 +445,22 @@ func uninstall(exe string) {
 	}
 }
 
-// receiveBundle fetches a git bundle from stdin into the mirror of repoID.
-func receiveBundle(repoID, ref string, stdin io.Reader) error {
+// receiveBundle fetches the git bundle on stdin into the mirror of repoID.
+func receiveBundle(repoID string, stdin io.Reader) error {
 	if strings.ContainsAny(repoID, "/\\") || strings.HasPrefix(repoID, ".") {
 		return fmt.Errorf("bad repo id %q", repoID)
-	}
-	dir := filepath.Join(gitship.WorkerCacheDir(), "mirrors", repoID+".git")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	if _, err := os.Stat(filepath.Join(dir, "HEAD")); err != nil {
-		if out, err := exec.Command("git", "-C", dir, "init", "--bare", "-q").CombinedOutput(); err != nil {
-			return fmt.Errorf("git init: %v: %s", err, out)
-		}
 	}
 	tmp, err := os.CreateTemp("", "takt-bundle-*")
 	if err != nil {
 		return err
 	}
 	defer os.Remove(tmp.Name())
-	if _, err := io.Copy(tmp, stdin); err != nil {
-		tmp.Close()
+	_, err = io.Copy(tmp, stdin)
+	tmp.Close()
+	if err != nil {
 		return err
 	}
-	tmp.Close()
-	if out, err := exec.Command("git", "-C", dir, "fetch", "--force", "-q", tmp.Name(), ref+":"+ref).CombinedOutput(); err != nil {
-		return fmt.Errorf("git fetch: %v: %s", err, out)
-	}
-	return nil
+	return gitship.ReceiveBundle(gitship.MirrorDir("", repoID), tmp.Name())
 }
 
 // collectArtifacts writes a gzipped tar of the files matching patterns in
@@ -488,7 +468,7 @@ func receiveBundle(repoID, ref string, stdin io.Reader) error {
 func collectArtifacts(repoID, jobID, workDir string, patterns []string, out io.Writer) error {
 	dir := workDir
 	if repoID != "" && jobID != "" {
-		dir = filepath.Join(gitship.WorkerCacheDir(), "worktrees", repoID, jobID)
+		dir = filepath.Join(paths.CacheDir(), "worktrees", repoID, jobID)
 	}
 	var files []string
 	for _, p := range patterns {

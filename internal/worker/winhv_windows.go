@@ -51,47 +51,18 @@ var (
 )
 
 // detectWHPXHost reads what this host has for Windows VMs, at most every
-// few minutes: kept in this process, and in a file for the probes, each a
-// process of its own.
+// few minutes, kept in the worker's memory.
 func detectWHPXHost() whpxHost { return detectWHPXHostFresh(false) }
-
-// whpxCache is the reading kept on disk.
-type whpxCache struct {
-	At   time.Time `json:"at"`
-	Host whpxHost  `json:"host"`
-}
-
-func whpxCachePath() string {
-	return filepath.Join(filepath.Dir(staticProbeCachePath()), "probe-windows-vm-host.json")
-}
 
 // detectWHPXHostFresh is detectWHPXHost; fresh reads the host again now
 // (check again, after someone ran the fix).
 func detectWHPXHostFresh(fresh bool) whpxHost {
 	whpxMu.Lock()
 	defer whpxMu.Unlock()
-	cached := !fresh && os.Getenv("TAKT_PROBE_NO_CACHE") != "1"
-	if cached && !whpxAt.IsZero() && time.Since(whpxAt) < whpxCacheTTL {
+	if !fresh && !whpxAt.IsZero() && time.Since(whpxAt) < whpxCacheTTL {
 		return whpxLast
 	}
-	if cached {
-		var c whpxCache
-		if raw, err := os.ReadFile(whpxCachePath()); err == nil && json.Unmarshal(raw, &c) == nil {
-			if age := time.Since(c.At); age >= 0 && age < whpxCacheTTL {
-				whpxLast, whpxAt = c.Host, c.At
-				return whpxLast
-			}
-		}
-	}
 	whpxLast, whpxAt = readWHPXHost(), time.Now()
-	if raw, err := json.Marshal(whpxCache{At: whpxAt, Host: whpxLast}); err == nil {
-		p := whpxCachePath()
-		_ = os.MkdirAll(filepath.Dir(p), 0o755)
-		tmp := fmt.Sprintf("%s.%d.tmp", p, os.Getpid())
-		if os.WriteFile(tmp, raw, 0o600) == nil {
-			_ = os.Rename(tmp, p)
-		}
-	}
 	return whpxLast
 }
 

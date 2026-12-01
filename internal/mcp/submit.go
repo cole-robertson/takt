@@ -9,12 +9,12 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"takt.now/takt/internal/config"
 	"takt.now/takt/internal/coord"
+	"takt.now/takt/internal/gitship"
 	"takt.now/takt/internal/model"
 )
 
@@ -147,38 +147,32 @@ func submitJob(ctx context.Context, client *coord.Client, in SubmitInput, reques
 	if err != nil {
 		return model.Job{}, notes, err
 	}
-	effectiveKind := in.Kind
-	if effectiveKind == "" {
-		effectiveKind = in.Name
-	}
 	project := ""
 	if in.WorkDir != "" {
-		project = filepath.Base(in.WorkDir)
+		project = gitship.ProjectName(in.WorkDir)
 	}
 	job := model.Job{
 		Command:      in.Command,
 		WorkDir:      in.WorkDir,
 		Env:          in.Env,
 		Artifacts:    in.Artifacts,
-		Kind:         effectiveKind,
+		Kind:         in.Name,
 		Project:      project,
 		RequestedBy:  requester,
 		Priority:     prio,
 		GroupID:      in.GroupID,
-		FailFast:     in.FailFast,
 		SupersedeKey: in.SupersedeKey,
 		NoCache:      in.NoCache,
 		TimeoutSec:   in.TimeoutSec,
-		Here:         in.Here || hasFeature(in.Features, "local"),
+		Here:         in.Here,
 		// It returns while the job may still be queued, and the agent
 		// waits later: a job without a waiter mustn't count as abandoned.
 		Detached: true,
 		Needs: model.Needs{
-			Cores:     in.Cores,
-			MemMB:     in.MemMB,
-			GPUMemMB:  in.GPUMemMB,
-			Features:  in.Features,
-			Exclusive: in.Exclusive,
+			Cores:    in.Cores,
+			MemMB:    in.MemMB,
+			GPUMemMB: in.GPUMemMB,
+			Features: in.Features,
 		},
 	}
 	if named != nil {

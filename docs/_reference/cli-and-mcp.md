@@ -74,7 +74,7 @@ Put a machine to sleep, wake it with a Wake-on-LAN packet (waiting up to 3 minut
 takt machine set <machine> --interactive on|off
 ```
 
-Interactive: someone is using this machine; Takt keeps 2 cores and 4 GB free and runs jobs at the lowest priority. In detail, Takt keeps 2 of its cores (1 on a machine with 4 or fewer) and 4 GB of memory unbooked for them, stops overcommitting its cores once measured CPU reaches the rest's share, and runs jobs there at the lowest CPU and IO priority (on Linux, a CPU and IO weight of 1 for `takt-jobs.slice` and, once `takt machine setup-interactive` ran, for `takt-containers.slice`, and nice 19 for jobs in place). It takes effect at once, for the jobs already running too: the machine's worker sets the slices' weights as soon as it is told. It is on by default for laptops (a machine with a battery) and off for the rest, until someone sets it. A joined machine can set its own; the coordinator's machine can set any machine's. `takt machines` marks the machines in Interactive mode with `interactive`. `--desktop`, its name before, still works.
+Interactive: someone is using this machine; Takt keeps 2 cores and 4 GB free and runs jobs at the lowest priority. In detail, Takt keeps 2 of its cores (1 on a machine with 4 or fewer) and 4 GB of memory unbooked for them, stops overcommitting its cores once measured CPU reaches the rest's share, and runs jobs there at the lowest CPU and IO priority (on Linux, a CPU and IO weight of 1 for `takt-jobs.slice` and, once `takt machine setup-interactive` ran, for `takt-containers.slice`, and nice 19 for jobs in place). It takes effect at once, for the jobs already running too: the machine's worker sets the slices' weights as soon as it is told. It is on by default for laptops (a machine with a battery) and off for the rest, until someone sets it. A joined machine can set its own; the coordinator's machine can set any machine's. `takt machines` marks the machines in Interactive mode with `interactive`.
 
 ```sh
 sudo takt machine setup-interactive --user <user>
@@ -94,7 +94,7 @@ takt use-again [machine]
 takt machine set <machine> --jobs on|off
 ```
 
-Turn Run jobs here off or on for a machine (in its ⋯ menu on the dashboard). `--paused on|off` is the same, the other way round. Stopping takes effect at once: the jobs running there are stopped and go back to the queue under the same id, with no failure or retry counted, and run on another machine with room. Jobs only that machine can run wait until it is used again. Takt neither sleeps nor wakes a stopped machine. `takt pause` and `takt resume` are other names for the same commands. With no machine, on a joined machine, they act on that machine. Another joined machine can't stop it; the coordinator's machine can stop any. The MCP `machines` tool shows each machine's `state` (`stopped`) and, since when, `paused_since`. See [Machines](/machines/#use).
+Turn Run jobs here off or on for a machine (in its ⋯ menu on the dashboard). Stopping takes effect at once: the jobs running there are stopped and go back to the queue under the same id, with no failure or retry counted, and run on another machine with room. Jobs only that machine can run wait until it is used again. Takt neither sleeps nor wakes a stopped machine. With no machine, on a joined machine, they act on that machine. Another joined machine can't stop it; the coordinator's machine can stop any. The MCP `machines` tool shows each machine's `state` (`stopped`) and, since when, `paused_since`. See [Machines](/machines/#use).
 
 ```sh
 takt machine set <machine> --windows on|off
@@ -109,6 +109,12 @@ takt drain
 ```
 
 Stops starting new jobs and waits until none are running, so the coordinator is safe to restart.
+
+```sh
+takt version
+```
+
+Prints this build's version; `takt status` shows the coordinator's too.
 
 ## Running jobs
 
@@ -128,23 +134,20 @@ If the coordinator can't be reached, `takt run` runs the command on this machine
 | Flag | Default | Description |
 | :--- | :--- | :--- |
 | `--name` | normalized command | The job's name, in history, `takt status` and the dashboard. Repeated names are sized from their past runs |
-| `--priority` | `P1` | `P0` (landing), `P1` (checks), `P2` (explore), `P3` (idle). `ship`, `check`, `explore` and `idle` also work |
+| `--priority` | `P1` | `P0` (landing), `P1` (checks), `P2` (explore), `P3` (idle). `ship`, `check`, `explore` and `idle` also work. A `P2` or `P3` job that has waited 30 minutes queues one class higher |
 | `--cores` | from history, else 1 | CPU cores to reserve |
 | `--mem` | from history, else 2G | Memory to reserve and cap the job at (`512M`, `8G`) |
 | `--gpu-mem` | `0` | GPU memory in MB |
 | `--feature` | none | What the job needs, comma-separated, never a machine: `darwin` (a fresh macOS VM), `xcode`, `ios-simulator`, `windows` (a Windows machine, or a fresh Windows 11 VM; the command goes to `cmd.exe` as it is), `arm64`, `amd64`, or a GPU capability (`cuda`, `nvenc`, `vaapi`, `vulkan`, `opengl`, `rocm`, `metal`; plain `gpu` still means `cuda`, with a note). A machine name is refused |
-| `--here` | off | Run on this machine, in the working directory as it is, capped at `--mem`. Only for this machine's running services (a dev server, the local database, a browser against the local app) or attached devices. `--local` and `--feature local` are old spellings |
+| `--here` | off | Run on this machine, in the working directory as it is, capped at `--mem`. Only for this machine's running services (a dev server, the local database, a browser against the local app) or attached devices |
 | `--cwd` | current directory | The directory to run from |
 | `--env` | none | A plain environment variable, `NAME` or `NAME=VALUE` (repeatable). Secrets go in `takt.yml` |
 | `--artifact` | none | A path or glob to copy back to the working directory after the job (repeatable) |
-| `--group` | none | A group ID shared by related jobs |
-| `--fail-fast` | off | When this job fails, cancel the other active jobs in its `--group` |
+| `--group` | none | A group ID shared by related jobs: when one fails, Takt cancels the others |
 | `--supersede` | none | Cancel older queued or running jobs with the same key |
-| `--no-cache` | off | Never join an identical job that is already running |
-| `--exclusive` | off | Run alone on the machine (for benchmarks) |
 | `--timeout` | `3600` | Timeout in seconds |
 
-`--host` is gone: Takt accepts it, ignores it and says so. `--after` and `--input` are gone with result commits: Takt stops and says what to do instead (wait for the earlier job; put the file in your checkout). `takt pull` is gone too: jobs bring files back with `--artifact`.
+An identical job already queued or running (same command, commit, needs and environment) is joined rather than run twice.
 
 ```sh
 takt wait <job-id>
@@ -172,7 +175,7 @@ Start the stdio MCP server with `takt mcp`. Every tool that runs work says: *Tak
 
 | Tool | What it does |
 | :--- | :--- |
-| `submit` | Queue a job: `command`, or `job` (a job named in `takt.yml`), with `work_dir`, `name`, `cores`, `mem_mb`, `gpu_mem_mb`, `features`, `here`, `priority`, `env`, `artifacts`, `group_id`, `fail_fast`, `supersede_key`, `no_cache`, `exclusive`, `timeout_sec`. Returns the result inline if the job ends within 10 seconds, otherwise `job_id` and `state`. |
+| `submit` | Queue a job: `command`, or `job` (a job named in `takt.yml`), with `work_dir`, `name`, `cores`, `mem_mb`, `gpu_mem_mb`, `features`, `here`, `priority`, `env`, `artifacts`, `group_id`, `supersede_key`, `timeout_sec`. Returns the result inline if the job ends within 10 seconds, otherwise `job_id` and `state`. |
 | `wait` | Block until `job_id` ends; returns exit code, machine, duration, peak memory and the last 60 lines of its log. |
 | `status` | Fleet snapshot: machines, running and queued jobs, latency, and wasted machine-hours. |
 | `logs` | The last `lines` (default 100) of a job's log. |

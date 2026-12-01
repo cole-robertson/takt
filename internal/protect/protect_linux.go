@@ -43,7 +43,7 @@ func readMemTotalMB() int {
 // bare machine needs nothing set up by hand. It says in Notes what the
 // machine can't apply (controllers not delegated, no systemd-oomd) and how
 // to fix it; jobs run either way.
-func EnsureSlices(memoryLow string) (Result, error) {
+func EnsureSlices() (Result, error) {
 	res := Result{OS: "linux", Slice: "takt-agents.slice"}
 	if !hasSystemdUser() {
 		res.Message = "Linux without systemd user manager: admission headroom active, cgroup slices unavailable"
@@ -56,9 +56,7 @@ func EnsureSlices(memoryLow string) (Result, error) {
 	}
 
 	totalMB := readMemTotalMB()
-	if strings.TrimSpace(memoryLow) == "" {
-		memoryLow = DefaultMemoryLow(totalMB)
-	}
+	memoryLow := DefaultMemoryLow(totalMB)
 	memoryMax := DefaultMemoryMax(totalMB)
 	res.MemoryLow = memoryLow
 	res.MemoryMax = memoryMax
@@ -269,8 +267,8 @@ func oomdFix(release string) string {
 
 // ProtectSelf attaches the calling agent's process tree to its own scope in takt-agents.slice.
 // Idempotent: a no-op if already inside takt-agents.slice.
-func ProtectSelf(callerPID int, memoryLow string) (Result, error) {
-	res, err := EnsureSlices(memoryLow)
+func ProtectSelf(callerPID int) (Result, error) {
+	res, err := EnsureSlices()
 	if err != nil {
 		return res, err
 	}
@@ -360,7 +358,7 @@ func RunAgent(name, memHigh, memMax string, cmdArgs []string) error {
 	}
 
 	if hasSystemdUser() {
-		_, _ = EnsureSlices("")
+		_, _ = EnsureSlices()
 		if srPath, err := exec.LookPath("systemd-run"); err == nil {
 			unit := fmt.Sprintf("takt-agent-%s-%d", sanitizeUnitPart(name), os.Getpid())
 			srArgs := []string{

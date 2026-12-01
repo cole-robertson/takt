@@ -48,10 +48,10 @@ func TestGPUWaitReasonsNameTheCapability(t *testing.T) {
 	// Per machine, workstation says what it needs.
 	now := time.Now()
 	j := model.Job{ID: "j", Needs: model.Needs{Cores: 1, MemMB: 1024, Features: []string{"cuda"}}}
-	if got := ExplainRefusal(fleet[0], MachineUsage{}, j, j.Needs, now); !strings.Contains(got, "needs cuda: workstation's Docker can't use its GPU yet") {
+	if got := explainRefusal(fleet[0], Usage{}, j, j.Needs, now); !strings.Contains(got, "needs cuda: workstation's Docker can't use its GPU yet") {
 		t.Errorf("workstation: %q", got)
 	}
-	if got := ExplainRefusal(fleet[1], MachineUsage{}, j, j.Needs, now); got != "missing feature cuda" {
+	if got := explainRefusal(fleet[1], Usage{}, j, j.Needs, now); got != "missing feature cuda" {
 		t.Errorf("gpubox: %q", got)
 	}
 }
@@ -66,7 +66,7 @@ func TestDevcontainerGPUMeansCudaNotJustTheRuntime(t *testing.T) {
 	if acts := Plan(Snapshot{Now: now, Machines: fleet, Queued: []model.Job{j}}); len(acts) != 0 {
 		t.Fatalf("placed without cuda anywhere: %+v", acts)
 	}
-	if got := ExplainRefusal(fleet[1], MachineUsage{}, j, j.Needs, now); got != "needs cuda: no NVIDIA GPU here" {
+	if got := explainRefusal(fleet[1], Usage{}, j, j.Needs, now); got != "needs cuda: no NVIDIA GPU here" {
 		t.Errorf("gpubox: %q", got)
 	}
 	// Once workstation's Docker has the runtime, workstation advertises cuda and takes it.

@@ -79,16 +79,9 @@ func TestWinProjectRepo(t *testing.T) {
 	}
 }
 
-// What a remote host reports on stderr, and the time a build took, which
-// the job's timeout doesn't count.
-func TestWinVMStartedAndTheDeadline(t *testing.T) {
-	s := parseWinVMStarted("noise\n" + worker.WinVMStartedPrefix + `{"setup_sec":612.5}` + "\ntakt worker windows-vm start: boom\n")
-	if s.SetupSec != 612.5 {
-		t.Fatalf("%+v", s)
-	}
-	if got := withoutStartedLine("a\n" + worker.WinVMStartedPrefix + "{}\nb"); got != "a\nb" {
-		t.Fatalf("%q", got)
-	}
+// The time a Windows image build took isn't counted against the job's
+// timeout.
+func TestSetupTimeAndTheDeadline(t *testing.T) {
 	start := time.Now().Add(-time.Hour)
 	j := model.Job{TimeoutSec: 1800, StartedAt: start, SetupSec: 3000}
 	if want := start.Add(1800*time.Second + 3000*time.Second); !j.Deadline().Equal(want) {

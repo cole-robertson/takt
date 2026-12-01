@@ -21,7 +21,7 @@ func TestATriedMachineIsAvoidedOnlyForAWhile(t *testing.T) {
 	}
 	job.TriedAt = now.Add(-TriedAvoidFor - time.Second)
 	if !MachineFitsStatic(flow, job, job.Needs, now) {
-		t.Fatalf("still avoided: %s", ExplainRefusal(flow, MachineUsage{}, job, job.Needs, now))
+		t.Fatalf("still avoided: %s", Refuse(flow, Usage{}, job, job.Needs, now).String())
 	}
 	job.TriedAt = time.Time{} // failed before Takt kept the time
 	if !MachineFitsStatic(flow, job, job.Needs, now) {

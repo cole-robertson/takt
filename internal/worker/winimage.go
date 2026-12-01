@@ -658,9 +658,6 @@ func makeCurrent(dir, stamp string, img winImage) error {
 	if err := pointCurrent(dir, stamp); err != nil {
 		return err
 	}
-	if os.Getenv("TAKT_PROBE_NO_CACHE") != "1" { // a test build leaves the worker's cache alone
-		RefreshStaticProbe() // offer windows now, not at the next refresh
-	}
 	return nil
 }
 

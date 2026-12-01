@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // Tart runs a Mac's VMs: a fresh macOS VM per macOS job (macvm.go), and the
@@ -22,6 +23,44 @@ func tartBin() string {
 		return p
 	}
 	return ""
+}
+
+// tartList is what Tart holds from source: "local" for its VMs, "oci" for
+// downloaded images, "" for both. It is nil when Tart can't be asked.
+func tartList(source string) map[string]bool {
+	if tartBin() == "" {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	args := []string{"list", "--quiet"}
+	if source != "" {
+		args = append(args, "--source", source)
+	}
+	out, err := tart(ctx, args...)
+	if err != nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	for _, l := range strings.Fields(out) {
+		seen[l] = true
+	}
+	return seen
+}
+
+// tartHas says whether list holds image, by its tag or, pulled by digest,
+// by its repository.
+func tartHas(list map[string]bool, image string) bool {
+	if list[image] {
+		return true
+	}
+	byDigest := strings.TrimSuffix(image, ":latest") + "@"
+	for l := range list {
+		if strings.HasPrefix(l, byDigest) {
+			return true
+		}
+	}
+	return false
 }
 
 func tart(ctx context.Context, args ...string) (string, error) {
@@ -60,12 +99,4 @@ func lastLines(s string, n int) string {
 		lines = lines[len(lines)-n:]
 	}
 	return strings.Join(lines, "\n")
-}
-
-func shellQuoteAll(items []string) string {
-	var q []string
-	for _, s := range items {
-		q = append(q, "'"+strings.ReplaceAll(s, "'", `'\''`)+"'")
-	}
-	return strings.Join(q, " ")
 }

@@ -212,19 +212,10 @@ func (c *Client) doJSON(ctx context.Context, method, path string, in, out any) e
 		return err
 	}
 	defer resp.Body.Close()
-	coordVer := resp.Header.Get("X-Takt-Version")
-	c.coordVersion.Store(&coordVer)
-	if coordVer != model.BuildVersion {
-		disp := coordVer
-		if disp == "" {
-			disp = "unknown/older"
-		}
-		fmt.Fprintf(os.Stderr, "takt: WARNING coordinator version (%s) != client version (%s); drain and restart takt.service\n", disp, model.BuildVersion)
-		if method == "POST" && path == "/submit" {
-			if sr, ok := in.(SubmitRequest); ok && (len(sr.Env) > 0 || sr.SnapshotRef != "" || len(sr.SealedSecrets) > 0) {
-				return fmt.Errorf("refusing to submit job with --env/snapshot/secrets to older coordinator (%s != %s); restart takt.service", disp, model.BuildVersion)
-			}
-		}
+	v := resp.Header.Get("X-Takt-Version")
+	c.coordVersion.Store(&v)
+	if v != model.BuildVersion {
+		fmt.Fprintf(os.Stderr, "takt: the coordinator runs %s, this is %s\n", v, model.BuildVersion)
 	}
 	if resp.StatusCode >= 400 {
 		msg, _ := io.ReadAll(resp.Body)
@@ -291,12 +282,6 @@ func isTransientCoordError(err error) bool {
 		strings.Contains(s, "no such file or directory")
 }
 
-func (c *Client) GetJob(ctx context.Context, jobID string) (model.Job, error) {
-	var out model.Job
-	err := c.doJSON(ctx, "GET", "/jobs/"+jobID, nil, &out)
-	return out, err
-}
-
 func (c *Client) Status(ctx context.Context) (model.StatusSummary, error) {
 	var out model.StatusSummary
 	err := c.doJSON(ctx, "GET", "/status", nil, &out)
@@ -307,10 +292,6 @@ func (c *Client) Machines(ctx context.Context) ([]model.Machine, error) {
 	var out []model.Machine
 	err := c.doJSON(ctx, "GET", "/machines", nil, &out)
 	return out, err
-}
-
-func (c *Client) AddMachine(ctx context.Context, m model.Machine) error {
-	return c.doJSON(ctx, "POST", "/machines", m, nil)
 }
 
 func (c *Client) Cancel(ctx context.Context, jobID string) error {
@@ -332,6 +313,14 @@ func (c *Client) JoinCommand(ctx context.Context) (JoinLines, []string, error) {
 	}
 	err := c.doJSON(ctx, "POST", "/join-command", nil, &out)
 	return JoinLines{Sh: out.Line, PowerShell: out.WindowsLine}, out.Hosts, err
+}
+
+// JoinSelf is the worker config that joins the coordinator's own machine,
+// as name, from its socket.
+func (c *Client) JoinSelf(ctx context.Context, name string) (link.WorkerConfig, error) {
+	var cfg link.WorkerConfig
+	err := c.doJSON(ctx, "POST", "/join-self?name="+url.QueryEscape(name), nil, &cfg)
+	return cfg, err
 }
 
 // RemoveMachine forgets a machine and revokes its tokens.

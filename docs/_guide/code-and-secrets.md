@@ -26,7 +26,7 @@ Takt builds the project's image once, on the first machine that needs it, and pu
 
 ## Takt secrets
 
-Takt secrets are environment variables declared under `secrets` in [`takt.yml`](/takt-yml/) (or `[secrets]` in an older `takt.toml`), for every job or for one named job. There are no file secrets, so secret values never touch a worker's disk.
+Takt secrets are environment variables declared under `secrets` in [`takt.yml`](/takt-yml/), for every job or for one named job. There are no file secrets, so secret values never touch a worker's disk.
 
 - **Sealed to the worker.** Each worker generates an X25519 keypair (`worker.key` in Takt's state directory, mode `0600`) and registers its public key with the coordinator. At submit time, Takt reads each declared secret (from the submitter's environment, from a local file via `from_file` such as `RAILS_MASTER_KEY` from `config/master.key`, or a `.env`-style value such as `$(pass show api/key)`) and seals the map to each worker's public key using a NaCl sealed box (`golang.org/x/crypto/nacl/box`).
 - **Ciphertext only on the coordinator.** The coordinator relays ciphertext and deletes it when the job ends. Plaintext is never written anywhere, and neither plaintext nor ciphertext reaches SQLite, logs, status output, or MCP responses.

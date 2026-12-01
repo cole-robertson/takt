@@ -14,17 +14,16 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
-	"takt.now/takt/internal/gitship"
+	"takt.now/takt/internal/paths"
 )
 
 // The worker's side of the disk policy (disk.go): what it finds on this
 // machine, and how it removes it.
-
-var cacheRoot = gitship.WorkerCacheDir
 
 // touchCache marks a cache directory as used now; writes deep inside it
 // don't change its own time.
@@ -63,36 +62,15 @@ func tartUseMarker(root, ref string) string {
 
 // --- Disks ----------------------------------------------------------------
 
-func statDisk(path string) (free, size, dev uint64, ok bool) {
-	var st syscall.Statfs_t
-	if syscall.Statfs(path, &st) != nil {
-		return 0, 0, 0, false
-	}
+// statDisk is the free and total bytes of the disk path is on, and that
+// disk's device number.
+func statDisk(path string) (free, size uint64, dev string, ok bool) {
 	var s syscall.Stat_t
 	if syscall.Stat(path, &s) != nil {
-		return 0, 0, 0, false
+		return 0, 0, "", false
 	}
-	return uint64(st.Bavail) * uint64(st.Bsize), uint64(st.Blocks) * uint64(st.Bsize), uint64(s.Dev), true
-}
-
-// diskSet gives one tidyDisk per device, so a cache dir and Docker on the
-// same disk share their budget.
-type diskSet map[uint64]*tidyDisk
-
-func (s diskSet) at(name, path string) *tidyDisk {
-	free, size, dev, ok := statDisk(path)
-	if !ok {
-		return nil
-	}
-	if d, have := s[dev]; have {
-		return d
-	}
-	d := &tidyDisk{name: name, free: free, size: size, stat: func() (uint64, uint64, bool) {
-		f, sz, _, ok := statDisk(path)
-		return f, sz, ok
-	}}
-	s[dev] = d
-	return d
+	free, size, ok = paths.DiskSpace(path)
+	return free, size, strconv.FormatUint(uint64(s.Dev), 10), ok
 }
 
 // dirBytes is the disk space the files under dir take.
@@ -113,50 +91,6 @@ func dirBytes(dir string) uint64 {
 }
 
 // --- Docker ---------------------------------------------------------------
-
-type dImage struct {
-	ID      string
-	Tags    []string
-	Labels  map[string]string
-	Created time.Time
-	LastTag time.Time
-}
-
-type dContainer struct {
-	ID       string
-	State    string // running, exited, created, ...
-	Labels   map[string]string
-	ImageID  string
-	Created  time.Time
-	Finished time.Time
-	Volumes  []string // named volumes it mounts
-	Binds    []string // host paths it mounts
-}
-
-func (c dContainer) running() bool {
-	return c.State == "running" || c.State == "paused" || c.State == "restarting" || c.State == "removing"
-}
-
-type dVolume struct {
-	Name    string
-	Labels  map[string]string
-	Created time.Time
-}
-
-// dockerOps is what tidying needs from Docker; tests fake it.
-type dockerOps interface {
-	Images(ctx context.Context) ([]dImage, error)
-	Containers(ctx context.Context) ([]dContainer, error)
-	Volumes(ctx context.Context) ([]dVolume, error)
-	// PruneBuildCache removes build cache unused for olderThan.
-	PruneBuildCache(ctx context.Context, olderThan time.Duration) error
-	RemoveImage(ctx context.Context, ref string) error
-	RemoveContainer(ctx context.Context, id string) error
-	RemoveVolume(ctx context.Context, name string) error
-	// TaktBytes is how much of Docker's disk the policy could free (Takt's
-	// images other than each project's newest, its volumes), 0 when unknown.
-	TaktBytes(ctx context.Context) uint64
-}
 
 type dockerCLI struct{}
 
@@ -375,9 +309,8 @@ func parseLabelList(s string) map[string]string {
 // --- What is Takt's ---------------------------------------------------------
 
 var (
-	proxyRefRe    = regexp.MustCompile(`^(127\.0\.0\.1|localhost|\[::1\]):[0-9]+/takt/`)
-	legacyVolRe   = regexp.MustCompile(`^takt-.+-(cache|cargo-registry|cargo-git|cargo-target-[a-z0-9._-]+)$`)
-	imageVolumeRe = regexp.MustCompile(`^takt-(.+)-vol-.+$`)
+	proxyRefRe  = regexp.MustCompile(`^(127\.0\.0\.1|localhost|\[::1\]):[0-9]+/takt/`)
+	legacyVolRe = regexp.MustCompile(`^takt-.+-(cache|cargo-registry|cargo-git|cargo-target-[a-z0-9._-]+)$`)
 )
 
 // splitRef splits an image reference into its repository and tag.
@@ -405,18 +338,6 @@ func isTaktContainer(c dContainer) bool {
 	return ok
 }
 
-// isImageVolumeCache says whether v keeps a VOLUME a project's image
-// declares (imageVolumeMounts), and names the project.
-func isImageVolumeCache(v dVolume) (string, bool) {
-	if p := v.Labels["takt.project"]; p != "" && v.Labels["takt.cache"] != "" {
-		return p, true
-	}
-	if m := imageVolumeRe.FindStringSubmatch(v.Name); m != nil {
-		return m[1], true
-	}
-	return "", false
-}
-
 // isTaktVolume says whether v is one of Takt's volumes: a project cache, a
 // cache volume from before caches moved to the cache dir, or a sidecar's.
 func isTaktVolume(v dVolume) bool {
@@ -432,17 +353,6 @@ func isTaktVolume(v dVolume) bool {
 
 // --- The steps --------------------------------------------------------------
 
-type tidyEnv struct {
-	now        time.Time
-	root       string    // Takt's cache directory
-	docker     dockerOps // nil: no Docker on this machine
-	cacheDisk  *tidyDisk
-	dockerDisk *tidyDisk
-	vmDisk     *tidyDisk // where VM images live
-	// vmImages lists the VM image items of this OS (Windows on Linux, Tart on a Mac).
-	vmImages func(e *tidyEnv, ctx context.Context) []tidyItem
-}
-
 func (e *tidyEnv) steps() []tidyStep {
 	var steps []tidyStep
 	if e.docker != nil {
@@ -451,7 +361,7 @@ func (e *tidyEnv) steps() []tidyStep {
 			tidyStep{"containers", e.containerItems},
 			tidyStep{"volumes", e.orphanVolumeItems})
 	}
-	steps = append(steps, tidyStep{"caches", e.cacheItems})
+	steps = append(steps, tidyStep{"checkouts", e.checkoutItems}, tidyStep{"caches", e.cacheItems})
 	if e.vmImages != nil {
 		steps = append(steps, tidyStep{"VM images", func(ctx context.Context) []tidyItem { return e.vmImages(e, ctx) }})
 	}
@@ -646,110 +556,6 @@ func (e *tidyEnv) orphanVolumeItems(ctx context.Context) []tidyItem {
 		name := v.Name
 		out = append(out, tidyItem{what: "volume " + name, kind: tidyOrphans, disk: e.dockerDisk, expired: true,
 			remove: func(ctx context.Context) error { return e.docker.RemoveVolume(ctx, name) }})
-	}
-	return out
-}
-
-func mountedVolumes(ctrs []dContainer) map[string]bool {
-	m := map[string]bool{}
-	for _, c := range ctrs {
-		for _, v := range c.Volumes {
-			m[v] = true
-		}
-	}
-	return m
-}
-
-// inUse says whether path, or anything under it, is mounted by a job.
-func inUse(path string, mounted map[string]bool) bool {
-	for m := range mounted {
-		if m == path || strings.HasPrefix(m, path+"/") {
-			return true
-		}
-	}
-	return false
-}
-
-// cacheItems: each project's caches in the cache dir, and the volumes its
-// image declares. Unused for projectCacheMaxAge they go; under pressure
-// the least recently used go first. A cargo target dir from before there
-// was one per project goes once the project has its one.
-func (e *tidyEnv) cacheItems(ctx context.Context) []tidyItem {
-	mounted := map[string]bool{}
-	var ctrs []dContainer
-	if e.docker != nil {
-		var err error
-		if ctrs, err = e.docker.Containers(ctx); err != nil {
-			return nil // can't tell what running jobs mount
-		}
-		for _, c := range ctrs {
-			if c.running() {
-				for _, b := range c.Binds {
-					mounted[b] = true
-				}
-			}
-		}
-	}
-	var out []tidyItem
-	projectUse := map[string]time.Time{}
-	projects, _ := os.ReadDir(filepath.Join(e.root, "cache"))
-	for _, p := range projects {
-		if !p.IsDir() {
-			continue
-		}
-		dir := filepath.Join(e.root, "cache", p.Name())
-		entries, _ := os.ReadDir(dir)
-		if len(entries) == 0 {
-			_ = os.Remove(dir)
-			continue
-		}
-		hasTarget := false
-		for _, en := range entries {
-			if en.Name() == "cargo-target" {
-				hasTarget = true
-			}
-		}
-		for _, en := range entries {
-			info, err := en.Info()
-			if err != nil || !en.IsDir() {
-				continue
-			}
-			path := filepath.Join(dir, en.Name())
-			used := info.ModTime()
-			projectUse[p.Name()] = latest(projectUse[p.Name()], used)
-			legacy := hasTarget && strings.HasPrefix(en.Name(), "cargo-target-")
-			if inUse(path, mounted) || (!legacy && e.now.Sub(used) < recentlyUsed) {
-				continue
-			}
-			out = append(out, tidyItem{what: path, kind: tidyCaches, disk: e.cacheDisk, used: used,
-				expired: legacy || e.now.Sub(used) > projectCacheMaxAge,
-				remove:  func(ctx context.Context) error { return removeCache(ctx, path) }})
-		}
-	}
-	if e.docker == nil {
-		return out
-	}
-	vols, err := e.docker.Volumes(ctx)
-	if err != nil {
-		return out
-	}
-	mountedVols := mountedVolumes(ctrs)
-	for _, v := range vols {
-		project, ok := isImageVolumeCache(v)
-		if !ok || mountedVols[v.Name] {
-			continue
-		}
-		used := projectUse[project]
-		if used.IsZero() {
-			used = v.Created
-		}
-		if e.now.Sub(used) < recentlyUsed {
-			continue
-		}
-		name := v.Name
-		out = append(out, tidyItem{what: "volume " + name, kind: tidyCaches, disk: e.dockerDisk, used: used,
-			expired: e.now.Sub(used) > projectCacheMaxAge,
-			remove:  func(ctx context.Context) error { return e.docker.RemoveVolume(ctx, name) }})
 	}
 	return out
 }
@@ -981,6 +787,28 @@ var linuxVMTidy = func(ctx context.Context) (string, error) {
 
 var errVMNotRunning = errors.New("the Linux VM isn't running")
 
+// tidyElsewhere tidies what this machine runs jobs in besides itself: a
+// Mac's Linux VM.
+func tidyElsewhere(ctx context.Context, log io.Writer) tidyReport {
+	if runtime.GOOS != "darwin" {
+		return tidyReport{}
+	}
+	return tidyInLinuxVM(ctx, log)
+}
+
+// dockerDiskShort says whether Docker's disk has less than keepFreePercent free.
+func dockerDiskShort(ctx context.Context) bool {
+	if runtime.GOOS != "linux" {
+		return false
+	}
+	dir, err := docker(ctx, "info", "--format", "{{.DockerRootDir}}")
+	if err != nil {
+		return false
+	}
+	free, size, _, ok := statDisk(strings.TrimSpace(dir))
+	return ok && free*100 < size*keepFreePercent
+}
+
 // tidyInLinuxVM runs the VM's pass and reads what it freed.
 func tidyInLinuxVM(ctx context.Context, log io.Writer) tidyReport {
 	out, err := linuxVMTidy(ctx)
@@ -1009,7 +837,7 @@ func tidyInLinuxVM(ctx context.Context, log io.Writer) tidyReport {
 // cache dir and `docker system df`), which the hourly pass does.
 func newTidyEnv(ctx context.Context, root string, measure bool) *tidyEnv {
 	disks := diskSet{}
-	e := &tidyEnv{now: time.Now(), root: root, cacheDisk: disks.at("the cache disk", root)}
+	e := &tidyEnv{now: time.Now(), root: root, jobs: filepath.Dir(JobRuntimeDir("job", 0)), cacheDisk: disks.at("the cache disk", root)}
 	if runtime.GOOS == "linux" {
 		if dir, err := docker(ctx, "info", "--format", "{{.DockerRootDir}}"); err == nil {
 			e.docker = dockerCLI{}
@@ -1037,102 +865,4 @@ func newTidyEnv(ctx context.Context, root string, measure bool) *tidyEnv {
 		e.measure(ctx)
 	}
 	return e
-}
-
-// measure adds up, per disk, what the policy could remove: project caches
-// in the cache dir, Takt's images and volumes, and VM images no longer
-// needed. The registry, mirrors, checkouts and a needed VM image stay
-// whatever the policy does, so they don't count against maxTaktPercent.
-func (e *tidyEnv) measure(ctx context.Context) {
-	if e.cacheDisk != nil {
-		e.cacheDisk.takt += dirBytes(filepath.Join(e.root, "cache"))
-	}
-	if e.docker != nil && e.dockerDisk != nil {
-		e.dockerDisk.takt += e.docker.TaktBytes(ctx)
-	}
-	if e.vmImages != nil {
-		for _, it := range e.vmImages(e, ctx) {
-			if it.disk != nil {
-				it.disk.takt += it.bytes
-			}
-		}
-	}
-}
-
-// tidyDisks runs one pass over this machine (and a Mac's Linux VM), one at
-// a time across processes.
-func tidyDisks(ctx context.Context, log io.Writer, measure bool) tidyReport {
-	root := cacheRoot()
-	if err := os.MkdirAll(root, 0o755); err != nil {
-		return tidyReport{}
-	}
-	unlock := lockFile(filepath.Join(root, ".evict.lock"))
-	defer unlock()
-	rep := runTidy(ctx, newTidyEnv(ctx, root, measure).steps(), log)
-	if runtime.GOOS == "darwin" {
-		rep.merge(tidyInLinuxVM(ctx, log))
-	}
-	return rep
-}
-
-// keepDisksTidy runs a pass every DiskTidyEvery, the first a few minutes
-// after the worker starts.
-func keepDisksTidy(ctx context.Context) {
-	wait := 5 * time.Minute
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(wait):
-		}
-		wait = DiskTidyEvery
-		pctx, cancel := context.WithTimeout(ctx, 50*time.Minute)
-		rep := tidyDisks(pctx, os.Stderr, true)
-		cancel()
-		reportTidy(ctx, tidyMachineName(), rep)
-	}
-}
-
-// KeepDisksTidy is keepDisksTidy for the coordinator's own machine, which
-// runs no worker service.
-func KeepDisksTidy(ctx context.Context) { keepDisksTidy(ctx) }
-
-// tidyBeforeJob runs a pass before a job builds or starts when a disk it
-// writes to has less than keepFreePercent free.
-func tidyBeforeJob(out io.Writer) {
-	root := cacheRoot()
-	_ = os.MkdirAll(root, 0o755)
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
-	defer cancel()
-	short := false
-	if free, size, _, ok := statDisk(root); ok && free*100 < size*keepFreePercent {
-		short = true
-	}
-	if runtime.GOOS == "linux" && !short {
-		if dir, err := docker(ctx, "info", "--format", "{{.DockerRootDir}}"); err == nil {
-			if free, size, _, ok := statDisk(strings.TrimSpace(dir)); ok && free*100 < size*keepFreePercent {
-				short = true
-			}
-		}
-	}
-	if !short {
-		return
-	}
-	rep := tidyDisks(ctx, out, false)
-	reportTidy(ctx, tidyMachineName(), rep)
-}
-
-// runTidyDiskCLI is `takt worker tidy-disk`: one pass, then what it freed
-// as JSON on stdout. The Mac runs it in its Linux VM.
-func runTidyDiskCLI() int {
-	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Minute)
-	defer cancel()
-	rep := tidyDisks(ctx, os.Stderr, true)
-	if rep.total() > 0 && runtime.GOOS == "linux" {
-		// Hand freed blocks back to the disk image (the Mac's, in its VM).
-		_ = exec.CommandContext(ctx, "sudo", "-n", "fstrim", "-a").Run()
-	}
-	b, _ := json.Marshal(rep)
-	fmt.Println(string(b))
-	return 0
 }

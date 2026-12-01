@@ -15,7 +15,7 @@ import (
 func TestAWindowsHostOnlyPullsTheImage(t *testing.T) {
 	c := leaseCoordinator(t)
 	on := true
-	if err := c.store.UpsertMachine(model.Machine{Name: "winlaptop", OS: "windows", Arch: "amd64", Link: true, Online: true, WindowsVMs: &on}); err != nil {
+	if err := c.store.UpsertMachine(model.Machine{Name: "winlaptop", OS: "windows", Arch: "amd64", Online: true, WindowsVMs: &on}); err != nil {
 		t.Fatal(err)
 	}
 	now := time.Now()
@@ -40,7 +40,7 @@ func TestAWindowsHostOnlyPullsTheImage(t *testing.T) {
 	}
 	// One that lacks the Hypervisor Platform can't have them turned on yet,
 	// and says what to do.
-	if err := c.store.UpsertMachine(model.Machine{Name: "winnew", OS: "windows", Arch: "amd64", Link: true, Online: true,
+	if err := c.store.UpsertMachine(model.Machine{Name: "winnew", OS: "windows", Arch: "amd64", Online: true,
 		WindowsVMHost: &model.HostCheck{Missing: "the Windows Hypervisor Platform is off", Fix: "Enable-WindowsOptionalFeature"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +62,7 @@ func TestAWindowsHostOnlyPullsTheImage(t *testing.T) {
 // runs its Windows jobs natively but advertises no windows-vm.
 func TestWindowsVMsOnAWindowsHost(t *testing.T) {
 	const fix = "Enable-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform -All (in PowerShell as administrator), then restart Windows"
-	laptop := model.Machine{Name: "winlaptop", OS: "windows", Arch: "amd64", Link: true, Online: true, Cores: 8, MemTotalMB: 16384,
+	laptop := model.Machine{Name: "winlaptop", OS: "windows", Arch: "amd64", Online: true, Cores: 8, MemTotalMB: 16384,
 		Features:      []string{"windows", "amd64", "git"},
 		WindowsVMHost: &model.HostCheck{Missing: "the Windows Hypervisor Platform is off", Fix: fix}}
 

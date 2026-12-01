@@ -9,7 +9,7 @@ description: Join a machine with one line, reach it over the LAN or Tailscale, r
 
 Every machine in the fleet runs a Takt worker. The worker dials out to the coordinator and keeps one connection open: jobs, code, logs and images all travel over it. Takt uses no SSH, and workers open no ports.
 
-The coordinator's own machine runs jobs too, as `local`: it is in the fleet as soon as the coordinator runs. Takt prefers other machines when they have as much room.
+The coordinator's own machine runs jobs too: `takt setup` joins its worker over loopback, under the machine's name, and `takt machines` marks it `(coordinator)`. Takt prefers other machines when they have as much room, and `--here` jobs submitted on it run there.
 
 ## Join a machine
 
@@ -125,7 +125,7 @@ It takes effect at once, for the jobs already running too. The scheduler books t
 
 Each job keeps its own weight by its cores and priority inside its slice, so turning Interactive mode off gives jobs that started in it their full share back. A job in place started in Interactive mode also runs at nice 19, and turning Interactive mode on renices the processes of the jobs already running to 19. Turning it off can't renice them back: lowering nice needs a privilege most users don't have, and inside its own scope nice only weighs a job's processes against each other. The worker remembers the mode it last applied and applies it again when it starts, as the runtime weights are gone after a reboot; the coordinator sends it again whenever the worker connects. A worker that isn't connected gets it when it is back; until then the dashboard shows the toggle dashed.
 
-It is on by default for laptops (a machine with a battery, or a MacBook) and off for the rest, until someone sets it. The dashboard has an Interactive toggle on each machine, and `takt machines` marks the machines in Interactive mode with `interactive`. It was called Desktop mode before: `--desktop` and `takt machine setup-desktop` still work, and machines keep the setting they had. A joined machine can change its own; the coordinator's machine can change any machine's. On macOS, Interactive mode keeps its cores and memory free, and jobs there run in VMs.
+It is on by default for laptops (a machine with a battery, or a MacBook) and off for the rest, until someone sets it. The dashboard has an Interactive toggle on each machine, and `takt machines` marks the machines in Interactive mode with `interactive`. A joined machine can change its own; the coordinator's machine can change any machine's. On macOS, Interactive mode keeps its cores and memory free, and jobs there run in VMs.
 
 ### Containers in Interactive mode
 
@@ -148,9 +148,9 @@ takt use-again laptop
 
 Turn **Run jobs here** off in the machine's ⋯ menu on the dashboard (or run `takt stop-using`) for a machine you want to yourself for a while: a laptop you take on the road, a Mac you need for a demo. It takes effect at once. Takt stops every job running there, for real (its container, VM or process), and puts each back in the queue as if just submitted: the same job id, priority and sizing, and it counts as neither a failure nor a retry. Its log says "takt: laptop was stopped, so this job went back to the queue", then shows the new run. Another machine with room runs it.
 
-Takt runs nothing on a stopped machine, and doesn't put it to sleep or wake it, for queued work or anything else. It stays joined and its stats keep showing; `takt machines` and `takt status` say "stopped since 14:05", and the dashboard shows "not used" on its row. Turning Run jobs here back on (or `takt use-again`) lets Takt run jobs there again. `takt pause` and `takt resume` still work as other names for the same commands, and `takt machine set laptop --jobs on|off` (or `--paused off|on`) does the same.
+Takt runs nothing on a stopped machine, and doesn't put it to sleep or wake it, for queued work or anything else. It stays joined and its stats keep showing; `takt machines` and `takt status` say "stopped since 14:05", and the dashboard shows "not used" on its row. Turning Run jobs here back on (or `takt use-again`) lets Takt run jobs there again.
 
-On a joined machine, `takt stop-using` and `takt use-again` with no machine name act on that machine. A joined machine can stop only itself; the coordinator's machine can stop any machine, including itself by its hostname. On the dashboard, each machine's row keeps only the everyday toggles, Auto-sleep and Interactive; its ⋯ button opens its menu under the row, with Run jobs here and [what it runs](#what-a-machine-runs). Escape or a click outside closes it.
+On a joined machine, `takt stop-using` and `takt use-again` with no machine name act on that machine. A joined machine can stop only itself; the coordinator's machine can stop any machine, including itself. On the dashboard, each machine's row keeps only the everyday toggles, Auto-sleep and Interactive; its ⋯ button opens its menu under the row, with Run jobs here and [what it runs](#what-a-machine-runs). Escape or a click outside closes it.
 
 A queued job that only stopped machines could run, such as a `--here` job or one needing a feature only that machine has, says so, for example "waits for build-mac to be used again", and runs once someone uses it again. A stop lasts until someone uses the machine again, through restarts of the coordinator and the machine.
 
@@ -207,19 +207,21 @@ Everything Takt keeps on a machine can be rebuilt, and Takt removes it again by 
 - **Images**: each project's image, built or pulled from the coordinator's registry, and the small image on top of it that gives the job's user your uid.
 - **Caches**: each project's package and build caches (npm, Cargo's registry and one `target` per project, Gradle, pip and the like) in Takt's cache directory, and the volumes a project's image declares.
 - **VM images**: a Mac's Tart images, and a KVM host's Windows image.
+- **Job checkouts**: each job's checkout of its snapshot, and its record (its log and result), which nothing reads once the job has ended.
 
 Every hour, and before a job when a disk is short of space, the worker removes what has gone unused:
 
 | What | Removed after |
 | --- | --- |
+| Job checkouts | a day after the job ended (its record a week after), never while it runs |
 | Takt images, except each project's newest | 7 days unused, or as soon as their base image is gone |
 | Stopped job containers, and volumes no job uses any more | at once |
 | Project caches | 14 days unused |
 | VM images the machine's settings no longer need | 30 days unused |
 
-Takt keeps at least 15% of each disk it writes to free (its cache directory's and Docker's), and what it could remove (project caches, its images and volumes, VM images no longer needed) to at most 25% of that disk. The image registry, git mirrors, job checkouts and the VM images a machine needs don't count toward the 25%, since removing caches wouldn't shrink them. When a disk is past either line, the worker removes more in the same order, least recently used first, and stops once the disk is back within them. It never touches what a running job uses, anything used in the last 3 hours, or Docker images, containers and volumes that aren't Takt's.
+Takt keeps at least 15% of each disk it writes to free (its cache directory's and Docker's), and what it could remove (job checkouts, project caches, its images and volumes, VM images no longer needed) to at most 25% of that disk. The image registry, git mirrors and the VM images a machine needs don't count toward the 25%, since removing caches wouldn't shrink them. When a disk is past either line, the worker removes more in the same order, least recently used first, and stops once the disk is back within them. It never touches what a running job uses, anything used in the last 3 hours, or Docker images, containers and volumes that aren't Takt's.
 
-Docker's build cache is shared by every build on the machine, Takt's and yours, so Takt leaves it alone. Only as a last resort, when a disk still has less than 5% free after all of the above, does it prune build cache unused for 7 days, and the event log says it did. A Mac does the same inside its Linux VM while that runs. A pass that frees more than 5 GB says so in the dashboard's event log. The coordinator's image registry keeps the newest three images of each project, and only the newest when its disk is short.
+Docker's build cache is shared by every build on the machine, Takt's and yours, so Takt leaves it alone. Only as a last resort, when a disk still has less than 5% free after all of the above, does it prune build cache unused for 7 days, and the event log says it did. A Mac does the same inside its Linux VM while that runs. A Windows machine has no Docker or VM images to tidy: it removes its job checkouts and project caches by the same rules, under `%LOCALAPPDATA%\takt\cache`. A pass that frees more than 5 GB says so in the dashboard's event log. The coordinator's image registry keeps the newest three images of each project, and only the newest when its disk is short.
 
 ## Macs
 
@@ -283,7 +285,7 @@ takt worker windows-run -- cmd /c ver  # this checkout in a fresh VM over SSH, w
 
 ### A Windows machine of your own
 
-A Windows 10 or 11 machine (amd64) joins like any other, with no administrator: `takt join-command` prints a PowerShell line next to the sh one, with the same token (`takt join-command --windows` prints only that line). Run it in PowerShell on the machine, or from cmd or over SSH as `powershell -NoProfile -Command "<line>"`; add `-Name <name>` at its end to choose the machine's name (a laptop that dual-boots joins under another name than its Linux side).
+A Windows 10 or 11 machine (amd64) joins like any other, with no administrator: `takt join-command` prints a PowerShell line next to the sh one, with the same token (`takt join-command --windows` prints only that line). In Git Bash the sh line works too: it hands off to the same PowerShell installer. Run it in PowerShell on the machine, or from cmd or over SSH as `powershell -NoProfile -Command "<line>"`; add `-Name <name>` at its end to choose the machine's name (a laptop that dual-boots joins under another name than its Linux side).
 
 The line fetches the installer from the coordinator over HTTPS, trusting only the coordinator's key. The installer, in PowerShell, installs `takt.exe` and its windowless build `takt-worker.exe` into `%LOCALAPPDATA%\takt\bin` (and on your PATH), joins, and registers the worker as a Scheduled Task of yours: it starts at your logon, runs hidden with your normal rights at below-normal priority, keeps running on battery, and starts again if it fails; it logs to `%LOCALAPPDATA%\takt\state\worker.log`. `takt.exe` itself never writes a program or a scheduled task. Each build lives in `versions\takt-<version>.exe` and the file `current` names the one the worker runs: an update to the coordinator's build adds the new one and points `current` at it, so nothing is ever renamed over a program that runs, and a running job keeps the build it started with. Builds nothing runs any more are deleted; the supervisor's own update takes effect at the next logon. The worker runs above normal priority and its jobs at normal priority, free to set their own threads' priorities, so a heavy build never starves its link to the coordinator; in Interactive mode a job's share of the CPU is weighted low instead, so your apps come first. `takt remove <name>` on the coordinator removes the task, the programs and the PATH entry, through the `uninstall.ps1` the installer put beside them, which also works by hand.
 

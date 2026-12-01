@@ -239,56 +239,17 @@ func (c *Coordinator) applyCapabilities(name string, probe bool) {
 	}
 }
 
-// applyCapabilitiesOn applies caps on m: in this process for the
-// coordinator's own machine, over the link for a joined one. A worker older
-// than the settings refuses the command; the coordinator's masking keeps
-// it from Windows jobs and the image lease until it updates.
+// applyCapabilitiesOn applies caps on m, over its link.
 func (c *Coordinator) applyCapabilitiesOn(ctx context.Context, m model.Machine, caps worker.Capabilities) error {
-	if m.SSHHost == "local" {
-		for _, l := range worker.ApplyCapabilities(caps) {
-			fmt.Fprintf(os.Stderr, "takt: %s: %s\n", m.Name, l)
-		}
-		return nil
-	}
 	if c.hub == nil || !c.hub.Connected(m.Name) {
 		return errNotConnected
 	}
-	var stdout, stderr strings.Builder
-	code, err := c.hub.Exec(ctx, m.Name, append([]string{"capabilities"}, caps.Args()...), nil, &stdout, &stderr)
-	if err != nil {
+	var applied []string
+	if err := c.hub.Call(ctx, m.Name, append([]string{"capabilities"}, caps.Args()...), nil, nil, &applied); err != nil {
 		return err
 	}
-	if code != 0 {
-		return fmt.Errorf("takt worker capabilities exited %d: %s", code, strings.TrimSpace(stderr.String()))
-	}
-	for _, l := range strings.Split(strings.TrimSpace(stdout.String()), "\n") {
-		if l != "" {
-			fmt.Fprintf(os.Stderr, "takt: %s: %s\n", m.Name, l)
-		}
+	for _, l := range applied {
+		fmt.Fprintf(os.Stderr, "takt: %s: %s\n", m.Name, l)
 	}
 	return nil
-}
-
-// applyLocalCapabilities tells the coordinator's own machine its settings
-// when the coordinator starts; joined machines get theirs as they connect.
-func (c *Coordinator) applyLocalCapabilities() {
-	ms, err := c.store.ListMachines()
-	if err != nil {
-		return
-	}
-	for _, m := range ms {
-		if m.SSHHost == "local" {
-			c.applyCapabilities(m.Name, false)
-		}
-	}
-}
-
-// anyWindowsVMsOn says whether some machine has Windows VMs on.
-func anyWindowsVMsOn(ms []model.Machine) bool {
-	for _, m := range ms {
-		if m.WindowsVMsOn() {
-			return true
-		}
-	}
-	return false
 }

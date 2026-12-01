@@ -157,9 +157,9 @@ takt: takt.yml:7: jobs.test.mem: "6Q" is not a size (use 512M or 6G)
 takt: takt.yml:4: jobs.ios.runs-on: on:build-mac names a machine; say what the job needs (darwin, cuda, vaapi, arm64...) and Takt places it
 ```
 
-## `takt.toml`
+## From `takt.toml`
 
-Projects with a [`takt.toml`](/takt-toml/) keep working unchanged. When a project has both, `takt.yml` wins key by key and `takt.toml` fills in the rest: the image (its `image` or `dockerfile`, as one choice), `[prepare]`, and each secret `takt.yml` doesn't name. Named jobs and `windows` live only in `takt.yml`. Moving over is a few lines:
+Takt reads only `takt.yml`. A `takt.toml` from an earlier Takt moves over in a few lines:
 
 ```toml
 dockerfile = "ci/Dockerfile"

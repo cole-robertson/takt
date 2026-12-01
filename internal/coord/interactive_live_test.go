@@ -40,14 +40,14 @@ func TestInteractiveModeIsAppliedLiveOnTheMachine(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(c.Close)
-	_ = c.store.UpsertMachine(model.Machine{Name: "gpubox", Link: true, Online: true, Cores: 12, MemTotalMB: 32768})
-	_ = c.store.UpsertMachine(model.Machine{Name: "laptop", Link: true, Online: true, Cores: 8, MemTotalMB: 16384})
+	_ = c.store.UpsertMachine(model.Machine{Name: "gpubox", Online: true, Cores: 12, MemTotalMB: 32768})
+	_ = c.store.UpsertMachine(model.Machine{Name: "laptop", Online: true, Cores: 8, MemTotalMB: 16384})
 	appliedOn := func(name string) *bool {
 		m, _, _ := c.store.GetMachine(name)
 		return m.InteractiveApplied
 	}
 
-	if err := c.SetInteractiveFrom("gpubox", true, "a test"); err != nil {
+	if err := c.SetInteractive("gpubox", true, "a test"); err != nil {
 		t.Fatal(err)
 	}
 	if a := appliedOn("gpubox"); a == nil || !*a {
@@ -78,7 +78,7 @@ func TestInteractiveModeIsAppliedLiveOnTheMachine(t *testing.T) {
 	}
 
 	// A fresh probe keeps what was applied.
-	updated := model.Machine{Name: "gpubox", Link: true, Online: true}
+	updated := model.Machine{Name: "gpubox", Online: true}
 	cur, _, _ := c.store.GetMachine("gpubox")
 	keepCoordinatorFields(&updated, cur)
 	if updated.InteractiveApplied == nil || *updated.InteractiveApplied {
@@ -87,7 +87,7 @@ func TestInteractiveModeIsAppliedLiveOnTheMachine(t *testing.T) {
 
 	// The laptop's worker isn't connected: the setting sticks, nothing is
 	// applied, and status says so (interactive_on without interactive_applied).
-	if err := c.SetInteractiveFrom("laptop", true, "a test"); err != nil {
+	if err := c.SetInteractive("laptop", true, "a test"); err != nil {
 		t.Fatal(err)
 	}
 	if a := appliedOn("laptop"); a != nil {

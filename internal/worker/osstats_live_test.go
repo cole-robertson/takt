@@ -24,14 +24,14 @@ func TestLiveOSStats(t *testing.T) {
 	t.Setenv("HOME", tmp)           // macOS caches
 	t.Setenv("TAKT_STATE_DIR", tmp)
 	start := time.Now()
-	_ = ProbeWith("live", "", true)
+	_ = Probe("live", true)
 	first := time.Since(start)
 	time.Sleep(3 * time.Second)
 	start = time.Now()
-	m := ProbeWith("live", "", false) // as a heartbeat does: power read once above
+	m := Probe("live", false) // as a heartbeat does: power read once above
 	second := time.Since(start)
 	tel := *m.Telemetry
-	tel.TopCPU, tel.TopMem = nil, nil
+	tel.TopCPU = nil
 	out, _ := json.MarshalIndent(map[string]any{
 		"os": runtime.GOOS, "probe_ms": []int64{first.Milliseconds(), second.Milliseconds()},
 		"cpu_use_pct": m.CPUUsePct, "mem_total_mb": m.MemTotalMB, "mem_avail_mb": m.MemAvailMB,

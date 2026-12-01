@@ -1,13 +1,17 @@
 name: Release
 
+# A v* tag on main releases Takt: build every OS and architecture, sign the
+# Windows programs and installers and notarize the macOS ones where the
+# keys are configured, publish the GitHub release, then the Linux packages
+# and recipes. PACKAGING.md has the steps and the one-time setup.
+
 on:
   push:
     tags:
       - "v*"
-  workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   release-source:
@@ -32,39 +36,184 @@ jobs:
             exit 1
           fi
 
-  goreleaser:
+  build:
     needs: release-source
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache: true
-      - name: Run tests
-        run: go test ./...
-      - name: Locate release notes
-        id: notes
-        run: echo "path=docs/releases/${GITHUB_REF_NAME#v}.md" >> "$GITHUB_OUTPUT"
-      - name: Goreleaser
-        uses: goreleaser/goreleaser-action@v6
+      - run: go test ./...
+      - name: Build every OS and architecture
+        run: script/release-build "${GITHUB_REF_NAME#v}" dist
+      # Linux needs no signing: archive it here. Windows and macOS are
+      # signed in their own jobs before they are archived.
+      - name: Linux archives
+        run: script/release-archive dist/takt_*_linux_*/
+      - uses: actions/upload-artifact@v7
         with:
-          distribution: goreleaser
-          version: v2.20.0
-          args: release --clean --release-notes ${{ steps.notes.outputs.path }}
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - name: Mark prerelease
-        if: contains(github.ref_name, '-')
+          name: linux
+          path: dist/*.tar.gz
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-unsigned
+          path: dist/takt_*_windows_*/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: darwin-unsigned
+          path: dist/takt_*_darwin_*/
+          if-no-files-found: error
+
+  windows:
+    needs: build
+    # x64 for both architectures: Azure Artifact Signing doesn't run on Arm
+    # runners, and WiX builds arm64 packages on x64.
+    runs-on: windows-latest
+    permissions:
+      contents: read
+      id-token: write
+    # Signs in to Azure Artifact Signing as the app registration that trusts
+    # only this environment, which deploys only from v* tags (PACKAGING.md,
+    # "Windows signing").
+    environment: windows-signing
+    env:
+      AZURE_SIGNING_ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+      AZURE_SIGNING_ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+      AZURE_SIGNING_PROFILE: ${{ vars.AZURE_SIGNING_PROFILE }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows-unsigned
+          path: dist
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '4.0'
+      - name: Install the packaging tools
+        shell: pwsh
+        run: |
+          gem install native-packages --version 0.12.0 --no-document
+          dotnet tool install wix --version 5.0.2 --tool-path "$env:RUNNER_TEMP\wix"
+          "$env:RUNNER_TEMP\wix" | Out-File -Append $env:GITHUB_PATH
+      - name: Sign in to Azure for code signing
+        if: vars.AZURE_SIGNING_PROFILE != ''
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      # Signed before anything packs them, so the zip and the MSI both carry
+      # signed programs: takt.exe and the windowed takt-worker.exe the
+      # worker's Scheduled Task runs.
+      - name: Sign the programs
+        if: vars.AZURE_SIGNING_PROFILE != ''
+        shell: pwsh
+        run: native-packages sign-windows (Get-ChildItem dist -Recurse -Filter *.exe).FullName
+      # native-packages signs each MSI before recording its checksum.
+      - name: Zips and Windows Installer packages
+        shell: pwsh
+        run: |
+          $version = $env:GITHUB_REF_NAME.TrimStart('v')
+          foreach ($arch in 'amd64', 'arm64') {
+            $dir = "dist\takt_${version}_windows_${arch}"
+            Compress-Archive "$dir\*" "dist\takt_${version}_windows_${arch}.zip"
+            New-Item -ItemType Directory "dist\windows-${arch}" | Out-Null
+            Copy-Item "$dir\*" "dist\windows-${arch}"
+            native-packages build --version $version --target "windows-${arch}" --defer-recipes --output "$env:RUNNER_TEMP\windows-packages"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          Copy-Item "$env:RUNNER_TEMP\windows-packages\packages\*\msi\*.msi" dist\
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows
+          path: |
+            dist/*.zip
+            dist/*.msi
+          if-no-files-found: error
+
+  macos:
+    needs: build
+    runs-on: macos-latest
+    env:
+      # A complete set signs with Developer ID and notarizes; none builds
+      # unsigned; some fails (PACKAGING.md, "macOS notarization").
+      APPLE_CERTIFICATE_P12: ${{ secrets.APPLE_CERTIFICATE_P12 }}
+      APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+      APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+      APPLE_ID: ${{ secrets.APPLE_ID }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: darwin-unsigned
+          path: unsigned
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '4.0'
+      - name: Install native-packages
+        run: gem install native-packages --version 0.12.0 --no-document
+      # A command-line program is notarized as a directory: native-packages
+      # signs a copy and submits it through a ZIP. A bare executable can't
+      # carry a stapled ticket; Gatekeeper looks it up online.
+      - name: Sign, notarize and archive
+        run: |
+          mkdir -p signed dist
+          for dir in unsigned/takt_*_darwin_*; do
+            name=$(basename "$dir")
+            chmod +x "$dir/takt"
+            native-packages notarize-macos "$dir" --output "signed/$name"
+            script/release-archive "signed/$name"
+            mv "signed/$name.tar.gz" dist/
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: darwin
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  publish:
+    name: GitHub release
+    needs: [build, windows, macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: linux
+          path: dist
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows
+          path: dist
+      - uses: actions/download-artifact@v8
+        with:
+          name: darwin
+          path: dist
+      - name: Checksums
+        run: cd dist && sha256sum * > checksums.txt
+      - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release edit "$GITHUB_REF_NAME" --prerelease
+        run: |
+          prerelease=()
+          [[ $GITHUB_REF_NAME == *-* ]] && prerelease=(--prerelease)
+          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag \
+            --title "takt ${GITHUB_REF_NAME#v}" \
+            --notes-file "docs/releases/${GITHUB_REF_NAME#v}.md" "${prerelease[@]}"
 
   packaging:
-    if: startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-')
-    needs: goreleaser
+    if: ${{ !contains(github.ref_name, '-') }}
+    needs: publish
+    permissions:
+      contents: write
     uses: ./.github/workflows/packaging.yml
     with:
       version: ${{ github.ref_name }}

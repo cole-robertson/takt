@@ -9,11 +9,12 @@ import (
 	"runtime"
 )
 
-// EnsureSlices reports the native protection active on macOS or Windows.
-func EnsureSlices(memoryLow string) (Result, error) {
-	msg := "macOS: Takt reserves active coding-agent RSS + 1.5 GB desktop headroom during admission, and jobs run in VMs with their own memory (macOS has no systemd cgroup slices)"
+// EnsureSlices reports how sessions are protected where there are no
+// systemd slices: jobs run in VMs with memory of their own.
+func EnsureSlices() (Result, error) {
+	msg := "macOS has no systemd slices: jobs run in VMs with memory of their own, and admission keeps memory free"
 	if runtime.GOOS == "windows" {
-		msg = "Windows: Takt reserves headroom during admission, and each job runs in a Job Object with its own memory cap (Windows has no systemd slices)"
+		msg = "Windows has no systemd slices: admission keeps memory free"
 	}
 	return Result{
 		OS:        runtime.GOOS,
@@ -23,8 +24,8 @@ func EnsureSlices(memoryLow string) (Result, error) {
 }
 
 // ProtectSelf is a documented no-op on macOS/Windows where admission headroom + watchdogs protect sessions.
-func ProtectSelf(callerPID int, memoryLow string) (Result, error) {
-	res, err := EnsureSlices(memoryLow)
+func ProtectSelf(callerPID int) (Result, error) {
+	res, err := EnsureSlices()
 	res.AlreadyProtected = true
 	return res, err
 }

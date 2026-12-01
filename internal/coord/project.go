@@ -99,7 +99,6 @@ func ShipProject(ctx context.Context, cl *Client, machines []model.Machine, j *m
 	if err := cl.PushSnapshot(ctx, repoRoot, repoID, snapRef, snapSHA); err != nil {
 		return nil, fmt.Errorf("ship git snapshot: %w", err)
 	}
-	j.GitRepo = repoRoot
 	j.RepoID = repoID
 	j.SnapshotRef = snapRef
 	j.GitCommit = snapSHA

@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -142,7 +141,7 @@ func windowsVMBinary(canary bool) (string, bool) {
 // addresses.
 func (c *Coordinator) vmLinkURLs(host model.Machine) []string {
 	urls := c.linkURLs("")
-	if host.SSHHost == "local" {
+	if host.Coordinator {
 		c.mu.Lock()
 		port := c.linkPort
 		c.mu.Unlock()
@@ -186,45 +185,32 @@ func (c *Coordinator) runWindowsVMJob(ctx context.Context, j model.Job, host mod
 	if budget > 0 {
 		j = c.setSetupSec(j, budget.Seconds(), "Windows image")
 	}
+	if host.Coordinator {
+		spec.BinaryPath = binary // its worker reads the build this coordinator serves
+	}
+	body, _ := json.Marshal(spec)
 	var started worker.WinVMStarted
-	var setupErr *worker.WinSetupError
-	linkLost := false // the start itself was cut off: the host's worker went away mid-start
-	if host.SSHHost == "local" {
-		spec.BinaryPath = binary
-		sctx, cancel := context.WithTimeout(ctx, 5*time.Minute+budget)
-		started, err = worker.StartWindowsVM(sctx, spec, logFile)
-		cancel()
-		errors.As(err, &setupErr)
-	} else {
-		body, _ := json.Marshal(spec)
-		var stderr bytes.Buffer
-		var code int
-		code, err = c.hub.Exec(ctx, host.Name, []string{"windows-vm", "start"}, bytes.NewReader(body), logFile, &stderr)
-		if err != nil && strings.Contains(err.Error(), "refused") {
-			c.tokens.drop(name)
-			if budget > 0 {
-				c.setSetupSec(j, 0, "")
-			}
-			return false // a worker from before ephemeral VMs: its SSH runner takes the job
+	err = c.hub.Call(ctx, host.Name, []string{"windows-vm", "start"}, bytes.NewReader(body), logFile, &started)
+	if err != nil && strings.Contains(err.Error(), "refused") {
+		c.tokens.drop(name)
+		if budget > 0 {
+			c.setSetupSec(j, 0, "")
 		}
-		started = parseWinVMStarted(stderr.String())
-		linkLost = err != nil
-		if err == nil && code != 0 {
-			err = errors.New(strings.TrimSpace(lastLines(withoutStartedLine(stderr.String()), 3)))
-			if code == worker.WinSetupExitCode || code == worker.WinSetupCachedExitCode {
-				msg := strings.TrimPrefix(err.Error(), "takt worker windows-vm start: ")
-				setupErr = &worker.WinSetupError{Cached: code == worker.WinSetupCachedExitCode, Project: j.Project}
-				err = errors.New(msg)
-			}
-		}
+		return false // a worker from before ephemeral VMs: its SSH runner takes the job
+	}
+	// The start itself was cut off: the host's worker went away mid-start.
+	// A start that failed says so in its answer.
+	linkLost := err != nil
+	if err == nil && started.Err != "" {
+		err = errors.New(started.Err)
 	}
 	if budget > 0 {
 		j = c.setSetupSec(j, started.SetupSec, "")
 	}
-	if setupErr != nil {
+	if !linkLost && started.SetupFailed {
 		cleanup()
 		reason := err.Error()
-		if !setupErr.Cached {
+		if !started.SetupCached {
 			_, _ = c.addEvent(host.Name, WorkerEvent{Kind: "windows-setup", Text: fmt.Sprintf(
 				"%s on %s; its Windows jobs fail until takt.yml's windows or the Windows image changes (the log is job %s's)", reason, machineLabelFor(host), j.ID)})
 		}
@@ -335,27 +321,6 @@ func (c *Coordinator) setSetupSec(j model.Job, sec float64, step string) model.J
 	return j
 }
 
-// parseWinVMStarted reads what `takt worker windows-vm start` reported.
-func parseWinVMStarted(stderr string) worker.WinVMStarted {
-	var s worker.WinVMStarted
-	for _, l := range strings.Split(stderr, "\n") {
-		if raw, ok := strings.CutPrefix(strings.TrimSpace(l), worker.WinVMStartedPrefix); ok {
-			_ = json.Unmarshal([]byte(raw), &s)
-		}
-	}
-	return s
-}
-
-func withoutStartedLine(stderr string) string {
-	var keep []string
-	for _, l := range strings.Split(stderr, "\n") {
-		if !strings.HasPrefix(strings.TrimSpace(l), worker.WinVMStartedPrefix) {
-			keep = append(keep, l)
-		}
-	}
-	return strings.Join(keep, "\n")
-}
-
 // stopWindowsVM has host destroy the VM of a job's attempt and delete its
 // disks.
 func (c *Coordinator) stopWindowsVM(host model.Machine, jobID string, attempt int) {
@@ -363,16 +328,12 @@ func (c *Coordinator) stopWindowsVM(host model.Machine, jobID string, attempt in
 		c.stopWinVMFn(host, jobID, attempt)
 		return
 	}
-	if host.SSHHost == "local" {
-		worker.StopWindowsVM(jobID, attempt)
-		return
-	}
 	if c.hub == nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	if _, err := c.hub.Exec(ctx, host.Name, []string{"windows-vm", "stop", jobID, strconv.Itoa(attempt)}, nil, nil, nil); err != nil {
+	if err := c.hub.Call(ctx, host.Name, []string{"windows-vm", "stop", jobID, strconv.Itoa(attempt)}, nil, nil, nil); err != nil {
 		// Its reaper destroys it once the host answers: the attempt is over.
 		fmt.Fprintf(os.Stderr, "takt: destroying job %s's Windows VM on %s: %v\n", jobID, host.Name, err)
 	}
@@ -400,7 +361,7 @@ func (c *Coordinator) endWindowsVM(name, host, jobID string, attempt int) {
 // currentAttempt says whether attempt is the one job runs now.
 func (c *Coordinator) currentAttempt(jobID string, attempt int) bool {
 	j, ok, _ := c.store.GetJob(jobID)
-	return ok && (j.State == model.StateRunning || j.State == model.StatePaused) && j.Attempt() == attempt
+	return ok && j.State == model.StateRunning && j.Attempt() == attempt
 }
 
 // reconcileWindowsVMs ends every job VM whose attempt isn't its job's
@@ -500,29 +461,11 @@ func (l *winLeases) save() {
 	}
 }
 
-// localMachineName is the name the coordinator's own machine runs as.
-func (c *Coordinator) localMachineName() string {
-	ms, _ := c.store.ListMachines()
-	for _, m := range ms {
-		if m.SSHHost == "local" {
-			return m.Name
-		}
-	}
-	return "local"
-}
-
 // windowsImageLease answers a host about the Windows image (see
 // worker.WinLeaseRequest): pull it, build it, wait for the leaseholder, or
 // nothing at all for a machine someone stopped using.
 func (c *Coordinator) windowsImageLease(from string, req worker.WinLeaseRequest, now time.Time) worker.WinLeaseReply {
 	m, _, _ := c.store.GetMachine(from)
-	local := m.SSHHost == "local"
-	reply := func(r worker.WinLeaseReply) worker.WinLeaseReply {
-		if local && (r.Action == "pull" || r.Share) {
-			r.Registry = c.localRegistryAccess()
-		}
-		return r
-	}
 	l := c.leases()
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -542,7 +485,7 @@ func (c *Coordinator) windowsImageLease(from string, req worker.WinLeaseRequest,
 			return worker.WinLeaseReply{Action: "stop", Why: "Windows VMs are off"}
 		}
 		if c.registry != nil && c.registry.HasTag(worker.WinImageRepo, tag) {
-			return reply(worker.WinLeaseReply{Action: "pull", Tag: tag})
+			return worker.WinLeaseReply{Action: "pull", Tag: tag}
 		}
 		if req.PullOnly {
 			// A Windows host only pulls: it waits for a KVM host's build.
@@ -580,7 +523,7 @@ func (c *Coordinator) windowsImageLease(from string, req worker.WinLeaseRequest,
 			return worker.WinLeaseReply{Action: "ok", Why: "its registry's disk would go under its free-space reserve"}
 		}
 		lease.Holder, lease.Updated = from, now
-		return reply(worker.WinLeaseReply{Action: "ok", Share: true})
+		return worker.WinLeaseReply{Action: "ok", Share: true}
 	case "done", "failed":
 		if lease.Holder == from {
 			lease.Holder, lease.Detail, lease.Percent = "", "", 0
@@ -596,7 +539,7 @@ func (c *Coordinator) windowsImageLease(from string, req worker.WinLeaseRequest,
 			return worker.WinLeaseReply{Action: "build"}
 		}
 		if c.registry != nil && c.registry.HasTag(worker.WinProjectRepo(req.Key), worker.WinProjectTag(req.Key, req.Arch)) {
-			return reply(worker.WinLeaseReply{Action: "pull", Tag: worker.WinProjectTag(req.Key, req.Arch)})
+			return worker.WinLeaseReply{Action: "pull", Tag: worker.WinProjectTag(req.Key, req.Arch)}
 		}
 		return worker.WinLeaseReply{Action: "build", Share: c.registry != nil && c.windowsVMHosts(from) > 0}
 	case "project-share":
@@ -606,7 +549,7 @@ func (c *Coordinator) windowsImageLease(from string, req worker.WinLeaseRequest,
 		case !c.registry.Fits(uint64(max(req.Size, 0))):
 			return worker.WinLeaseReply{Action: "ok", Why: "its registry's disk would go under its free-space reserve"}
 		}
-		return reply(worker.WinLeaseReply{Action: "ok", Share: true})
+		return worker.WinLeaseReply{Action: "ok", Share: true}
 	}
 	return worker.WinLeaseReply{Action: "ok"}
 }
@@ -663,22 +606,10 @@ func (c *Coordinator) retryEvent(id int64) error {
 	if !e.Retryable || e.Kind != "image" {
 		return fmt.Errorf("event %d can't be retried", id)
 	}
-	m, ok, _ := c.store.GetMachine(e.Machine)
-	switch {
-	case ok && m.SSHHost == "local":
-		go func() { _ = worker.RetryWindowsImage() }()
-	case ok && m.Link:
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		code, err := c.hub.Exec(ctx, e.Machine, []string{"windows-image", "retry"}, nil, nil, nil)
-		if err != nil {
-			return err
-		}
-		if code != 0 {
-			return fmt.Errorf("%s couldn't start the retry", e.Machine)
-		}
-	default:
-		return fmt.Errorf("%s isn't connected", e.Machine)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := c.hub.Call(ctx, e.Machine, []string{"windows-image-retry"}, nil, nil, nil); err != nil {
+		return fmt.Errorf("%s couldn't start the retry: %w", e.Machine, err)
 	}
 	_ = c.store.DismissEventsOf(e.Machine, e.Kind)
 	c.triggerTick()
@@ -693,7 +624,7 @@ func (c *Coordinator) addWindowsRoutes(mux *http.ServeMux) {
 		if m := clientMachine(r); m != "" {
 			return m
 		}
-		return c.localMachineName()
+		return c.selfName() // the coordinator's own worker, over its socket
 	}
 	mux.HandleFunc("POST /windows-image", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Takt-Version", model.BuildVersion)
@@ -714,13 +645,4 @@ func (c *Coordinator) addWindowsRoutes(mux *http.ServeMux) {
 		id, err := c.addEvent(from(r), e)
 		writeJSON(w, map[string]any{"id": id}, err)
 	})
-}
-
-// keepLocalWindowsImage gets the coordinator's own machine its Windows
-// image, as a worker service does on the others.
-func (c *Coordinator) keepLocalWindowsImage(ctx context.Context) {
-	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
-		return
-	}
-	worker.KeepWindowsImage(ctx)
 }

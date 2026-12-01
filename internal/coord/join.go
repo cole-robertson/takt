@@ -25,9 +25,10 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"takt.now/takt/internal/worker"
 	"text/template"
 	"time"
+
+	"takt.now/takt/internal/worker"
 
 	"takt.now/takt/internal/link"
 	"takt.now/takt/internal/model"
@@ -57,6 +58,9 @@ type joinToken struct {
 	Revoked bool      `json:"revoked,omitempty"`
 	Job     string    `json:"job,omitempty"`  // a Windows job's VM: good for that one job
 	Host    string    `json:"host,omitempty"` // a Windows job's VM: the machine that runs it
+	// Coordinator marks the token takt setup joined the coordinator's own
+	// machine with.
+	Coordinator bool `json:"coordinator,omitempty"`
 }
 
 type tokenStore struct {
@@ -112,16 +116,36 @@ func hashToken(tok string) string {
 }
 
 // mint makes a new join token.
-func (t *tokenStore) mint() (string, error) {
+func (t *tokenStore) mint() (string, error) { return t.mintToken(joinToken{}) }
+
+// mintCoordinator makes the token the coordinator's own machine joins with.
+func (t *tokenStore) mintCoordinator() (string, error) {
+	return t.mintToken(joinToken{Coordinator: true})
+}
+
+func (t *tokenStore) mintToken(x joinToken) (string, error) {
 	b := make([]byte, 24)
 	if _, err := rand.Read(b); err != nil {
 		return "", err
 	}
 	tok := "tkj_" + hex.EncodeToString(b)
+	x.Hash, x.Created = hashToken(tok), time.Now()
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	toks := append(t.load(), joinToken{Hash: hashToken(tok), Created: time.Now()})
-	return tok, t.save(toks)
+	return tok, t.save(append(t.load(), x))
+}
+
+// coordinatorMachine says whether name joined as the coordinator's own
+// machine.
+func (t *tokenStore) coordinatorMachine(name string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for _, x := range t.load() {
+		if x.Machine == name && x.Coordinator && !x.Revoked {
+			return true
+		}
+	}
+	return false
 }
 
 var machineName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
@@ -354,6 +378,22 @@ func (c *Coordinator) JoinCommand() (JoinLines, error) {
 	return lines, err
 }
 
+// joinSelf is the worker config that joins this coordinator's own machine
+// as name, over loopback, with a token that marks it the coordinator's.
+func (c *Coordinator) joinSelf(name string) (link.WorkerConfig, error) {
+	c.mu.Lock()
+	port := c.linkPort
+	c.mu.Unlock()
+	if c.linkPin == "" || port == "" {
+		return link.WorkerConfig{}, errors.New("the coordinator isn't listening for workers (takt serve --link)")
+	}
+	tok, err := c.tokens.mintCoordinator()
+	if err != nil {
+		return link.WorkerConfig{}, err
+	}
+	return link.WorkerConfig{URL: "https://" + net.JoinHostPort("127.0.0.1", port), Token: tok, Pin: c.linkPin, Name: name}, nil
+}
+
 func (c *Coordinator) joinLine() (lines JoinLines, token string, err error) {
 	if c.linkPin == "" {
 		return lines, "", errors.New("the coordinator isn't listening for workers (takt serve --link)")
@@ -408,7 +448,7 @@ func keyPinParts(cert *x509.Certificate) (prefix, hash string, ok bool) {
 // RemoveMachine forgets a machine and revokes its tokens; a joined worker
 // uninstalls itself when it next dials in.
 func (c *Coordinator) RemoveMachine(name string) error {
-	m, ok, err := c.store.GetMachine(name)
+	_, ok, err := c.store.GetMachine(name)
 	if err != nil {
 		return err
 	}
@@ -423,7 +463,7 @@ func (c *Coordinator) RemoveMachine(name string) error {
 			}
 		}
 	}
-	if ok && m.Link {
+	if ok {
 		c.hub.Drop(name)
 	}
 	if err := c.store.DeleteMachine(name); err != nil {
@@ -525,7 +565,7 @@ func BinDir() string {
 
 // The Windows build comes twice: takt.exe, and the windowless build of the
 // same code (-H windowsgui) a Windows machine's Scheduled Task runs.
-var binaryName = regexp.MustCompile(`^takt-(linux|darwin)-(amd64|arm64)$|^takt-(worker-)?windows-amd64\.exe$`)
+var binaryName = regexp.MustCompile(`^takt-(linux|darwin)-(amd64|arm64)$|^takt-(worker-)?windows-(amd64|arm64)\.exe$`)
 
 // binaryPath is the file served as takt-<os>-<arch>: the build in BinDir
 // when there is one, else the coordinator's own binary for its own OS and
@@ -536,7 +576,11 @@ func binaryPath(file string) (string, bool) {
 	if _, err := os.Stat(p); err == nil {
 		return p, true
 	}
-	if file != "takt-"+runtime.GOOS+"-"+runtime.GOARCH {
+	own := "takt-" + runtime.GOOS + "-" + runtime.GOARCH
+	if runtime.GOOS == "windows" {
+		own += ".exe"
+	}
+	if file != own {
 		return p, false
 	}
 	// /proc/self/exe is the running build even after a package upgrade
@@ -580,12 +624,15 @@ func (c *Coordinator) workerBye(w http.ResponseWriter, r *http.Request) {
 
 // linkConnected registers a worker that dialed in and probes it at once.
 func (c *Coordinator) linkConnected(name string, hello link.Hello) {
+	self := c.tokens.coordinatorMachine(name)
+	if self {
+		c.adoptLegacyLocal(name)
+	}
 	m, ok, _ := c.store.GetMachine(name)
 	if !ok {
 		m = model.Machine{Name: name, OS: hello.OS, Arch: hello.Arch}
 	}
-	m.Link = true
-	m.SSHHost = ""
+	m.Coordinator = self
 	m.Version = hello.Version
 	m.EphemeralJob = c.tokens.ephemeralJob(name)
 	m.ShutDownAt = time.Time{}
@@ -594,16 +641,8 @@ func (c *Coordinator) linkConnected(name string, hello link.Hello) {
 	}
 	m.AsleepSince = time.Time{}
 	_ = c.store.UpsertMachine(m)
-	c.mu.Lock()
-	if _, ok := c.hbState[name]; !ok {
-		c.hbState[name] = &machineHeartbeat{lastSeen: time.Now(), retryBackoff: OfflineRetryBase}
-	}
-	if hb := c.hbState[name]; hb != nil {
-		hb.nextRetryAt = time.Time{}
-	}
-	c.mu.Unlock()
 	fmt.Fprintf(os.Stderr, "takt: %s connected (takt %s, %s/%s)\n", name, hello.Version, hello.OS, hello.Arch)
-	go c.probeRemoteMachine(m)
+	go c.probeRemote(m, false) // it is online once it answers
 	// Its worker may have restarted or rebooted: send its Interactive mode again.
 	go c.applyInteractive(name)
 	go c.applyCapabilities(name, false)
@@ -617,13 +656,14 @@ func (c *Coordinator) linkConnected(name string, hello link.Hello) {
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
-			_, _ = c.hub.Exec(ctx, name, []string{"stay-awake"}, nil, nil, nil)
+			_ = c.hub.Call(ctx, name, []string{"stay-awake"}, nil, nil, nil)
 		}()
 	}
 }
 
 func (c *Coordinator) linkDisconnected(name string) {
 	fmt.Fprintf(os.Stderr, "takt: %s disconnected\n", name)
+	c.markOffline(name)
 	m, ok, _ := c.store.GetMachine(name)
 	if !ok {
 		return
@@ -646,7 +686,6 @@ func (c *Coordinator) linkDisconnected(name string) {
 			}
 		}()
 	}
-	go c.probeRemoteMachine(m)
 }
 
 // DozedAfter is how long an idle auto-sleep machine stays away before Takt
@@ -682,16 +721,24 @@ func (c *Coordinator) serveCanaryBinary(w http.ResponseWriter, r *http.Request) 
 
 // fetchCanary puts the staged build on the machine a canary job runs on.
 func (c *Coordinator) fetchCanary(ctx context.Context, m model.Machine, version string) error {
-	if m.SSHHost == "local" || m.Name == "local" {
-		return worker.FetchCanary(version)
+	return c.hub.Call(ctx, m.Name, []string{"fetch-canary", version}, nil, nil, nil)
+}
+
+// legacyLocal is what the coordinator called its own machine when it ran
+// that machine's jobs itself, before its own worker joined like any other.
+const legacyLocal = "local"
+
+// adoptLegacyLocal moves the "local" machine's record, jobs and history to
+// name, the coordinator's own worker that just joined, and attaches again
+// to the jobs that kept running there across the upgrade.
+func (c *Coordinator) adoptLegacyLocal(name string) {
+	if _, ok, _ := c.store.GetMachine(legacyLocal); !ok || name == legacyLocal {
+		return
 	}
-	var stderr strings.Builder
-	code, err := c.hub.Exec(ctx, m.Name, []string{"fetch-canary", version}, nil, nil, &stderr)
-	if err != nil {
-		return err
+	if err := c.store.RenameMachine(legacyLocal, name); err != nil {
+		fmt.Fprintf(os.Stderr, "takt: moving this machine's record from %q to %s: %v\n", legacyLocal, name, err)
+		return
 	}
-	if code != 0 {
-		return fmt.Errorf("%s", strings.TrimSpace(stderr.String()))
-	}
-	return nil
+	fmt.Fprintf(os.Stderr, "takt: this machine's jobs, history and settings are now under %s (they were under %q)\n", name, legacyLocal)
+	c.reattachRunningJobs(name)
 }

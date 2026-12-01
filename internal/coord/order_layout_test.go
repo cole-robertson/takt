@@ -50,13 +50,13 @@ func TestDashboardOrdersMachines(t *testing.T) {
 		_ = c.store.UpsertMachine(local)
 	}
 	for _, m := range []model.Machine{
-		{Name: "flow", OS: "linux", Link: true, Online: true, Cores: 12, MemTotalMB: 32768, MemAvailMB: 30000},
-		{Name: "mini", OS: "darwin", Link: true, Online: true, Cores: 10, MemTotalMB: 16384, MemAvailMB: 12000},
-		{Name: "studio", OS: "darwin", Link: true, Online: true, Cores: 12, MemTotalMB: 32768, MemAvailMB: 28000,
+		{Name: "flow", OS: "linux", Online: true, Cores: 12, MemTotalMB: 32768, MemAvailMB: 30000},
+		{Name: "mini", OS: "darwin", Online: true, Cores: 10, MemTotalMB: 16384, MemAvailMB: 12000},
+		{Name: "studio", OS: "darwin", Online: true, Cores: 12, MemTotalMB: 32768, MemAvailMB: 28000,
 			Readiness: []model.ReadyItem{{What: "macOS image", Detail: "downloading 45% of 27.1 GB", Percent: 45, Blocking: true}}},
-		{Name: "nuc", OS: "linux", Link: true, Cores: 4, MemTotalMB: 16000, AsleepSince: now.Add(-20 * time.Minute)},
-		{Name: "thinkpad", OS: "linux", Link: true, Online: true, Cores: 16, MemTotalMB: 32768, MemAvailMB: 20000, PausedSince: now.Add(-25 * time.Minute)},
-		{Name: "builder", OS: "darwin", Link: true, Cores: 10, MemTotalMB: 16384, OfflineSince: now.Add(-50 * time.Minute)},
+		{Name: "nuc", OS: "linux", Cores: 4, MemTotalMB: 16000, AsleepSince: now.Add(-20 * time.Minute)},
+		{Name: "thinkpad", OS: "linux", Online: true, Cores: 16, MemTotalMB: 32768, MemAvailMB: 20000, PausedSince: now.Add(-25 * time.Minute)},
+		{Name: "builder", OS: "darwin", Cores: 10, MemTotalMB: 16384, OfflineSince: now.Add(-50 * time.Minute)},
 	} {
 		_ = c.store.UpsertMachine(m)
 	}

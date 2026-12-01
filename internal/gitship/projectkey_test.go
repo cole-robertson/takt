@@ -24,4 +24,11 @@ func TestProjectKeySameAcrossWorktrees(t *testing.T) {
 	if a != b || !strings.HasPrefix(a, "myproj-") {
 		t.Fatalf("keys differ: %s vs %s", a, b)
 	}
+	// A worktree in a folder of any name is its repository's project.
+	if p := ProjectName(wt); p != "myproj" {
+		t.Fatalf("a worktree's project: %q", p)
+	}
+	if p := ProjectName(t.TempDir() + "/plain"); p != "plain" {
+		t.Fatalf("outside git: %q", p)
+	}
 }

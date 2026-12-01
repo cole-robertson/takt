@@ -13,8 +13,9 @@ import (
 	"takt.now/takt/internal/paths"
 )
 
-// Takt's disk policy. Everything Takt keeps on a worker (project images,
-// containers and volumes, per-project caches, VM images) can be rebuilt, and nothing else would ever remove it, so the
+// Takt's disk policy. Everything Takt keeps on a worker (job checkouts,
+// project images, containers and volumes, per-project caches, VM images)
+// can be rebuilt, and nothing else would ever remove it, so the
 // worker tidies it itself: every hour, and before a job when its disks are
 // short of space.
 //
@@ -58,6 +59,13 @@ const (
 	// (an old Tart image, the Windows image once Windows VMs are off) goes
 	// after this long unused. Images the settings need always stay.
 	vmImageMaxAge = 30 * 24 * time.Hour
+	// checkoutMaxAge: a job's checkout goes this long after the job ended
+	// (its artifacts went back as it ended).
+	checkoutMaxAge = 24 * time.Hour
+	// jobRecordMaxAge: an attempt's runtime directory (its log and result,
+	// which a coordinator restarted meanwhile reads) goes this long after
+	// the job ended.
+	jobRecordMaxAge = 7 * 24 * time.Hour
 	// orphanGrace: a stopped Takt container, or one created but never
 	// started, is an orphan after this long (a job starting has one briefly).
 	orphanGrace = time.Hour
@@ -80,9 +88,10 @@ const (
 	tidyOrphans    = "leftover containers and volumes"
 	tidyCaches     = "project caches"
 	tidyVMImages   = "VM images"
+	tidyCheckouts  = "job checkouts"
 )
 
-var tidyKinds = []string{tidyBuildCache, tidyImages, tidyOrphans, tidyCaches, tidyVMImages}
+var tidyKinds = []string{tidyBuildCache, tidyCheckouts, tidyImages, tidyOrphans, tidyCaches, tidyVMImages}
 
 // tidyDisk is one disk Takt writes to: its free space and size, and how
 // much of it Takt's own files take (0 when not measured).

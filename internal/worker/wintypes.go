@@ -62,22 +62,16 @@ func WinSetupBudget(s WinVMStart) time.Duration {
 }
 
 // WinVMStarted is what starting a job's VM reports: how long building the
-// project's Windows image took, which the job's timeout doesn't count.
+// project's Windows image took, which the job's timeout doesn't count, and
+// why it didn't start (Err), with whether that was the project's Windows
+// setup failing (SetupCached: it failed before, and the script and the
+// base image are the same).
 type WinVMStarted struct {
-	SetupSec float64 `json:"setup_sec,omitempty"`
+	SetupSec    float64 `json:"setup_sec,omitempty"`
+	Err         string  `json:"err,omitempty"`
+	SetupFailed bool    `json:"setup_failed,omitempty"`
+	SetupCached bool    `json:"setup_cached,omitempty"`
 }
-
-// WinVMStartedPrefix starts the line on stderr where `takt worker
-// windows-vm start` reports its WinVMStarted.
-const WinVMStartedPrefix = "takt-windows-vm-started: "
-
-// WinSetupExitCode is the exit code of `takt worker windows-vm start` when
-// the project's Windows setup failed (WinSetupCachedExitCode: it failed
-// before, and the script and the base image are the same).
-const (
-	WinSetupExitCode       = 3
-	WinSetupCachedExitCode = 4
-)
 
 // WinSetupError is a project's Windows setup failing: the job fails with
 // it (its log has the setup's output), and the same setup on the same base

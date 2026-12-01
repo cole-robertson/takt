@@ -177,9 +177,8 @@ func qemuImg() string { return "qemu-img" }
 // freeGB is the free space of the disk dir is on (or will be), or -1.
 func freeGB(dir string) int {
 	for d := dir; ; d = filepath.Dir(d) {
-		var st syscall.Statfs_t
-		if syscall.Statfs(d, &st) == nil {
-			return int(uint64(st.Bavail) * uint64(st.Bsize) >> 30)
+		if free, _, ok := paths.DiskSpace(d); ok {
+			return int(free >> 30)
 		}
 		if d == filepath.Dir(d) {
 			return -1
@@ -231,20 +230,7 @@ var ensureLibvirtSession = func() {
 	if daemon == "" {
 		return
 	}
-	if hasSystemdUser() {
-		args := []string{"--user", "--quiet", "--collect", "--unit=takt-libvirt",
-			"--slice=takt-jobs.slice", "--description=libvirt for Takt's Windows VMs"}
-		for _, kv := range paths.Overrides() {
-			args = append(args, "--setenv="+kv)
-		}
-		_ = exec.Command("systemd-run", append(args, "--", daemon)...).Run()
-	} else {
-		cmd := exec.Command(daemon)
-		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-		if cmd.Start() == nil {
-			_ = cmd.Process.Release()
-		}
-	}
+	_, _ = startBackground(background{unit: "takt-libvirt", slice: "takt-jobs.slice", description: "libvirt for Takt's Windows VMs"}, daemon)
 	for i := 0; i < 20; i++ {
 		for _, sock := range []string{"virtqemud-sock", "libvirt-sock"} {
 			if c, err := net.DialTimeout("unix", filepath.Join(rt, "libvirt", sock), time.Second); err == nil {
@@ -315,16 +301,6 @@ func allocatedBytes(p string) int64 {
 		return 0
 	}
 	return st.Blocks * 512
-}
-
-// startDetached starts cmd in a session of its own, so it outlives this
-// process, and lets it go.
-func startDetached(cmd *exec.Cmd) error {
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if err := cmd.Start(); err != nil {
-		return err
-	}
-	return cmd.Process.Release()
 }
 
 // stopProcess asks pid to stop (SIGTERM), or kills it (SIGKILL).

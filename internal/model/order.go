@@ -21,9 +21,6 @@ func MachineGroup(state string) int {
 	return 4
 }
 
-// IsLocal says whether m is the coordinator's own machine.
-func (m Machine) IsLocal() bool { return m.SSHHost == "local" || m.Name == "local" }
-
 // SortMachines puts machines in the order takt status, takt machines and
 // the dashboard list them: by group, then in order, the order someone set
 // by dragging them on the dashboard. Machines order doesn't name come after
@@ -50,7 +47,7 @@ func SortMachines[T any](ms []T, machine func(T) Machine, order []string) {
 		if !placed {
 			p = len(order)
 		}
-		return key{MachineGroup(state), p, m.IsLocal(), m.Name}
+		return key{MachineGroup(state), p, m.Coordinator, m.Name}
 	}
 	sort.SliceStable(ms, func(i, j int) bool {
 		a, b := keyOf(ms[i]), keyOf(ms[j])

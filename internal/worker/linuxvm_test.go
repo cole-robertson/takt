@@ -3,7 +3,6 @@
 package worker
 
 import (
-	"bytes"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -23,16 +22,6 @@ func TestProvisionScriptMountsTheCacheAtTheMacsPath(t *testing.T) {
 		if !strings.Contains(s, want) {
 			t.Errorf("missing %q in:\n%s", want, s)
 		}
-	}
-}
-
-func TestMarkerFilterKeepsTheResultLineOutOfTheLog(t *testing.T) {
-	var log bytes.Buffer
-	f := &markerFilter{w: &log}
-	_, _ = f.Write([]byte("warning: slow\n"))
-	_, _ = f.Write([]byte("\n__TAKT_RESULT__{\"exit_code\":0}\n"))
-	if log.String() != "warning: slow\n\n" {
-		t.Fatalf("log %q", log.String())
 	}
 }
 

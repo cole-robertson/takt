@@ -29,7 +29,7 @@ func TestSortMachinesGroupsThenTheSetOrder(t *testing.T) {
 			{Name: "laptop", Online: true, Readiness: []ReadyItem{{What: "Docker", Fix: "sudo systemctl start docker", Blocking: true}}},
 			{Name: "thinkpad", Online: true, PausedSince: now},
 			{Name: "alpha", Online: true},
-			{Name: "local", SSHHost: "local", Online: true},
+			{Name: "local", Coordinator: true, Online: true},
 		}
 	}
 	id := func(m Machine) Machine { return m }

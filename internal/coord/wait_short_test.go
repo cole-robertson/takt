@@ -17,7 +17,7 @@ func TestWaitShortSaysWhyInAFewWords(t *testing.T) {
 		{Machine: model.Machine{Name: "server", OS: "linux", Cores: 8, MemTotalMB: 32768, MemAvailMB: 20000, Online: true, Features: []string{"linux", "cuda"}}},
 		{Machine: model.Machine{Name: "builder", OS: "linux", Cores: 8, MemTotalMB: 16384, Online: false, Features: []string{"linux"}}},
 	}
-	usage := map[string]sched.MachineUsage{"workstation": {Cores: 16, Jobs: 2}, "server": {Cores: 8, Jobs: 1}}
+	usage := map[string]sched.Usage{"workstation": {Cores: 16, Jobs: 2}, "server": {Cores: 8, Jobs: 1}}
 	short := func(j model.Job, waking string) string {
 		return waitWordsFor(j, ms, usage, waking, nil, false, now).short
 	}

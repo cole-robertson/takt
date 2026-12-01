@@ -5,21 +5,19 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"strings"
 	"time"
 
 	"takt.now/takt/internal/model"
-	"takt.now/takt/internal/worker"
 )
 
-// SetInteractiveFrom turns a machine's Interactive mode on or off and logs who
-// asked ("the dashboard", "the CLI or MCP"), as SetAutoSleepFrom does. In
+// SetInteractive turns a machine's Interactive mode on or off and logs who
+// asked ("the dashboard", "the CLI or MCP"), as SetAutoSleep does. In
 // Interactive mode someone uses the machine: Takt leaves 2 of its cores (1 on a
 // machine with 4 or fewer) and 4 GB unbooked for them, and runs jobs there at the
 // lowest CPU and IO priority. The scheduler books the new headroom from its
 // next tick, and the machine's worker applies the new priority at once, to
 // the jobs already running there too.
-func (c *Coordinator) SetInteractiveFrom(name string, on bool, from string) error {
+func (c *Coordinator) SetInteractive(name string, on bool, from string) error {
 	m, ok, err := c.store.GetMachine(name)
 	if err != nil {
 		return err
@@ -87,15 +85,8 @@ func (c *Coordinator) applyInteractive(name string) {
 
 var errNotConnected = errors.New("not connected")
 
-// applyInteractiveOn applies Interactive mode on m: in this process for the
-// coordinator's own machine, over the link for a joined one.
+// applyInteractiveOn applies Interactive mode on m, over its link.
 func (c *Coordinator) applyInteractiveOn(ctx context.Context, m model.Machine, on bool) error {
-	if m.SSHHost == "local" {
-		for _, l := range worker.ApplyInteractive(on) {
-			fmt.Fprintf(os.Stderr, "takt: %s Interactive mode: %s\n", m.Name, l)
-		}
-		return nil
-	}
 	if c.hub == nil || !c.hub.Connected(m.Name) {
 		return errNotConnected
 	}
@@ -103,34 +94,12 @@ func (c *Coordinator) applyInteractiveOn(ctx context.Context, m model.Machine, o
 	if on {
 		state = "on"
 	}
-	var stdout, stderr strings.Builder
-	code, err := c.hub.Exec(ctx, m.Name, []string{"interactive", state}, nil, &stdout, &stderr)
-	if err != nil {
-		return err // a worker older than live Interactive mode refuses the command
+	var applied []string
+	if err := c.hub.Call(ctx, m.Name, []string{"interactive", state}, nil, nil, &applied); err != nil {
+		return err
 	}
-	if code != 0 {
-		return fmt.Errorf("takt worker interactive %s exited %d: %s", state, code, strings.TrimSpace(stderr.String()))
-	}
-	for _, l := range strings.Split(strings.TrimSpace(stdout.String()), "\n") {
-		if l != "" {
-			fmt.Fprintf(os.Stderr, "takt: %s Interactive mode: %s\n", m.Name, l)
-		}
+	for _, l := range applied {
+		fmt.Fprintf(os.Stderr, "takt: %s Interactive mode: %s\n", m.Name, l)
 	}
 	return nil
-}
-
-// applyLocalInteractive applies the Interactive mode of the
-// coordinator's own machine when the coordinator starts (its slice
-// weights are gone after a reboot); joined machines get theirs as they
-// connect.
-func (c *Coordinator) applyLocalInteractive() {
-	ms, err := c.store.ListMachines()
-	if err != nil {
-		return
-	}
-	for _, m := range ms {
-		if m.SSHHost == "local" {
-			c.applyInteractive(m.Name)
-		}
-	}
 }

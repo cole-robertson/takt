@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Packs each directory release-build made into the release's archive, its
+# files at the archive's root: takt_<version>_<os>_<arch>.tar.gz, or .zip
+# for Windows. Windows and macOS directories are signed first, where the
+# keys are (release.yml).
+#   script/release-archive <dir>...
+set -euo pipefail
+for dir in "$@"; do
+  dir=${dir%/}
+  name=$(basename "$dir")
+  dest=$(cd "$(dirname "$dir")" && pwd)
+  case $name in
+    *_windows_*) (cd "$dir" && zip -qr "$dest/$name.zip" .) ;;
+    *) tar czf "$dest/$name.tar.gz" -C "$dir" . ;;
+  esac
+done

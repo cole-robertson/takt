@@ -1,0 +1,237 @@
+package coord
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"takt.now/takt/internal/model"
+	"takt.now/takt/internal/sched"
+)
+
+// waitWords is why a queued job waits: in full (why); the room the
+// machines it could use lack, when only room holds it and it asked for
+// nothing of its own (room: "workstation: 0 of 24 cores free · gpubox:
+// ...", which the dashboard says once for every job waiting on it); and in
+// a few words for the dashboard's queue line (short: "workstation full ·
+// server full", "needs cuda", "waits for mac-builder").
+type waitWords struct {
+	why, room, short string
+}
+
+// waitWordsFor says why queued job j waits. waking is the scheduler's own
+// reason when it holds j for a machine it wakes.
+func waitWordsFor(j model.Job, machines []model.MachineStatus, used map[string]sched.Usage, waking string, history map[string]model.HistoryStats, draining bool, now time.Time) waitWords {
+	if draining {
+		return waitWords{why: "coordinator draining for restart", short: "draining for a restart"}
+	}
+	if waking != "" {
+		short, _, _ := strings.Cut(waking, " (")
+		return waitWords{why: waking, short: short}
+	}
+	plain := make([]model.Machine, len(machines))
+	for i, m := range machines {
+		plain[i] = m.Machine
+	}
+	n, clampNote := sched.ClampNeeds(plain, used, j, sched.EffectiveNeeds(j, history), now)
+	w := refusalWords(j, n, machines, used, now)
+	if clampNote != "" {
+		w.why, w.room = clampNote+"; "+w.why, ""
+	}
+	return w
+}
+
+// refusalWords words what keeps j from the machines that could run it:
+// those online (or stopped) with the features it needs.
+func refusalWords(j model.Job, n model.Needs, machines []model.MachineStatus, used map[string]sched.Usage, now time.Time) waitWords {
+	asked := askedFeatures(n.Features)
+	needs := ""
+	if len(asked) > 0 {
+		needs = "needs " + strings.Join(asked, ", ")
+	}
+	// withNeeds puts what the job asked for before s, when it asked.
+	withNeeds := func(s, sep string) string {
+		if needs == "" {
+			return s
+		}
+		return needs + sep + s
+	}
+
+	all := make([]model.Machine, len(machines))
+	for i, m := range machines {
+		all[i] = m.Machine
+	}
+	// A machine building its Windows image says so first; then a machine
+	// that runs it once one of its settings is on names the command.
+	if why, ok := sched.WindowsVMWait(all, n.Features); ok && why != sched.WindowsVMsOff {
+		return waitWords{why: why, short: withNeeds("waits for a Windows image", " · ")}
+	}
+	if why, ok := settingWait(all, j, n); ok {
+		return waitWords{why: why, short: withNeeds("waits for a setting", " · ")}
+	}
+
+	var could, stopped []model.MachineStatus
+	for _, m := range machines {
+		if (!m.Online && !m.Paused()) || !sched.FeaturesFit(m.Machine, n) {
+			continue
+		}
+		if slices.Contains(n.Features, sched.WindowsNative) && !sched.NativeWindows(m.Machine) {
+			continue // windows-native is a placement rule, not a feature
+		}
+		if m.Paused() {
+			stopped = append(stopped, m)
+		} else {
+			could = append(could, m)
+		}
+	}
+	// Stopped machines come last: what keeps the others busy says more.
+	if len(could) == 0 && len(stopped) > 0 {
+		names := make([]string, len(stopped))
+		for i, m := range stopped {
+			names[i] = machineLabelFor(m.Machine)
+		}
+		return waitWords{
+			why:   "waits for " + joinOr(names) + " to be used again",
+			short: withNeeds(joinOr(names)+" stopped", " · "),
+		}
+	}
+	could = append(could, stopped...)
+
+	if len(could) == 0 {
+		// Pinned (--here, the operator) to a machine that is away: say what
+		// it is doing.
+		for _, f := range n.Features {
+			if !strings.HasPrefix(f, "on:") {
+				continue
+			}
+			for _, m := range machines {
+				if m.HasFeature(f) {
+					label := machineLabelFor(m.Machine)
+					r := sched.Refuse(m.Machine, used[m.Name], j, n, now)
+					return waitWords{
+						why:   withNeeds("waits for "+label+": "+r.String(), "; "),
+						short: withNeeds("waits for "+label, " · "),
+					}
+				}
+			}
+		}
+		short := "no machine online"
+		if needs != "" {
+			short = needs
+		}
+		if why, ok := sched.GPUCapWait(all, n.Features); ok {
+			return waitWords{why: why, short: short}
+		}
+		if why, ok := sched.WindowsWait(all, j, n.Features); ok {
+			return waitWords{why: why, short: short}
+		}
+		if len(n.Features) > 0 {
+			return waitWords{why: describeNeeds(n.Features, j.Here) + " (no online machine)", short: short}
+		}
+		return waitWords{why: "no online machine", short: short}
+	}
+
+	refusals := make([]sched.Refusal, len(could))
+	for i, m := range could {
+		refusals[i] = sched.Refuse(m.Machine, used[m.Name], j, n, now)
+		if refusals[i] == (sched.Refusal{}) {
+			refusals[i] = sched.Refusal{State: "has room; starts in a moment", Busy: true}
+		}
+	}
+
+	// One machine can run it (--here, the operator's pin, or the only one
+	// with a feature): name it once.
+	if len(could) == 1 {
+		r := refusals[0]
+		if strings.HasPrefix(r.State, "Linux VM ") || strings.HasPrefix(r.State, "Docker ") {
+			r.State = "its " + r.State
+		}
+		label := machineLabelFor(could[0].Machine)
+		return waitWords{
+			why:   withNeeds("waits for "+label+": "+sched.Refusal{State: r.State, Need: r.Need}.String(), "; "),
+			short: withNeeds("waits for "+label, " · "),
+		}
+	}
+
+	// Several could: each one's state, the ones only short of room first
+	// (they take it soonest), and what the job needs the first time it
+	// differs. The ones that can't take it as things are come last, in
+	// short ("laptop: stopped since 18:01", without what to do about it).
+	var parts, roomParts, shortParts []string
+	saidNeed := map[string]bool{}
+	for _, busy := range []bool{true, false} {
+		for i, m := range could {
+			r := refusals[i]
+			if r.Busy != busy {
+				continue
+			}
+			label := machineLabelFor(m.Machine)
+			state, _, _ := strings.Cut(r.State, "; ")
+			part := label + ": " + state
+			if r.Need != "" && !saidNeed[r.Need] {
+				part += " (needs " + r.Need + ")"
+				saidNeed[r.Need] = true
+			}
+			parts = append(parts, part)
+			shortParts = append(shortParts, label+" "+shortState(r))
+			if r.Busy {
+				roomParts = append(roomParts, label+": "+state)
+			}
+		}
+	}
+	w := waitWords{why: strings.Join(parts, " · ")}
+	if needs == "" && len(roomParts) > 0 {
+		w.room = strings.Join(roomParts, " · ")
+	}
+	if len(shortParts) > 3 {
+		shortParts = append(shortParts[:3:3], fmt.Sprintf("%d more", len(shortParts)-3))
+	}
+	w.short = withNeeds(strings.Join(shortParts, " · "), " · ")
+	return w
+}
+
+// shortState is a machine's refusal in a word or two: "full", "asleep",
+// "stopped".
+func shortState(r sched.Refusal) string {
+	s := r.State
+	switch {
+	case strings.HasPrefix(s, "asleep"):
+		return "asleep"
+	case strings.HasPrefix(s, "stopped"):
+		return "stopped"
+	case s == "offline":
+		return "offline"
+	case strings.HasPrefix(s, "has room"):
+		return "starting"
+	case strings.HasPrefix(s, "already tried"):
+		return "failed there once"
+	case strings.HasPrefix(s, "runs ") && strings.Contains(s, "Windows VMs already"):
+		return fmt.Sprintf("at its %d Windows VMs", sched.MaxWindowsVMs)
+	case r.Busy:
+		return "full"
+	case r.Need != "":
+		return "too small"
+	}
+	return "can't run it"
+}
+
+// askedFeatures are the features a job asked for itself, without --here and
+// the operator's pin, which the wait reason says by naming the machine.
+func askedFeatures(features []string) []string {
+	var out []string
+	for _, f := range features {
+		if !strings.HasPrefix(f, "on:") {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// joinOr lists names for people: "a", "a or b", "a, b or c".
+func joinOr(names []string) string {
+	if len(names) <= 1 {
+		return strings.Join(names, "")
+	}
+	return strings.Join(names[:len(names)-1], ", ") + " or " + names[len(names)-1]
+}

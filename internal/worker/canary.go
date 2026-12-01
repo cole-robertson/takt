@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -16,8 +15,8 @@ import (
 	"syscall"
 	"time"
 
-	"takt.now/takt/internal/gitship"
 	"takt.now/takt/internal/link"
+	"takt.now/takt/internal/paths"
 )
 
 // A canary job runs with a staged takt build before it goes live: the
@@ -36,7 +35,7 @@ func CanaryStagingDir() string {
 
 // CanaryBinary is where a worker keeps a fetched staged build.
 func CanaryBinary(version string) string {
-	return filepath.Join(gitship.WorkerCacheDir(), "canary", "takt-"+version+exeSuffix())
+	return filepath.Join(paths.CacheDir(), "canary", "takt-"+version+exeSuffix())
 }
 
 // ownBuild is the name the coordinator serves this OS and architecture's
@@ -95,12 +94,7 @@ func FetchCanary(version string) error {
 		if err != nil {
 			return err
 		}
-		client := &http.Client{Timeout: 3 * time.Minute, Transport: &http.Transport{
-			TLSClientConfig: link.TLSConfigPinned(cfg.Pin),
-			DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-				return (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, link.Network(addr), link.ResolveLocal(ctx, addr))
-			},
-		}}
+		client := &http.Client{Timeout: 3 * time.Minute, Transport: link.PinnedTransport(cfg.Pin)}
 		resp, err := getFromCoordinator(context.Background(), client, cfg, "/bin/canary/"+name)
 		if err != nil {
 			return err
@@ -120,7 +114,7 @@ func FetchCanary(version string) error {
 	// a process forked at that moment may still hold it open for writing.
 	var out []byte
 	for try := 0; ; try++ {
-		out, err = exec.Command(tmp, "worker", "version").Output()
+		out, err = exec.Command(tmp, "version").Output()
 		if err == nil || !errors.Is(err, syscall.ETXTBSY) || try == 20 {
 			break
 		}

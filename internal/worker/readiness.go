@@ -16,8 +16,8 @@ import (
 	"syscall"
 	"time"
 
-	"takt.now/takt/internal/gitship"
 	"takt.now/takt/internal/model"
+	"takt.now/takt/internal/paths"
 )
 
 // A machine reports what it still needs before it takes some or all jobs,
@@ -65,15 +65,10 @@ func linuxReadiness(m model.Machine) []model.ReadyItem {
 		if item, ok := dockerReadiness(); ok {
 			return []model.ReadyItem{item}
 		}
-		// Docker works now, but the cached probe that offers this
-		// machine for container jobs is from before it did (Docker was
-		// just installed): it showed as online while every container
-		// job went elsewhere. Refresh the cache now.
-		// At most once a minute, by the cache's age: the probe may run
-		// in a short-lived process.
-		if st, err := os.Stat(staticProbeCachePath()); err != nil || time.Since(st.ModTime()) > time.Minute {
-			startStaticProbeRefresh()
-		}
+		// Docker works now, but the static probe that offers this machine
+		// for container jobs is from before it did (Docker was just
+		// installed): read it again now.
+		expireStaticProbe()
 		return []model.ReadyItem{{What: "Docker", Detail: "found since the last check; picking it up", Blocking: true}}
 	} else if !buildxPresent() {
 		return []model.ReadyItem{BuildxMissing()}
@@ -126,7 +121,7 @@ func macReadiness() []model.ReadyItem {
 	}
 	var items []model.ReadyItem
 	for _, img := range macImages() {
-		if pulled[img.ref] {
+		if tartHas(pulled, img.ref) {
 			continue
 		}
 		item := model.ReadyItem{What: img.what, Detail: "waiting to download", Blocking: img.blocking}
@@ -156,18 +151,11 @@ func tartImages() map[string]bool {
 	if time.Since(tartListAt) < 30*time.Second && tartListSeen != nil {
 		return tartListSeen
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	out, err := tart(ctx, "list", "--source", "oci", "--quiet")
-	if err != nil {
-		return nil
+	if seen := tartList("oci"); seen != nil {
+		tartListSeen, tartListAt = seen, time.Now()
+		return seen
 	}
-	seen := map[string]bool{}
-	for _, l := range strings.Fields(out) {
-		seen[l] = true
-	}
-	tartListSeen, tartListAt = seen, time.Now()
-	return seen
+	return nil
 }
 
 // tartPullRunning says whether any process is downloading image, whoever
@@ -240,7 +228,7 @@ func pullLogPath(image string) string {
 		slug = slug[i+1:]
 	}
 	slug = strings.NewReplacer(":", "-", "@", "-").Replace(slug)
-	return filepath.Join(gitship.WorkerCacheDir(), "images", slug+".log")
+	return filepath.Join(paths.CacheDir(), "images", slug+".log")
 }
 
 // readPullProgress reads the progress of a pull this worker started; a
@@ -294,7 +282,7 @@ func pullNextMacImage() {
 		return
 	}
 	for _, img := range macImages() {
-		if pulled[img.ref] {
+		if tartHas(pulled, img.ref) {
 			continue
 		}
 		if tartPullRunning(img.ref) {

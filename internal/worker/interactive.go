@@ -202,16 +202,3 @@ func reapplyStoredInteractive() {
 		}
 	}
 }
-
-// runInteractiveCLI is `takt worker interactive on|off`, which the coordinator runs
-// over the link when someone changes the machine's Interactive mode.
-func runInteractiveCLI(args []string) int {
-	if len(args) != 1 || (args[0] != "on" && args[0] != "off") {
-		fmt.Fprintln(os.Stderr, "usage: takt worker interactive on|off")
-		return 2
-	}
-	for _, l := range ApplyInteractive(args[0] == "on") {
-		fmt.Println(l)
-	}
-	return 0
-}

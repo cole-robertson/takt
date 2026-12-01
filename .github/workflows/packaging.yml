@@ -3,9 +3,9 @@ name: Packaging
 on:
   push:
     branches: [main]
-    paths: [native-packages.yaml, packaging/**, .goreleaser.yml, .github/workflows/packaging.yml, .github/workflows/release.yml, go.mod, go.sum]
+    paths: [native-packages.yaml, packaging/**, script/release-*, .github/workflows/packaging.yml, .github/workflows/release.yml, go.mod, go.sum]
   pull_request:
-    paths: [native-packages.yaml, packaging/**, .goreleaser.yml, .github/workflows/packaging.yml, .github/workflows/release.yml, go.mod, go.sum]
+    paths: [native-packages.yaml, packaging/**, script/release-*, .github/workflows/packaging.yml, .github/workflows/release.yml, go.mod, go.sum]
   workflow_dispatch:
     inputs:
       version:
@@ -43,6 +43,7 @@ jobs:
     uses: crmne/native-packages/.github/workflows/package.yml@51500464793687a52be65abb1b4dfc23639e3f48 # v0.12.0
     with:
       version: ${{ inputs.version }}
+      targets: linux-amd64,linux-arm64 # the Windows installers build on Windows (release.yml)
       publish: ${{ inputs.publish == true }}
     secrets: inherit
 
@@ -65,19 +66,12 @@ jobs:
           GOTOOLCHAIN=auto go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.47.0
           sudo apt-get update
           sudo apt-get install -y libarchive-tools binutils rpm
-      - uses: goreleaser/goreleaser-action@v6
-        with:
-          version: v2.20.0
-          args: release --snapshot --clean --skip=publish
       - name: Build snapshot DEB, RPM, AUR, and Homebrew packages
         run: |
-          for os in linux darwin; do
-            for arch in amd64 arm64; do
-              cp dist/takt_*_${os}_${arch}.tar.gz "dist/takt_0.0.0_${os}_${arch}.tar.gz"
-            done
-          done
+          script/release-build 0.0.0 dist
+          script/release-archive dist/takt_0.0.0_linux_*/ dist/takt_0.0.0_darwin_*/
           native-packages validate
-          native-packages build --version 0.0.0 --output dist/snapshot-packages
+          native-packages build --version 0.0.0 --output dist/snapshot-packages --target linux-amd64 --target linux-arm64
       - uses: actions/upload-artifact@v4
         with:
           name: binary-packages

@@ -46,7 +46,7 @@ func startVM(t *testing.T, c *Coordinator, j model.Job, host string) string {
 	if _, err := c.tokens.mintFor(name, j.ID, host); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.store.UpsertMachine(model.Machine{Name: name, Link: true, Online: true, OS: "windows", EphemeralJob: j.ID}); err != nil {
+	if err := c.store.UpsertMachine(model.Machine{Name: name, Online: true, OS: "windows", EphemeralJob: j.ID}); err != nil {
 		t.Fatal(err)
 	}
 	return name
@@ -63,7 +63,7 @@ func TestCoordinatorRestartEndsWindowsVMAttempt(t *testing.T) {
 		t.Fatal(err)
 	}
 	on := true
-	_ = c1.store.UpsertMachine(model.Machine{Name: "workstation", SSHHost: "local", Online: true, OS: "linux", WindowsVMs: &on})
+	_ = c1.store.UpsertMachine(model.Machine{Name: "workstation", Coordinator: true, Online: true, OS: "linux", WindowsVMs: &on})
 	j := winJob("20261201-010502-fc078545", 0, "workstation")
 	j.LogPath = filepath.Join(dir, "job.log")
 	if err := c1.store.SaveJob(j); err != nil {
@@ -79,7 +79,7 @@ func TestCoordinatorRestartEndsWindowsVMAttempt(t *testing.T) {
 	defer c2.Close()
 	var stops vmStops
 	c2.stopWinVMFn = stops.stop
-	c2.reattachRunningJobs()
+	c2.reattachRunningJobs("")
 	deadline := time.Now().Add(5 * time.Second)
 	var got model.Job
 	for time.Now().Before(deadline) {
@@ -114,7 +114,7 @@ func TestReconcileEndsVMsOfOldAttempts(t *testing.T) {
 	c := leaseCoordinator(t)
 	var stops vmStops
 	c.stopWinVMFn = stops.stop
-	_ = c.store.UpsertMachine(model.Machine{Name: "zenbook-windows", Link: true, Online: true, OS: "windows"})
+	_ = c.store.UpsertMachine(model.Machine{Name: "zenbook-windows", Online: true, OS: "windows"})
 
 	retried := winJob("20261201-010502-fc078545", 0, "workstation")
 	oldVM := startVM(t, c, retried, "workstation")
@@ -157,7 +157,7 @@ func TestJobVMWorkerNeverListedAsAMachine(t *testing.T) {
 	name := startVM(t, c, j, "workstation")
 	vm, _, _ := c.store.GetMachine(name)
 	c.probeFn = func(context.Context, model.Machine) (model.Machine, error) {
-		return model.Machine{Name: name, Link: true, OS: "windows", Arch: "amd64", Cores: 4, MemTotalMB: 8192, MemAvailMB: 6000,
+		return model.Machine{Name: name, OS: "windows", Arch: "amd64", Cores: 4, MemTotalMB: 8192, MemAvailMB: 6000,
 			Features: []string{"windows", "amd64", "powershell"}}, nil
 	}
 	var told []string
@@ -240,9 +240,6 @@ func TestWindowsVMJobRecordedUnderItsHost(t *testing.T) {
 	if _, ok := hist["check\x00workstation"]; !ok {
 		t.Fatalf("no history under the host: %v", hist)
 	}
-	if host, _, _ := c.store.GetMachine("workstation"); host.LastSuccessAt.IsZero() {
-		t.Fatal("the host's success wasn't recorded")
-	}
 	if got, _, _ := c.store.GetJob(j.ID); got.Machine != "workstation" || got.Where() != "workstation (Windows VM)" {
 		t.Fatalf("job %+v", got)
 	}
@@ -259,7 +256,7 @@ func TestWindowsVMJobRecordedUnderItsHost(t *testing.T) {
 func TestVMJobsShowUnderTheirHost(t *testing.T) {
 	c := leaseCoordinator(t)
 	docker := &model.DockerEngine{CPUs: 6, MemMB: 8192}
-	_ = c.store.UpsertMachine(model.Machine{Name: "mac", Link: true, Online: true, OS: "darwin", Arch: "arm64", Cores: 10, MemTotalMB: 16384, Docker: docker})
+	_ = c.store.UpsertMachine(model.Machine{Name: "mac", Online: true, OS: "darwin", Arch: "arm64", Cores: 10, MemTotalMB: 16384, Docker: docker})
 	jobs := []model.Job{
 		winJob("20261201-010000-00000001", 0, "workstation"),
 		{ID: "20261201-010000-00000002", Kind: "mac", State: model.StateRunning, Machine: "mac", SnapshotRef: "abc", Needs: model.Needs{Cores: 2, MemMB: 2048, Features: []string{"darwin"}}},

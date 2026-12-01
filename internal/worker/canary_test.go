@@ -26,7 +26,7 @@ func TestCanaryJobsNeverFallBackToTheLiveBuild(t *testing.T) {
 func fakeBuild(t *testing.T, path, version string) {
 	t.Helper()
 	_ = os.MkdirAll(filepath.Dir(path), 0o755)
-	script := "#!/bin/sh\n[ \"$1 $2\" = \"worker version\" ] && echo " + version + "\n"
+	script := "#!/bin/sh\n[ \"$1\" = version ] && echo " + version + "\n"
 	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}

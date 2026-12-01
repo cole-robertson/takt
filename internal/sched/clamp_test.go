@@ -12,7 +12,7 @@ import (
 func miniAndFlow() []model.Machine {
 	return []model.Machine{
 		{Name: "build-mac", OS: "darwin", Cores: 10, MemTotalMB: 16384, MemAvailMB: 6389, Online: true,
-			Features: []string{"darwin"}, Docker: &model.DockerEngine{CPUs: 6, MemMB: 8192}},
+			Features: []string{"darwin", "macos-vm"}, Docker: &model.DockerEngine{CPUs: 6, MemMB: 8192}},
 		{Name: "gpubox", OS: "linux", Cores: 12, MemTotalMB: 31736, MemAvailMB: 27260, Online: true, Features: []string{"linux"}},
 	}
 }
@@ -27,14 +27,14 @@ func TestRequestBeyondEveryEligibleMachineRunsClamped(t *testing.T) {
 		t.Fatalf("expected a clamped start on build-mac, got %+v", actions)
 	}
 	a := actions[0]
-	// 6389 free - 512 headroom, rounded down to 256 MB.
-	if a.ClampMemMB != 5632 || !strings.Contains(a.ClampNote, "10240MB asked") || !strings.Contains(a.ClampNote, "build-mac") {
+	// 6389 free less 5% of 16 GB headroom, rounded down to 256 MB.
+	if a.ClampMemMB != 5376 || !strings.Contains(a.ClampNote, "10240MB asked") || !strings.Contains(a.ClampNote, "build-mac") {
 		t.Fatalf("clamp = %d %q", a.ClampMemMB, a.ClampNote)
 	}
 
 	// Once started, the clamp holds for its reservation and cap.
 	job.MemClampMB = a.ClampMemMB
-	if n := EffectiveNeeds(job, nil); n.MemMB != 5632 {
+	if n := EffectiveNeeds(job, nil); n.MemMB != 5376 {
 		t.Fatalf("effective mem = %d, want the clamp", n.MemMB)
 	}
 }
@@ -75,7 +75,7 @@ func TestNoClampWithoutAnEligibleMachineOnline(t *testing.T) {
 	machines := miniAndFlow()
 	machines[0].Online = false
 	job := model.Job{ID: "j", Kind: "k", Needs: model.Needs{Cores: 8, MemMB: 10240, Features: []string{"darwin"}}, CreatedAt: now.Add(-time.Hour)}
-	n, note := ClampNeeds(machines, func(string) MachineUsage { return MachineUsage{} }, job, EffectiveNeeds(job, nil), now)
+	n, note := ClampNeeds(machines, nil, job, EffectiveNeeds(job, nil), now)
 	if note != "" || n.MemMB != 10240 {
 		t.Fatalf("got %d %q, want unchanged", n.MemMB, note)
 	}
@@ -84,7 +84,7 @@ func TestNoClampWithoutAnEligibleMachineOnline(t *testing.T) {
 func TestCoresBeyondTwiceTheBiggestMachineAreClamped(t *testing.T) {
 	now := time.Now()
 	job := model.Job{ID: "j", Kind: "k", Needs: model.Needs{Cores: 64, MemMB: 1024, Features: []string{"linux"}}, CreatedAt: now}
-	n, note := ClampNeeds(miniAndFlow(), func(string) MachineUsage { return MachineUsage{} }, job, EffectiveNeeds(job, nil), now)
+	n, note := ClampNeeds(miniAndFlow(), nil, job, EffectiveNeeds(job, nil), now)
 	if n.Cores != 12 || !strings.Contains(note, "64 cores asked") {
 		t.Fatalf("got %d cores, %q", n.Cores, note)
 	}

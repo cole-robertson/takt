@@ -2,46 +2,40 @@
 // any inbound port on a worker. A worker dials the coordinator over TLS,
 // proves itself with its token, and upgrades the connection; from then on
 // the coordinator speaks HTTP/2 to the worker over that same connection, so
-// it can ask a worker to run one of its own `takt worker` subcommands and
-// read the output as it streams. When the connection drops, the worker dials
+// it can call commands the worker runs in its own process and read their
+// output as it streams. When the connection drops, the worker dials
 // again; jobs it started keep running meanwhile.
 package link
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
-
-	"golang.org/x/net/http2"
 )
 
 const (
 	// ConnectPath is where a worker dials in.
 	ConnectPath = "/worker/connect"
 	upgrade     = "takt-link/1"
-	maxStderr   = 64 << 10
 )
 
 // PingEvery and PingTimeout bound how long a vanished worker still looks
-// connected.
+// connected. A worker on a machine a heavy build saturates can answer
+// late, so a ping has three PingEvery's and more to be answered before the
+// link drops; a closed connection drops it at once.
 var (
 	PingEvery   = 5 * time.Second
-	PingTimeout = 10 * time.Second
-	PingMisses  = 3
+	PingTimeout = 30 * time.Second
 )
 
 // ErrNotConnected is returned when a machine has no live link.
@@ -79,7 +73,7 @@ type Hub struct {
 	OnDisconnect func(name string)
 
 	mu    sync.Mutex
-	conns map[string]*http2.ClientConn
+	conns map[string]*http.ClientConn
 }
 
 // ServeHTTP accepts a worker's connection at ConnectPath.
@@ -123,14 +117,14 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		conn.Close()
 		return
 	}
-	cc, err := (&http2.Transport{}).NewClientConn(&bufConn{Conn: conn, r: rw.Reader})
+	cc, err := clientConn(&bufConn{Conn: conn, r: rw.Reader})
 	if err != nil {
 		conn.Close()
 		return
 	}
 	h.mu.Lock()
 	if h.conns == nil {
-		h.conns = map[string]*http2.ClientConn{}
+		h.conns = map[string]*http.ClientConn{}
 	}
 	if old := h.conns[name]; old != nil {
 		_ = old.Close() // a reconnect replaces the link it left behind
@@ -143,27 +137,27 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	go h.watch(name, cc)
 }
 
-// watch drops a link once its connection is gone: a ping every few seconds
-// notices a worker that vanished without closing (power cut, sleep). A
-// worker on a machine a heavy build saturates can answer late, so only
-// PingMisses unanswered pings in a row drop it; a closed connection drops
-// it at once.
-func (h *Hub) watch(name string, cc *http2.ClientConn) {
+// clientConn speaks HTTP/2 to the worker over the upgraded connection
+// (prior knowledge: the TLS under it is the link's own). A quiet link is
+// pinged every PingEvery, and fails when a ping goes PingTimeout
+// unanswered, so a worker that vanished without closing (power cut,
+// sleep) is noticed.
+func clientConn(conn net.Conn) (*http.ClientConn, error) {
+	tr := &http.Transport{
+		DialContext: func(context.Context, string, string) (net.Conn, error) { return conn, nil },
+		Protocols:   new(http.Protocols),
+		HTTP2:       &http.HTTP2Config{SendPingTimeout: PingEvery, PingTimeout: PingTimeout},
+	}
+	tr.Protocols.SetUnencryptedHTTP2(true)
+	return tr.NewClientConn(context.Background(), "http", "worker:0")
+}
+
+// watch drops a link once its connection is gone.
+func (h *Hub) watch(name string, cc *http.ClientConn) {
 	t := time.NewTicker(PingEvery)
 	defer t.Stop()
-	missed := 0
 	for range t.C {
-		ctx, cancel := context.WithTimeout(context.Background(), PingTimeout)
-		err := cc.Ping(ctx)
-		cancel()
-		if !cc.CanTakeNewRequest() {
-			break
-		}
-		if err == nil {
-			missed = 0
-			continue
-		}
-		if missed++; !errors.Is(err, context.DeadlineExceeded) || missed >= PingMisses {
+		if cc.Err() != nil {
 			break
 		}
 	}
@@ -194,54 +188,7 @@ func (h *Hub) Connected(name string) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	cc := h.conns[name]
-	return cc != nil && cc.CanTakeNewRequest()
-}
-
-// Exec runs `takt worker <args...>` on a connected machine, feeding stdin
-// and streaming its stdout; its stderr is returned whole once it exits.
-// The exit code is the command's; err means it could not be run or finish.
-func (h *Hub) Exec(ctx context.Context, name string, args []string, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
-	h.mu.Lock()
-	cc := h.conns[name]
-	h.mu.Unlock()
-	if cc == nil {
-		return -1, ErrNotConnected
-	}
-	if stdin == nil {
-		stdin = http.NoBody
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://worker/exec", stdin)
-	if err != nil {
-		return -1, err
-	}
-	argsJSON, _ := json.Marshal(args)
-	req.Header.Set("X-Takt-Args", string(argsJSON))
-	resp, err := cc.RoundTrip(req)
-	if err != nil {
-		return -1, fmt.Errorf("%s: %w", name, err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		// Only the subcommand: its arguments can carry a join token.
-		return -1, fmt.Errorf("%s refused %q: %s", name, args[0], strings.TrimSpace(string(msg)))
-	}
-	if stdout == nil {
-		stdout = io.Discard
-	}
-	if _, err := io.Copy(stdout, resp.Body); err != nil {
-		return -1, fmt.Errorf("%s: output cut off: %w", name, err)
-	}
-	if stderr != nil {
-		if b, err := base64.StdEncoding.DecodeString(resp.Trailer.Get("X-Takt-Stderr")); err == nil {
-			_, _ = stderr.Write(b)
-		}
-	}
-	code, err := strconv.Atoi(resp.Trailer.Get("X-Takt-Exit"))
-	if err != nil {
-		return -1, fmt.Errorf("%s: no exit status", name)
-	}
-	return code, nil
+	return cc != nil && cc.Err() == nil
 }
 
 // bufConn reads first what a bufio.Reader already took off the connection.
@@ -252,18 +199,17 @@ type bufConn struct {
 
 func (c *bufConn) Read(p []byte) (int, error) { return c.r.Read(p) }
 
-// limitedBuffer keeps the last max bytes written to it.
-type limitedBuffer struct {
-	buf bytes.Buffer
-	max int
-}
-
-func (b *limitedBuffer) Write(p []byte) (int, error) {
-	b.buf.Write(p)
-	if over := b.buf.Len() - b.max; over > 0 {
-		b.buf.Next(over)
+// PinnedTransport reaches the coordinator trusting only its pinned key,
+// and finds .local names as the link's own dial does.
+func PinnedTransport(pin string) *http.Transport {
+	return &http.Transport{
+		TLSClientConfig: TLSConfigPinned(pin),
+		DialContext: func(ctx context.Context, _, addr string) (net.Conn, error) {
+			return (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 15 * time.Second}).DialContext(ctx, Network(addr), ResolveLocal(ctx, addr))
+		},
+		MaxIdleConnsPerHost: 8,
+		IdleConnTimeout:     90 * time.Second,
 	}
-	return len(p), nil
 }
 
 // TLSConfigPinned verifies the coordinator by its public key pin alone: the

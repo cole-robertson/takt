@@ -403,7 +403,7 @@ func overlayArgs(base, overlay string) []string {
 
 // winJobDomain names a job's VM; the reaper reads the job back from it.
 func winJobDomain(jobID string, attempt int) string {
-	return fmt.Sprintf("%s%s-r%d", winJobPrefix, sanitizeUnit(jobID), attempt)
+	return winJobPrefix + AttemptKey(jobID, attempt)
 }
 
 // winJobOfDomain is the job a VM name belongs to, or "".
@@ -412,11 +412,8 @@ func winJobOfDomain(name string) string {
 	if !ok {
 		return ""
 	}
-	i := strings.LastIndex(rest, "-r")
-	if i <= 0 {
-		return ""
-	}
-	return rest[:i]
+	job, _, _ := splitAttemptKey(rest)
+	return job
 }
 
 // winAttemptOfDomain is the job attempt a VM name belongs to.

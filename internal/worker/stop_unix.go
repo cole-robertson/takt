@@ -54,8 +54,7 @@ func stopJob(clean string, attempt int) error {
 }
 
 // jobUnits names every systemd unit an attempt can run in: the job scope
-// (and the mise and prepare scopes older builds started), and the detached
-// runner service. With attempt < 0
+// and the detached runner service. With attempt < 0
 // it returns globs covering every attempt; systemctl accepts a glob that
 // matches nothing.
 func jobUnits(clean string, attempt int) []string {
@@ -65,8 +64,6 @@ func jobUnits(clean string, attempt int) []string {
 	}
 	return []string{
 		fmt.Sprintf("takt-%s-r%s.scope", clean, att),
-		fmt.Sprintf("takt-%s-prep-r%s.scope", clean, att),
-		fmt.Sprintf("takt-%s-mise-r%s.scope", clean, att),
 		fmt.Sprintf("takt-runner-%s-r%s.service", clean, att),
 	}
 }
@@ -78,7 +75,6 @@ var cgroupBases = func() []string {
 	user := fmt.Sprintf("/sys/fs/cgroup/user.slice/user-%d.slice/user@%d.service", uid, uid)
 	return []string{
 		filepath.Join(user, "takt.slice", "takt-jobs.slice"),
-		filepath.Join(user, "takt-jobs.slice"),
 		filepath.Join(user, "takt.slice"),
 	}
 }

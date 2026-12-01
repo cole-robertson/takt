@@ -10,14 +10,12 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"takt.now/takt/internal/link"
 	"takt.now/takt/internal/registry"
-	"takt.now/takt/internal/worker"
 )
 
-func TestTheRegistryTakesWorkerAndLocalTokensOnTheLinkPort(t *testing.T) {
+func TestTheRegistryTakesWorkerTokensOnTheLinkPort(t *testing.T) {
 	state := t.TempDir()
 	c, err := New(Config{StateDir: state})
 	if err != nil {
@@ -30,26 +28,21 @@ func TestTheRegistryTakesWorkerAndLocalTokensOnTheLinkPort(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	c.registry.FreeBytes = func(string) (uint64, bool) { return 1 << 40, true }
-	go func() { _ = c.ServeLink(ctx, "127.0.0.1:0") }()
-	var local *registry.Access
-	for i := 0; local == nil && i < 200; i++ {
-		time.Sleep(5 * time.Millisecond)
-		local = c.withRegistry(worker.ExecRequest{}).Registry
+	urls := []string{"https://127.0.0.1:" + serveLink(t, c)}
+	token := func(machine string) string {
+		tok, _ := c.tokens.mint()
+		if _, err := c.tokens.auth(tok, link.Hello{Machine: machine}); err != nil {
+			t.Fatal(err)
+		}
+		return tok
 	}
-	if local == nil {
-		t.Fatal("a job on the coordinator's machine got no registry access")
-	}
-	tok, _ := c.tokens.mint()
-	if _, err := c.tokens.auth(tok, link.Hello{Machine: "gpubox"}); err != nil {
-		t.Fatal(err)
-	}
-	urls := local.URLs
+	tok, own := token("gpubox"), token("workstation")
 
 	if _, err := registry.OpenProxy(ctx, registry.Access{URLs: urls, Pin: c.linkPin, Token: "tkj_unknown"}); err == nil {
 		t.Fatal("an unknown token reached the registry")
 	}
 
-	// gpubox pushes an image; the coordinator's own machine pulls it.
+	// gpubox pushes an image; the workstation pulls it.
 	p, err := registry.OpenProxy(ctx, registry.Access{URLs: urls, Pin: c.linkPin, Token: tok})
 	if err != nil {
 		t.Fatal(err)
@@ -68,16 +61,16 @@ func TestTheRegistryTakesWorkerAndLocalTokensOnTheLinkPort(t *testing.T) {
 		t.Fatalf("manifest: %v %v", err, resp)
 	}
 
-	lp, err := registry.OpenProxy(ctx, *local)
+	lp, err := registry.OpenProxy(ctx, registry.Access{URLs: urls, Pin: c.linkPin, Token: own})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer lp.Close()
 	if resp, err = http.Get("http://" + lp.Addr + "/v2/takt/chatwithwork/manifests/abc-amd64"); err != nil || resp.StatusCode != http.StatusOK {
-		t.Fatalf("local pull: %v %v", err, resp)
+		t.Fatalf("pull: %v %v", err, resp)
 	}
 	warm, _ := c.store.WarmImages()
-	if fmt.Sprint(warm["takt/chatwithwork"]) != "map[gpubox:true local:true]" {
+	if fmt.Sprint(warm["takt/chatwithwork"]) != "map[gpubox:true workstation:true]" {
 		t.Fatalf("warm = %v", warm)
 	}
 }

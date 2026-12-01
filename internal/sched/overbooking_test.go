@@ -13,7 +13,7 @@ import (
 // CPU leaves room for the job), never past a skipped fit check.
 func TestJobsInAHostsWindowsVMsAndHereJobsCountOnTheHost(t *testing.T) {
 	now := time.Date(2026, 12, 1, 1, 59, 48, 0, time.Local)
-	local := model.Machine{Name: "local", SSHHost: "local", OS: "linux", Online: true, Cores: 24,
+	local := model.Machine{Name: "local", Coordinator: true, OS: "linux", Online: true, Cores: 24,
 		MemTotalMB: 61440, MemAvailMB: 40000, Features: []string{"linux", "local", "windows"}}
 	// A Windows job's own VM worker dials in as a machine of its own; it
 	// never takes other work, and its job is reserved on the host.

@@ -25,9 +25,8 @@ import (
 	"time"
 
 	"takt.now/takt/internal/container"
-	"takt.now/takt/internal/filelock"
-	"takt.now/takt/internal/gitship"
 	"takt.now/takt/internal/model"
+	"takt.now/takt/internal/paths"
 	"takt.now/takt/internal/registry"
 )
 
@@ -140,7 +139,7 @@ func lowerName(s string) string {
 }
 
 func containerName(jobID string, attempt int) string {
-	return lowerName(fmt.Sprintf("takt-%s-r%d", sanitizeUnit(jobID), attempt))
+	return lowerName("takt-" + AttemptKey(jobID, attempt))
 }
 
 // composeService is the part of `docker compose config --format json` Takt reads.
@@ -297,7 +296,7 @@ func ensureImage(ctx context.Context, repoRoot, repoID string, c *model.Containe
 		return c.Image, nil
 	}
 	tag := imageTag(repoRoot, repoID, c)
-	unlock := lockFile(filepath.Join(gitship.WorkerCacheDir(), "locks", lowerName(tag)+".lock"))
+	unlock := lockFile(filepath.Join(paths.CacheDir(), "locks", lowerName(tag)+".lock"))
 	defer unlock()
 	err := builtImage(ctx, dockerImages{}, acc, tag, model.ImageRepo(repoID), func() error {
 		return buildImage(ctx, repoRoot, repoID, c, tag, out)
@@ -347,11 +346,6 @@ func pruneImages(tag string) {
 			_, _ = docker(ctx, "image", "rm", ref)
 		}
 	}
-}
-
-func lockFile(path string) func() {
-	unlock, _ := filelock.Lock(path)
-	return unlock
 }
 
 // cacheMounts gives every project warm package and build caches that live
@@ -495,12 +489,6 @@ func labelVolumes(ctx context.Context, project string, mounts []string) {
 			}
 		}
 	}
-}
-
-// sidecarLimitOverride is a compose file (JSON is YAML) giving each named
-// service a memory limit of mb, or "" when there is nothing to limit.
-func sidecarLimitOverride(services []string, mb int) string {
-	return sidecarOverride(nil, services, mb, "")
 }
 
 // sidecarOverride is a compose file (JSON is YAML) putting every sidecar in
@@ -831,7 +819,7 @@ func runInContainer(ctx context.Context, req ExecRequest, repoRoot string, out i
 	}
 	command := req.Command
 	if req.PrepareCmd != "" {
-		// takt.toml's [prepare] runs in the container first, in the job's
+		// takt.yml's prepare runs in the container first, in the job's
 		// directory with its environment; the job runs only if it succeeds.
 		fmt.Fprintf(out, "takt: preparing: %s\n", req.PrepareCmd)
 		command = posixPrepared(req.PrepareCmd, req.Command)
@@ -902,7 +890,9 @@ func runInContainer(ctx context.Context, req ExecRequest, repoRoot string, out i
 	ictx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	state, _ := docker(ictx, "inspect", "--format", "{{.State.ExitCode}} {{.State.OOMKilled}}", id)
 	cancel()
-	fixOwnership(image, repoRoot)
+	if user.Root {
+		fixOwnership(image, repoRoot)
+	}
 	f := strings.Fields(state)
 	if len(f) == 2 {
 		res.ExitCode, _ = strconv.Atoi(f[0])
@@ -967,7 +957,8 @@ func reportSidecarOOM(project string, any bool, out io.Writer) string {
 }
 
 // fixOwnership hands files a root container wrote in the checkout back to
-// the worker's user, so the worktree can be cleaned up.
+// the worker's user, so the worktree can be cleaned up. Only a job whose
+// devcontainer asks for root writes as anyone else.
 func fixOwnership(image, root string) {
 	uid, gid := os.Getuid(), os.Getgid()
 	if uid == 0 || runtime.GOOS != "linux" {
@@ -1137,15 +1128,6 @@ func (s *containerStats) stop(wall time.Duration) (peakMB int, avgCores, peakCor
 	return s.peakMB, round(avgCores), round(peakCores)
 }
 
-func readIntFile(p string) int64 {
-	data, err := os.ReadFile(p)
-	if err != nil {
-		return 0
-	}
-	v, _ := strconv.ParseInt(strings.TrimSpace(string(data)), 10, 64)
-	return v
-}
-
 func readCPUStatUsec(p string) int64 {
 	data, err := os.ReadFile(p)
 	if err != nil {
@@ -1263,12 +1245,6 @@ func jobFromProject(p string) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	i := strings.LastIndex(rest, "-r")
-	if i <= 0 {
-		return "", false
-	}
-	if _, err := strconv.Atoi(rest[i+2:]); err != nil {
-		return "", false
-	}
-	return rest[:i], true
+	job, _, ok := splitAttemptKey(rest)
+	return job, ok
 }

@@ -1,58 +1,33 @@
 package worker
 
 import (
-	"encoding/json"
-	"os"
-	"path/filepath"
 	"sync"
 
 	"takt.now/takt/internal/model"
-	"takt.now/takt/internal/paths"
 )
 
-// Each probe is a process of its own, so the cumulative counters rates come
-// from (CPU time, disk and network bytes) are kept in a file until the next.
-
+// probeCounters are the cumulative counters rates come from: CPU time,
+// disk and network bytes.
 type probeCounters struct {
-	Timestamp  int64    `json:"ts"`
-	CPUUser    uint64   `json:"cpu_user"`
-	CPUSys     uint64   `json:"cpu_sys"`
-	CPUIdle    uint64   `json:"cpu_idle"`
-	CPUTotal   uint64   `json:"cpu_total"`
-	CoreTotal  []uint64 `json:"core_total,omitempty"`
-	CoreIdle   []uint64 `json:"core_idle,omitempty"`
-	DiskReadB  uint64   `json:"disk_read_b"`
-	DiskWriteB uint64   `json:"disk_write_b"`
-	NetRxB     uint64   `json:"net_rx_b"`
-	NetTxB     uint64   `json:"net_tx_b"`
+	Timestamp  int64
+	CPUUser    uint64
+	CPUSys     uint64
+	CPUIdle    uint64
+	CPUTotal   uint64
+	CoreTotal  []uint64
+	CoreIdle   []uint64
+	DiskReadB  uint64
+	DiskWriteB uint64
+	NetRxB     uint64
+	NetTxB     uint64
 }
 
-var counterMu sync.Mutex
-
-func countersPath() string {
-	return filepath.Join(paths.DefaultCacheDir(), "probe-counters.json")
-}
-
-func loadCounters() probeCounters {
-	var c probeCounters
-	data, err := os.ReadFile(countersPath())
-	if err != nil {
-		return c
-	}
-	_ = json.Unmarshal(data, &c)
-	return c
-}
-
-func saveCounters(c probeCounters) {
-	p := countersPath()
-	_ = os.MkdirAll(filepath.Dir(p), 0o755)
-	if data, err := json.Marshal(c); err == nil {
-		tmp := p + ".tmp"
-		if os.WriteFile(tmp, data, 0o600) == nil {
-			_ = os.Rename(tmp, p)
-		}
-	}
-}
+// lastCounters are the previous probe's counters: rates are the difference
+// over the time between the two.
+var (
+	counterMu    sync.Mutex
+	lastCounters probeCounters
+)
 
 func clampPct(v float64) float64 {
 	if v < 0 {

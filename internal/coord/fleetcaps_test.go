@@ -21,22 +21,22 @@ func mixedFleet() []model.Machine {
 		return &model.DockerEngine{Platform: "linux/amd64", CPUs: 24, MemMB: 60000}
 	}
 	return []model.Machine{
-		{Name: "chalk", OS: "linux", Arch: "amd64", Link: true, Online: true, Cores: 24, MemTotalMB: 61440, WindowsVMs: &off, Docker: docker(),
+		{Name: "chalk", OS: "linux", Arch: "amd64", Online: true, Cores: 24, MemTotalMB: 61440, WindowsVMs: &off, Docker: docker(),
 			Features: []string{"linux", "amd64", "kvm", "docker", "browser"}},
-		{Name: "flow", OS: "linux", Arch: "amd64", Link: true, Online: true, Cores: 12, MemTotalMB: 32768, Docker: &model.DockerEngine{Platform: "linux/amd64", GPU: true},
+		{Name: "flow", OS: "linux", Arch: "amd64", Online: true, Cores: 12, MemTotalMB: 32768, Docker: &model.DockerEngine{Platform: "linux/amd64", GPU: true},
 			GPUs:     []model.GPU{{Vendor: "nvidia", Model: "RTX 3090", Caps: []string{"cuda", "nvenc", "vulkan"}, MemMB: 24576}},
 			Features: []string{"linux", "amd64", "docker", "cuda", "nvenc", "vulkan"}},
-		{Name: "mini", OS: "darwin", Arch: "arm64", Link: true, Online: true, Cores: 10, MemTotalMB: 16384, MacOSVMs: &off,
+		{Name: "mini", OS: "darwin", Arch: "arm64", Online: true, Cores: 10, MemTotalMB: 16384, MacOSVMs: &off,
 			Docker:   &model.DockerEngine{Platform: "linux/arm64", CPUs: 6, MemMB: 8192},
 			GPUs:     []model.GPU{{Vendor: "apple", Model: "M4", Shared: true}},
 			Features: []string{"darwin", "arm64", "linux-vm", "docker"}},
-		{Name: "win", OS: "windows", Arch: "amd64", Link: true, Online: true, Cores: 8, MemTotalMB: 16384,
+		{Name: "win", OS: "windows", Arch: "amd64", Online: true, Cores: 8, MemTotalMB: 16384,
 			Features: []string{"windows", "amd64", "git"}},
-		{Name: "zenbook", OS: "linux", Arch: "amd64", Link: true, AsleepSince: time.Now(), AutoSleep: true, Cores: 8, MemTotalMB: 16384, Docker: docker(),
+		{Name: "zenbook", OS: "linux", Arch: "amd64", AsleepSince: time.Now(), AutoSleep: true, Cores: 8, MemTotalMB: 16384, Docker: docker(),
 			Power: &power.Info{Wakeable: true, CanSuspend: true}, Features: []string{"linux", "amd64", "docker"}},
-		{Name: "laptop", OS: "linux", Arch: "amd64", Link: true, Online: true, PausedSince: time.Now(), Cores: 16, MemTotalMB: 32768, Docker: docker(),
+		{Name: "laptop", OS: "linux", Arch: "amd64", Online: true, PausedSince: time.Now(), Cores: 16, MemTotalMB: 32768, Docker: docker(),
 			Features: []string{"linux", "amd64", "docker", "browser"}},
-		{Name: "old", OS: "linux", Arch: "arm64", Link: true, Cores: 4, MemTotalMB: 8192, Docker: docker(),
+		{Name: "old", OS: "linux", Arch: "arm64", Cores: 4, MemTotalMB: 8192, Docker: docker(),
 			Features: []string{"linux", "arm64", "docker"}},
 	}
 }
@@ -153,14 +153,14 @@ func TestFleetCapabilitiesAcrossAMixedFleet(t *testing.T) {
 func TestFleetCapabilitiesSetupAndGettingReady(t *testing.T) {
 	on := true
 	ms := []model.Machine{
-		{Name: "gpubox", OS: "linux", Arch: "amd64", Link: true, Online: true, Docker: &model.DockerEngine{},
+		{Name: "gpubox", OS: "linux", Arch: "amd64", Online: true, Docker: &model.DockerEngine{},
 			GPUs:      []model.GPU{{Vendor: "nvidia", Model: "RTX 3090", Driver: "nvidia", MemMB: 24576}},
 			Readiness: []model.ReadyItem{{What: "GPU", Detail: "Docker can't pass it", Fix: "sudo nvidia-ctk runtime configure --runtime=docker"}},
 			Features:  []string{"linux", "amd64", "docker"}},
-		{Name: "kvmhost", OS: "linux", Arch: "amd64", Link: true, Online: true, WindowsVMs: &on, Docker: &model.DockerEngine{},
+		{Name: "kvmhost", OS: "linux", Arch: "amd64", Online: true, WindowsVMs: &on, Docker: &model.DockerEngine{},
 			Readiness: []model.ReadyItem{{What: "Windows image", Detail: "building", Percent: 34}},
 			Features:  []string{"linux", "amd64", "kvm", "docker"}},
-		{Name: "pc", OS: "windows", Arch: "amd64", Link: true, Online: true, Features: []string{"windows", "amd64"},
+		{Name: "pc", OS: "windows", Arch: "amd64", Online: true, Features: []string{"windows", "amd64"},
 			Readiness: []model.ReadyItem{{What: "Git", Detail: "missing", Fix: "winget install Git.Git", Blocking: true}}},
 	}
 	fc := Capabilities(ms)
@@ -227,6 +227,7 @@ func TestRefuseImpossibleAtSubmit(t *testing.T) {
 	}
 	// --here runs only where it was sent from, so asking that machine for
 	// something it lacks is refused at once.
+	_ = c.store.UpsertMachine(model.Machine{Name: "workstation", Coordinator: true, Online: true, OS: "linux", Features: []string{"linux", "amd64"}})
 	if _, err := c.Submit(model.Job{Command: "true", Here: true, Needs: model.Needs{Features: []string{"sparc"}}}); err == nil || !strings.Contains(err.Error(), "doesn't have sparc") {
 		t.Errorf("--here asking for sparc: %v", err)
 	}
@@ -297,14 +298,14 @@ func TestSettingFromMCPIsLogged(t *testing.T) {
 // that machine lacks is refused at once, not queued forever.
 func TestHereJobAskingForWhatItsMachineLacksIsRefused(t *testing.T) {
 	ms := []model.Machine{
-		{Name: "local", SSHHost: "local", Online: true, Features: []string{"linux", "amd64", "docker"}},
+		{Name: "workstation", Coordinator: true, Online: true, Features: []string{"linux", "amd64", "docker"}},
 		{Name: "winbox", Online: true, Features: []string{"windows", "amd64", "powershell"}},
 	}
-	here := model.Job{Here: true, Needs: model.Needs{Features: []string{"powershell", "local"}}}
+	here := model.Job{Here: true, Needs: model.Needs{Features: []string{"powershell", "on:workstation"}}}
 	if why := RefuseImpossible(ms, here); !strings.Contains(why, "doesn't have powershell") {
 		t.Fatalf("refusal %q", why)
 	}
-	ok := model.Job{Here: true, Needs: model.Needs{Features: []string{"docker", "local"}}}
+	ok := model.Job{Here: true, Needs: model.Needs{Features: []string{"docker", "on:workstation"}}}
 	if why := RefuseImpossible(ms, ok); why != "" {
 		t.Fatalf("a --here job its machine can run was refused: %q", why)
 	}

@@ -119,7 +119,7 @@ func ApplyCapabilities(caps Capabilities) []string {
 		return []string{"couldn't keep the settings: " + err.Error()}
 	}
 	if strings.Join(old.Args(), " ") != strings.Join(caps.Args(), " ") {
-		_ = os.Remove(staticProbeCachePath())
+		expireStaticProbe() // the probe would offer the old set until it is taken again
 		lines = append(lines, "settings: "+strings.Join(caps.Args(), " "))
 	}
 	// Only an explicit off from the coordinator deletes anything; a setting
@@ -135,21 +135,14 @@ func ApplyCapabilities(caps Capabilities) []string {
 	return lines
 }
 
-// runCapabilitiesCLI is `takt worker capabilities key=on|off ...`.
-func runCapabilitiesCLI(args []string) int {
-	usage := func() int {
-		fmt.Fprintln(os.Stderr, "usage: takt worker capabilities [windows_vms=on|off] [macos_vms=on|off] [linux_vm=on|off]")
-		return 2
-	}
-	if len(args) == 0 {
-		fmt.Println(strings.Join(readCapabilities().Args(), " "))
-		return 0
-	}
+// applyCapabilityArgs applies "key=on|off" settings (Capabilities.Args) over
+// the stored ones, and returns what it did, a line each.
+func applyCapabilityArgs(args []string) ([]string, error) {
 	caps := readCapabilities()
 	for _, a := range args {
 		key, val, ok := strings.Cut(a, "=")
 		if !ok || (val != "on" && val != "off") {
-			return usage()
+			return nil, fmt.Errorf("%q: want windows_vms, macos_vms or linux_vm =on|off", a)
 		}
 		on := val == "on"
 		switch key {
@@ -160,11 +153,8 @@ func runCapabilitiesCLI(args []string) int {
 		case "linux_vm":
 			caps.LinuxVM = &on
 		default:
-			return usage()
+			return nil, fmt.Errorf("%q: want windows_vms, macos_vms or linux_vm =on|off", a)
 		}
 	}
-	for _, l := range ApplyCapabilities(caps) {
-		fmt.Println(l)
-	}
-	return 0
+	return ApplyCapabilities(caps), nil
 }

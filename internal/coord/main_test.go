@@ -2,7 +2,9 @@ package coord
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -26,9 +28,25 @@ func TestMain(m *testing.M) {
 	// The coordinator's own machine is this one, in this process: never
 	// let a test's settings start a real Windows image build or pull here.
 	os.Setenv("TAKT_WINDOWS_VMS", "off")
+	// Jobs run as they do on a worker: a takt binary runs each one apart.
+	// A machine without Go gets one built elsewhere, in TAKT_WORKER_BIN.
+	if os.Getenv("TAKT_WORKER_BIN") == "" {
+		bin := filepath.Join(dir, "takt"+exeSuffix())
+		if out, err := exec.Command("go", "build", "-o", bin, "takt.now/takt/cmd/takt").CombinedOutput(); err != nil {
+			panic("building takt for the tests' jobs: " + err.Error() + "\n" + string(out))
+		}
+		os.Setenv("TAKT_WORKER_BIN", bin)
+	}
 	code := m.Run()
 	_ = os.RemoveAll(dir)
 	os.Exit(code)
+}
+
+func exeSuffix() string {
+	if runtime.GOOS == "windows" {
+		return ".exe"
+	}
+	return ""
 }
 
 // The registry is rebuildable, so it lives with the cache (TAKT_CACHE_DIR

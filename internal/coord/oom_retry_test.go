@@ -17,7 +17,6 @@ func TestHandleMemoryCapOOMAutoRetryAndRaiseLearnedSize(t *testing.T) {
 
 	m := model.Machine{
 		Name:       "gpubox",
-		SSHHost:    "gpubox.local",
 		OS:         "linux",
 		Arch:       "amd64",
 		Cores:      12,

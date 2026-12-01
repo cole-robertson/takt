@@ -25,7 +25,7 @@ func ensureJobSlices() {
 		if !hasSystemdUser() || testing.Testing() { // tests never rewrite the host's slices
 			return
 		}
-		if _, err := protect.EnsureSlices(""); err != nil {
+		if _, err := protect.EnsureSlices(); err != nil {
 			fmt.Fprintf(os.Stderr, "takt: Takt's systemd slices: %v\n", err)
 		}
 	})

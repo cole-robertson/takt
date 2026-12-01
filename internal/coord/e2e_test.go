@@ -1,4 +1,4 @@
-package coord_test
+package coord
 
 import (
 	"context"
@@ -12,36 +12,29 @@ import (
 	"testing"
 	"time"
 
-	"takt.now/takt/internal/coord"
 	"takt.now/takt/internal/model"
 	"takt.now/takt/internal/secrets"
-	"takt.now/takt/internal/worker"
 )
 
 func TestEndToEndTwoMachinesDedupeFailFastAndInfraRetry(t *testing.T) {
-	stateDir := t.TempDir()
-	c, err := coord.New(coord.Config{StateDir: stateDir})
+	hostJobs(t)
+	stateDir := socketDir(t)
+	c, err := New(Config{StateDir: stateDir})
 	if err != nil {
-		t.Fatalf("coord.New: %v", err)
+		t.Fatalf("New: %v", err)
 	}
 	defer c.Close()
 
-	// Register two local machines (simulating a two-machine fleet).
-	m1 := worker.Probe("worker-a", "local")
-	m2 := worker.Probe("worker-b", "local")
-	if err := c.AddMachine(m1); err != nil {
-		t.Fatal(err)
-	}
-	if err := c.AddMachine(m2); err != nil {
-		t.Fatal(err)
-	}
+	// Two machines whose workers run their jobs here.
+	linkWorker(t, c, "worker-a", false)
+	linkWorker(t, c, "worker-b", false)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go func() { _ = c.ServeUnix(ctx) }()
 	time.Sleep(100 * time.Millisecond)
 
-	client := coord.NewClient(stateDir)
+	client := NewClient(stateDir)
 
 	// 1. Submit two identical jobs concurrently (with exact GitCommit) -> second attaches via in-flight dedupe.
 	j1, err := client.Submit(ctx, model.Job{
@@ -103,8 +96,6 @@ func TestEndToEndTwoMachinesDedupeFailFastAndInfraRetry(t *testing.T) {
 		Command:  "sleep 20",
 		Kind:     "slow-half",
 		GroupID:  "grp-1",
-		FailFast: true,
-		NoCache:  true,
 		Priority: model.PriorityCheck,
 		Needs:    model.Needs{Cores: 1, MemMB: 128},
 	})
@@ -115,8 +106,6 @@ func TestEndToEndTwoMachinesDedupeFailFastAndInfraRetry(t *testing.T) {
 		Command:  "sleep 0.2 && exit 1",
 		Kind:     "fast-half",
 		GroupID:  "grp-1",
-		FailFast: true,
-		NoCache:  true,
 		Priority: model.PriorityCheck,
 		Needs:    model.Needs{Cores: 1, MemMB: 128},
 	})
@@ -131,12 +120,12 @@ func TestEndToEndTwoMachinesDedupeFailFastAndInfraRetry(t *testing.T) {
 		t.Fatalf("expected slow sibling cancelled by fail-fast, got err=%v state=%s", err, slowDone.State)
 	}
 
-	// 4. Infrastructure failure retries automatically on a different machine.
+	// 4. Infrastructure failure (exit 137, killed by a signal) retries
+	// automatically on a different machine.
 	marker := filepath.Join(t.TempDir(), "once")
 	retryJob, err := client.Submit(ctx, model.Job{
-		Command:  "if [ ! -f " + marker + " ]; then touch " + marker + "; echo 'invalid session id'; exit 1; fi; echo ok",
+		Command:  "if [ ! -f " + marker + " ]; then touch " + marker + "; exit 137; fi; echo ok",
 		Kind:     "infra-retry-test",
-		NoCache:  true,
 		Priority: model.PriorityCheck,
 		Needs:    model.Needs{Cores: 1, MemMB: 128},
 	})
@@ -153,20 +142,22 @@ func TestEndToEndTwoMachinesDedupeFailFastAndInfraRetry(t *testing.T) {
 }
 
 func TestSealedSecretsNeverInDBLogsOrStatus(t *testing.T) {
-	stateDir := t.TempDir()
+	hostJobs(t)
+	stateDir := socketDir(t)
 	t.Setenv("TAKT_STATE_DIR", stateDir)
-	c, err := coord.New(coord.Config{StateDir: stateDir})
+	c, err := New(Config{StateDir: stateDir})
 	if err != nil {
-		t.Fatalf("coord.New: %v", err)
+		t.Fatalf("New: %v", err)
 	}
 	defer c.Close()
+	linkWorker(t, c, "workstation", true)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go func() { _ = c.ServeUnix(ctx) }()
 	time.Sleep(100 * time.Millisecond)
 
-	client := coord.NewClient(stateDir)
+	client := NewClient(stateDir)
 	machines, err := client.Machines(ctx)
 	if err != nil || len(machines) == 0 || machines[0].PubKey == "" {
 		t.Fatalf("expected local machine with PubKey, got %+v err=%v", machines, err)
@@ -182,11 +173,10 @@ func TestSealedSecretsNeverInDBLogsOrStatus(t *testing.T) {
 	j, err := client.Submit(ctx, model.Job{
 		Command:       `test -n "$RAILS_MASTER_KEY" && echo "GOT_LEN=$(printf %s "$RAILS_MASTER_KEY" | wc -c | tr -d ' ') LEAK=$RAILS_MASTER_KEY"`,
 		Kind:          "secret-check",
-		NoCache:       true,
 		Priority:      model.PriorityCheck,
 		SecretNames:   []string{"RAILS_MASTER_KEY"},
 		SealedSecrets: map[string]string{machines[0].Name: ct},
-		Needs:         model.Needs{Cores: 1, MemMB: 128, Features: []string{"local"}},
+		Here:          true, Needs: model.Needs{Cores: 1, MemMB: 128},
 	})
 	if err != nil {
 		t.Fatalf("submit: %v", err)
@@ -233,9 +223,8 @@ func TestSealedSecretsNeverInDBLogsOrStatus(t *testing.T) {
 	jNoSec, err := client.Submit(ctx, model.Job{
 		Command:  `test -z "$RAILS_MASTER_KEY" && echo NO_SECRET_OK`,
 		Kind:     "no-secret-check",
-		NoCache:  true,
 		Priority: model.PriorityCheck,
-		Needs:    model.Needs{Cores: 1, MemMB: 128, Features: []string{"local"}},
+		Here:     true, Needs: model.Needs{Cores: 1, MemMB: 128},
 	})
 	if err != nil {
 		t.Fatalf("submit no-sec: %v", err)
@@ -247,19 +236,21 @@ func TestSealedSecretsNeverInDBLogsOrStatus(t *testing.T) {
 }
 
 func TestEnvForwardingAndDedupeIsolation(t *testing.T) {
-	stateDir := t.TempDir()
-	c, err := coord.New(coord.Config{StateDir: stateDir})
+	hostJobs(t)
+	stateDir := socketDir(t)
+	c, err := New(Config{StateDir: stateDir})
 	if err != nil {
-		t.Fatalf("coord.New: %v", err)
+		t.Fatalf("New: %v", err)
 	}
 	defer c.Close()
+	linkWorker(t, c, "workstation", true)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go func() { _ = c.ServeUnix(ctx) }()
 	time.Sleep(100 * time.Millisecond)
 
-	client := coord.NewClient(stateDir)
+	client := NewClient(stateDir)
 	wctx, wcancel := context.WithTimeout(ctx, 10*time.Second)
 	defer wcancel()
 
@@ -268,7 +259,7 @@ func TestEnvForwardingAndDedupeIsolation(t *testing.T) {
 		Kind:     "env-test",
 		Env:      []string{"TEST_DATABASE=cww_test_branch_a"},
 		Priority: model.PriorityCheck,
-		Needs:    model.Needs{Cores: 1, MemMB: 128, Features: []string{"local"}},
+		Here:     true, Needs: model.Needs{Cores: 1, MemMB: 128},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -288,7 +279,7 @@ func TestEnvForwardingAndDedupeIsolation(t *testing.T) {
 		Kind:     "env-test",
 		Env:      []string{"TEST_DATABASE=cww_test_branch_b"},
 		Priority: model.PriorityCheck,
-		Needs:    model.Needs{Cores: 1, MemMB: 128, Features: []string{"local"}},
+		Here:     true, Needs: model.Needs{Cores: 1, MemMB: 128},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -304,12 +295,13 @@ func TestEnvForwardingAndDedupeIsolation(t *testing.T) {
 }
 
 func TestWebDashboardAndSSE(t *testing.T) {
-	stateDir := t.TempDir()
-	c, err := coord.New(coord.Config{StateDir: stateDir})
+	stateDir := socketDir(t)
+	c, err := New(Config{StateDir: stateDir})
 	if err != nil {
-		t.Fatalf("coord.New: %v", err)
+		t.Fatalf("New: %v", err)
 	}
 	defer c.Close()
+	linkWorker(t, c, "workstation", true)
 
 	ts := httptest.NewServer(c.WebHandler())
 	defer ts.Close()
@@ -356,19 +348,20 @@ func TestWebDashboardAndSSE(t *testing.T) {
 }
 
 func TestOrphanQueuedJobDroppedAndWaitReasonShown(t *testing.T) {
-	stateDir := t.TempDir()
-	c, err := coord.New(coord.Config{StateDir: stateDir})
+	stateDir := socketDir(t)
+	c, err := New(Config{StateDir: stateDir})
 	if err != nil {
-		t.Fatalf("coord.New: %v", err)
+		t.Fatalf("New: %v", err)
 	}
 	defer c.Close()
+	linkWorker(t, c, "workstation", true)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go func() { _ = c.ServeUnix(ctx) }()
 	time.Sleep(100 * time.Millisecond)
 
-	client := coord.NewClient(stateDir)
+	client := NewClient(stateDir)
 	// Submit a job requiring a feature only an offline machine has, so it
 	// stays queued (one no machine has is refused at submit).
 	if err := c.AddMachine(model.Machine{Name: "away", OS: "linux", Features: []string{"linux", "nonexistent-os"}}); err != nil {
@@ -397,19 +390,21 @@ func TestOrphanQueuedJobDroppedAndWaitReasonShown(t *testing.T) {
 	_, _ = client.Wait(wctx, j.ID)
 	time.Sleep(150 * time.Millisecond)
 
-	after, err := client.GetJob(ctx, j.ID)
+	after, err := client.Wait(ctx, j.ID)
 	if err != nil || after.State != model.StateCancelled {
 		t.Fatalf("expected orphan queued job to be cancelled on waiter disconnect, got state=%s err=%v", after.State, err)
 	}
 }
 
 func TestArtifactCollectionCopiesFilesBack(t *testing.T) {
-	stateDir := t.TempDir()
-	c, err := coord.New(coord.Config{StateDir: stateDir})
+	hostJobs(t)
+	stateDir := socketDir(t)
+	c, err := New(Config{StateDir: stateDir})
 	if err != nil {
-		t.Fatalf("coord.New: %v", err)
+		t.Fatalf("New: %v", err)
 	}
 	defer c.Close()
+	linkWorker(t, c, "workstation", true)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -417,15 +412,14 @@ func TestArtifactCollectionCopiesFilesBack(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 
 	submitDir := t.TempDir()
-	client := coord.NewClient(stateDir)
+	client := NewClient(stateDir)
 	j, err := client.Submit(ctx, model.Job{
 		Command:   `mkdir -p renders && printf 'fake-mp4-bytes' > renders/demo.mp4`,
 		WorkDir:   submitDir,
 		Kind:      "render-test",
-		NoCache:   true,
 		Artifacts: []string{"renders/*.mp4"},
 		Priority:  model.PriorityCheck,
-		Needs:     model.Needs{Cores: 1, MemMB: 128, Features: []string{"local"}},
+		Here:      true, Needs: model.Needs{Cores: 1, MemMB: 128},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -439,9 +433,5 @@ func TestArtifactCollectionCopiesFilesBack(t *testing.T) {
 	got, err := os.ReadFile(filepath.Join(submitDir, "renders", "demo.mp4"))
 	if err != nil || string(got) != "fake-mp4-bytes" {
 		t.Fatalf("expected renders/demo.mp4 back in submitDir, got %q err=%v", string(got), err)
-	}
-	blobs, _ := os.ReadDir(filepath.Join(stateDir, "blobs"))
-	if len(blobs) == 0 {
-		t.Fatalf("expected content-addressed blob in %s/blobs", stateDir)
 	}
 }

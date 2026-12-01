@@ -16,86 +16,9 @@ import (
 	"syscall"
 	"time"
 
+	"golang.org/x/sys/unix"
 	"takt.now/takt/internal/model"
-	"takt.now/takt/internal/protect"
 )
-
-var (
-	cpuSampleMu  sync.Mutex
-	prevCPUTotal uint64
-	prevCPUIdle  uint64
-)
-
-func probeCPUAndLoad() (cpuPct float64, load1 float64) {
-	if runtime.GOOS == "linux" {
-		if data, err := os.ReadFile("/proc/loadavg"); err == nil {
-			fields := strings.Fields(string(data))
-			if len(fields) >= 1 {
-				load1, _ = strconv.ParseFloat(fields[0], 64)
-			}
-		}
-		if data, err := os.ReadFile("/proc/stat"); err == nil {
-			for _, line := range strings.Split(string(data), "\n") {
-				if strings.HasPrefix(line, "cpu ") {
-					fields := strings.Fields(line)[1:]
-					var total, idle uint64
-					for i, f := range fields {
-						v, _ := strconv.ParseUint(f, 10, 64)
-						total += v
-						if i == 3 || i == 4 { // idle + iowait
-							idle += v
-						}
-					}
-					cpuSampleMu.Lock()
-					if prevCPUTotal > 0 && total > prevCPUTotal {
-						dt := float64(total - prevCPUTotal)
-						di := float64(idle - prevCPUIdle)
-						cpuPct = ((dt - di) / dt) * 100.0
-						if cpuPct < 0 {
-							cpuPct = 0
-						} else if cpuPct > 100 {
-							cpuPct = 100
-						}
-					} else if cores := float64(runtime.NumCPU()); cores > 0 && load1 > 0 {
-						cpuPct = (load1 / cores) * 100.0
-						if cpuPct > 100 {
-							cpuPct = 100
-						}
-					}
-					prevCPUTotal = total
-					prevCPUIdle = idle
-					cpuSampleMu.Unlock()
-					break
-				}
-			}
-		}
-		return
-	}
-	if runtime.GOOS == "darwin" {
-		if l1, _, _, ok := sysctlLoadAvg(); ok {
-			load1 = l1
-		} else if out, err := exec.Command("sysctl", "-n", "vm.loadavg").Output(); err == nil {
-			s := strings.Trim(strings.TrimSpace(string(out)), "{}")
-			fields := strings.Fields(s)
-			if len(fields) >= 1 {
-				load1, _ = strconv.ParseFloat(fields[0], 64)
-			}
-		}
-		if rows, err := psSnapshot(); err == nil {
-			var sum float64
-			for _, r := range rows {
-				sum += r.CPUPct
-			}
-			if cores := float64(runtime.NumCPU()); cores > 0 {
-				cpuPct = sum / cores
-				if cpuPct > 100 {
-					cpuPct = 100
-				}
-			}
-		}
-	}
-	return
-}
 
 func probeMemory() (totalMB, availMB int, psi float64) {
 	if runtime.GOOS == "linux" {
@@ -130,11 +53,8 @@ func probeMemory() (totalMB, availMB int, psi float64) {
 	if runtime.GOOS == "darwin" {
 		if b, ok := sysctlMemSize(); ok {
 			totalMB = int(b / (1024 * 1024))
-		} else if out, err := exec.Command("sysctl", "-n", "hw.memsize").Output(); err == nil {
-			b, _ := strconv.ParseInt(strings.TrimSpace(string(out)), 10, 64)
-			totalMB = int(b / (1024 * 1024))
 		}
-		if out, err := liveOutput("vm_stat"); err == nil {
+		if out, err := output("vm_stat"); err == nil {
 			var pageSize, free, inactive, spec, purge int64
 			for _, line := range strings.Split(string(out), "\n") {
 				if strings.Contains(line, "page size of") {
@@ -164,7 +84,7 @@ func probeMemory() (totalMB, availMB int, psi float64) {
 		}
 		// macOS memory_pressure accounts for reclaimable file-backed cache like the kernel does.
 		if totalMB > 0 {
-			if out, err := liveOutput("memory_pressure"); err == nil {
+			if out, err := output("memory_pressure"); err == nil {
 				if pct := parseDarwinMemoryPressurePct(string(out)); pct > 0 {
 					mpAvail := totalMB * pct / 100
 					if mpAvail > availMB {
@@ -172,33 +92,9 @@ func probeMemory() (totalMB, availMB int, psi float64) {
 					}
 				}
 			}
-			// Keep desktop floor (1.5 GB) plus active coding-agent sessions' RSS protected on macOS.
-			agentRSS := probeAgentSessionRSSMB()
-			reserve := 1536 + agentRSS
-			if maxAvail := totalMB - reserve; maxAvail > 0 && availMB > maxAvail {
-				availMB = maxAvail
-			}
 		}
 	}
 	return
-}
-
-func probeAgentSessionRSSMB() int {
-	rows, err := psSnapshot()
-	if err != nil {
-		return 0
-	}
-	var kb int64
-	for _, r := range rows {
-		name := strings.ToLower(filepath.Base(r.Comm))
-		for _, k := range protect.KnownAgentNames {
-			if name == k || strings.HasPrefix(name, k+"-") {
-				kb += r.RSSKB
-				break
-			}
-		}
-	}
-	return int(kb / 1024)
 }
 
 func parseDarwinMemoryPressurePct(out string) int {
@@ -216,29 +112,13 @@ func parseDarwinMemoryPressurePct(out string) int {
 	return 0
 }
 
-func probeFreeDiskGB() int {
-	var st syscall.Statfs_t
-	home, err := os.UserHomeDir()
-	if err != nil {
-		home = "/"
-	}
-	if err := syscall.Statfs(home, &st); err != nil {
-		return 0
-	}
-	return int((uint64(st.Bavail) * uint64(st.Bsize)) / (1024 * 1024 * 1024))
-}
-
+// probeFeatures lists what jobs can ask for here beyond the image: the OS,
+// the architecture, and the VMs this machine runs jobs in. Tools come from
+// each job's image, so the host's own are never features.
 func probeFeatures() []string {
 	feats := []string{runtime.GOOS, runtime.GOARCH}
-	probes := map[string]string{
-		"kvm":   "test -w /dev/kvm",
-		"xcode": "xcode-select -p >/dev/null 2>&1",
-		// xcrun on a Mac without developer tools opens Apple's installer
-		// dialog, so only ask it once xcode-select knows a developer directory.
-		"ios-simulator": "xcode-select -p >/dev/null 2>&1 && xcrun simctl list devices >/dev/null 2>&1",
-		"ruby":          "command -v ruby >/dev/null 2>&1 || test -x \"$HOME/.local/share/mise/shims/ruby\"",
-		"go":            "command -v go >/dev/null 2>&1",
-		"node":          "command -v node >/dev/null 2>&1 || test -x \"$HOME/.local/share/mise/shims/node\"",
+	if unix.Access("/dev/kvm", unix.W_OK) == nil {
+		feats = append(feats, "kvm")
 	}
 	if macOSVMsOn() && macVMReady() {
 		feats = append(feats, "macos-vm") // macOS jobs run in fresh Tart VMs here
@@ -250,14 +130,6 @@ func probeFeatures() []string {
 		// Windows jobs run in fresh VMs here, from a project's own image when
 		// its takt.yml declares one (this build's way of building it).
 		feats = append(feats, "windows", "windows-vm", model.WindowsSetupFeature)
-	}
-	for name, cmdStr := range probes {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		err := exec.CommandContext(ctx, "sh", "-c", cmdStr).Run()
-		cancel()
-		if err == nil {
-			feats = append(feats, name)
-		}
 	}
 	return feats
 }
@@ -323,7 +195,7 @@ func Exec(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 		defer cancel()
 	}
 
-	unit := fmt.Sprintf("takt-%s-r%d", sanitizeUnit(req.JobID), req.Attempt)
+	unit := "takt-" + AttemptKey(req.JobID, req.Attempt)
 	prepareJobSlices(req.Interactive)
 	if req.PrepareCmd != "" { // Takt sends none for --here; a job that has one runs it first
 		if out != nil {
@@ -469,11 +341,7 @@ func Exec(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 
 func cgroupPath(unit string) string {
 	uid := os.Getuid()
-	nested := fmt.Sprintf("/sys/fs/cgroup/user.slice/user-%d.slice/user@%d.service/takt.slice/takt-jobs.slice/%s.scope", uid, uid, unit)
-	if _, err := os.Stat(nested); err == nil {
-		return nested
-	}
-	return fmt.Sprintf("/sys/fs/cgroup/user.slice/user-%d.slice/user@%d.service/takt-jobs.slice/%s.scope", uid, uid, unit)
+	return fmt.Sprintf("/sys/fs/cgroup/user.slice/user-%d.slice/user@%d.service/takt.slice/takt-jobs.slice/%s.scope", uid, uid, unit)
 }
 
 // cgroupWorkingSetMB is a cgroup's memory minus its inactive file cache,

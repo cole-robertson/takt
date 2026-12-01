@@ -1,0 +1,104 @@
+package worker
+
+import (
+	"sync"
+	"time"
+
+	"takt.now/takt/internal/model"
+	"takt.now/takt/internal/power"
+)
+
+// Features and the Docker engine take dozens of commands to find (docker
+// info, tart list) and rarely change, so the worker keeps the last reading
+// and the probe only measures live numbers. A reading StaticProbeTTL old is
+// served while a new one is taken in the background: a heartbeat never
+// waits for it.
+
+// StaticProbeTTL is how old a static reading gets before it is taken again.
+var StaticProbeTTL = time.Minute
+
+type staticProbe struct {
+	Features []string
+	Docker   *model.DockerEngine
+}
+
+var static struct {
+	sync.Mutex
+	probe      staticProbe
+	at         time.Time
+	refreshing bool
+}
+
+func computeStaticProbe() staticProbe {
+	features := probeFeatures()
+	docker := ProbeDocker()
+	if docker == nil && linuxVMOn() && linuxVMAvailable() {
+		docker = linuxVMDocker() // a Mac runs container jobs in its Linux VM, started on demand
+		features = append(features, "linux-vm")
+	}
+	if docker != nil {
+		features = append(features, "docker")
+	}
+	return staticProbe{Features: features, Docker: docker}
+}
+
+// loadStaticProbe returns the last static reading, taking the first one
+// inline and a stale one's successor in the background.
+func loadStaticProbe() staticProbe {
+	static.Lock()
+	defer static.Unlock()
+	if static.at.IsZero() {
+		static.probe, static.at = computeStaticProbe(), time.Now()
+		return static.probe
+	}
+	if time.Since(static.at) > StaticProbeTTL && !static.refreshing {
+		static.refreshing = true
+		go func() {
+			p := computeStaticProbe()
+			static.Lock()
+			static.probe, static.at, static.refreshing = p, time.Now(), false
+			static.Unlock()
+		}()
+	}
+	return static.probe
+}
+
+// expireStaticProbe makes the next probe take a new static reading, when
+// something it reports has just changed (Docker came up).
+func expireStaticProbe() {
+	static.Lock()
+	if !static.at.IsZero() {
+		static.at = time.Now().Add(-StaticProbeTTL - time.Second)
+	}
+	static.Unlock()
+}
+
+// Power settings change under a running worker: someone installs the polkit
+// rule or turns Wake-on-LAN on, and Takt must see it without a restart. So
+// power is read apart from the static probe, again whenever its reading is
+// older than PowerProbeTTL (a few quick commands), and at once when the
+// coordinator asks to check again.
+
+// PowerProbeTTL is how long a power reading is reused.
+var PowerProbeTTL = 2 * time.Minute
+
+// detectPower is power.Detect; tests replace it.
+var detectPower = power.Detect
+
+var lastPower struct {
+	sync.Mutex
+	info *power.Info
+	at   time.Time
+}
+
+// loadPower returns this machine's power settings: the last reading while
+// it is fresh, else (or when fresh is set) a new one.
+func loadPower(fresh bool) *power.Info {
+	lastPower.Lock()
+	defer lastPower.Unlock()
+	if !fresh && lastPower.info != nil && time.Since(lastPower.at) < PowerProbeTTL {
+		return lastPower.info
+	}
+	lastPower.info, lastPower.at = detectPower(), time.Now()
+	return lastPower.info
+}

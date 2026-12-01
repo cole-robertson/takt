@@ -19,7 +19,7 @@ import (
 	"sync"
 	"time"
 
-	"takt.now/takt/internal/gitship"
+	"takt.now/takt/internal/paths"
 )
 
 // A job runs as a normal user, never as root: the user the devcontainer or
@@ -181,7 +181,7 @@ func userImage(ctx context.Context, image, dockerfile, what string, out io.Write
 // them. Root keeps Docker's defaults: unmasked /proc is only safe for a user
 // without capabilities in the host's namespaces.
 func sandboxArgs() []string {
-	path := filepath.Join(gitship.WorkerCacheDir(), "seccomp-userns.json")
+	path := filepath.Join(paths.CacheDir(), "seccomp-userns.json")
 	if have, err := os.ReadFile(path); err != nil || !bytes.Equal(have, seccompUserns) {
 		_ = os.MkdirAll(filepath.Dir(path), 0o755)
 		tmp := path + ".tmp"

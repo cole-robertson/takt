@@ -3,6 +3,7 @@ package coord
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -17,9 +18,12 @@ func TestQueuedJobsSealedSecretsSurviveARestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	local, _, _ := c.store.GetMachine("local")
+	pub, err := secrets.EnsureWorkerKey(filepath.Join(t.TempDir(), "worker.key"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	const secretVal = "restart-proof-secret-value-42"
-	ct, err := secrets.Seal(local.PubKey, map[string]string{"API_KEY": secretVal})
+	ct, err := secrets.Seal(pub, map[string]string{"API_KEY": secretVal})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -29,9 +33,9 @@ func TestQueuedJobsSealedSecretsSurviveARestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	j, err := c.Submit(model.Job{
-		Command: "true", Kind: "k", Detached: true, NoCache: true,
+		Command: "true", Kind: "k", Detached: true,
 		SecretNames:   []string{"API_KEY"},
-		SealedSecrets: map[string]string{"local": ct, "build-mac": "other-box"},
+		SealedSecrets: map[string]string{"gpubox": ct, "build-mac": "other-box"},
 		Needs:         model.Needs{Cores: 1, MemMB: 128, Features: []string{"no-such-feature"}},
 	})
 	if err != nil {
@@ -44,10 +48,10 @@ func TestQueuedJobsSealedSecretsSurviveARestart(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sealed file: %v", err)
 	}
-	if st.Mode().Perm() != 0o600 {
+	if runtime.GOOS != "windows" && st.Mode().Perm() != 0o600 { // Windows keeps it private by its folder's ACL
 		t.Fatalf("sealed file mode %v, want 0600", st.Mode().Perm())
 	}
-	if dir, _ := os.Stat(filepath.Dir(path)); dir.Mode().Perm() != 0o700 {
+	if dir, _ := os.Stat(filepath.Dir(path)); runtime.GOOS != "windows" && dir.Mode().Perm() != 0o700 {
 		t.Fatalf("sealed dir mode %v, want 0700", dir.Mode().Perm())
 	}
 	raw, _ := os.ReadFile(path)
@@ -64,7 +68,7 @@ func TestQueuedJobsSealedSecretsSurviveARestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer c2.Close()
-	if got := c2.sealedSecrets[j.ID]; got["local"] != ct || got["build-mac"] != "other-box" {
+	if got := c2.sealedSecrets[j.ID]; got["gpubox"] != ct || got["build-mac"] != "other-box" {
 		t.Fatalf("sealed secrets not restored: %v", got)
 	}
 	if err := c2.Cancel(j.ID, "test"); err != nil {
@@ -83,7 +87,7 @@ func TestSealedFilesOfEndedJobsAreRemovedAtStart(t *testing.T) {
 	stateDir := t.TempDir()
 	dir := filepath.Join(stateDir, "sealed")
 	_ = os.MkdirAll(dir, 0o700)
-	_ = os.WriteFile(filepath.Join(dir, "gone.json"), []byte(`{"local":"x"}`), 0o600)
+	_ = os.WriteFile(filepath.Join(dir, "gone.json"), []byte(`{"gpubox":"x"}`), 0o600)
 	_ = os.WriteFile(filepath.Join(dir, ".tmp-123"), []byte(`x`), 0o600)
 	c, err := New(Config{StateDir: stateDir})
 	if err != nil {

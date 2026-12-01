@@ -17,8 +17,8 @@ import (
 // shows in status with what it keeps.
 func TestInteractiveModeFromTheDashboardAndFromTheMachineItself(t *testing.T) {
 	c, cfg := remoteFleet(t)
-	_ = c.store.UpsertMachine(model.Machine{Name: "gpubox", Link: true, Online: true, Cores: 12, MemTotalMB: 32768})
-	_ = c.store.UpsertMachine(model.Machine{Name: "laptop", Link: true, Online: true, Cores: 24, MemTotalMB: 32768, Laptop: true})
+	_ = c.store.UpsertMachine(model.Machine{Name: "gpubox", Online: true, Cores: 12, MemTotalMB: 32768})
+	_ = c.store.UpsertMachine(model.Machine{Name: "laptop", Online: true, Cores: 24, MemTotalMB: 32768, Laptop: true})
 
 	desk := func() map[string]model.MachineStatus {
 		st, _ := c.Status()
@@ -56,7 +56,7 @@ func TestInteractiveModeFromTheDashboardAndFromTheMachineItself(t *testing.T) {
 		t.Fatal("turning Interactive mode off on a laptop didn't stick")
 	}
 	// A fresh probe says it is a laptop again; the setting stays.
-	updated := model.Machine{Name: "laptop", Link: true, Online: true, Cores: 24, Laptop: true}
+	updated := model.Machine{Name: "laptop", Online: true, Cores: 24, Laptop: true}
 	cur, _, _ := c.store.GetMachine("laptop")
 	keepCoordinatorFields(&updated, cur)
 	if updated.InteractiveMode() {

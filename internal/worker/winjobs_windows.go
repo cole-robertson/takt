@@ -8,6 +8,7 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+	"takt.now/takt/internal/paths"
 )
 
 // A Windows job's command runs in a Job Object named after its attempt
@@ -107,28 +108,27 @@ func processStart(pid int) time.Time {
 func Reap(keep map[string]bool, grace time.Duration, owner string) ReapResult {
 	var res ReapResult
 	now := time.Now()
-	for _, base := range runtimeBases() {
-		dirs, _ := os.ReadDir(base)
-		for _, d := range dirs {
-			key := d.Name()
-			job, _, ok := splitAttemptKey(key)
-			if !ok || !d.IsDir() || keep[key] || !coordinatorJobID.MatchString(job) {
-				continue
-			}
-			dir := filepath.Join(base, key)
-			pid := readPIDFile(dir)
-			if !takt(pid) {
-				continue
-			}
-			if started := processStart(pid); started.IsZero() || now.Sub(started) < grace {
-				continue
-			}
-			if !OwnsJob(job, owner) {
-				continue
-			}
-			stopAttemptDir(dir)
-			res.Reaped = append(res.Reaped, key)
+	base := filepath.Join(paths.DefaultCacheDir(), "jobs")
+	dirs, _ := os.ReadDir(base)
+	for _, d := range dirs {
+		key := d.Name()
+		job, _, ok := splitAttemptKey(key)
+		if !ok || !d.IsDir() || keep[key] || !coordinatorJobID.MatchString(job) {
+			continue
 		}
+		dir := filepath.Join(base, key)
+		pid := readPIDFile(dir)
+		if !takt(pid) {
+			continue
+		}
+		if started := processStart(pid); started.IsZero() || now.Sub(started) < grace {
+			continue
+		}
+		if !OwnsJob(job, owner) {
+			continue
+		}
+		stopAttemptDir(dir)
+		res.Reaped = append(res.Reaped, key)
 	}
 	if ReapWindowsVMs != nil {
 		// A job's VM is one attempt's, as on a Linux host.

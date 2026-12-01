@@ -22,6 +22,21 @@ if [ -z "$TOKEN" ]; then
   exit 2
 fi
 
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*)
+    # Git Bash on Windows: the coordinator's PowerShell installer joins it,
+    # fetched here with the same pinned key.
+    ps1=$(mktemp)
+    trap 'rm -f "$ps1"' EXIT
+    curl -fsSk --pinnedpubkey "$PIN" -o "$ps1" "$URL/install.ps1"
+    q() { printf "'%s'" "$(printf %s "$1" | sed "s/'/''/g")"; }
+    args="-Token $(q "$TOKEN")"
+    [ -n "$NAME" ] && args="$args -Name $(q "$NAME")"
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "Get-Content -Raw -LiteralPath $(q "$(cygpath -w "$ps1")") | Invoke-Expression; Join-Takt $args"
+    exit $?
+    ;;
+esac
+
 os=$(uname -s | tr '[:upper:]' '[:lower:]')
 case "$(uname -m)" in
   x86_64|amd64) arch=amd64 ;;

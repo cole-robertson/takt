@@ -228,7 +228,7 @@ func probeHostGPUs() []hostGPU {
 	case "darwin":
 		if chip := appleChip(); chip != "" {
 			g := hostGPU{GPU: model.GPU{Vendor: "apple", Model: chip + " GPU", Shared: true}}
-			if out, err := liveOutput("ioreg", ioregGPUArgs...); err == nil {
+			if out, err := output("ioreg", ioregGPUArgs...); err == nil {
 				if util, used, ok := parseIORegAccelerator(string(out)); ok {
 					g.UtilPct, g.UtilKnown, g.MemUsedMB = util, true, used
 				}
@@ -243,11 +243,6 @@ func probeHostGPUs() []hostGPU {
 		windowsGPULive(gpus)
 		return gpus
 	}
-}
-
-// probeGPUs is probeHostGPUs as the machine reports them, without capabilities.
-func probeGPUs() []model.GPU {
-	return publicGPUs(probeHostGPUs())
 }
 
 func publicGPUs(h []hostGPU) []model.GPU {

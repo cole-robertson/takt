@@ -21,7 +21,7 @@ func probeTelemetry(memTotalMB, memAvailMB int, gpus []model.GPU) *model.Machine
 	now := time.Now().UnixMilli()
 
 	counterMu.Lock()
-	prev := loadCounters()
+	prev := lastCounters
 	cur := probeCounters{Timestamp: now}
 	dtSec := float64(now-prev.Timestamp) / 1000.0
 	validDelta := prev.Timestamp > 0 && dtSec >= 0.2 && dtSec <= 60.0
@@ -46,7 +46,7 @@ func probeTelemetry(memTotalMB, memAvailMB int, gpus []model.GPU) *model.Machine
 		cur.NetRxB, cur.NetTxB = rx, tx
 		netRates(t, cur, prev, validDelta, dtSec)
 	}
-	saveCounters(cur)
+	lastCounters = cur
 	counterMu.Unlock()
 
 	t.UptimeSec = int64(windows.DurationSinceBoot().Seconds())

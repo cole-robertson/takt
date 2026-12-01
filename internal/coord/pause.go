@@ -4,11 +4,9 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"strings"
 	"time"
 
 	"takt.now/takt/internal/model"
-	"takt.now/takt/internal/worker"
 )
 
 // Stopping a machine ("stop using", called pause before) is for a machine
@@ -20,30 +18,23 @@ import (
 // run wait until someone uses it again. In code and in the store the state
 // is still "paused" (PausedSince), so a stop outlasts upgrades.
 
-// resolveMachine finds a machine by its name in Takt, or the coordinator's
-// own machine ("local") by its hostname, so takt stop-using <its hostname> works there.
+// resolveMachine finds a machine by its name in Takt.
 func (c *Coordinator) resolveMachine(name string) (model.Machine, error) {
 	if m, ok, err := c.store.GetMachine(name); err != nil || ok {
 		return m, err
 	}
-	all, err := c.store.ListMachines()
-	if err != nil {
-		return model.Machine{}, err
-	}
-	for _, m := range all {
-		if (m.Name == "local" || m.SSHHost == "local") && m.Hostname != "" &&
-			(strings.EqualFold(m.Hostname, name) || strings.EqualFold(strings.SplitN(m.Hostname, ".", 2)[0], name)) {
-			return m, nil
-		}
-	}
 	return model.Machine{}, fmt.Errorf("no machine named %q", name)
 }
 
-// SetPaused stops using a machine (on) or uses it again, and returns it as
-// it now is.
-func (c *Coordinator) SetPaused(name string, on bool) (model.Machine, error) {
-	res, err := c.StopUsing(name, on)
-	return res.Machine, err
+// selfName is the coordinator's own machine, or "" before its worker joined.
+func (c *Coordinator) selfName() string {
+	ms, _ := c.store.ListMachines()
+	for _, m := range ms {
+		if m.Coordinator {
+			return m.Name
+		}
+	}
+	return ""
 }
 
 // StopUsing stops using a machine (on), or uses it again. Stopping sends
@@ -169,10 +160,6 @@ func (c *Coordinator) stopAttemptOn(ctx context.Context, m model.Machine, j mode
 		c.stopFn(m, j.ID)
 		return
 	}
-	if m.SSHHost == "local" {
-		_ = worker.Stop(j.ID)
-		return
-	}
 	if err := c.remoteFor(m).StopJob(ctx, j.ID); err != nil {
 		// The reaper stops it once the worker answers: the job no longer
 		// runs on m, so nothing keeps its attempt there.
@@ -180,14 +167,8 @@ func (c *Coordinator) stopAttemptOn(ctx context.Context, m model.Machine, j mode
 	}
 }
 
-// machineLabelFor names a machine for people: the coordinator's own by its
-// hostname, not "local".
-func machineLabelFor(m model.Machine) string {
-	if m.Name == "local" && m.Hostname != "" {
-		return m.Hostname
-	}
-	return m.Name
-}
+// machineLabelFor names a machine for people.
+func machineLabelFor(m model.Machine) string { return m.Name }
 
 func runKey(j model.Job) string { return fmt.Sprintf("%s#%d", j.ID, j.Attempt()) }
 
@@ -223,6 +204,7 @@ func keepCoordinatorFields(updated *model.Machine, cur model.Machine) {
 	// A Windows job's own worker says nothing of its job in its probe: lose
 	// this and it shows up as a machine of its own and gets settings.
 	updated.EphemeralJob = cur.EphemeralJob
+	updated.Coordinator = cur.Coordinator
 }
 
 // PauseResult is what stop-using and use-again answer: the machine, and how
