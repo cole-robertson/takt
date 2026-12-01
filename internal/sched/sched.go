@@ -3,6 +3,7 @@ package sched
 import (
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"time"
 
@@ -46,7 +47,7 @@ type Action struct {
 	GrantedCores int // Elastic core grant (<= asked cores); 0 means EffectiveNeeds.Cores
 	ClampMemMB   int // Set when the job asked more memory than any eligible machine can give
 	ClampNote    string
-	Reason       string
+	Reason       string // a wait's why; a start's note when it runs in a VM a native machine wouldn't need
 }
 
 // DefaultMemMB sizes a job that asked for nothing and has no history; MinLearnedMemMB
@@ -397,15 +398,23 @@ func Plan(snap Snapshot) []Action {
 			continue
 		}
 
-		// 2. Spread: a machine that needn't overcommit, then the most free
-		// capacity left after the job, then not the coordinator's own
-		// machine, then one that already holds the project's newest image
-		// (it neither pulls nor builds it).
+		// 2. Spread: a machine that needn't overcommit, then one that runs
+		// the job without a VM (a Linux machine's own Docker over a Mac's
+		// Linux VM or a Windows machine's WSL 2, a Windows machine over a
+		// Windows VM: no boot, no share of a host held for the VM), then
+		// the most free capacity left after the job, then not the
+		// coordinator's own machine, then one that already holds the
+		// project's newest image (it neither pulls nor builds it).
+		// Preferring native never makes a job wait or overcommit: a VM
+		// host with room now takes it.
 		warm := snap.WarmImages[j.BuiltImageRepo()]
 		better := func(a, b cand) bool {
 			ao, bo := overcommits(a.m, used[a.m.Name], a.grantedCores), overcommits(b.m, used[b.m.Name], b.grantedCores)
 			if ao != bo {
 				return !ao
+			}
+			if av, bv := inAvoidableVM(a.m, j), inAvoidableVM(b.m, j); av != bv {
+				return !av
 			}
 			as := math.Round(100 * spreadScore(a.m, used[a.m.Name], a.grantedCores, n.MemMB))
 			bs := math.Round(100 * spreadScore(b.m, used[b.m.Name], b.grantedCores, n.MemMB))
@@ -419,19 +428,6 @@ func Plan(snap Snapshot) []Action {
 				return aw
 			}
 			return a.m.Name < b.m.Name
-		}
-		// A Windows job goes to a Windows machine when one has room: it
-		// starts at once there, where a VM takes minutes to boot.
-		if IsWindowsVMJob(j) {
-			var native []cand
-			for _, c := range candidates {
-				if NativeWindows(c.m) && !InWindowsVM(c.m, j) {
-					native = append(native, c)
-				}
-			}
-			if len(native) > 0 {
-				candidates = native
-			}
 		}
 		best := candidates[0]
 		for _, c := range candidates[1:] {
@@ -466,6 +462,9 @@ func Plan(snap Snapshot) []Action {
 			start.ClampMemMB = n.MemMB
 			start.ClampNote = clampNote
 		}
+		// In a VM while a native machine is in the fleet: say why.
+		nativeOvercommits := slices.ContainsFunc(candidates, func(c cand) bool { return !inAvoidableVM(c.m, j) })
+		start.Reason = vmPlacementNote(snap.Machines, best.m, j, n, nativeOvercommits, now)
 		actions = append(actions, start)
 		// Account for the reservation now so later placements this round see it.
 		u := used[best.m.Name].add(best.m, j, n, best.grantedCores)

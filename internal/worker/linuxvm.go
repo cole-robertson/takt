@@ -80,6 +80,13 @@ func runContainerInLinuxVM(ctx context.Context, req ExecRequest, repoRoot string
 	if err := ensureLinuxVMRunning(ctx, out, req.CanaryVersion != ""); err != nil {
 		return ExecResult{ExitCode: 1, InfraError: "Linux VM: " + err.Error()}
 	}
+	// A Tart guest's clock stops while the Mac sleeps: never start a job
+	// behind. On a system install the VM is the takt account's detached
+	// `tart run`, and this worker runs as that account, so tart exec reaches it the same way.
+	noteHostSkew(req.SentAt, time.Now(), out)
+	if err := syncGuestClock(ctx, tartRoot, time.Now, out); err != nil {
+		return ExecResult{ExitCode: 1, InfraError: "Linux VM: " + err.Error()}
+	}
 	vmBin := vmTaktBin
 	if req.CanaryVersion != "" {
 		vmBin = vmTaktBin + "-canary" // never replaces the VM's live takt
@@ -465,6 +472,12 @@ func runVMJob(ctx context.Context, vr vmJobRequest, out io.Writer) ExecResult {
 		}
 	}
 	return res
+}
+
+// tartRoot runs a script as root in the Mac's Linux VM, for the clock
+// (guestRun): the image's user has passwordless sudo.
+func tartRoot(ctx context.Context, script string) (string, error) {
+	return vmExec(ctx, LinuxVMName, "sudo -n sh -c "+shellQuote(script))
 }
 
 // runInContainerFn runs a job in its container; tests replace it.

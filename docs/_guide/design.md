@@ -34,7 +34,7 @@ Jobs run as a non-root user: the devcontainer's `remoteUser`, else the image's `
 ## Scheduling
 
 1. **Filter.** Keep machines that are online, have the labels the job needs, and have the cores, memory and GPU memory free, counting reservations. A live floor on `MemAvailable` and Linux PSI keeps processes outside Takt safe.
-2. **Spread.** Pick the fitting machine with the most free capacity left after placing the job. Ties go to a machine that isn't the coordinator's, then to one that already has the project's newest image.
+2. **Spread.** Pick the fitting machine with the most free capacity left after placing the job. A machine that runs the job natively comes before one that would run it in a VM (a Linux machine's own Docker before a Mac's Linux VM or a Windows machine's WSL2, a Windows machine before a Windows VM), unless only the VM host fits without overcommitting; a job never waits for a native machine, and when it runs in a VM anyway its log says why. Ties go to a machine that isn't the coordinator's, then to one that already has the project's newest image.
 3. **Wake instead of overcommit.** A machine may reserve up to twice its cores while its real CPU use stays under 85%. When the only fitting awake machine would have to overcommit, and an asleep auto-sleep machine takes the job outright, Takt wakes that machine and the job waits for it. If it isn't back within 3 minutes, the job overcommits after all.
 4. **Queue order.** Priority (`P0` to `P3`), then age. A `P2` or `P3` job that has waited 30 minutes queues one class higher. A job that can't be placed doesn't hold up later ones that can.
 

@@ -71,7 +71,7 @@ func PrepareWindows(out io.Writer) (restart bool) {
 		if s.System {
 			when = "starts with Windows" // a service of a system install
 		}
-		fmt.Fprintf(out, "takt: restart Windows to finish: what was turned on works after it. This machine's worker %s, checks again, and takt machines on the coordinator says what is still missing.\n", when)
+		fmt.Fprintf(out, "takt: restart Windows to finish: what was turned on works after it. This machine's worker %s, checks again, and takt status on the coordinator says what is still missing.\n", when)
 		return true
 	}
 	return false
