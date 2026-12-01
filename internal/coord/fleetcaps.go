@@ -230,7 +230,10 @@ func machineRoute(m model.Machine, j model.Job) (available *CapabilityMachine, r
 			}
 			break
 		}
-		if m.Asleep() {
+		if m.WontWake() {
+			state = m.WontWakeWhy() + ": turn it on by hand"
+			r.AskUser = true
+		} else if m.Asleep() {
 			state = "asleep"
 			r.Command = joinCmd("takt wake "+label, r.Command)
 		} else {

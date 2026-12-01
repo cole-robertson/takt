@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	"takt.now/takt/internal/model"
@@ -30,7 +31,78 @@ const (
 	// stays given up on: jobs overcommit an awake machine instead of waiting
 	// for it, until a later wake gets its own deadline.
 	wakeRetryAfter = 30 * time.Minute
+	// wokenForHold is how long a machine Takt woke for queued jobs stays
+	// awake for them while they are still queued: they may wait for its
+	// first probe, its macOS image, or room the round before.
+	wokenForHold = time.Hour
 )
+
+// noteConnectedLocked records that name's worker dialed in. A machine that
+// was asleep, or that Takt just woke, starts its idle time afresh: the time
+// it slept is not idle time, and a canary that woke it was put back to
+// sleep two minutes later, before it could submit its jobs there.
+func (c *Coordinator) noteConnectedLocked(name string, woke bool, now time.Time) {
+	if c.connectedAt == nil {
+		c.connectedAt = map[string]time.Time{}
+		c.sawFresh = map[string]bool{}
+	}
+	c.connectedAt[name] = now
+	c.sawFresh[name] = false
+	if woke {
+		if c.lastBusy == nil {
+			c.lastBusy = map[string]time.Time{}
+		}
+		c.lastBusy[name] = now
+	}
+}
+
+// noteWakeFailed counts a wake name didn't come back from. At
+// model.MaxWakeTries in a row Takt stops waking it until it connects by
+// itself, and jobs that need it say so instead of "waking" it forever.
+func (c *Coordinator) noteWakeFailed(name string) {
+	c.mu.Lock()
+	m, ok, _ := c.store.GetMachine(name)
+	if !ok || m.WontWake() || c.hub.Connected(name) {
+		c.mu.Unlock()
+		return
+	}
+	m.WakeFailures++
+	err := c.store.UpsertMachine(m)
+	c.mu.Unlock()
+	if err == nil && m.WontWake() {
+		_, _ = c.addEvent(name, WorkerEvent{Kind: "sleep", Text: fmt.Sprintf("%s %s; Takt sends it no more wake packets until it connects again", name, m.WontWakeWhy())})
+	}
+}
+
+// keepsAwakeLocked says why an idle machine m must not sleep yet, or "":
+// it dialed in and no scheduling pass has run with its fresh probe; a
+// queued job can run only there (pinned to it); or Takt woke it for a job
+// that is still queued.
+func (c *Coordinator) keepsAwakeLocked(m model.Machine, unplaced []model.Job, history map[string]model.HistoryStats, now time.Time) string {
+	if at, ok := c.connectedAt[m.Name]; ok && !c.sawFresh[m.Name] {
+		if m.Online && !m.LastProbeAt.Before(at) {
+			c.sawFresh[m.Name] = true // this tick planned with it; the next may sleep it
+		}
+		return "it just connected"
+	}
+	queued := map[string]bool{}
+	for _, j := range unplaced {
+		queued[j.ID] = true
+		for _, f := range sched.EffectiveNeeds(j, history).Features {
+			if strings.HasPrefix(f, "on:") && m.HasFeature(f) {
+				return "job " + j.ID + " can run only there"
+			}
+		}
+	}
+	for id, at := range c.wokeFor[m.Name] {
+		if !queued[id] || now.Sub(at) >= wokenForHold {
+			delete(c.wokeFor[m.Name], id) // started, placed elsewhere, gone, or held long enough
+			continue
+		}
+		return "Takt woke it for job " + id
+	}
+	return ""
+}
 
 // wakeGaveUpLocked names the machines Takt has been waking for work longer
 // than WakeTimeout: jobs held for them stop waiting and overcommit instead.
@@ -143,6 +215,9 @@ func (c *Coordinator) Wake(ctx context.Context, name string) (time.Duration, err
 	if m.Power != nil && !m.Power.Wakeable {
 		return 0, fmt.Errorf("%s can't be woken over the network: %s. Fix: %s", name, m.Power.Reason, m.Power.Fix)
 	}
+	if m.WontWake() {
+		return 0, fmt.Errorf("%s %s; turn it on by hand, and Takt wakes it again once it connects", name, m.WontWakeWhy())
+	}
 	if m.Power == nil || m.Power.MAC == "" {
 		return 0, fmt.Errorf("%s never reported a network address to wake it at", name)
 	}
@@ -193,6 +268,7 @@ func (c *Coordinator) Wake(ctx context.Context, name string) (time.Duration, err
 		case <-time.After(time.Second):
 		}
 	}
+	c.noteWakeFailed(name)
 	return 0, fmt.Errorf("%s didn't come back within %s after the wake packet", name, WakeTimeout)
 }
 
@@ -266,7 +342,7 @@ func (c *Coordinator) powerTickLocked(machines []model.Machine, running, unplace
 	// to sleep after a network wake) counts too: it is most likely asleep.
 	for _, m := range machines {
 		dozed := !m.Online && m.AutoSleep && !m.WaitingForLogin()
-		if !(m.Asleep() || dozed) || m.Power == nil || !m.Power.Wakeable || m.Paused() {
+		if !(m.Asleep() || dozed) || m.Power == nil || !m.Power.Wakeable || m.Paused() || m.WontWake() {
 			continue
 		}
 		if t, ok := c.wokeAt[m.Name]; ok && now.Sub(t) < rewakeAfter {
@@ -284,6 +360,13 @@ func (c *Coordinator) powerTickLocked(machines []model.Machine, running, unplace
 				if _, ok := c.wakeSince[name]; !ok {
 					c.wakeSince[name] = now
 				}
+				if c.wokeFor == nil {
+					c.wokeFor = map[string]map[string]time.Time{}
+				}
+				if c.wokeFor[name] == nil {
+					c.wokeFor[name] = map[string]time.Time{}
+				}
+				c.wokeFor[name][j.ID] = now
 				fmt.Fprintf(os.Stderr, "takt: waking %s for queued job %s\n", name, j.ID)
 				wake := c.Wake
 				if c.wakeFn != nil {
@@ -308,8 +391,11 @@ func (c *Coordinator) powerTickLocked(machines []model.Machine, running, unplace
 		if !m.AutoSleep || m.Paused() || m.Asleep() || !m.Online || busy[m.Name] || !m.Power.Ready() || m.Coordinator {
 			continue
 		}
-		if m.Power.SleepsItself || now.Sub(c.lastBusy[m.Name]) < AutoSleepAfter {
+		if m.Power.SleepsItself {
 			continue // one that sleeps by its own timer goes when idle, by itself
+		}
+		if c.keepsAwakeLocked(m, unplaced, history, now) != "" || now.Sub(c.lastBusy[m.Name]) < AutoSleepAfter {
+			continue
 		}
 		wanted := false
 		for _, j := range unplaced {

@@ -314,10 +314,11 @@ func isLocal(m model.Machine) bool { return m.Coordinator }
 
 // WakeableForWork says whether m is asleep (or dozed off after a network
 // wake) and Takt may wake it for work by itself: auto-sleep is on, it can
-// be woken and put back to sleep, and nobody paused it.
+// be woken and put back to sleep, nobody paused it, and it hasn't missed
+// model.MaxWakeTries wakes in a row.
 func WakeableForWork(m model.Machine) bool {
 	asleep := m.Asleep() || (!m.Online && !m.WaitingForLogin())
-	return asleep && m.AutoSleep && m.Power.Ready() && !m.Paused()
+	return asleep && m.AutoSleep && m.Power.Ready() && !m.Paused() && !m.WontWake()
 }
 
 // awakeAs is m as it will be once woken: online, idle, with no stale live readings.

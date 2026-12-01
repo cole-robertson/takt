@@ -653,10 +653,15 @@ func (c *Coordinator) linkConnected(name string, hello link.Hello) {
 	m.Version = hello.Version
 	m.EphemeralJob = c.tokens.ephemeralJob(name)
 	m.ShutDownAt = time.Time{}
-	if m.Asleep() {
+	wasAsleep := m.Asleep()
+	if wasAsleep {
 		fmt.Fprintf(os.Stderr, "takt: %s woke up (asleep since %s)\n", name, m.AsleepSince.Local().Format("15:04"))
 	}
 	m.AsleepSince = time.Time{}
+	if m.WontWake() {
+		fmt.Fprintf(os.Stderr, "takt: %s connected by itself; Takt wakes it for work again\n", name)
+	}
+	m.WakeFailures = 0 // it reconnected: wake packets get their chance again
 	_ = c.store.UpsertMachine(m)
 	fmt.Fprintf(os.Stderr, "takt: %s connected (takt %s, %s/%s)\n", name, hello.Version, hello.OS, hello.Arch)
 	go c.probeRemote(m, false) // it is online once it answers
@@ -665,6 +670,7 @@ func (c *Coordinator) linkConnected(name string, hello link.Hello) {
 	go c.applyCapabilities(name, false)
 	c.mu.Lock()
 	wokenByTakt := !c.wokeAt[name].IsZero() && time.Since(c.wokeAt[name]) < 5*time.Minute
+	c.noteConnectedLocked(name, wasAsleep || wokenByTakt, time.Now())
 	c.mu.Unlock()
 	if wokenByTakt && hello.OS == "darwin" {
 		// Takt woke it for work: make the dark wake a full one, or macOS puts

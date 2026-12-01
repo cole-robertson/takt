@@ -115,13 +115,17 @@ type DockerEngine struct {
 // Machine is a worker host: every machine, the coordinator's own too,
 // runs a worker that dialed in on its link.
 type Machine struct {
-	Name         string      `json:"name"`
-	Hostname     string      `json:"hostname,omitempty"`
-	Coordinator  bool        `json:"coordinator,omitempty"`    // the coordinator runs here: its worker dialed in over loopback
-	Version      string      `json:"version,omitempty"`        // the takt build its worker runs
-	FileVault    bool        `json:"filevault,omitempty"`      // macOS disk encryption on: after a reboot, nothing runs until someone logs in
-	Power        *power.Info `json:"power,omitempty"`          // whether it can sleep and be woken over the network
-	AsleepSince  time.Time   `json:"asleep_since,omitempty"`   // Takt put it to sleep; a magic packet wakes it
+	Name        string      `json:"name"`
+	Hostname    string      `json:"hostname,omitempty"`
+	Coordinator bool        `json:"coordinator,omitempty"`  // the coordinator runs here: its worker dialed in over loopback
+	Version     string      `json:"version,omitempty"`      // the takt build its worker runs
+	FileVault   bool        `json:"filevault,omitempty"`    // macOS disk encryption on: after a reboot, nothing runs until someone logs in
+	Power       *power.Info `json:"power,omitempty"`        // whether it can sleep and be woken over the network
+	AsleepSince time.Time   `json:"asleep_since,omitempty"` // Takt put it to sleep; a magic packet wakes it
+	// WakeFailures counts the wakes in a row it didn't come back from. At
+	// MaxWakeTries Takt stops sending it wake packets (see WontWake) until
+	// it connects again by itself.
+	WakeFailures int         `json:"wake_failures,omitempty"`
 	Readiness    []ReadyItem `json:"readiness,omitempty"`      // what it still needs before it takes some or all jobs
 	EphemeralJob string      `json:"ephemeral_job,omitempty"`  // a Windows job's VM: it runs that job only, and goes with it
 	State        string      `json:"state,omitempty"`          // filled in for status: see MachineState
@@ -420,6 +424,20 @@ func (m Machine) MachineState() string {
 		return StateGettingReady
 	}
 	return StateReady
+}
+
+// MaxWakeTries is how many wakes in a row a machine may miss before Takt
+// stops trying: a Windows laptop in Modern Standby ignores the magic packet
+// on its USB network adapter, and every try kept its jobs "waking" it.
+const MaxWakeTries = 3
+
+// WontWake says whether m missed MaxWakeTries wakes in a row: Takt sends it
+// no more wake packets until it connects again by itself.
+func (m Machine) WontWake() bool { return m.WakeFailures >= MaxWakeTries }
+
+// WontWakeWhy says so in words, for logs and wait reasons.
+func (m Machine) WontWakeWhy() string {
+	return fmt.Sprintf("can't be woken by Wake-on-LAN (it didn't come back after %d tries)", m.WakeFailures)
 }
 
 // Asleep says whether Takt put m to sleep and it hasn't woken since.
