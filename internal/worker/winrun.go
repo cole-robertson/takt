@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"strings"
 	"time"
@@ -69,6 +70,11 @@ func runWindowsRunCLI(args []string) int {
 	req.WorkDir = cwd
 	if rel, err := filepath.Rel(repoRoot, cwd); err == nil && rel != "." && !strings.HasPrefix(rel, "..") {
 		req.WorkSubdir = rel
+		// Patterns are typed against the current directory; the VM
+		// matches them from the checkout's root.
+		for i, p := range req.Artifacts {
+			req.Artifacts[i] = path.Join(filepath.ToSlash(rel), filepath.ToSlash(p))
+		}
 	}
 	if branch, baseSHA := gitship.DefaultBranch(repoRoot); branch != "" && !gitship.Shallow(repoRoot) {
 		if gitship.PushSnapshot(repoRoot, req.RemoteGitURL, req.SnapshotRef+"-base", baseSHA) == nil {
