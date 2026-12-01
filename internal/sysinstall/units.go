@@ -90,13 +90,22 @@ IOWeight=50
 `
 
 // PolkitRule lets Takt's people start, stop and restart Takt's two
-// services without a password (a deploy restarts them), and nothing else.
-func PolkitRule(group string) string {
-	return fmt.Sprintf(`// Written by Takt's installer (takt uninstall removes it): members of %[1]s
-// may start, stop and restart takt.service and takt-worker.service.
+// services without a password (a deploy restarts them), and nothing else:
+// the people the install names, by user name, so it works in the session
+// they are in now, and members of group (from their next login).
+func PolkitRule(group string, users []string) string {
+	var named, names []string
+	for _, u := range users {
+		if validName(u) && u != "root" {
+			named = append(named, `"`+u+`"`)
+			names = append(names, u)
+		}
+	}
+	return fmt.Sprintf(`// Written by Takt's installer (takt uninstall removes it): %[2]s and the
+// members of %[1]s may start, stop and restart takt.service and takt-worker.service.
 polkit.addRule(function(action, subject) {
     if (action.id == "org.freedesktop.systemd1.manage-units" &&
-        subject.isInGroup("%[1]s")) {
+        ([%[3]s].indexOf(subject.user) >= 0 || subject.isInGroup("%[1]s"))) {
         var unit = action.lookup("unit"), verb = action.lookup("verb");
         if ((unit == "takt.service" || unit == "takt-worker.service") &&
             (verb == "start" || verb == "stop" || verb == "restart")) {
@@ -104,7 +113,27 @@ polkit.addRule(function(action, subject) {
         }
     }
 });
-`, group)
+`, group, peopleWords(names), strings.Join(named, ", "))
+}
+
+// validName is a user name safe in a JavaScript string and a command line.
+func validName(u string) bool {
+	if u == "" {
+		return false
+	}
+	for _, r := range u {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_' || r == '-' || r == '.') {
+			return false
+		}
+	}
+	return true
+}
+
+func peopleWords(users []string) string {
+	if len(users) == 0 {
+		return "no one by name"
+	}
+	return strings.Join(users, ", ")
 }
 
 // envOverrides are the TAKT_STATE_DIR and TAKT_CACHE_DIR a per-user unit

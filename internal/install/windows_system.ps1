@@ -107,6 +107,18 @@ function Invoke-TaktNative([scriptblock]$block) {
   finally { $ErrorActionPreference = $saved }
 }
 
+# Add-TaktServiceAce adds to a service's SDDL an entry that lets $sid query,
+# start, stop and restart it (and read its security), before the SACL;
+# nothing when it has one already. '' when $sddl isn't one.
+function Add-TaktServiceAce([string]$sddl, [string]$sid) {
+  if ($sddl -notmatch '^D:') { return '' }
+  $ace = "(A;;CCLCSWRPWPDTLOCRRC;;;$sid)"
+  if ($sddl.Contains($ace)) { return $sddl }
+  $i = $sddl.IndexOf('S:')
+  if ($i -lt 0) { return $sddl + $ace }
+  return $sddl.Substring(0, $i) + $ace + $sddl.Substring($i)
+}
+
 function Set-TaktAcl([string]$path, [string[]]$grants) {
   Invoke-TaktNative { & icacls.exe $path /inheritance:r /grant:r @grants /Q } | Out-Null
   if ($LASTEXITCODE -ne 0) { throw "takt: icacls $path failed (exit $LASTEXITCODE)" }
@@ -295,6 +307,11 @@ function Install-TaktSystem {
     Invoke-TaktNative { & sc.exe config $name start= delayed-auto } | Out-Null
     Invoke-TaktNative { & sc.exe failure $name reset= 86400 actions= restart/5000/restart/10000/restart/60000 } | Out-Null
     Invoke-TaktNative { & sc.exe failureflag $name 1 } | Out-Null
+    # The person starts, stops and restarts it (a deploy does) without an
+    # administrator: an entry of their own in the service's DACL.
+    $sd = ((Invoke-TaktNative { & sc.exe sdshow $name }) -join '').Trim()
+    $sd = Add-TaktServiceAce $sd $personSid
+    if ($sd) { Invoke-TaktNative { & sc.exe sdset $name $sd } | Out-Null }
   }
   Remove-Variable plain, secure
 

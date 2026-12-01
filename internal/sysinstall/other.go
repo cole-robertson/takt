@@ -22,6 +22,9 @@ func StartWorker() error { return errUnsupported }
 
 func Own(paths.System, string) error { return nil }
 
+// GrantPeople: Windows' installer grants the people their access itself.
+func GrantPeople(paths.System) []string { return nil }
+
 func AddUser(string) error { return errUnsupported }
 
 func Uninstall(bool, func(string)) error { return errUnsupported }
