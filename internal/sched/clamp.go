@@ -69,9 +69,17 @@ func ClampNeeds(machines []model.Machine, used map[string]Usage, j model.Job, n 
 	// it might, once other programs let go, so it waits ClampAfter first.
 	impossible := n.MemMB > hardBest
 	waited := !j.CreatedAt.IsZero() && now.Sub(j.CreatedAt) >= ClampAfter
-	if n.MemMB > bestMem && bestMem >= MinLearnedMemMB && (impossible || waited) {
+	// Takt's own guess for a job it has never seen, which the job didn't
+	// ask for, isn't worth waiting for: a first `takt run -- echo` on a
+	// small machine waited two minutes for 2 GB it never needed.
+	guessed := j.Needs.MemMB == 0 && n.MemMB == DefaultMemMB
+	if n.MemMB > bestMem && bestMem >= MinLearnedMemMB && (impossible || waited || guessed) {
 		clamped := (bestMem / 256) * 256
-		notes = append(notes, fmt.Sprintf("%dMB asked is more than any eligible machine can give, so it runs with %dMB, the most %s can (memory cap too)", n.MemMB, clamped, bestMemOn))
+		if guessed {
+			notes = append(notes, fmt.Sprintf("a job Takt hasn't seen gets %dMB, more than %s has free now, so it runs with %dMB (memory cap too); --mem asks for more", n.MemMB, bestMemOn, clamped))
+		} else {
+			notes = append(notes, fmt.Sprintf("%dMB asked is more than any eligible machine can give, so it runs with %dMB, the most %s can (memory cap too)", n.MemMB, clamped, bestMemOn))
+		}
 		n.MemMB = clamped
 	}
 	// Elastic grants go down to half the asked cores; past twice the biggest

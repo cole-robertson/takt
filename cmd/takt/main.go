@@ -578,7 +578,9 @@ func runSubmit(stateDir string, args []string, block bool) {
 		fmt.Printf("%s %s\n", j.ID, j.State)
 		return
 	}
+	stopSaying := sayWhyItWaits(stateDir, j.ID)
 	done, err := coord.NewClient(stateDir).Wait(context.Background(), j.ID)
+	stopSaying()
 	if err != nil {
 		fatal(err)
 	}
@@ -604,6 +606,36 @@ func runSubmit(stateDir string, args []string, block bool) {
 		}
 		os.Exit(1)
 	}
+}
+
+// sayWhyItWaits tells, on stderr, why job id still waits in the queue after
+// a few seconds, and again whenever that changes, until stop is called: a
+// takt run that waits says so rather than going quiet.
+func sayWhyItWaits(stateDir, id string) (stop func()) {
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		said := ""
+		t := time.NewTicker(10 * time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+			}
+			st, err := coord.NewClient(stateDir).Status(ctx)
+			if err != nil {
+				continue
+			}
+			for _, q := range st.Queued {
+				if q.ID == id && q.WaitReason != "" && q.WaitReason != said && ctx.Err() == nil {
+					said = q.WaitReason
+					fmt.Fprintf(os.Stderr, "takt: %s waits: %s\n", id, said)
+				}
+			}
+		}
+	}()
+	return cancel
 }
 
 // ranSeconds is how long j ran, 0 when it never started (it failed before
