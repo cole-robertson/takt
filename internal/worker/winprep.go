@@ -100,7 +100,11 @@ func planWHPX(p *winPrep, s winPrepState) {
 		case s.Scoop && !s.System:
 			p.User = append(p.User, winPrepStep{What: "QEMU, through Scoop", Why: "it runs Windows jobs' VMs", Argv: []string{"scoop", "install", "qemu"}})
 		case s.Winget:
-			p.Admin = append(p.Admin, winPrepStep{What: "QEMU", Why: "it runs Windows jobs' VMs", PS: "winget install --id SoftwareFreedomConservancy.QEMU " + wingetFlags})
+			scope := ""
+			if s.System {
+				scope = " --scope machine" // for the service account: never in the administrator's own profile
+			}
+			p.Admin = append(p.Admin, winPrepStep{What: "QEMU", Why: "it runs Windows jobs' VMs", PS: "winget install --id SoftwareFreedomConservancy.QEMU " + wingetFlags + scope})
 		default:
 			p.Skip = append(p.Skip, "QEMU (it runs Windows jobs' VMs): no winget or Scoop here; "+qemuSiteFix)
 		}

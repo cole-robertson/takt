@@ -178,6 +178,32 @@ func (h whpxHost) problem() (missing, fix string) {
 // qemuCandidates are where QEMU for Windows may be, from the environment
 // env reads: its installer's place, Scoop's, MSYS2's, then what PATH finds
 // (the caller adds that).
+//
+// For a system install only a machine's own QEMU counts (its installer's,
+// MSYS2's, TAKT_QEMU_DIR): one in a person's profile (Scoop, their
+// Programs) is out of the service account's reach, and the administrator
+// running the installer would otherwise find their own and install none.
+func qemuCandidatesFor(env func(string) string, system bool) []string {
+	if !system {
+		return qemuCandidates(env)
+	}
+	machineOnly := func(k string) string {
+		switch k {
+		case "LOCALAPPDATA", "USERPROFILE", "SCOOP":
+			return ""
+		}
+		return env(k)
+	}
+	return qemuCandidates(machineOnly)
+}
+
+// inAProfile says whether p is in a person's profile (C:\Users\...),
+// where a system install's service can't reach it.
+func inAProfile(p, usersDir string) bool {
+	rel, err := filepath.Rel(usersDir, p)
+	return err == nil && rel != "." && !strings.HasPrefix(rel, "..")
+}
+
 func qemuCandidates(env func(string) string) []string {
 	const exe = "qemu-system-x86_64.exe"
 	var out []string

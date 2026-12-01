@@ -26,10 +26,24 @@ func windowsSystemPrelude(exe string) string {
 // administrator: the coordinator and this machine's worker as services,
 // from takt.exe exe (and takt-worker.exe beside it), for person.
 func WindowsSystemSetupLine(exe, version, person string) string {
-	dir := exe[:strings.LastIndexAny(exe, `\/`)+1]
-	dir = strings.TrimRight(dir, `\/`)
-	return windowsSystemPrelude(exe) + fmt.Sprintf("Install-TaktSystem -Coordinator -Source %s -Version %s -Person %s",
-		psQuote(dir), psQuote(version), psQuote(person))
+	return windowsSystemLine(exe, version, person, "-Coordinator ")
+}
+
+// WindowsSystemWorkerLine moves a joined worker's per-user install to the
+// whole machine: its worker only, never a coordinator (-WorkerOnly).
+func WindowsSystemWorkerLine(exe, version, person string) string {
+	return windowsSystemLine(exe, version, person, "-WorkerOnly ")
+}
+
+func windowsSystemLine(exe, version, person, role string) string {
+	dir := strings.TrimRight(exe[:strings.LastIndexAny(exe, `\/`)+1], `\/`)
+	// A versioned build (versions\takt-<v>.exe) installs from the folder
+	// above it, where takt-worker.exe is.
+	if i := strings.LastIndexAny(dir, `\/`); i >= 0 && strings.EqualFold(dir[i+1:], "versions") {
+		dir = dir[:i]
+	}
+	return windowsSystemPrelude(exe) + fmt.Sprintf("Install-TaktSystem %s-Source %s -Version %s -Person %s",
+		role, psQuote(dir), psQuote(version), psQuote(person))
 }
 
 // WindowsSystemJoinLine installs Takt for the whole machine as a worker

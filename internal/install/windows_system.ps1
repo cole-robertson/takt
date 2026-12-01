@@ -130,6 +130,7 @@ function Install-TaktSystem {
     [Parameter(Mandatory = $true)][string]$Version,
     [string]$Person = '', # who uses Takt here (DOMAIN\name); who runs this when empty
     [switch]$Coordinator, # run the coordinator here too
+    [switch]$WorkerOnly, # a worker of another machine's fleet: no coordinator here, whatever the per-user install left
     [string[]]$JoinArgs = @(), # takt worker join's arguments, from the join line
     [string]$Account = '' # the services' account: takt unless named
   )
@@ -176,6 +177,7 @@ function Install-TaktSystem {
   # caches and served builds move here.
   $notes = @()
   $hadCoordinator = $false
+  $wslMoved = $false
   if ($profileDir) {
     $local = Join-Path $profileDir 'AppData\Local'
     $roaming = Join-Path $profileDir 'AppData\Roaming'
@@ -224,18 +226,21 @@ function Install-TaktSystem {
       Move-Item -Force $oldBuilds $L.Builds
       Write-Host "takt: moved $oldBuilds to $($L.Builds)"
     }
-    # Its Linux VM, the WSL distro takt-linux, is a cache of the person's:
-    # the worker makes its own as takt.
-    if ($personSid -eq $me.User.Value -and (Get-Command wsl.exe -ErrorAction SilentlyContinue)) {
-      $env:WSL_UTF8 = '1'
-      $listed = (Invoke-TaktNative { & wsl.exe --list --quiet }) -join ' '
-      if ($listed -match 'takt-linux') {
-        Invoke-TaktNative { & wsl.exe --unregister takt-linux } | Out-Null
-        Write-Host "takt: removed $Person's WSL distro takt-linux (the worker makes its own as $($L.Account))"
+    # Its Linux VM, the WSL distro takt-linux: its disk (ext4.vhdx, with
+    # its Docker images and caches) moved with the cache; WSL registers
+    # distros per user, so its registration leaves the person (without
+    # wsl --unregister, which would delete the disk) and the account
+    # registers the same disk below (wsl --import-in-place).
+    $wslKeys = if ($personSid -eq $me.User.Value) { 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss' } else { "Registry::HKEY_USERS\$personSid\Software\Microsoft\Windows\CurrentVersion\Lxss" }
+    if ((Get-Command wsl.exe -ErrorAction SilentlyContinue) -and (Test-Path $wslKeys)) {
+      foreach ($k in Get-ChildItem $wslKeys -ErrorAction SilentlyContinue) {
+        if ((Get-ItemProperty $k.PSPath -ErrorAction SilentlyContinue).DistributionName -eq 'takt-linux') {
+          if ($personSid -eq $me.User.Value) { Invoke-TaktNative { & wsl.exe --terminate takt-linux } | Out-Null; $global:LASTEXITCODE = 0 }
+          Remove-Item -Recurse -Force $k.PSPath
+          $wslMoved = $true
+          Write-Host "takt: took WSL distro takt-linux from $Person (its disk moves with the cache)"
+        }
       }
-      $global:LASTEXITCODE = 0
-    } elseif (Get-Command wsl.exe -ErrorAction SilentlyContinue) {
-      $notes += "if $Person has Takt's WSL distro, they remove it with: wsl --unregister takt-linux"
     }
     # The old folder leaves the person's PATH; its programs go.
     $envKey = if ($personSid -eq $me.User.Value) { [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true) } else { [Microsoft.Win32.Registry]::Users.OpenSubKey("$personSid\Environment", $true) }
@@ -260,11 +265,38 @@ function Install-TaktSystem {
   foreach ($d in $L.State, $L.Cache, $L.Builds) {
     if (Get-ChildItem -Force $d -ErrorAction SilentlyContinue) { Invoke-TaktNative { & icacls.exe "$d\*" /reset /T /C /Q } | Out-Null }
   }
+  # The person's WSL distro, now the account's: the same disk registered
+  # for it, so Linux jobs keep their Docker images and caches.
+  $vhdx = Join-Path $L.Cache 'linux-vm\wsl\ext4.vhdx'
+  if ($wslMoved -and (Test-Path $vhdx)) {
+    $cred = New-Object Management.Automation.PSCredential(".\$($L.Account)", $secure)
+    $code = -1
+    try {
+      $p = Start-Process -FilePath 'wsl.exe' -ArgumentList '--import-in-place', 'takt-linux', "`"$vhdx`"" -Credential $cred -LoadUserProfile -WindowStyle Hidden -Wait -PassThru -ErrorAction Stop
+      $code = $p.ExitCode
+    } catch { $code = -2 }
+    if ($code -eq 0) {
+      Write-Host "takt: WSL distro takt-linux is $($L.Account)'s now, with its Docker images and caches"
+    } else {
+      # The worker makes a fresh one as the account on its first Linux job.
+      Move-Item -Force $vhdx "$vhdx.from-person" -ErrorAction SilentlyContinue
+      $notes += "WSL didn't register takt-linux for $($L.Account) (exit $code): the worker makes a fresh one on its first Linux job; the old disk is $vhdx.from-person (delete it when you like)"
+    }
+  }
 
   # 5. The programs, owned by the folder's rules: the worker updates itself
   # with a new versioned build, never renaming over one that runs.
+  # The build the per-user worker runs (versions\takt-<current>.exe) is the
+  # newest: a takt.exe beside it may be older (its update left it behind).
+  $fresh = @{ 'takt.exe' = (Join-Path $Source 'takt.exe') }
+  $cur = Join-Path $Source 'current'
+  if (Test-Path $cur) {
+    $v = (Get-Content -Raw $cur).Trim()
+    $vb = Join-Path $Source "versions\takt-$v.exe"
+    if ($v -and (Test-Path $vb)) { $fresh['takt.exe'] = $vb; $Version = $v }
+  }
   foreach ($n in 'takt.exe', 'takt-worker.exe') {
-    $src = Join-Path $Source $n; $dst = Join-Path $L.Bin $n
+    $src = if ($fresh.ContainsKey($n)) { $fresh[$n] } else { Join-Path $Source $n }; $dst = Join-Path $L.Bin $n
     if (-not (Test-Path $src)) { throw "takt: $src is missing" }
     if ($src -ne $dst) {
       Copy-Item -Force $src "$dst.new"
@@ -291,7 +323,7 @@ function Install-TaktSystem {
 
   # 8. The services: at boot (delayed), as takt, started again when they fail.
   $svcExe = Join-Path $L.Bin 'takt-worker.exe'
-  $runCoordinator = $Coordinator -or $hadCoordinator -or (Test-Path (Join-Path $L.State 'takt.db'))
+  $runCoordinator = $Coordinator -or (-not $WorkerOnly -and ($hadCoordinator -or (Test-Path (Join-Path $L.State 'takt.db'))))
   $want = @(, @('takt-worker', 'worker service', 'Takt worker', 'Runs the jobs the Takt coordinator sends this machine.'))
   if ($runCoordinator) { $want = @(, @('takt-coordinator', 'worker service coordinator', 'Takt coordinator', "Places the Takt fleet's jobs.")) + $want }
   foreach ($w in $want) {
