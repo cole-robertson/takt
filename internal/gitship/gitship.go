@@ -65,9 +65,21 @@ func ProjectKey(repoRoot string) string {
 	return RepoID(repoRoot)
 }
 
+// Shallow says whether repoRoot is a shallow clone (git clone --depth):
+// its history stops at commits whose parents it lacks.
+func Shallow(repoRoot string) bool {
+	out, err := outputGitEnv(repoRoot, os.Environ(), "rev-parse", "--is-shallow-repository")
+	return err == nil && strings.TrimSpace(out) == "true"
+}
+
 // SnapshotCommit creates a throwaway commit object containing HEAD plus all uncommitted
 // tracked changes and untracked non-gitignored files, without touching the local stash,
 // index, or working tree.
+//
+// In a shallow clone the snapshot is the working tree alone, a commit with
+// no parent: a push or a bundle of a commit whose history stops short is
+// refused ("shallow update not allowed"). It is dated like HEAD, so the same
+// tree makes the same commit and identical jobs still share a run.
 func SnapshotCommit(repoRoot string) (string, error) {
 	// A repository with no commits yet (fresh git init) has an unborn HEAD:
 	// its snapshot is a commit of the working tree with no parent.
@@ -104,8 +116,9 @@ func SnapshotCommit(repoRoot string) (string, error) {
 	}
 	tree := strings.TrimSpace(treeOut)
 
+	shallow := head != "" && Shallow(repoRoot)
 	// If tree matches HEAD's tree, reuse HEAD directly.
-	if head != "" {
+	if head != "" && !shallow {
 		headTreeOut, err := exec.Command("git", "-C", repoRoot, "rev-parse", "HEAD^{tree}").Output()
 		if err == nil && strings.TrimSpace(string(headTreeOut)) == tree {
 			return head, nil
@@ -119,7 +132,13 @@ func SnapshotCommit(repoRoot string) (string, error) {
 		"GIT_COMMITTER_EMAIL=takt@localhost",
 	)
 	args := []string{"commit-tree", tree, "-m", "takt working-tree snapshot"}
-	if head != "" {
+	switch {
+	case shallow:
+		if date, err := outputGitEnv(repoRoot, os.Environ(), "show", "-s", "--format=%cI", head); err == nil {
+			date = strings.TrimSpace(date)
+			commitEnv = append(commitEnv, "GIT_AUTHOR_DATE="+date, "GIT_COMMITTER_DATE="+date)
+		}
+	case head != "":
 		args = append(args, "-p", head)
 	}
 	commitOut, err := outputGitEnv(repoRoot, commitEnv, args...)
