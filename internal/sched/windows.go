@@ -11,28 +11,77 @@ import (
 // WindowsVMsOff is why a Windows job waits when no machine has Windows VMs on.
 const WindowsVMsOff = "needs windows: no machine has Windows VMs on (turn them on in a machine's ⋯ menu on the dashboard, or with takt machine set <machine> --windows on)"
 
-// WindowsVMWait words why a Windows job waits when no machine runs Windows
-// VMs yet: what each KVM host is doing about it ("needs windows: workstation is
-// building its Windows image (34%)"), from the notes its worker reports.
-// ok is false when the job doesn't ask for Windows or a machine runs
-// Windows VMs or a Windows machine joined, so the reason lies elsewhere.
+// WindowsNative is what a job asks for to run natively on a Windows machine
+// of the fleet, never in a VM: a placement rule rather than a feature any
+// machine advertises.
+const WindowsNative = "windows-native"
+
+// WindowsVMsOnlyNote says why a Windows machine doesn't take a job whose
+// project declares what its Windows jobs need.
+const WindowsVMsOnlyNote = "this project's Windows jobs run in VMs from its own Windows image (takt.yml windows), or ask --feature windows-native"
+
+func asksNative(features []string) bool { return slices.Contains(features, WindowsNative) }
+
+// windowsPlacementRefusal is why m can't take Windows job j, or "": a job
+// whose project declares windows.setup or windows.env runs only in a VM
+// from that project's image, reproducibly, never on whatever a Windows
+// machine happens to have installed; a job that asks for windows-native
+// runs only on a Windows machine. Other Windows jobs go to either.
+func windowsPlacementRefusal(m model.Machine, j model.Job) string {
+	if !IsWindowsVMJob(j) {
+		return ""
+	}
+	native := asksNative(j.Needs.Features)
+	switch {
+	case native && !NativeWindows(m):
+		return "runs Windows jobs in VMs; this job asks for windows-native (a Windows machine)"
+	case !native && j.WindowsDeclared() && NativeWindows(m):
+		return "a Windows machine; " + WindowsVMsOnlyNote
+	}
+	return ""
+}
+
+// WindowsVMWait is WindowsWait for a job whose project declares nothing
+// about Windows.
+func WindowsVMWait(machines []model.Machine, features []string) (string, bool) {
+	return WindowsWait(machines, model.Job{}, features)
+}
+
+// WindowsWait words why Windows job j waits when nothing could run it yet:
+// what each KVM host is doing about Windows VMs ("needs windows: workstation
+// is building its Windows image (34%)"), from the notes its worker reports,
+// or that no Windows machine joined for a windows-native job. ok is false
+// when the job doesn't ask for Windows, or a machine that may run it is
+// there, so the reason lies elsewhere.
 //
 // Windows VMs are a setting of each machine, off unless someone turns them
-// on, so a job that asks for Windows when no machine has them on says how.
-func WindowsVMWait(machines []model.Machine, features []string) (string, bool) {
+// on, so a job that needs one when no machine has them on says how.
+func WindowsWait(machines []model.Machine, j model.Job, features []string) (string, bool) {
 	asks := false
 	for _, f := range features {
-		asks = asks || f == "windows" || f == "windows-vm"
+		asks = asks || f == "windows" || f == "windows-vm" || f == WindowsNative
 	}
 	if !asks {
 		return "", false
 	}
+	if asksNative(features) {
+		for _, m := range machines {
+			if NativeWindows(m) && m.Link {
+				return "", false
+			}
+		}
+		return "needs windows-native: no Windows machine joined the fleet (takt join-command --windows prints how)", true
+	}
+	vmOnly := j.WindowsDeclared()
 	for _, m := range machines {
-		if m.HasFeature("windows-vm") || (NativeWindows(m) && m.Link) {
+		if m.HasFeature("windows-vm") || (!vmOnly && NativeWindows(m) && m.Link) {
 			return "", false // the usual reasons say why it waits for them
 		}
 	}
 	if !slices.ContainsFunc(machines, model.Machine.WindowsVMsOn) {
+		if vmOnly && slices.ContainsFunc(machines, func(m model.Machine) bool { return NativeWindows(m) && m.Link }) {
+			return WindowsVMsOff + "; " + WindowsVMsOnlyNote, true
+		}
 		return WindowsVMsOff, true
 	}
 	var building, other []string
