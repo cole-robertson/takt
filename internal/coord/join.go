@@ -579,6 +579,15 @@ func binaryPath(file string) (string, bool) {
 	own := "takt-" + runtime.GOOS + "-" + runtime.GOARCH
 	if runtime.GOOS == "windows" {
 		own += ".exe"
+		// The windowless build a Windows worker's task runs, installed
+		// beside a Windows coordinator's takt.exe.
+		if file == "takt-worker-windows-"+runtime.GOARCH+".exe" {
+			if exe, err := os.Executable(); err == nil {
+				w := filepath.Join(filepath.Dir(exe), "takt-worker.exe")
+				_, err := os.Stat(w)
+				return w, err == nil
+			}
+		}
 	}
 	if file != own {
 		return p, false
@@ -600,8 +609,12 @@ func (c *Coordinator) serveBinary(w http.ResponseWriter, r *http.Request) {
 	}
 	p, ok := binaryPath(file)
 	if !ok {
-		http.Error(w, fmt.Sprintf("this coordinator (%s/%s) has no %s: put that build in %s", runtime.GOOS, runtime.GOARCH, file, BinDir()), http.StatusNotFound)
-		return
+		fetched, err := fetchReleaseBuild(r.Context(), file)
+		if err != nil {
+			http.Error(w, fmt.Sprintf("this coordinator (%s/%s) has no %s (%v): put that build in %s", runtime.GOOS, runtime.GOARCH, file, err, BinDir()), http.StatusNotFound)
+			return
+		}
+		p = fetched
 	}
 	w.Header().Set("X-Takt-Version", model.BuildVersion)
 	http.ServeFile(w, r, p)

@@ -50,7 +50,7 @@ On the coordinator:
 takt join-command
 ```
 
-Run the line it prints on each machine you want to add, in a terminal there or over ssh (`ssh gpubox.local '<line>'`). The machine installs `takt`, starts its worker and dials in. Then check the fleet:
+Run the line it prints on each machine you want to add, in a terminal there or over ssh (`ssh gpubox.local '<line>'`). The machine installs `takt` from the coordinator (which fetches the build for another OS or architecture from its own release the first time one joins), starts its worker and dials in. Then check the fleet:
 
 ```sh
 takt machines
