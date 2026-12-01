@@ -1,0 +1,140 @@
+package coord
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"takt.now/takt/internal/model"
+)
+
+// A job identical to one already queued or running attaches to it instead
+// of running again: it shares that job's run, its result and its
+// artifacts, which its own client writes into its own checkout. Identical
+// means the same code (GitCommit, the snapshot of the submitter's working
+// tree, uncommitted and untracked files included), run the same way: the
+// same command, in the same subdirectory, with the same prepare step,
+// features, environment, Windows image and artifact patterns.
+
+// dedupeKey is what makes two jobs one run, or "" when j never shares one:
+// without a snapshot there is no code identity, and a --here job runs in
+// its own working directory as it is.
+func dedupeKey(j model.Job) string {
+	if j.Command == "" || j.GitCommit == "" || j.Here {
+		return ""
+	}
+	arts := slices.Clone(j.Artifacts)
+	slices.Sort(arts)
+	arts = slices.Compact(arts)
+	key := strings.Join([]string{
+		j.Command,
+		j.GitCommit,
+		j.PrepareCmd,
+		j.Canary,
+		strings.Join(j.Needs.Features, ","),
+		strings.Join(j.Env, "\x01"),
+		filepath.ToSlash(filepath.Clean("/" + j.WorkSubdir)),
+		strings.Join(arts, "\x01"),
+	}, "\x00")
+	if j.WindowsDeclared() { // another Windows image is another run
+		key += "\x00" + j.WindowsSetup + "\x00" + strings.Join(j.WindowsEnv, "\x01")
+	}
+	sum := sha256.Sum256([]byte(key))
+	return hex.EncodeToString(sum[:8])
+}
+
+// attachReason says, in the attached job's reason and to its submitter,
+// which job it shares and where that one came from.
+func attachReason(dup model.Job) string {
+	what := "already running"
+	if dup.State == model.StateQueued {
+		what = "already queued"
+	}
+	s := "identical to job " + dup.ID + " " + what
+	if dup.WorkDir != "" {
+		s += " from " + dup.WorkDir
+		if dup.Submitter != "" {
+			s += " on " + dup.Submitter
+		}
+	}
+	return s + "; sharing its result and artifacts"
+}
+
+// attachedToLocked are the jobs still waiting on the run of job id.
+func (c *Coordinator) attachedToLocked(id string) []model.Job {
+	active, _ := c.store.ListJobsByStates(model.StateQueued, model.StateRunning)
+	var out []model.Job
+	for _, j := range active {
+		if j.AttachedTo == id {
+			out = append(out, j)
+		}
+	}
+	slices.SortStableFunc(out, func(a, b model.Job) int { return a.CreatedAt.Compare(b.CreatedAt) })
+	return out
+}
+
+// releaseAttachedLocked frees the jobs attached to orig, which ended
+// without a result to share (cancelled, or failed before it ran): the
+// first runs on its own and the others attach to it, so each submitter
+// still gets the run it asked for.
+func (c *Coordinator) releaseAttachedLocked(orig model.Job) {
+	attached := c.attachedToLocked(orig.ID)
+	if len(attached) == 0 {
+		return
+	}
+	why := "job " + orig.ID + " it shared ended (" + orig.Reason + ")"
+	lead := attached[0]
+	lead.AttachedTo = ""
+	lead.State = model.StateQueued
+	lead.Machine, lead.VM = "", ""
+	lead.LogPath = filepath.Join(c.logsDir, lead.ID+".log")
+	lead.Reason = why + "; running it on its own"
+	_ = c.store.SaveJob(lead)
+	for _, aj := range attached[1:] {
+		aj.AttachedTo = lead.ID
+		aj.State = model.StateQueued
+		aj.Machine, aj.VM = "", ""
+		aj.LogPath = lead.LogPath
+		aj.Reason = why + "; " + attachReason(lead)
+		_ = c.store.SaveJob(aj)
+	}
+	c.triggerTick()
+}
+
+// endAttachedLocked ends the jobs attached to orig as orig ended, when its
+// run would end theirs the same way (it ran out of its time).
+func (c *Coordinator) endAttachedLocked(orig model.Job) {
+	for _, aj := range c.attachedToLocked(orig.ID) {
+		aj.State = orig.State
+		aj.ExitCode = orig.ExitCode
+		aj.WasteCause = orig.WasteCause
+		aj.Reason = orig.Reason + " (in job " + orig.ID + ", whose run it shared)"
+		aj.StartedAt = orig.StartedAt
+		aj.EndedAt = orig.EndedAt
+		_ = c.store.SaveJob(aj)
+		go c.notifyWaiters(aj)
+	}
+}
+
+// shareArtifacts gives attached job aj the artifacts of the run it shared,
+// as if it had made them: kept under its own id for its client to write
+// into its own checkout, or written there by a coordinator that runs as
+// the submitter (keepsArtifacts).
+func (c *Coordinator) shareArtifacts(aj model.Job, data []byte) error {
+	if len(data) == 0 || len(aj.Artifacts) == 0 || aj.Here || aj.WorkDir == "" {
+		return nil
+	}
+	if c.keepsArtifacts(aj) {
+		_, err := c.keepArtifacts(aj.ID, data)
+		return err
+	}
+	if st, err := os.Stat(aj.WorkDir); err != nil || !st.IsDir() {
+		return fmt.Errorf("%s isn't a folder here", aj.WorkDir)
+	}
+	_, err := writeArtifacts(aj.WorkDir, data)
+	return err
+}

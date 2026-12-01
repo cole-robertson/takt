@@ -135,6 +135,7 @@ func (c *Coordinator) failUnplaceableLocked(j model.Job, why string) {
 		}
 	}
 	_ = c.store.SaveJob(j)
+	c.releaseAttachedLocked(j)
 	fmt.Fprintf(os.Stderr, "takt: job %s failed: %s\n", j.ID, why)
 	c.notifyWaitersLocked(j)
 }

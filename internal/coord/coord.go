@@ -3,7 +3,6 @@ package coord
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
@@ -113,7 +112,6 @@ type Coordinator struct {
 	stopFn              func(m model.Machine, jobID string)                 // tests replace stopping a job on a worker
 	stopWinVMFn         func(host model.Machine, jobID string, attempt int) // tests replace destroying a Windows job's VM
 	waiters             map[string][]chan model.Job
-	attached            map[string][]string // primaryJobID -> attachedJobIDs
 	sealedSecrets       map[string]map[string]string
 	interactiveFn       func(ctx context.Context, m model.Machine, on bool) error // tests replace applying Interactive mode on a machine
 	capabilitiesFn      func(ctx context.Context, m model.Machine, caps worker.Capabilities) error
@@ -154,7 +152,6 @@ func New(cfg Config) (*Coordinator, error) {
 		runDone:         map[string]chan struct{}{},
 		requeueing:      map[string]string{},
 		waiters:         map[string][]chan model.Job{},
-		attached:        map[string][]string{},
 		sealedSecrets:   map[string]map[string]string{},
 		startedAt:       time.Now(),
 		reapInterval:    reapInterval(cfg.ReapInterval),
@@ -253,6 +250,9 @@ func (c *Coordinator) reattachRunningJobs(machine string) {
 		return
 	}
 	for _, j := range running {
+		if j.AttachedTo != "" {
+			continue // it ends with the job it shares, which is reattached
+		}
 		if c.tokens.ephemeralJob(winVMMachine(j)) == j.ID {
 			// It runs in a Windows VM, not on its host: attach there once
 			// the VM's worker is back (once, at the coordinator's start).
@@ -610,16 +610,9 @@ func (c *Coordinator) Submit(j model.Job) (model.Job, error) {
 	if j.TimeoutSec <= 0 {
 		j.TimeoutSec = DefaultTimeout
 	}
-	if j.DedupeKey == "" && j.Command != "" && j.GitCommit != "" {
-		feats := strings.Join(j.Needs.Features, ",")
-		envs := strings.Join(j.Env, "\x01")
-		key := j.Command + "\x00" + j.GitCommit + "\x00" + j.PrepareCmd + "\x00" + j.Canary + "\x00" + feats + "\x00" + envs
-		if j.WindowsDeclared() { // another Windows image is another run
-			key += "\x00" + j.WindowsSetup + "\x00" + strings.Join(j.WindowsEnv, "\x01")
-		}
-		sum := sha256.Sum256([]byte(key))
-		j.DedupeKey = hex.EncodeToString(sum[:8])
-	}
+	// The key is always the coordinator's own (dedupe.go): one a client
+	// sent could attach a job to a run of other code.
+	j.DedupeKey = dedupeKey(j)
 	if machines, err := c.store.ListMachines(); err == nil {
 		if err := refusePin(machines, j); err != nil {
 			return j, err
@@ -670,9 +663,8 @@ func (c *Coordinator) Submit(j model.Job) (model.Job, error) {
 		j.State = dup.State
 		j.Machine, j.VM = dup.Machine, dup.VM
 		j.LogPath = dup.LogPath
-		j.Reason = "attached to in-flight job " + dup.ID
+		j.Reason = attachReason(dup)
 		_ = c.store.SaveJob(j)
-		c.attached[dup.ID] = append(c.attached[dup.ID], j.ID)
 		c.mu.Unlock()
 		return j, nil
 	}
@@ -734,6 +726,7 @@ func (c *Coordinator) scheduleTick() {
 				j.WasteCause = "cancelled"
 				j.EndedAt = time.Now()
 				_ = c.store.SaveJob(j)
+				c.releaseAttachedLocked(j)
 				c.notifyWaitersLocked(j)
 				continue
 			}
@@ -745,6 +738,7 @@ func (c *Coordinator) scheduleTick() {
 				j.WasteCause = "cancelled"
 				j.EndedAt = time.Now()
 				_ = c.store.SaveJob(j)
+				c.releaseAttachedLocked(j)
 				c.notifyWaitersLocked(j)
 				continue
 			}
@@ -1148,8 +1142,11 @@ func (c *Coordinator) completeJobExecution(ctx context.Context, j model.Job, m m
 	}
 	cur.OOMKills = res.OOMKills
 	if res.ExitCode == 0 {
+		var artifacts []byte
 		if len(j.Artifacts) > 0 {
-			if collected, kept, aerr := c.collectArtifacts(ctx, m, j); aerr != nil {
+			collected, kept, data, aerr := c.collectArtifacts(ctx, m, j)
+			artifacts = data
+			if aerr != nil {
 				_, _ = fmt.Fprintf(logFile, "\ntakt: warning collecting artifacts: %v\n", aerr)
 			} else if len(collected) > 0 && kept {
 				_, _ = fmt.Fprintf(logFile, "\ntakt: %d artifact(s) ready for %s: %s (takt run and takt wait write them there; takt artifacts %s does for a detached job)\n", len(collected), j.WorkDir, strings.Join(collected, ", "), j.ID)
@@ -1164,7 +1161,7 @@ func (c *Coordinator) completeJobExecution(ctx context.Context, j model.Job, m m
 			// one gets more.
 			peak = capMem
 		}
-		c.finishJob(j.ID, model.StateDone, 0, peak, res.AvgCPUCores, res.PeakCPUCores, "", "", m)
+		c.finishJobSharing(j.ID, model.StateDone, 0, peak, res.AvgCPUCores, res.PeakCPUCores, "", "", m, artifacts)
 		return
 	}
 	if strings.HasPrefix(res.FailReason, "killed: memory cap ") {
@@ -1280,6 +1277,12 @@ func (c *Coordinator) handleInfraFailure(j model.Job, m model.Machine, reason st
 }
 
 func (c *Coordinator) finishJob(jobID string, state model.JobState, exitCode, peakMemMB int, avgCores, peakCores float64, reason, wasteCause string, m model.Machine) {
+	c.finishJobSharing(jobID, state, exitCode, peakMemMB, avgCores, peakCores, reason, wasteCause, m, nil)
+}
+
+// finishJobSharing is finishJob for a run whose artifacts (a gzipped tar)
+// the jobs attached to it get as well.
+func (c *Coordinator) finishJobSharing(jobID string, state model.JobState, exitCode, peakMemMB int, avgCores, peakCores float64, reason, wasteCause string, m model.Machine, artifacts []byte) {
 	m = c.hostOf(m) // history, sizing and failures count against the physical machine
 	if j, ok, _ := c.store.GetJob(jobID); ok {
 		_ = os.Remove(attachOffsetPath(j.LogPath)) // the job is over; nothing attaches again
@@ -1317,26 +1320,34 @@ func (c *Coordinator) finishJob(jobID string, state model.JobState, exitCode, pe
 	}
 	_ = c.store.SaveJob(j)
 
-	// Propagate terminal state to any in-flight deduplicated jobs attached to this one.
-	attachedIDs := c.attached[jobID]
-	delete(c.attached, jobID)
+	// The jobs attached to this one end as it did, with its artifacts. They
+	// are read from the store, so a job attached before a coordinator
+	// restart, or while this one's artifacts came back, still ends with it.
 	var attachedFinished []model.Job
-	for _, aid := range attachedIDs {
-		if aj, ok, _ := c.store.GetJob(aid); ok && !aj.State.Terminal() {
-			aj.State = state
-			aj.ExitCode = exitCode
-			aj.PeakMemMB = peakMemMB
-			aj.Machine, aj.VM = j.Machine, j.VM
-			// It ran as the job it attached to: without that job's start,
-			// its duration came out as the time since year 1.
-			aj.StartedAt = j.StartedAt
-			aj.EndedAt = now
-			_ = c.store.SaveJob(aj)
-			attachedFinished = append(attachedFinished, aj)
+	for _, aj := range c.attachedToLocked(jobID) {
+		aj.State = state
+		aj.ExitCode = exitCode
+		aj.PeakMemMB = peakMemMB
+		aj.Machine, aj.VM = j.Machine, j.VM
+		if reason != "" {
+			aj.Reason = reason + " (in job " + j.ID + ", whose run it shared)"
 		}
+		// It ran as the job it attached to: without that job's start,
+		// its duration came out as the time since year 1.
+		aj.StartedAt = j.StartedAt
+		aj.EndedAt = now
+		_ = c.store.SaveJob(aj)
+		attachedFinished = append(attachedFinished, aj)
 	}
 	c.mu.Unlock()
 
+	// Each attached job's artifacts are its own copy, in place before its
+	// waiters hear it ended: its client writes them into its own checkout.
+	for _, aj := range attachedFinished {
+		if err := c.shareArtifacts(aj, artifacts); err != nil {
+			fmt.Fprintf(os.Stderr, "takt: artifacts of %s for attached job %s: %v\n", jobID, aj.ID, err)
+		}
+	}
 	c.notifyWaiters(j)
 	for _, aj := range attachedFinished {
 		c.notifyWaiters(aj)
@@ -1364,7 +1375,7 @@ func (c *Coordinator) cancelLocked(jobID, reason, wasteCause string) error {
 		cancel()
 		delete(c.cancels, jobID)
 	}
-	if j.Machine != "" {
+	if j.Machine != "" && j.AttachedTo == "" { // an attached job runs nothing of its own
 		if m, mok, _ := c.store.GetMachine(j.Machine); mok {
 			go c.stopOnWorker(m, jobID)
 		}
@@ -1374,6 +1385,11 @@ func (c *Coordinator) cancelLocked(jobID, reason, wasteCause string) error {
 	j.WasteCause = wasteCause
 	j.EndedAt = time.Now()
 	_ = c.store.SaveJob(j)
+	if wasteCause == "infra" {
+		c.endAttachedLocked(j) // out of time: the run would end theirs too
+	} else {
+		c.releaseAttachedLocked(j) // the jobs attached to it still get a run
+	}
 	go c.notifyWaiters(j)
 	return nil
 }
@@ -1516,6 +1532,11 @@ func (c *Coordinator) Status() (model.StatusSummary, error) {
 	order := c.machineOrder(machines)
 	model.SortMachines(ms, func(m model.MachineStatus) model.Machine { return m.Machine }, order)
 	for i := range queued {
+		if queued[i].AttachedTo != "" {
+			// It waits for the job it shares, not for room of its own.
+			queued[i].WaitReason, queued[i].WaitShort = queued[i].Reason, "shares "+queued[i].AttachedTo
+			continue
+		}
 		w := waitWordsFor(queued[i], ms, usageByMachine, held[queued[i].ID], history, draining, now)
 		queued[i].WaitReason, queued[i].WaitRoom, queued[i].WaitShort = w.why, w.room, w.short
 	}

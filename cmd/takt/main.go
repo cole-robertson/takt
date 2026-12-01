@@ -857,6 +857,11 @@ func runSubmit(stateDir string, args []string, block bool) {
 		}
 		fatal(err)
 	}
+	if j.AttachedTo != "" {
+		// It runs nothing of its own: say whose run it shares, so its
+		// submitter knows where its result and artifacts come from.
+		fmt.Fprintf(os.Stderr, "takt: %s (--no-cache runs it afresh)\n", j.Reason)
+	}
 	if !block {
 		fmt.Printf("%s %s\n", j.ID, j.State)
 		return

@@ -74,8 +74,8 @@ func UsageOf(machines []model.Machine, running []model.Job, history map[string]m
 	}
 	used := make(map[string]Usage, len(machines))
 	for _, r := range running {
-		if r.State != model.StateRunning {
-			continue
+		if r.State != model.StateRunning || r.AttachedTo != "" {
+			continue // an attached job shares another's run and reserves nothing
 		}
 		n := EffectiveNeeds(r, history)
 		used[r.Machine] = used[r.Machine].add(byName[r.Machine], r, n, n.Cores)

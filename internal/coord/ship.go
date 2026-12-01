@@ -43,31 +43,32 @@ func (c *Coordinator) shipBundle(ctx context.Context, m model.Machine, j model.J
 // collectArtifacts gets j's declared artifact paths/globs from the worker's
 // job checkout and writes them into the submitter's WorkDir, or keeps them
 // for the submitter's client to write (keepsArtifacts; kept is true then).
-func (c *Coordinator) collectArtifacts(ctx context.Context, m model.Machine, j model.Job) (files []string, kept bool, err error) {
+// data is the tarball, for the jobs attached to j (shareArtifacts).
+func (c *Coordinator) collectArtifacts(ctx context.Context, m model.Machine, j model.Job) (files []string, kept bool, data []byte, err error) {
 	if len(j.Artifacts) == 0 || j.WorkDir == "" {
-		return nil, false, nil
+		return nil, false, nil, nil
 	}
 	if j.Here {
-		return nil, false, nil // it ran in WorkDir, so its files are already in place
+		return nil, false, nil, nil // it ran in WorkDir, so its files are already in place
 	}
 	// The worker sends matching files back as a gzipped tar.
 	repoID, jobID := "", ""
 	if j.SnapshotRef != "" && j.RepoID != "" {
 		repoID, jobID = j.RepoID, j.ID
 	}
-	data, err := c.remoteFor(m).CollectArtifacts(ctx, repoID, jobID, j.WorkDir, j.Artifacts)
+	data, err = c.remoteFor(m).CollectArtifacts(ctx, repoID, jobID, j.WorkDir, j.Artifacts)
 	if err != nil {
-		return nil, false, fmt.Errorf("collect artifacts from %s: %w", m.Name, err)
+		return nil, false, nil, fmt.Errorf("collect artifacts from %s: %w", m.Name, err)
 	}
 	if len(data) == 0 {
-		return nil, false, nil
+		return nil, false, nil, nil
 	}
 	if c.keepsArtifacts(j) {
 		files, err := c.keepArtifacts(j.ID, data)
-		return files, true, err
+		return files, true, data, err
 	}
 	files, err = writeArtifacts(j.WorkDir, data)
-	return files, false, err
+	return files, false, data, err
 }
 
 // writeArtifact puts an artifact the job made at rel under destRoot.

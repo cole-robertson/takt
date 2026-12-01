@@ -42,7 +42,7 @@ Around that:
 
 - **Sizing.** A job that names no size is sized from its own history of peak memory and cores. A request no machine can ever give is clamped to the most the biggest fitting machine can give, and the job says so.
 - **Retries.** A job killed at its memory cap is retried once with more. So is a job stuck at its cap with nothing killed: when its cgroup keeps reaching the cap (memory.events `max` climbing) and its own memory pressure stays above 20% for 2 minutes, its log says so ("this job is stuck at its 2G memory cap (it asked for no --mem, so it got the 2 GB default) ... ask --mem 3G"), and Takt stops it and treats it as a cap hit. A job lost to the infrastructure (its machine dropped, its process killed by a signal) is retried once on another machine.
-- **Waste.** A failure in a group cancels its siblings on every machine. A newer job with the same supersede key cancels the older one. An identical job already in flight is joined.
+- **Waste.** A failure in a group cancels its siblings on every machine. A newer job with the same supersede key cancels the older one. An identical job already in flight is joined: the same snapshot of the working tree (uncommitted and untracked files included), command, subdirectory, environment and artifact patterns. The joined job says so, naming the job and the checkout it came from, gets that run's result, and gets its artifacts written into its own checkout by its own client. If the job it joined is cancelled, it runs on its own. `--no-cache` runs a job afresh.
 - **Ownership.** When the agent that ran `takt run` goes away, its job is cancelled. `takt run --detach` jobs keep running on their own.
 
 ## Workers and transport
