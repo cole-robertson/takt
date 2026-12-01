@@ -1,5 +1,5 @@
 class Takt < Formula
-  desc "The agent-native job scheduler for your software factory"
+  desc "Agent-native job scheduler for your software factory"
   homepage "https://takt.now"
   version "@VERSION@"
   license "AGPL-3.0-only"
