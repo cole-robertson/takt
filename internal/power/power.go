@@ -25,6 +25,13 @@ type Info struct {
 	// SuspendReason is why the worker can't put it to sleep, where that
 	// isn't a missing permission (a Windows machine with no sleep state).
 	SuspendReason string `json:"suspend_reason,omitempty"`
+
+	// SleepsItself says the OS, not Takt, puts it to sleep: its own idle
+	// timer, after IdleSleepMin minutes (a Windows machine whose only sleep
+	// is Modern Standby, which no program can start). Takt keeps it awake
+	// while it works, and wakes it with a magic packet as any other.
+	SleepsItself bool `json:"sleeps_itself,omitempty"`
+	IdleSleepMin int  `json:"idle_sleep_min,omitempty"`
 }
 
 // Ready says whether Takt may put the machine to sleep: it can suspend it,

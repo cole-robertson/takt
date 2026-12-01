@@ -29,6 +29,9 @@ import (
 
 func runNativeWindowsJob(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 	start := time.Now()
+	// Windows' own idle timer may sleep the machine (Modern Standby, which
+	// Takt can't start itself): never while it works.
+	defer keepSystemAwake()()
 	tidyBeforeJob(out) // a checkout needs room
 	repoRoot, _, err := gitship.WorkerClone("", req.RepoID, req.RemoteGitURL, req.SnapshotRef, req.JobID)
 	if err != nil {
@@ -43,7 +46,6 @@ func runNativeWindowsJob(ctx context.Context, req ExecRequest, out io.Writer) Ex
 	}
 	checkoutSec := time.Since(start).Seconds()
 	fmt.Fprintf(out, "takt: running on Windows (%s)\n", formatMemCap(req.MemMB))
-	defer keepSystemAwake()()
 	runStart := time.Now()
 	prepSec := 0.0
 	if req.PrepareCmd != "" {

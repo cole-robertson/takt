@@ -164,6 +164,36 @@ type Machine struct {
 	// InteractiveApplied is the Interactive mode its worker last applied to the jobs
 	// running there (nil: not yet, or a worker too old to apply it live).
 	InteractiveApplied *bool `json:"interactive_applied,omitempty"`
+
+	// LastSleep is what its worker saw the last time it asked the OS to
+	// sleep (nil: never, or a worker too old to say).
+	LastSleep *SleepAttempt `json:"last_sleep,omitempty"`
+}
+
+// SleepAttempt is a worker's last call to put its machine to sleep.
+type SleepAttempt struct {
+	At time.Time `json:"at"` // when it asked the OS
+	// Err is why the OS refused; empty when it accepted.
+	Err string `json:"err,omitempty"`
+	// BackAfterSec is how long the call took to return: the OS returns from
+	// a sleep when the machine wakes, so a few seconds means it never slept
+	// or woke at once. 0 while the call hasn't returned.
+	BackAfterSec float64 `json:"back_after_sec,omitempty"`
+}
+
+// Describe says what the attempt shows, for a machine Takt thought asleep
+// that still answers.
+func (s *SleepAttempt) Describe() string {
+	switch {
+	case s == nil:
+		return "its worker still answers and reported no attempt to sleep"
+	case s.Err != "":
+		return "the OS refused: " + s.Err
+	case s.BackAfterSec > 0:
+		return fmt.Sprintf("the sleep call returned after %.0fs and it kept running", s.BackAfterSec)
+	default:
+		return "its worker still answers on the network"
+	}
 }
 
 // TelemetryPoint is one compact time-series sample kept in a short coordinator ring buffer.

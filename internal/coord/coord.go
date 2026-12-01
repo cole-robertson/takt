@@ -492,6 +492,7 @@ func (c *Coordinator) probeRemote(m model.Machine, fresh bool) error {
 		if cur, ok, _ := c.store.GetMachine(m.Name); ok {
 			keepCoordinatorFields(&updated, cur)
 		}
+		c.stillAwake(&updated, time.Now())
 		decided := settleCapabilities(&updated)
 		updated.Online = true
 		updated.OfflineSince = time.Time{}

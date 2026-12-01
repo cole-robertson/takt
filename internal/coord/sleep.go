@@ -59,6 +59,9 @@ func (c *Coordinator) Sleep(name string) error {
 	if m.Asleep() {
 		return fmt.Errorf("%s is already asleep (since %s)", name, m.AsleepSince.Local().Format("15:04"))
 	}
+	if m.Power != nil && m.Power.SleepsItself {
+		return fmt.Errorf("%s sleeps by Windows' own timer after %d idle minutes; no program can put it to sleep on demand", name, m.Power.IdleSleepMin)
+	}
 	if !m.Online || !c.hub.Connected(name) {
 		return fmt.Errorf("%s isn't connected, so Takt can't put it to sleep", name)
 	}
@@ -82,6 +85,28 @@ func (c *Coordinator) Sleep(name string) error {
 	fmt.Fprintf(os.Stderr, "takt: put %s to sleep\n", name)
 	c.triggerTick()
 	return nil
+}
+
+// NotAsleepAfter is how long a machine Takt put to sleep may go on
+// answering before Takt decides it never slept: a sleeping machine's link
+// drops within seconds.
+var NotAsleepAfter = 2 * time.Minute
+
+// stillAwake undoes the sleep of a machine whose worker still answers
+// NotAsleepAfter after Takt put it to sleep, so it takes jobs again, and
+// logs why with what its worker saw of the attempt.
+func (c *Coordinator) stillAwake(m *model.Machine, now time.Time) {
+	if !m.Asleep() || now.Sub(m.AsleepSince) < NotAsleepAfter {
+		return
+	}
+	attempt := m.LastSleep
+	if attempt != nil && attempt.At.Before(m.AsleepSince.Add(-time.Minute)) {
+		attempt = nil // an older attempt's
+	}
+	why := attempt.Describe()
+	fmt.Fprintf(os.Stderr, "takt: %s didn't go to sleep (%s)\n", m.Name, why)
+	m.AsleepSince = time.Time{}
+	_, _ = c.addEvent(m.Name, WorkerEvent{Kind: "sleep", Text: fmt.Sprintf("%s didn't go to sleep (%s); it takes jobs again", m.Name, why)})
 }
 
 // Wake sends a machine the magic packet and waits for its worker to dial back in.
@@ -283,8 +308,8 @@ func (c *Coordinator) powerTickLocked(machines []model.Machine, running, unplace
 		if !m.AutoSleep || m.Paused() || m.Asleep() || !m.Online || busy[m.Name] || !m.Power.Ready() || m.Coordinator {
 			continue
 		}
-		if now.Sub(c.lastBusy[m.Name]) < AutoSleepAfter {
-			continue
+		if m.Power.SleepsItself || now.Sub(c.lastBusy[m.Name]) < AutoSleepAfter {
+			continue // one that sleeps by its own timer goes when idle, by itself
 		}
 		wanted := false
 		for _, j := range unplaced {
