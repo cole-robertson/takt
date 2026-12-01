@@ -654,7 +654,7 @@ func pullWinProjectImage(ctx context.Context, reply WinLeaseReply, base winImage
 	}
 	defer os.RemoveAll(tmp)
 	repo := WinProjectRepo(key)
-	cfg, err := pullWinArtifact(ctx, "http://"+addr, repo, reply.Tag, tmp, nil)
+	cfg, err := pullWinArtifact(ctx, "http://"+addr, repo, reply.Tag, tmp, "", nil, nil)
 	if err != nil {
 		return err
 	}

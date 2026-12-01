@@ -203,6 +203,9 @@ func maintainWindowsImage() {
 	plan := planWindowsImage(time.Now(), currentWindowsImage(dir), readWinBuildState(dir), busy, winKeeperNote{})
 	if !busy {
 		pruneWindowsImages(dir)
+		if plan.Ready {
+			_ = os.RemoveAll(filepath.Join(dir, "pull")) // a failed pull's partial blobs
+		}
 	}
 	if !plan.Need {
 		return
@@ -442,12 +445,22 @@ func PullWindowsImage(ctx context.Context, dir, tag string, log func(string, ...
 		*s = winBuildState{Phase: "downloading", What: "the Windows image from the coordinator"}
 	})
 	log("downloading %s from the coordinator", tag)
-	img, err := pullWindowsImage(ctx, "http://"+addr, tag, vdir, func(done, total int64) {
-		set(func(s *winBuildState) { s.Done, s.Total = done, total })
-	})
+	// Blobs download into dir/pull, which a failed pull leaves for the
+	// next to resume: a deploy restarting the coordinator, or a slow link,
+	// never sends a host back to the start of the 9 GB disk.
+	parts := filepath.Join(dir, "pull")
+	rate := &pullRate{what: "pulling the Windows image", every: 30 * time.Second, say: log}
+	var total int64
+	img, err := pullWindowsImage(ctx, "http://"+addr, tag, vdir, parts, func(done, t int64) {
+		total = t
+		rate.tell(done, t)
+		set(func(s *winBuildState) { s.Done, s.Total = done, t })
+	}, log)
 	if err != nil {
 		return err
 	}
+	_ = os.RemoveAll(parts)
+	log("%s", rate.summary(total))
 	set(func(s *winBuildState) { *s = winBuildState{Phase: "unpacking"} })
 	log("unpacking the disk")
 	shared := filepath.Join(vdir, "disk-shared.qcow2")

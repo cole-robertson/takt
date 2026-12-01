@@ -6,11 +6,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -220,9 +222,9 @@ func pushWinArtifact(ctx context.Context, base, repo, tag string, c winImageConf
 
 // pullWindowsImage fetches tag's image from base's registry into vdir: the
 // files as the artifact names them (the disk still compressed) and the
-// image's config.
-func pullWindowsImage(ctx context.Context, base, tag, vdir string, tell func(done, total int64)) (winImage, error) {
-	cfg, err := pullWinArtifact(ctx, base, WinImageRepo, tag, vdir, tell)
+// image's config. Blobs download through parts (see pullWinArtifact).
+func pullWindowsImage(ctx context.Context, base, tag, vdir, parts string, tell func(done, total int64), say func(string, ...any)) (winImage, error) {
+	cfg, err := pullWinArtifact(ctx, base, WinImageRepo, tag, vdir, parts, tell, say)
 	if err != nil {
 		return winImage{}, err
 	}
@@ -233,8 +235,11 @@ func pullWindowsImage(ctx context.Context, base, tag, vdir string, tell func(don
 }
 
 // pullWinArtifact fetches tag of repo into vdir (the disk as
-// disk-shared.qcow2) and returns its config.
-func pullWinArtifact(ctx context.Context, base, repo, tag, vdir string, tell func(done, total int64)) (winImageConfig, error) {
+// disk-shared.qcow2) and returns its config. With parts set, each blob
+// downloads into parts/<digest> first, which a failed pull leaves for the
+// next one to resume; partial blobs the artifact doesn't name are removed.
+// say, if set, hears about resumed downloads.
+func pullWinArtifact(ctx context.Context, base, repo, tag, vdir, parts string, tell func(done, total int64), say func(string, ...any)) (winImageConfig, error) {
 	var img winImageConfig
 	resp, err := regDo(ctx, "GET", base+"/v2/"+repo+"/manifests/"+tag, nil, 0, "")
 	if err != nil {
@@ -249,8 +254,29 @@ func pullWinArtifact(ctx context.Context, base, repo, tag, vdir string, tell fun
 	if err := json.Unmarshal(raw, &m); err != nil || m.ArtifactType != winArtifactType {
 		return img, fmt.Errorf("%s isn't a Windows image", tag)
 	}
+	partOf := func(d ociDescriptor) string {
+		if parts == "" || !digestHex.MatchString(d.Digest) {
+			return ""
+		}
+		return filepath.Join(parts, strings.TrimPrefix(d.Digest, "sha256:"))
+	}
+	if parts != "" {
+		if err := os.MkdirAll(parts, 0o755); err != nil {
+			return img, err
+		}
+		keep := map[string]bool{}
+		for _, l := range append([]ociDescriptor{m.Config}, m.Layers...) {
+			keep[strings.TrimPrefix(l.Digest, "sha256:")] = true
+		}
+		entries, _ := os.ReadDir(parts)
+		for _, e := range entries {
+			if !keep[e.Name()] {
+				_ = os.RemoveAll(filepath.Join(parts, e.Name()))
+			}
+		}
+	}
 	cfgPath := filepath.Join(vdir, "config.json")
-	if err := fetchBlob(ctx, base, repo, m.Config, cfgPath, nil); err != nil {
+	if err := fetchBlob(ctx, base, repo, m.Config, cfgPath, partOf(m.Config), nil, nil); err != nil {
 		return img, err
 	}
 	var cfg winImageConfig
@@ -271,11 +297,11 @@ func pullWinArtifact(ctx context.Context, base, repo, tag, vdir string, tell fun
 			dst = filepath.Join(vdir, "disk-shared.qcow2")
 		}
 		base0 := got
-		if err := fetchBlob(ctx, base, repo, l, dst, func(done, _ int64) {
+		if err := fetchBlob(ctx, base, repo, l, dst, partOf(l), func(done, _ int64) {
 			if tell != nil {
 				tell(base0+done, total)
 			}
-		}); err != nil {
+		}, say); err != nil {
 			return img, err
 		}
 		got += l.Size
@@ -283,30 +309,235 @@ func pullWinArtifact(ctx context.Context, base, repo, tag, vdir string, tell fun
 	return cfg, nil
 }
 
-// fetchBlob downloads one blob to dst and checks its digest.
-func fetchBlob(ctx context.Context, base, repo string, d ociDescriptor, dst string, tell func(done, total int64)) error {
-	resp, err := regDo(ctx, "GET", base+"/v2/"+repo+"/blobs/"+d.Digest, nil, 0, "")
+var digestHex = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+
+// blobBuffer is how much a blob download reads before it writes: large
+// sequential writes, which Windows and its virus scanner's filter on every
+// write take far better than io.Copy's 32 KB.
+const blobBuffer = 4 << 20
+
+// blobRetryDelays are the pauses before a blob download resumes after its
+// connection dropped (the coordinator restarting for a deploy, a cable):
+// about two minutes in all before the pull fails. Progress resets them.
+var blobRetryDelays = []time.Duration{2 * time.Second, 5 * time.Second, 10 * time.Second, 20 * time.Second, 30 * time.Second, 60 * time.Second}
+
+// errNoRange is a registry answering a range request with the whole blob.
+var errNoRange = errors.New("the registry sent the whole blob for a range")
+
+// blobStatusError is a registry's refusal; only its 5xx are worth retrying.
+type blobStatusError struct {
+	digest, status string
+	code           int
+}
+
+func (e *blobStatusError) Error() string { return fmt.Sprintf("blob %s: %s", e.digest, e.status) }
+
+// blobWriteError is this machine failing to store what arrived (a full
+// disk): never worth retrying.
+type blobWriteError struct{ err error }
+
+func (e *blobWriteError) Error() string { return e.err.Error() }
+func (e *blobWriteError) Unwrap() error { return e.err }
+
+// fetchBlob downloads one blob to dst, hashing it as it streams, and checks
+// its digest. The bytes go to part first (dst+".part" when part is ""),
+// resumed with a range request from what is there already: after a dropped
+// connection within this fetch, and after a failed pull when part outlives
+// it. say, if set, hears about resumes.
+func fetchBlob(ctx context.Context, base, repo string, d ociDescriptor, dst, part string, tell func(done, total int64), say func(string, ...any)) error {
+	if part == "" {
+		part = dst + ".part"
+	}
+	f, err := os.OpenFile(part, os.O_CREATE|os.O_RDWR, 0o644)
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("blob %s: %s", d.Digest, resp.Status)
-	}
-	f, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
-	if err != nil {
-		return err
-	}
+	defer f.Close()
+	buf := make([]byte, blobBuffer)
 	h := sha256.New()
-	_, err = io.Copy(io.MultiWriter(f, h), &progressReader{r: resp.Body, total: d.Size, tell: tell})
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
+	have, err := io.CopyBuffer(h, struct{ io.Reader }{f}, buf) // what an earlier pull left, hashed again
 	if err != nil {
 		return err
+	}
+	restart := func() error {
+		have = 0
+		h.Reset()
+		if err := f.Truncate(0); err != nil {
+			return err
+		}
+		_, err := f.Seek(0, io.SeekStart)
+		return err
+	}
+	if have > d.Size {
+		if err := restart(); err != nil {
+			return err
+		}
+	}
+	if have > 0 && say != nil {
+		say("resuming %s at %s of %s", shortDigest(d.Digest), humanBytes(have), humanBytes(d.Size))
+	}
+	if tell != nil {
+		tell(have, d.Size)
+	}
+	failures := 0
+	for have < d.Size {
+		n, err := fetchBlobRange(ctx, base, repo, d, have, f, h, buf, tell)
+		have += n
+		if err == nil {
+			continue
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		var se *blobStatusError
+		var we *blobWriteError
+		switch {
+		case errors.Is(err, errNoRange):
+			if err := restart(); err != nil {
+				return err
+			}
+			continue
+		case errors.As(err, &we), errors.As(err, &se) && se.code < 500:
+			return err
+		}
+		if n > 0 {
+			failures = 0
+		}
+		if failures >= len(blobRetryDelays) {
+			return err
+		}
+		wait := blobRetryDelays[failures]
+		failures++
+		if say != nil {
+			say("the download of %s stopped at %s of %s (%s); resuming in %s", shortDigest(d.Digest), humanBytes(have), humanBytes(d.Size), firstLine(err.Error()), wait)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(wait):
+		}
 	}
 	if got := "sha256:" + hex.EncodeToString(h.Sum(nil)); got != d.Digest {
+		_ = f.Truncate(0) // the next try starts over
 		return fmt.Errorf("%s arrived as %s", d.Digest, got)
 	}
-	return nil
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(part, dst)
+}
+
+// fetchBlobRange appends the blob from byte from on to f and h, and says
+// how many bytes it added. It ends without an error only at the blob's end.
+func fetchBlobRange(ctx context.Context, base, repo string, d ociDescriptor, from int64, f, h io.Writer, buf []byte, tell func(done, total int64)) (int64, error) {
+	req, err := http.NewRequestWithContext(ctx, "GET", base+"/v2/"+repo+"/blobs/"+d.Digest, nil)
+	if err != nil {
+		return 0, err
+	}
+	if from > 0 {
+		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", from))
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	defer resp.Body.Close()
+	switch {
+	case from > 0 && resp.StatusCode == http.StatusPartialContent:
+		if !strings.HasPrefix(resp.Header.Get("Content-Range"), fmt.Sprintf("bytes %d-", from)) {
+			return 0, errNoRange
+		}
+	case from > 0 && resp.StatusCode == http.StatusOK:
+		return 0, errNoRange
+	case resp.StatusCode != http.StatusOK:
+		return 0, &blobStatusError{d.Digest, resp.Status, resp.StatusCode}
+	}
+	var got int64
+	last := time.Now()
+	for {
+		n, rerr := io.ReadFull(resp.Body, buf)
+		if n > 0 {
+			if _, err := f.Write(buf[:n]); err != nil {
+				return got, &blobWriteError{err}
+			}
+			h.Write(buf[:n])
+			got += int64(n)
+			if tell != nil && time.Since(last) >= time.Second {
+				tell(from+got, d.Size)
+				last = time.Now()
+			}
+		}
+		switch {
+		case rerr == io.EOF || rerr == io.ErrUnexpectedEOF:
+			if tell != nil {
+				tell(from+got, d.Size)
+			}
+			if from+got < d.Size {
+				return got, io.ErrUnexpectedEOF
+			}
+			return got, nil
+		case rerr != nil:
+			return got, rerr
+		}
+	}
+}
+
+func shortDigest(d string) string {
+	d = strings.TrimPrefix(d, "sha256:")
+	return d[:min(len(d), 12)]
+}
+
+// pullRate logs how a download goes, once every interval: "pulling the
+// Windows image: 3.1 GB of 9.3 GB, 210 MB/s, about 30 s left".
+type pullRate struct {
+	what  string
+	every time.Duration
+	say   func(string, ...any)
+	start time.Time
+	first int64 // what was here when it started (a resumed download)
+	at    time.Time
+	done  int64
+	begun bool
+}
+
+func (r *pullRate) tell(done, total int64) {
+	now := time.Now()
+	if !r.begun {
+		r.begun, r.start, r.at, r.first, r.done = true, now, now, done, done
+		return
+	}
+	if now.Sub(r.at) < r.every || done >= total {
+		return
+	}
+	rate := float64(done-r.done) / now.Sub(r.at).Seconds()
+	msg := fmt.Sprintf("%s: %s of %s, %s/s", r.what, humanBytes(done), humanBytes(total), humanBytes(int64(rate)))
+	if rate > 0 {
+		msg += ", about " + roughDuration(time.Duration(float64(total-done)/rate*float64(time.Second))) + " left"
+	}
+	r.say("%s", msg)
+	r.at, r.done = now, done
+}
+
+// summary is the download's last line: how much came, in how long, how fast.
+func (r *pullRate) summary(total int64) string {
+	el := time.Since(r.start)
+	got := total - r.first
+	msg := fmt.Sprintf("downloaded %s in %s", humanBytes(got), el.Round(time.Second))
+	if el > 0 {
+		msg += fmt.Sprintf(", %s/s", humanBytes(int64(float64(got)/el.Seconds())))
+	}
+	if r.first > 0 {
+		msg += fmt.Sprintf("; %s was here from an earlier try", humanBytes(r.first))
+	}
+	return msg
+}
+
+func roughDuration(d time.Duration) string {
+	switch {
+	case d < 90*time.Second:
+		return fmt.Sprintf("%d s", int(d.Seconds()+0.5))
+	case d < 90*time.Minute:
+		return fmt.Sprintf("%d min", int(d.Minutes()+0.5))
+	}
+	return fmt.Sprintf("%.1f h", d.Hours())
 }
