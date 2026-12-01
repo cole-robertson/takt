@@ -137,6 +137,7 @@ func ProbeWith(name, sshHost string, freshPower bool) model.Machine {
 	})
 	prof.step("power", func() { m.Power = loadPower(freshPower) })
 	m.Laptop = isLaptop()
+	m.LastSleep = loadSleepAttempt()
 	prof.step("windows_vm_host", func() { m.WindowsVMHost = probeWindowsVMHost(freshPower) })
 	prof.step("readiness", func() { m.Readiness = readiness(m) })
 	// Offer each GPU capability only where jobs can use it: CUDA on Linux

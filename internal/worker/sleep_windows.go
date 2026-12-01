@@ -11,6 +11,8 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+
+	"takt.now/takt/internal/model"
 )
 
 var procSetSuspendState = windows.NewLazySystemDLL("powrprof.dll").NewProc("SetSuspendState")
@@ -48,15 +50,25 @@ func startSuspend() int {
 // and hibernates whenever hibernation is on.
 func suspendNow() int {
 	time.Sleep(2 * time.Second)
-	if err := enableShutdownPrivilege(); err != nil {
-		fmt.Fprintln(os.Stderr, "takt worker sleep: the shutdown privilege:", err)
+	at := time.Now()
+	saveSleepAttempt(model.SleepAttempt{At: at})
+	fail := func(what string, err error) int {
+		msg := what + ": " + err.Error()
+		fmt.Fprintln(os.Stderr, "takt worker sleep:", msg)
+		saveSleepAttempt(model.SleepAttempt{At: at, Err: msg})
 		return 1
+	}
+	if err := enableShutdownPrivilege(); err != nil {
+		return fail("the shutdown privilege", err)
 	}
 	// SetSuspendState(bHibernate=FALSE, bForce=FALSE, bWakeupEventsDisabled=FALSE)
 	if r, _, err := procSetSuspendState.Call(0, 0, 0); r == 0 {
-		fmt.Fprintln(os.Stderr, "takt worker sleep: SetSuspendState:", err)
-		return 1
+		return fail("SetSuspendState", err)
 	}
+	// It returns once the machine wakes: right away means it never slept.
+	back := time.Since(at).Round(time.Second)
+	saveSleepAttempt(model.SleepAttempt{At: at, BackAfterSec: max(back.Seconds(), 1)})
+	fmt.Fprintf(os.Stderr, "takt worker sleep: back after %s\n", back)
 	return 0
 }
 

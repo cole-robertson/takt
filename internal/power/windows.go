@@ -97,6 +97,12 @@ func windowsSuspend(info *Info, p WindowsPower) {
 	case !p.S3 && !p.ModernStandby:
 		info.SuspendReason = "Windows offers no sleep state on it (powercfg /a lists why)"
 		info.SuspendFix = "turn sleep on in the firmware settings, if it has it"
+	case !p.S3:
+		// Modern Standby is entered only by the power button, the lid, the
+		// Start menu or Windows' own sleep timer; SetSuspendState fails with
+		// ERROR_NOT_SUPPORTED, and Microsoft documents no other call.
+		info.SuspendReason = "its only sleep is Modern Standby, which Windows doesn't let a program start (SetSuspendState fails with ERROR_NOT_SUPPORTED); only the power button, the lid, the Start menu or Windows' own sleep timer start it"
+		info.SuspendFix = "none from Takt: if its firmware offers S3 sleep, turn that on; otherwise Takt can't put it to sleep"
 	default:
 		info.CanSuspend = true
 	}

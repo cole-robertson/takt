@@ -90,6 +90,28 @@ func (c *Coordinator) Sleep(name string) error {
 	return nil
 }
 
+// NotAsleepAfter is how long a machine Takt put to sleep may go on
+// answering before Takt decides it never slept: a sleeping machine's link
+// drops within seconds.
+var NotAsleepAfter = 2 * time.Minute
+
+// stillAwake undoes the sleep of a machine whose worker still answers
+// NotAsleepAfter after Takt put it to sleep, so it takes jobs again, and
+// logs why with what its worker saw of the attempt.
+func (c *Coordinator) stillAwake(m *model.Machine, now time.Time) {
+	if !m.Asleep() || now.Sub(m.AsleepSince) < NotAsleepAfter {
+		return
+	}
+	attempt := m.LastSleep
+	if attempt != nil && attempt.At.Before(m.AsleepSince.Add(-time.Minute)) {
+		attempt = nil // an older attempt's
+	}
+	why := attempt.Describe()
+	fmt.Fprintf(os.Stderr, "takt: %s didn't go to sleep (%s)\n", m.Name, why)
+	m.AsleepSince = time.Time{}
+	_, _ = c.addEvent(m.Name, WorkerEvent{Kind: "sleep", Text: fmt.Sprintf("%s didn't go to sleep (%s); it takes jobs again", m.Name, why)})
+}
+
 // Wake sends a machine the magic packet and waits for its worker to dial back in.
 // wakeSender picks who sends a machine's wake packet: the coordinator when
 // the sleeper is on its network ("" means the coordinator), else an awake
