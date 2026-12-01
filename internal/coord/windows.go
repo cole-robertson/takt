@@ -254,9 +254,13 @@ func (c *Coordinator) runWindowsVMJob(ctx context.Context, j model.Job, host mod
 		return true
 	}
 	defer cleanup()
-	if !c.waitLinked(ctx, name, WinVMBootTimeout) {
+	if linked, away := c.waitVMLinked(ctx, name, host, WinVMBootTimeout); !linked {
 		if ctx.Err() == nil {
-			c.handleInfraFailure(j, host, fmt.Sprintf("the Windows VM's worker didn't dial in within %s", WinVMBootTimeout), 0)
+			why := fmt.Sprintf("the Windows VM's worker didn't dial in within %s", WinVMBootTimeout)
+			if away > 0 {
+				why += fmt.Sprintf(" (and %s more while %s was offline)", away.Round(time.Second), machineLabelFor(host))
+			}
+			c.handleInfraFailure(j, host, why, 0)
 		}
 		return true
 	}
@@ -330,6 +334,44 @@ func (c *Coordinator) backToQueueAfterRestart(j model.Job, host model.Machine, l
 	fmt.Fprintf(logFile, "\ntakt: %s's worker restarted (a Takt update) while starting this job's VM, so it went back to the queue\n", machineLabelFor(host))
 	c.triggerTick()
 }
+
+// WinVMHostAwayMax bounds how long a job's VM waits, on top of its boot
+// budget, for a host that went offline while it booted.
+var WinVMHostAwayMax = 15 * time.Minute
+
+// waitVMLinked waits for the worker in a job's VM on host to dial in. Its
+// budget counts only while host is connected: the VM reaches the
+// coordinator through host's network, so a host whose network drops (a
+// laptop's USB Ethernet resetting) holds its VM's worker back too, and
+// that worker keeps dialing until it is back. It says how long host was
+// away meanwhile.
+func (c *Coordinator) waitVMLinked(ctx context.Context, name string, host model.Machine, budget time.Duration) (bool, time.Duration) {
+	var used, away time.Duration
+	last := time.Now()
+	for {
+		if c.hub.Connected(name) {
+			return true, away
+		}
+		now := time.Now()
+		if c.hub.Connected(host.Name) {
+			used += now.Sub(last)
+		} else {
+			away += now.Sub(last)
+		}
+		last = now
+		if used >= budget || away >= WinVMHostAwayMax {
+			return false, away
+		}
+		select {
+		case <-ctx.Done():
+			return false, away
+		case <-time.After(waitVMLinkedTick):
+		}
+	}
+}
+
+// waitVMLinkedTick is how often waitVMLinked looks; tests shorten it.
+var waitVMLinkedTick = time.Second
 
 // setSetupSec records how long j's project image took to build (or may
 // take, while it builds), which its timeout doesn't count, and the step
