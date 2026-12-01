@@ -107,6 +107,7 @@ type Coordinator struct {
 	sealedSecrets   map[string]map[string]string
 	interactiveFn   func(ctx context.Context, m model.Machine, on bool) error // tests replace applying Interactive mode on a machine
 	capabilitiesFn  func(ctx context.Context, m model.Machine, caps worker.Capabilities) error
+	applying        sync.Map // machine name -> *sync.Mutex: one settings apply at a time per machine
 	draining        bool
 	stopping        bool
 	startedAt       time.Time

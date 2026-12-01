@@ -7,6 +7,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"takt.now/takt/internal/model"
@@ -205,6 +206,11 @@ func workerCapabilities(m model.Machine) worker.Capabilities {
 // and tells it then. A worker too old for the command refuses it; it is
 // told again when it connects after its update.
 func (c *Coordinator) applyCapabilities(name string, probe bool) {
+	// One at a time per machine, each reading the settings as they are
+	// then: two changes in a row must not land in the order they started.
+	mu, _ := c.applying.LoadOrStore(name, &sync.Mutex{})
+	mu.(*sync.Mutex).Lock()
+	defer mu.(*sync.Mutex).Unlock()
 	m, ok, _ := c.store.GetMachine(name)
 	if !ok || m.EphemeralJob != "" || (m.WindowsVMs == nil && m.WindowsVMsWhyNot() == "") {
 		return

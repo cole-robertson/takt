@@ -138,9 +138,11 @@ func TestCapabilitySettingsPersistLogAndMask(t *testing.T) {
 	if mini.HasFeature("macos-vm") || mini.HasFeature("macos-vm-xcode") || mini.HasFeature("docker") || mini.Docker != nil {
 		t.Fatalf("mini with its VMs off: %v %+v", mini.Features, mini.Docker)
 	}
-	if caps := sent("mini"); caps.MacOSVMs == nil || *caps.MacOSVMs || caps.LinuxVM == nil || *caps.LinuxVM || caps.WindowsVMs != nil {
-		t.Fatalf("mini's worker was told %+v", caps)
-	}
+	// Each change is sent on its own; the last one says both are off.
+	waitFor(t, "mini's worker to be told both VMs are off", 5*time.Second, func() bool {
+		caps := sent("mini")
+		return caps.MacOSVMs != nil && !*caps.MacOSVMs && caps.LinuxVM != nil && !*caps.LinuxVM && caps.WindowsVMs == nil
+	})
 
 	// Status lists each machine's capabilities with why one can't be.
 	st, _ := c.Status()
