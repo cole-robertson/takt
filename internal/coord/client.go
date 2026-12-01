@@ -42,6 +42,19 @@ type Client struct {
 	where    string // what to name in a connection error
 	err      error  // set when there is no coordinator to reach at all
 	http     *http.Client
+	// coordVersion is the takt version the coordinator named on the last
+	// call ("" from one too old to name it); nil before any call.
+	coordVersion atomic.Pointer[string]
+}
+
+// CoordinatorVersion is the takt version the coordinator named on this
+// client's last call: seen is false before any call, and version is "" from
+// a coordinator too old to name it.
+func (c *Client) CoordinatorVersion() (version string, seen bool) {
+	if v := c.coordVersion.Load(); v != nil {
+		return *v, true
+	}
+	return "", false
 }
 
 // NewClient picks how to reach the coordinator. An explicit stateDir
@@ -199,7 +212,9 @@ func (c *Client) doJSON(ctx context.Context, method, path string, in, out any) e
 		return err
 	}
 	defer resp.Body.Close()
-	if coordVer := resp.Header.Get("X-Takt-Version"); coordVer != model.BuildVersion {
+	coordVer := resp.Header.Get("X-Takt-Version")
+	c.coordVersion.Store(&coordVer)
+	if coordVer != model.BuildVersion {
 		disp := coordVer
 		if disp == "" {
 			disp = "unknown/older"

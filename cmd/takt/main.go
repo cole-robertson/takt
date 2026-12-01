@@ -154,6 +154,14 @@ func main() {
 		if err := mcpserver.ServeStdio(ctx, stateDir); err != nil {
 			fatal(err)
 		}
+	case mcpserver.SubmitCommand:
+		// Not for people: a takt mcp server started before an update hands
+		// its submits to the takt installed now.
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		if err := mcpserver.SubmitFromStdin(ctx, stateDir, os.Stdin, os.Stdout); err != nil {
+			fatal(err)
+		}
 	case "-h", "--help", "help":
 		usage()
 	default:

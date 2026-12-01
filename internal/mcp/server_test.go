@@ -18,15 +18,15 @@ func TestResolveJobFromTaktYML(t *testing.T) {
 	}
 
 	in := SubmitInput{Job: "test", WorkDir: dir}
-	j, err := resolveJob(&in)
+	j, _, err := resolveJob(&in)
 	if err != nil || j == nil || j.Run != "go test ./..." || in.Priority != "P2" {
 		t.Fatalf("job %+v priority %q err %v", j, in.Priority, err)
 	}
 	in = SubmitInput{Job: "test", WorkDir: dir, Priority: "P0"}
-	if _, err := resolveJob(&in); err != nil || in.Priority != "P0" {
+	if _, _, err := resolveJob(&in); err != nil || in.Priority != "P0" {
 		t.Fatalf("a given priority wins: %q %v", in.Priority, err)
 	}
-	if j, err := resolveJob(&SubmitInput{Command: "make", WorkDir: dir}); j != nil || err != nil {
+	if j, _, err := resolveJob(&SubmitInput{Command: "make", WorkDir: dir}); j != nil || err != nil {
 		t.Fatalf("a command is a command: %+v %v", j, err)
 	}
 
@@ -36,7 +36,7 @@ func TestResolveJobFromTaktYML(t *testing.T) {
 		{WorkDir: dir}:                               "give a command, or job",
 		{Job: "test", WorkDir: t.TempDir()}:          "has no takt.yml with jobs",
 	} {
-		if _, err := resolveJob(in); err == nil || !strings.Contains(err.Error(), want) {
+		if _, _, err := resolveJob(in); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%+v: %v, want %q", *in, err, want)
 		}
 	}
