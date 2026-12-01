@@ -833,6 +833,9 @@ func runSubmit(stateDir string, args []string, block bool) {
 		}
 		jobReq.SealedSecrets = sealed
 	}
+	// A --here job runs on this machine as this person: it gets this
+	// session's display, bus and compositor, so a job that needs them finds them.
+	jobReq.TakeHereSession(os.LookupEnv)
 
 	j, err := client.Submit(context.Background(), jobReq)
 	if err != nil {

@@ -71,6 +71,10 @@ type ExecRequest struct {
 	objectsDir string
 	// runAs is the person a --here job runs as on a system install (here_unix.go).
 	runAs string
+	// session is the --here job's session variables (model.HereSessionEnv)
+	// when it runs as runAs: here-shell gets them as an argument, as sudo
+	// may reset its environment and systemd-run must not use their bus.
+	session []string
 }
 
 // ExecResult is the final status of a worker execution.

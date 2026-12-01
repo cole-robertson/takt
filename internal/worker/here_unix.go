@@ -15,6 +15,7 @@ import (
 	"strings"
 	"syscall"
 
+	"takt.now/takt/internal/model"
 	"takt.now/takt/internal/paths"
 )
 
@@ -65,8 +66,10 @@ func hereRunAs(dir string) (string, error) {
 // sudo to this program's `worker here-shell`, which sets up their
 // environment and runs the command: its words carry no "$", so nothing on
 // the way (systemd-run expands "$" in a scope's command line from 254, and
-// unescapes "$$" differently across versions) can change them.
-func shellArgv(command, runAs, dir string) []string {
+// unescapes "$$" differently across versions) can change them. session
+// (the job's model.HereSessionEnv pairs) goes as a word of its own too, so
+// the job reaches the person's display and bus whatever sudo resets.
+func shellArgv(command, runAs, dir string, session []string) []string {
 	if runAs == "" {
 		return []string{"sh", "-c", command}
 	}
@@ -76,22 +79,54 @@ func shellArgv(command, runAs, dir string) []string {
 	}
 	// -n: never ask for a password (the installer's rule lets the worker
 	// in); -E keeps the job's environment, -H gives it their HOME.
-	return []string{"sudo", "-n", "-E", "-H", "-u", runAs, "--", exe, "worker", "here-shell", dir,
+	argv := []string{"sudo", "-n", "-E", "-H", "-u", runAs, "--", exe, "worker", "here-shell", dir,
 		base64.RawURLEncoding.EncodeToString([]byte(command))}
+	if len(session) > 0 {
+		argv = append(argv, base64.RawURLEncoding.EncodeToString([]byte(strings.Join(session, "\x00"))))
+	}
+	return argv
 }
 
-// runHereShell is `takt worker here-shell <dir> <command, base64url>`, run
-// as the person by sudo: their tool folders first on PATH, their runtime
-// directory rather than the worker's, in dir, then sh -c the command.
+// splitSession splits a job's env into its session variables
+// (model.HereSessionEnv) and the rest.
+func splitSession(env []string) (session, rest []string) {
+	for _, kv := range env {
+		if model.IsHereSessionEnv(kv) {
+			session = append(session, kv)
+		} else {
+			rest = append(rest, kv)
+		}
+	}
+	return session, rest
+}
+
+// runHereShell is `takt worker here-shell <dir> <command, base64url>
+// [<session NAME=value pairs, NUL-separated, base64url>]`, run as the person
+// by sudo: their tool folders first on PATH, their runtime directory rather
+// than the worker's, their session's display and bus when the job brought
+// them, in dir, then sh -c the command.
 func runHereShell(args []string) int {
-	if len(args) != 2 {
-		fmt.Fprintln(os.Stderr, "usage: takt worker here-shell <dir> <command, base64url>")
+	if len(args) != 2 && len(args) != 3 {
+		fmt.Fprintln(os.Stderr, "usage: takt worker here-shell <dir> <command, base64url> [<session env, base64url>]")
 		return 2
 	}
 	command, err := base64.RawURLEncoding.DecodeString(args[1])
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "takt worker here-shell:", err)
 		return 2
+	}
+	var session []string
+	if len(args) == 3 {
+		raw, err := base64.RawURLEncoding.DecodeString(args[2])
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "takt worker here-shell:", err)
+			return 2
+		}
+		for _, kv := range strings.Split(string(raw), "\x00") {
+			if model.IsHereSessionEnv(kv) { // nothing else comes this way
+				session = append(session, kv)
+			}
+		}
 	}
 	if err := os.Chdir(args[0]); err != nil {
 		fmt.Fprintln(os.Stderr, "takt worker here-shell:", err)
@@ -101,22 +136,30 @@ func runHereShell(args []string) int {
 	if err != nil {
 		sh = "/bin/sh"
 	}
-	return execShell(sh, string(command), hereEnv(os.Environ(), os.Getenv("HOME"), os.Getuid()))
+	return execShell(sh, string(command), hereEnv(os.Environ(), os.Getenv("HOME"), os.Getuid(), session))
 }
 
 // hereEnv is env for a job run as the person whose HOME is home: their
-// tool folders first, their runtime directory, not the worker's bus.
-func hereEnv(env []string, home string, uid int) []string {
-	out := make([]string, 0, len(env)+2)
+// tool folders first, their runtime directory, not the worker's bus, and
+// session (their graphical session's variables, model.HereSessionEnv)
+// over anything env says of those.
+func hereEnv(env []string, home string, uid int, session []string) []string {
+	out := make([]string, 0, len(env)+len(session)+2)
 	path := os.Getenv("PATH")
+	sessionRuntime := false
+	for _, kv := range session {
+		sessionRuntime = sessionRuntime || strings.HasPrefix(kv, "XDG_RUNTIME_DIR=")
+	}
 	for _, kv := range env {
 		k, v, _ := strings.Cut(kv, "=")
-		switch k {
-		case "PATH":
+		switch {
+		case k == "PATH":
 			path = v
 			continue
-		case "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR":
+		case k == "DBUS_SESSION_BUS_ADDRESS", k == "XDG_RUNTIME_DIR":
 			continue
+		case len(session) > 0 && model.IsHereSessionEnv(kv):
+			continue // the session's own value follows
 		}
 		out = append(out, kv)
 	}
@@ -131,10 +174,10 @@ func hereEnv(env []string, home string, uid int) []string {
 		dirs = append(dirs, path)
 	}
 	out = append(out, "PATH="+strings.Join(dirs, ":"))
-	if rt := fmt.Sprintf("/run/user/%d", uid); isDirPath(rt) {
+	if rt := fmt.Sprintf("/run/user/%d", uid); isDirPath(rt) && !sessionRuntime {
 		out = append(out, "XDG_RUNTIME_DIR="+rt)
 	}
-	return out
+	return append(out, session...)
 }
 
 func isDirPath(p string) bool {

@@ -199,6 +199,9 @@ func submitJob(ctx context.Context, client *coord.Client, in SubmitInput, reques
 		}
 		job.SealedSecrets = sealed
 	}
+	// A --here job gets the session's display, bus and compositor (the MCP
+	// server runs in the agent's session and has them).
+	job.TakeHereSession(os.LookupEnv)
 	j, err := client.Submit(ctx, job)
 	if err == nil && j.AttachedTo != "" {
 		notes = append(notes, j.Reason+" (no_cache runs it afresh)")

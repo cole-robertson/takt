@@ -213,7 +213,7 @@ func scopeArgs(req ExecRequest, unit string) []string {
 	if req.Interactive {
 		args = append(args, "nice", "-n", "19")
 	}
-	for _, a := range shellArgv(req.Command, req.runAs, req.WorkDir) {
+	for _, a := range shellArgv(req.Command, req.runAs, req.WorkDir, req.session) {
 		args = append(args, scopeCommand(a))
 	}
 	return args
@@ -262,6 +262,14 @@ func Exec(ctx context.Context, req ExecRequest, out io.Writer) (result ExecResul
 		return ExecResult{ExitCode: 1, InfraError: err.Error()}
 	}
 	req.runAs = runAs
+	jobEnv := req.Env
+	if runAs != "" {
+		// The person's session (their display, bus, compositor) reaches the
+		// job through here-shell's arguments, not systemd-run's or sudo's
+		// environment: systemd-run, as the worker, would take their bus for
+		// its own, and sudo may reset what it passes on.
+		req.session, jobEnv = splitSession(req.Env)
+	}
 	var cmd *exec.Cmd
 	if scoped {
 		prepareJobSlices(req.Interactive)
@@ -270,7 +278,7 @@ func Exec(ctx context.Context, req ExecRequest, out io.Writer) (result ExecResul
 		if req.MemMB > 0 && out != nil {
 			fmt.Fprintf(out, "takt: running here as a plain process (no systemd user session on this machine); Takt stops its processes at its %s memory cap\n", formatMemCap(req.MemMB))
 		}
-		argv := append(plainPriorityArgv(req.Interactive), shellArgv(req.Command, req.runAs, req.WorkDir)...)
+		argv := append(plainPriorityArgv(req.Interactive), shellArgv(req.Command, req.runAs, req.WorkDir, req.session)...)
 		cmd = exec.CommandContext(ctx, argv[0], argv[1:]...)
 		cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) } // the whole group
 	}
@@ -313,7 +321,7 @@ func Exec(ctx context.Context, req ExecRequest, out io.Writer) (result ExecResul
 	if req.MemMB > 0 {
 		env = append(env, fmt.Sprintf("TAKT_MEM_MB=%d", req.MemMB))
 	}
-	cmd.Env = append(env, req.Env...)
+	cmd.Env = append(env, jobEnv...)
 	cmd.Stdout = out
 	cmd.Stderr = out
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
