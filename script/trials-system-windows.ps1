@@ -75,7 +75,9 @@ Initialize-TaktLsa
 function RunAs($name, [string]$script, $timeout = 900) {
   $ps = "$dir\$name.ps1"; $log = "$dir\$name.log"
   # Every line of it, errors too, goes to the log; a failure says where.
-  $script = "`$ErrorActionPreference = 'Continue'`r`ntry {`r`n" + $script + "`r`n} catch { Write-Host ('TRIAL-ERROR: ' + `$_ + ' at ' + `$_.InvocationInfo.PositionMessage) }"
+  # A native program's stderr turns into errors in Windows PowerShell 5.1:
+  # each one is said, none stops the script.
+  $script = "`$ErrorActionPreference = 'Continue'`r`ntrap { Write-Host ('TRIAL-ERROR: ' + `$_ + ' ' + `$_.InvocationInfo.PositionMessage); continue }`r`n" + $script
   Set-Content -Path $ps -Value $script -Encoding UTF8
   Remove-Item $log -ErrorAction SilentlyContinue
   $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -Command `"& '$ps' *>&1 | Out-String -Stream -Width 4096 | Out-File -Encoding UTF8 -FilePath '$log'`"" -WorkingDirectory $dir
@@ -105,7 +107,7 @@ $line = ($out -split "`r?`n" | Where-Object { $_ -match '^\s+\$u = ' } | Select-
 if ($line) { Invoke-Expression $line.Trim() }
 Write-Host "PERUSER|coordinator-line|$([bool]$line)"
 $started += Start-Process -PassThru -WindowStyle Hidden -FilePath (Join-Path $bin 'takt-worker.exe') -ArgumentList 'worker', 'supervise', 'coordinator'
-for ($i = 0; $i -lt 60; $i++) { $null = takt status 2>&1; if ($LASTEXITCODE -eq 0) { break }; Start-Sleep 1 }
+for ($i = 0; $i -lt 60; $i++) { & cmd.exe /c 'takt status >nul 2>nul'; if ($LASTEXITCODE -eq 0) { break }; Start-Sleep 1 }
 $out = takt setup --user 2>&1 | Out-String -Width 4096; Write-Host $out
 $line = ($out -split "`r?`n" | Where-Object { $_ -match "^\s+\`$u = .*'takt-worker'" } | Select-Object -First 1)
 if ($line) { Invoke-Expression $line.Trim() }
