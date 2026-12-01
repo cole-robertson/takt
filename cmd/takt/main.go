@@ -118,6 +118,17 @@ func main() {
 		runSubmit(stateDir, args, true)
 	case "wait":
 		runWait(stateDir, args)
+	case "artifacts":
+		if len(args) != 1 {
+			fatal(fmt.Errorf("usage: takt artifacts <job-id> (writes a finished job's --artifact files into its checkout)"))
+		}
+		j, err := coord.NewClient(stateDir).Wait(context.Background(), args[0])
+		if err != nil {
+			fatal(err)
+		}
+		if n := deliverArtifacts(stateDir, j); n == 0 {
+			fmt.Printf("takt: %s has no artifacts waiting (written already, or it made none)\n", j.ID)
+		}
 	case "logs":
 		runLogs(stateDir, args)
 	case "cancel":
@@ -178,6 +189,7 @@ Jobs:
   takt run [flags] <job>       Run a job from takt.yml
   takt run --detach ...        Queue it and print its id at once
   takt wait <id>               Wait for a job and print how it ended
+  takt artifacts <id>          Write a finished job's --artifact files into its checkout
   takt logs <id>               Print a job's log
   takt cancel <id>             Cancel a job
   takt status [--json]         Machines, and running and queued jobs
@@ -819,6 +831,7 @@ func runSubmit(stateDir string, args []string, block bool) {
 	if logs, err := coord.NewClient(stateDir).Logs(context.Background(), done.ID); err == nil && logs != "" {
 		fmt.Print(logs)
 	}
+	deliverArtifacts(stateDir, done)
 	detail := fmt.Sprintf("exit %d", done.ExitCode)
 	if done.State != model.StateDone && done.Reason != "" && done.Reason != detail {
 		detail = done.Reason
@@ -838,6 +851,20 @@ func runSubmit(stateDir string, args []string, block bool) {
 		}
 		os.Exit(1)
 	}
+}
+
+// deliverArtifacts writes the artifacts the coordinator kept for j into
+// its checkout, as the person running this (a system install's service
+// never writes into a home), and says what it wrote; it returns how many.
+func deliverArtifacts(stateDir string, j model.Job) int {
+	written, err := coord.NewClient(stateDir).DeliverArtifacts(context.Background(), j)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "takt: warning collecting artifacts: %v\n", err)
+	}
+	if len(written) > 0 {
+		fmt.Fprintf(os.Stderr, "takt: collected %d artifact(s): %s\n", len(written), strings.Join(written, ", "))
+	}
+	return len(written)
 }
 
 // sayWhyItWaits tells, on stderr, why job id still waits in the queue after
@@ -887,6 +914,7 @@ func runWait(stateDir string, args []string) {
 	if err != nil {
 		fatal(err)
 	}
+	deliverArtifacts(stateDir, j)
 	if usage := j.UsageSummary(); usage != "" {
 		fmt.Printf("%s %s exit=%d (%s) %s\n", j.ID, j.State, j.ExitCode, usage, j.Reason)
 	} else {

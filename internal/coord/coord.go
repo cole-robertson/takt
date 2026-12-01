@@ -85,49 +85,52 @@ type Coordinator struct {
 	win               *winLeases // the Windows image's build lease (windows.go)
 	winOnce           sync.Once
 	stateDir          string
-	id                string // CoordinatorID: names the jobs this coordinator starts, so its reaper stops only those
-	logsDir           string
-	store             *store.Store
-	hub               *link.Hub
-	tokens            *tokenStore
-	linkCert          tls.Certificate
-	linkPin           string
-	linkPort          string
-	registry          *registry.Server
-	wokeAt            map[string]time.Time    // when Takt last sent a machine a wake packet
-	lastBusy          map[string]time.Time    // when a machine last ran a job, for auto-sleep
-	sleepFn           func(name string) error // tests replace Sleep and Wake in the power tick
-	wakeFn            func(ctx context.Context, name string) (time.Duration, error)
-	mu                sync.Mutex
-	held              map[string]string               // job -> why it waits for a machine being woken, from the last tick
-	wakeSince         map[string]time.Time            // when Takt began waking an asleep machine for work
-	wokeFor           map[string]map[string]time.Time // machine -> queued job Takt woke it for -> when
-	connectedAt       map[string]time.Time            // when a machine's worker last dialed in
-	sawFresh          map[string]bool                 // a scheduling pass ran with the probe from after it dialed in
-	cancels           map[string]context.CancelFunc
-	runDone           map[string]chan struct{}                            // job attempt -> closed when the goroutine running it returns
-	requeueing        map[string]string                                   // job -> why it waits: its stopped machine is still ending its last run
-	stopFn            func(m model.Machine, jobID string)                 // tests replace stopping a job on a worker
-	stopWinVMFn       func(host model.Machine, jobID string, attempt int) // tests replace destroying a Windows job's VM
-	waiters           map[string][]chan model.Job
-	attached          map[string][]string // primaryJobID -> attachedJobIDs
-	sealedSecrets     map[string]map[string]string
-	interactiveFn     func(ctx context.Context, m model.Machine, on bool) error // tests replace applying Interactive mode on a machine
-	capabilitiesFn    func(ctx context.Context, m model.Machine, caps worker.Capabilities) error
-	draining          bool
-	pairs             pairings // machines asking to join through the installer (pair.go)
-	tunnels           tunnels  // reverse SSH tunnels to machines that can't reach this one (tunnel.go)
-	drainGen          int      // which drain draining belongs to, so an old one's timer lifts nothing newer
-	stopping          bool
-	startedAt         time.Time
-	reapInterval      time.Duration
-	reapFn            func(ctx context.Context, m model.Machine, keep []string, grace time.Duration) ([]string, error)
-	probing           map[string]bool                                                   // machines with a probe under way
-	probeFn           func(ctx context.Context, m model.Machine) (model.Machine, error) // tests replace probing a worker
-	telemetryLatest   map[string]*model.MachineTelemetry
-	telemetryHist     map[string][]model.TelemetryPoint
-	tickCh            chan struct{}
-	stopCh            chan struct{}
+	// alwaysKeepArtifacts: artifacts always wait for their client, as on a
+	// system install (artifacts.go; tests set it).
+	alwaysKeepArtifacts bool
+	id                  string // CoordinatorID: names the jobs this coordinator starts, so its reaper stops only those
+	logsDir             string
+	store               *store.Store
+	hub                 *link.Hub
+	tokens              *tokenStore
+	linkCert            tls.Certificate
+	linkPin             string
+	linkPort            string
+	registry            *registry.Server
+	wokeAt              map[string]time.Time    // when Takt last sent a machine a wake packet
+	lastBusy            map[string]time.Time    // when a machine last ran a job, for auto-sleep
+	sleepFn             func(name string) error // tests replace Sleep and Wake in the power tick
+	wakeFn              func(ctx context.Context, name string) (time.Duration, error)
+	mu                  sync.Mutex
+	held                map[string]string               // job -> why it waits for a machine being woken, from the last tick
+	wakeSince           map[string]time.Time            // when Takt began waking an asleep machine for work
+	wokeFor             map[string]map[string]time.Time // machine -> queued job Takt woke it for -> when
+	connectedAt         map[string]time.Time            // when a machine's worker last dialed in
+	sawFresh            map[string]bool                 // a scheduling pass ran with the probe from after it dialed in
+	cancels             map[string]context.CancelFunc
+	runDone             map[string]chan struct{}                            // job attempt -> closed when the goroutine running it returns
+	requeueing          map[string]string                                   // job -> why it waits: its stopped machine is still ending its last run
+	stopFn              func(m model.Machine, jobID string)                 // tests replace stopping a job on a worker
+	stopWinVMFn         func(host model.Machine, jobID string, attempt int) // tests replace destroying a Windows job's VM
+	waiters             map[string][]chan model.Job
+	attached            map[string][]string // primaryJobID -> attachedJobIDs
+	sealedSecrets       map[string]map[string]string
+	interactiveFn       func(ctx context.Context, m model.Machine, on bool) error // tests replace applying Interactive mode on a machine
+	capabilitiesFn      func(ctx context.Context, m model.Machine, caps worker.Capabilities) error
+	draining            bool
+	pairs               pairings // machines asking to join through the installer (pair.go)
+	tunnels             tunnels  // reverse SSH tunnels to machines that can't reach this one (tunnel.go)
+	drainGen            int      // which drain draining belongs to, so an old one's timer lifts nothing newer
+	stopping            bool
+	startedAt           time.Time
+	reapInterval        time.Duration
+	reapFn              func(ctx context.Context, m model.Machine, keep []string, grace time.Duration) ([]string, error)
+	probing             map[string]bool                                                   // machines with a probe under way
+	probeFn             func(ctx context.Context, m model.Machine) (model.Machine, error) // tests replace probing a worker
+	telemetryLatest     map[string]*model.MachineTelemetry
+	telemetryHist       map[string][]model.TelemetryPoint
+	tickCh              chan struct{}
+	stopCh              chan struct{}
 }
 
 func New(cfg Config) (*Coordinator, error) {
@@ -1145,8 +1148,10 @@ func (c *Coordinator) completeJobExecution(ctx context.Context, j model.Job, m m
 	cur.OOMKills = res.OOMKills
 	if res.ExitCode == 0 {
 		if len(j.Artifacts) > 0 {
-			if collected, aerr := c.collectArtifacts(ctx, m, j); aerr != nil {
+			if collected, kept, aerr := c.collectArtifacts(ctx, m, j); aerr != nil {
 				_, _ = fmt.Fprintf(logFile, "\ntakt: warning collecting artifacts: %v\n", aerr)
+			} else if len(collected) > 0 && kept {
+				_, _ = fmt.Fprintf(logFile, "\ntakt: %d artifact(s) ready for %s: %s (takt run and takt wait write them there; takt artifacts %s does for a detached job)\n", len(collected), j.WorkDir, strings.Join(collected, ", "), j.ID)
 			} else if len(collected) > 0 {
 				_, _ = fmt.Fprintf(logFile, "\ntakt: collected %d artifact(s): %s\n", len(collected), strings.Join(collected, ", "))
 			}
@@ -1844,6 +1849,8 @@ func (c *Coordinator) addRoutes(mux *http.ServeMux, remote bool) {
 		}
 		writeJSON(w, j, err)
 	}))
+	mux.HandleFunc("GET /jobs/{id}/artifacts", withVersion(c.serveArtifacts))
+	mux.HandleFunc("DELETE /jobs/{id}/artifacts", withVersion(c.serveArtifacts))
 	mux.HandleFunc("GET /jobs/{id}/logs", withVersion(func(w http.ResponseWriter, r *http.Request) {
 		j, ok, err := c.store.GetJob(r.PathValue("id"))
 		if err != nil || !ok {

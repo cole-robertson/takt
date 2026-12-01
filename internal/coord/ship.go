@@ -1,12 +1,9 @@
 package coord
 
 import (
-	"archive/tar"
 	"bytes"
-	"compress/gzip"
 	"context"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -43,18 +40,15 @@ func (c *Coordinator) shipBundle(ctx context.Context, m model.Machine, j model.J
 	return nil
 }
 
-// collectArtifacts copies declared artifact paths/globs from the worker's job checkout
-// into the submitter's WorkDir.
-func (c *Coordinator) collectArtifacts(ctx context.Context, m model.Machine, j model.Job) ([]string, error) {
+// collectArtifacts gets j's declared artifact paths/globs from the worker's
+// job checkout and writes them into the submitter's WorkDir, or keeps them
+// for the submitter's client to write (keepsArtifacts; kept is true then).
+func (c *Coordinator) collectArtifacts(ctx context.Context, m model.Machine, j model.Job) (files []string, kept bool, err error) {
 	if len(j.Artifacts) == 0 || j.WorkDir == "" {
-		return nil, nil
+		return nil, false, nil
 	}
 	if j.Here {
-		return nil, nil // it ran in WorkDir, so its files are already in place
-	}
-	if j.Submitter != "" {
-		// WorkDir is a path on the submitting machine, not on this one.
-		return nil, fmt.Errorf("artifacts aren't copied back to %s yet: it submitted over the network", j.Submitter)
+		return nil, false, nil // it ran in WorkDir, so its files are already in place
 	}
 	// The worker sends matching files back as a gzipped tar.
 	repoID, jobID := "", ""
@@ -63,44 +57,17 @@ func (c *Coordinator) collectArtifacts(ctx context.Context, m model.Machine, j m
 	}
 	data, err := c.remoteFor(m).CollectArtifacts(ctx, repoID, jobID, j.WorkDir, j.Artifacts)
 	if err != nil {
-		return nil, fmt.Errorf("collect artifacts from %s: %w", m.Name, err)
+		return nil, false, fmt.Errorf("collect artifacts from %s: %w", m.Name, err)
 	}
-	tarBuf := bytes.NewBuffer(data)
-	if tarBuf.Len() == 0 {
-		return nil, nil
+	if len(data) == 0 {
+		return nil, false, nil
 	}
-	gz, err := gzip.NewReader(tarBuf)
-	if err != nil {
-		return nil, err
+	if c.keepsArtifacts(j) {
+		files, err := c.keepArtifacts(j.ID, data)
+		return files, true, err
 	}
-	defer gz.Close()
-	tr := tar.NewReader(gz)
-	var collected []string
-	for {
-		hdr, err := tr.Next()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return collected, err
-		}
-		if hdr.Typeflag != tar.TypeReg {
-			continue
-		}
-		cleanRel := filepath.Clean(hdr.Name)
-		if filepath.IsAbs(cleanRel) || strings.HasPrefix(cleanRel, "..") {
-			continue
-		}
-		data, err := io.ReadAll(tr)
-		if err != nil {
-			return collected, err
-		}
-		if err := writeArtifact(j.WorkDir, cleanRel, data); err != nil {
-			return collected, err
-		}
-		collected = append(collected, cleanRel)
-	}
-	return collected, nil
+	files, err = writeArtifacts(j.WorkDir, data)
+	return files, false, err
 }
 
 // writeArtifact puts an artifact the job made at rel under destRoot.

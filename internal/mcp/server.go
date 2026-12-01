@@ -139,6 +139,9 @@ func newServer(client *coord.Client, started *build) *mcp.Server {
 				j = done
 			}
 		}
+		if j.State.Terminal() {
+			notes = append(notes, deliverArtifacts(ctx, client, j)...)
+		}
 		return withNotes(jsonResult(j), notes), nil, nil
 	})
 
@@ -152,6 +155,7 @@ func newServer(client *coord.Client, started *build) *mcp.Server {
 		}
 		logs, _ := client.Logs(ctx, in.JobID)
 		out := map[string]any{
+			"artifacts":     deliverArtifacts(ctx, client, j),
 			"job":           j,
 			"usage_summary": j.UsageSummary(),
 			"sizing_hint":   j.SizingHint,
@@ -294,4 +298,19 @@ func tailLines(s string, n int) string {
 		return s
 	}
 	return fmt.Sprintf("... (%d lines omitted)\n%s", len(lines)-n, strings.Join(lines[len(lines)-n:], "\n"))
+}
+
+// deliverArtifacts writes the artifacts the coordinator kept for j into its
+// checkout, as the agent's user (a system install's service never writes
+// into a home), and says where they landed.
+func deliverArtifacts(ctx context.Context, client *coord.Client, j model.Job) []string {
+	written, err := client.DeliverArtifacts(ctx, j)
+	var out []string
+	for _, w := range written {
+		out = append(out, "artifact written: "+filepath.Join(j.WorkDir, w))
+	}
+	if err != nil {
+		out = append(out, "artifacts not written: "+err.Error())
+	}
+	return out
 }
