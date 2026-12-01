@@ -21,7 +21,9 @@ import (
 	"takt.now/takt/internal/install"
 	mcpserver "takt.now/takt/internal/mcp"
 	"takt.now/takt/internal/model"
+	"takt.now/takt/internal/paths"
 	"takt.now/takt/internal/sched"
+	"takt.now/takt/internal/sysinstall"
 	"takt.now/takt/internal/worker"
 )
 
@@ -46,6 +48,8 @@ func main() {
 		runMachineSetup(args)
 	case "uninstall":
 		runUninstall(args)
+	case "system":
+		runSystem(args)
 	case "config":
 		runConfig(args)
 	case "machines":
@@ -299,12 +303,18 @@ func runProjectInit(args []string) {
 
 func runMachineSetup(args []string) {
 	fs := flag.NewFlagSet("setup", flag.ExitOnError)
+	perUser := fs.Bool("user", false, "Set Takt up for you alone (no administrator; it runs while you are logged in, or lingering)")
 	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: takt setup")
-		fmt.Fprintln(os.Stderr, "Set up this machine as the coordinator: the coordinator service, the takt protect slices (Linux), and the agent skills.")
+		fmt.Fprintln(os.Stderr, "usage: takt setup [--user]")
+		fmt.Fprintln(os.Stderr, "Set up this machine as the coordinator: the coordinator service and this machine's worker, the takt protect slices (Linux), and the agent skills.")
+		fmt.Fprintln(os.Stderr, "By default Takt runs for the whole machine, from boot, as an account of its own (sudo once); --user sets it up for you alone.")
 		fmt.Fprintln(os.Stderr, "Other machines join with the line takt join-command prints.")
 	}
 	_ = fs.Parse(args)
+	if !*perUser && sysinstall.Supported() == nil {
+		systemSetup()
+		return
+	}
 	exe, _ := os.Executable()
 	if err := install.Init(exe); err != nil {
 		fatal(err)
@@ -392,6 +402,10 @@ func runConfig(args []string) {
 // runUninstall removes Takt from this machine; on Windows it prints the
 // PowerShell line that does, as takt setup prints the ones that set it up.
 func runUninstall(args []string) {
+	if _, ok := paths.SystemInstall(); ok && runtime.GOOS != "windows" {
+		systemUninstall(args)
+		return
+	}
 	if len(args) > 0 {
 		fatal(fmt.Errorf("usage: takt uninstall (removes Takt's services, files and program from this machine)"))
 	}

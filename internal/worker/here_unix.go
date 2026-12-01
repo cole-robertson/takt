@@ -1,0 +1,67 @@
+//go:build !windows
+
+package worker
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"strconv"
+	"strings"
+	"syscall"
+
+	"takt.now/takt/internal/paths"
+)
+
+// On a system install the worker runs as Takt's own account, but a --here
+// job works in a person's checkout (a dev server they look at, a browser
+// against their app), so it runs as that person: the owner of its working
+// directory, when the install names them (paths.System.Users). The worker
+// switches to them with sudo, which the installer allows for exactly those
+// people (/etc/sudoers.d/takt); the job stays in the worker's scope, so its
+// memory cap, accounting and stop work as for any job.
+
+// hereRunAs is who a --here job in dir runs as: "" for the worker itself
+// (a per-user install, or the worker's own files), else a person's name.
+func hereRunAs(dir string) (string, error) {
+	sys, ok := paths.SystemInstall()
+	if !ok || dir == "" {
+		return "", nil
+	}
+	st, err := os.Stat(dir)
+	if err != nil {
+		return "", nil // Exec says the directory is missing
+	}
+	sst, ok := st.Sys().(*syscall.Stat_t)
+	if !ok || int(sst.Uid) == os.Getuid() {
+		return "", nil
+	}
+	uid := strconv.Itoa(int(sst.Uid))
+	for _, name := range sys.Users {
+		if out, err := exec.Command("id", "-u", name).Output(); err == nil && strings.TrimSpace(string(out)) == uid {
+			return name, nil
+		}
+	}
+	owner := uid
+	if out, err := exec.Command("id", "-un", uid).Output(); err == nil {
+		owner = strings.TrimSpace(string(out))
+	}
+	return "", fmt.Errorf("%s belongs to %s, who isn't one of Takt's people on this machine, so a --here job there has no one to run as (an administrator adds them: sudo takt system add-user %s)", dir, owner, owner)
+}
+
+// hereShell is the inner shell of a job run as another person: their own
+// tool folders first, and their runtime directory, not the worker's.
+const hereShell = `export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:$HOME/.cargo/bin:$HOME/.nix-profile/bin:/usr/local/bin:/opt/homebrew/bin:$PATH"
+unset DBUS_SESSION_BUS_ADDRESS
+if [ -d "/run/user/$(id -u)" ]; then export XDG_RUNTIME_DIR="/run/user/$(id -u)"; else unset XDG_RUNTIME_DIR; fi
+exec sh -c "$1"`
+
+// shellArgv runs command with sh, as runAs when it names someone.
+func shellArgv(command, runAs string) []string {
+	if runAs == "" {
+		return []string{"sh", "-c", command}
+	}
+	// -n: never ask for a password (the installer's rule lets the worker
+	// in); -E keeps the job's environment, -H gives it their HOME.
+	return []string{"sudo", "-n", "-E", "-H", "-u", runAs, "--", "sh", "-c", hereShell, "sh", command}
+}

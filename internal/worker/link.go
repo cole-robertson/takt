@@ -26,12 +26,18 @@ import (
 	"takt.now/takt/internal/model"
 	"takt.now/takt/internal/paths"
 	"takt.now/takt/internal/protect"
+	"takt.now/takt/internal/sysinstall"
 )
 
 const serviceName = "takt-worker"
 const launchdLabel = "now.takt.worker"
 
 func linkConfigPath() string {
+	if sys, ok := paths.SystemInstall(); ok {
+		// A system install's worker config is beside its key: the account's,
+		// readable by Takt's group (a person's CLI reaches the coordinator with it).
+		return filepath.Join(sys.State, "worker.json")
+	}
 	dir, err := os.UserConfigDir()
 	if err != nil {
 		home, _ := os.UserHomeDir()
@@ -57,6 +63,11 @@ func JoinedConfig() (cfg link.WorkerConfig, ok bool, err error) {
 	data, err := os.ReadFile(linkConfigPath())
 	if errors.Is(err, os.ErrNotExist) {
 		return cfg, false, nil
+	}
+	if errors.Is(err, os.ErrPermission) {
+		if sys, ok := paths.SystemInstall(); ok {
+			return cfg, false, fmt.Errorf("%s is for Takt's group %s, and this session isn't in it: log in again (or run newgrp %s); an administrator adds you with sudo takt system add-user $USER", linkConfigPath(), sys.Account, sys.Account)
+		}
 	}
 	if err != nil {
 		return cfg, false, err
@@ -117,6 +128,28 @@ func runJoin(args []string) int {
 func Join(cfg link.WorkerConfig) error {
 	data, _ := json.MarshalIndent(cfg, "", "  ")
 	path := linkConfigPath()
+	if sys, ok := paths.SystemInstall(); ok && runtime.GOOS != "windows" {
+		// A system install: root writes the config (the installer, or takt
+		// setup under sudo), the account owns it, and Takt's group reads it.
+		if os.Geteuid() != 0 {
+			return sysinstall.ErrNeedAdmin
+		}
+		tmp := path + ".new"
+		if err := os.WriteFile(tmp, data, 0o640); err != nil {
+			return err
+		}
+		if err := sysinstall.Own(sys, tmp); err != nil {
+			return err
+		}
+		if err := os.Rename(tmp, path); err != nil {
+			return err
+		}
+		if err := sysinstall.StartWorker(); err != nil {
+			return err
+		}
+		fmt.Printf("takt: %s joined %s; the worker service (%s, from boot) connects on its own from now on\n", cfg.Name, cfg.URL, sys.Account)
+		return nil
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
@@ -242,6 +275,9 @@ func runServe() int {
 	cfg, err := loadLinkConfig()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "takt worker serve:", err)
+		if _, sys := paths.SystemInstall(); sys {
+			return sysinstall.ExitRemoved // the service waits for a join, not a loop
+		}
 		return 1
 	}
 	exe, _ := os.Executable()
@@ -325,6 +361,13 @@ func runServe() int {
 		return 1 // the service manager starts a fresh worker
 	}
 	if errors.Is(err, link.ErrRevoked) {
+		if _, sys := paths.SystemInstall(); sys && runtime.GOOS != "windows" {
+			// The services are an administrator's to remove (sudo takt
+			// uninstall); the worker forgets its coordinator and stays stopped.
+			logf("takt worker: %s was removed from Takt; it stays stopped until it joins again (sudo takt uninstall removes Takt from this machine)", cfg.Name)
+			_ = os.Remove(linkConfigPath())
+			return sysinstall.ExitRemoved
+		}
 		logf("takt worker: %s was removed from Takt; uninstalling", cfg.Name)
 		uninstall(exe)
 		return 0

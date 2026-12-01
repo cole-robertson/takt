@@ -1,0 +1,604 @@
+//go:build linux
+
+package sysinstall
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"os/user"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"takt.now/takt/internal/paths"
+)
+
+const (
+	unitDir     = "/etc/systemd/system"
+	sudoersPath = "/etc/sudoers.d/takt"
+	polkitPath  = "/etc/polkit-1/rules.d/50-takt.rules"
+	cliLink     = "/usr/local/bin/takt"
+)
+
+func hasSystemd() bool {
+	_, err := os.Stat("/run/systemd/system")
+	return err == nil
+}
+
+// Supported says whether this machine can have a system install, and why not.
+func Supported() error {
+	if !hasSystemd() {
+		return errors.New("this machine doesn't run systemd (a container, say), so nothing would start Takt's services at boot: install for yourself with --user and run takt serve and takt worker serve")
+	}
+	return nil
+}
+
+// Install installs Takt for the whole machine (as root): the account, its
+// folders, the program, the units, and the person's per-user install moved
+// in. The worker starts once it has joined (StartWorker); a migrated one
+// starts at once.
+func Install(o Options) (paths.System, Result, error) {
+	var res Result
+	if os.Geteuid() != 0 {
+		return paths.System{}, res, ErrNeedAdmin
+	}
+	if err := Supported(); err != nil {
+		return paths.System{}, res, err
+	}
+	sys, had := paths.SystemInstall()
+	if !had {
+		sys = paths.SystemLayout("linux")
+	}
+	sys.Users = addUser(sys.Users, o.person())
+
+	uid, gid, err := ensureAccount(sys)
+	if err != nil {
+		return sys, res, err
+	}
+	for _, g := range []string{"docker", "kvm", "libvirt"} {
+		if groupExists(g) {
+			if err := addToGroup(sys.Account, g); err != nil {
+				res.Notes = append(res.Notes, fmt.Sprintf("couldn't add %s to group %s: %v", sys.Account, g, err))
+			}
+		}
+	}
+	if !groupExists("docker") {
+		res.Notes = append(res.Notes, fmt.Sprintf("Docker isn't installed: container jobs wait for it. Once it is, run: sudo usermod -aG docker %s && sudo systemctl restart takt-worker", sys.Account))
+	}
+	if p := o.person(); p != "" {
+		if err := addToGroup(p, sys.Account); err != nil {
+			return sys, res, fmt.Errorf("adding %s to group %s: %w", p, sys.Account, err)
+		}
+	}
+
+	// A per-user install of the person's stops before anything moves.
+	coordinator := o.Coordinator || exists(filepath.Join(unitDir, "takt.service"))
+	if p := o.person(); p != "" {
+		m, err := migrateLinux(o, &sys)
+		if err != nil {
+			return sys, res, fmt.Errorf("moving %s's own Takt install: %w", p, err)
+		}
+		res.Migrated = m.moved
+		res.Notes = append(res.Notes, m.notes...)
+		coordinator = coordinator || m.coordinator
+	}
+
+	for _, d := range []struct {
+		path string
+		mode os.FileMode
+	}{
+		// Home and state are 0711: a person's CLI finds the socket and the
+		// database by name, and reads nothing else there.
+		{sys.Home, 0o711},
+		{sys.State, 0o711},
+		{sys.Cache, 0o750},
+		// The programs and the builds the coordinator serves are Takt's
+		// group's to replace: its people deploy builds.
+		{sys.Bin, 0o2775},
+		{filepath.Join(sys.Home, "builds"), 0o2775},
+	} {
+		if err := os.MkdirAll(d.path, 0o755); err != nil {
+			return sys, res, err
+		}
+		if err := os.Chmod(d.path, d.mode); err != nil {
+			return sys, res, err
+		}
+		if err := chownTree(d.path, uid, gid); err != nil {
+			return sys, res, err
+		}
+	}
+	prog := filepath.Join(sys.Bin, "takt")
+	if err := installProgram(o.Exe, prog, uid, gid); err != nil {
+		return sys, res, fmt.Errorf("installing %s: %w", prog, err)
+	}
+	if err := linkCLI(prog, cliLink); err != nil {
+		res.Notes = append(res.Notes, fmt.Sprintf("couldn't link %s: %v", cliLink, err))
+	}
+	if p := o.person(); p != "" {
+		if n := relinkPersonCLI(p); n != "" {
+			res.Notes = append(res.Notes, n)
+		}
+	}
+	if err := paths.WriteSystem(sys); err != nil {
+		return sys, res, err
+	}
+	if err := writeSudoers(sys); err != nil {
+		res.Notes = append(res.Notes, err.Error())
+	}
+	if _, err := os.Stat(filepath.Dir(filepath.Dir(polkitPath))); err == nil {
+		_ = os.MkdirAll(filepath.Dir(polkitPath), 0o755)
+		if err := os.WriteFile(polkitPath, []byte(PolkitRule(sys.Account)), 0o644); err != nil {
+			res.Notes = append(res.Notes, fmt.Sprintf("couldn't write %s: %v", polkitPath, err))
+		}
+	} else {
+		res.Notes = append(res.Notes, "polkit isn't installed: restarting Takt's services (a deploy does) needs sudo")
+	}
+
+	units := map[string]string{"takt.slice": SystemSlice, "takt-worker.service": WorkerUnit(sys, uid)}
+	if coordinator {
+		units["takt.service"] = CoordinatorUnit(sys, uid)
+	}
+	for name, body := range units {
+		if err := os.WriteFile(filepath.Join(unitDir, name), []byte(body), 0o644); err != nil {
+			return sys, res, err
+		}
+	}
+	// Its user manager runs from boot, with no one logged in: the jobs'
+	// scopes and libvirt's session live there.
+	if out, err := exec.Command("loginctl", "enable-linger", sys.Account).CombinedOutput(); err != nil {
+		return sys, res, fmt.Errorf("loginctl enable-linger %s: %v: %s", sys.Account, err, strings.TrimSpace(string(out)))
+	}
+	waitUserManager(uid)
+	if err := systemctl("daemon-reload"); err != nil {
+		return sys, res, err
+	}
+	if coordinator {
+		if err := systemctl("enable", "takt.service"); err != nil {
+			return sys, res, err
+		}
+		if err := systemctl("restart", "takt.service"); err != nil {
+			return sys, res, err
+		}
+	}
+	if exists(filepath.Join(sys.State, "worker.json")) {
+		if err := StartWorker(); err != nil {
+			return sys, res, err
+		}
+	}
+	return sys, res, nil
+}
+
+// StartWorker enables takt-worker.service and starts it (again).
+func StartWorker() error {
+	if err := systemctl("enable", "takt-worker.service"); err != nil {
+		return err
+	}
+	return systemctl("restart", "takt-worker.service")
+}
+
+// Own gives path (the worker's config, written by root) to the account.
+func Own(sys paths.System, path string) error {
+	uid, gid, err := lookupAccount(sys.Account)
+	if err != nil {
+		return err
+	}
+	return os.Lchown(path, uid, gid)
+}
+
+// AddUser makes name one of Takt's people here: the group, the socket, and
+// --here jobs as them.
+func AddUser(name string) error {
+	if os.Geteuid() != 0 {
+		return ErrNeedAdmin
+	}
+	sys, ok := paths.SystemInstall()
+	if !ok {
+		return errors.New("Takt isn't installed for the whole machine here")
+	}
+	if _, err := user.Lookup(name); err != nil {
+		return fmt.Errorf("no user %s", name)
+	}
+	if err := addToGroup(name, sys.Account); err != nil {
+		return err
+	}
+	sys.Users = addUser(sys.Users, name)
+	if err := paths.WriteSystem(sys); err != nil {
+		return err
+	}
+	return writeSudoers(sys)
+}
+
+// Uninstall removes the system install: services, units, rules, folders,
+// the program, and the account unless keepAccount. Docker's images and the
+// people's own skills stay.
+func Uninstall(keepAccount bool, out func(string)) error {
+	if os.Geteuid() != 0 {
+		return ErrNeedAdmin
+	}
+	sys, ok := paths.SystemInstall()
+	if !ok {
+		return errors.New("Takt isn't installed for the whole machine here")
+	}
+	_ = systemctl("disable", "--now", "takt-worker.service", "takt.service")
+	_ = exec.Command("loginctl", "disable-linger", sys.Account).Run() // ends its user manager and the scopes in it
+	for _, p := range []string{
+		filepath.Join(unitDir, "takt.service"), filepath.Join(unitDir, "takt-worker.service"), filepath.Join(unitDir, "takt.slice"),
+		sudoersPath, polkitPath, "/etc/polkit-1/rules.d/50-takt-containers.rules", filepath.Join(unitDir, "takt-containers.slice"),
+	} {
+		if err := os.Remove(p); err == nil {
+			out("removed " + p)
+		}
+	}
+	_ = systemctl("daemon-reload")
+	removeTree := func(p string) {
+		if p == "" || !exists(p) {
+			return
+		}
+		if err := os.RemoveAll(p); err != nil {
+			out(fmt.Sprintf("couldn't remove %s: %v", p, err))
+			return
+		}
+		out("removed " + p)
+	}
+	if target, err := os.Readlink(cliLink); err == nil && strings.HasPrefix(target, sys.Bin) {
+		removeTree(cliLink)
+	}
+	for _, p := range sys.Users {
+		if u, err := user.Lookup(p); err == nil {
+			l := filepath.Join(u.HomeDir, ".local", "bin", "takt")
+			if target, err := os.Readlink(l); err == nil && (target == cliLink || strings.HasPrefix(target, sys.Bin)) {
+				removeTree(l)
+			}
+		}
+	}
+	removeTree(sys.Bin)
+	if strings.Contains(filepath.Base(sys.Cache), "takt") {
+		removeTree(sys.Cache)
+	} else {
+		out(sys.Cache + " stays: it was Takt's cache on another disk; remove what Takt put there yourself")
+	}
+	removeTree(sys.State)
+	removeTree(sys.Home)
+	if !keepAccount {
+		// Wait for its user manager to end, or userdel refuses.
+		uid, _, _ := lookupAccount(sys.Account)
+		for i := 0; i < 50 && exists(fmt.Sprintf("/run/user/%d/bus", uid)); i++ {
+			time.Sleep(100 * time.Millisecond)
+		}
+		if err := exec.Command("userdel", sys.Account).Run(); err != nil {
+			_ = exec.Command("deluser", sys.Account).Run()
+		}
+		if groupExists(sys.Account) {
+			if err := exec.Command("groupdel", sys.Account).Run(); err != nil {
+				_ = exec.Command("delgroup", sys.Account).Run()
+			}
+		}
+		if _, err := user.Lookup(sys.Account); err == nil {
+			out("the account " + sys.Account + " stays (userdel refused): sudo userdel " + sys.Account)
+		} else {
+			out("removed the account " + sys.Account)
+		}
+	}
+	removeTree(filepath.Dir(paths.SystemMarker()))
+	return nil
+}
+
+func systemctl(args ...string) error {
+	out, err := exec.Command("systemctl", args...).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("systemctl %s: %v: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+// waitUserManager waits up to 20 s for the account's user manager to come
+// up after enable-linger.
+func waitUserManager(uid int) {
+	bus := fmt.Sprintf("/run/user/%d/bus", uid)
+	for i := 0; i < 200 && !exists(bus); i++ {
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+func lookupAccount(name string) (int, int, error) {
+	u, err := user.Lookup(name)
+	if err != nil {
+		return 0, 0, err
+	}
+	uid, _ := strconv.Atoi(u.Uid)
+	gid, _ := strconv.Atoi(u.Gid)
+	return uid, gid, nil
+}
+
+// ensureAccount makes the system account (and its group) when it isn't
+// there: no password, no login shell, its home Takt's own.
+func ensureAccount(sys paths.System) (int, int, error) {
+	if uid, gid, err := lookupAccount(sys.Account); err == nil {
+		return uid, gid, nil
+	}
+	shell := "/usr/sbin/nologin"
+	if !exists(shell) {
+		shell = "/sbin/nologin"
+	}
+	if !exists(shell) {
+		shell = "/bin/false"
+	}
+	var errs []string
+	if _, err := exec.LookPath("useradd"); err == nil {
+		out, err := exec.Command("useradd", "--system", "--user-group", "--home-dir", sys.Home, "--no-create-home",
+			"--shell", shell, "--comment", "Takt jobs", sys.Account).CombinedOutput()
+		if err != nil {
+			errs = append(errs, fmt.Sprintf("useradd: %v: %s", err, strings.TrimSpace(string(out))))
+		}
+	} else {
+		_ = exec.Command("addgroup", "-S", sys.Account).Run()
+		out, err := exec.Command("adduser", "-S", "-D", "-H", "-h", sys.Home, "-s", shell, "-G", sys.Account, "-g", "Takt jobs", sys.Account).CombinedOutput()
+		if err != nil {
+			errs = append(errs, fmt.Sprintf("adduser: %v: %s", err, strings.TrimSpace(string(out))))
+		}
+	}
+	uid, gid, err := lookupAccount(sys.Account)
+	if err != nil {
+		return 0, 0, fmt.Errorf("couldn't make the account %s: %s", sys.Account, strings.Join(errs, "; "))
+	}
+	return uid, gid, nil
+}
+
+func groupExists(g string) bool {
+	_, err := user.LookupGroup(g)
+	return err == nil
+}
+
+func inGroup(name, group string) bool {
+	out, err := exec.Command("id", "-Gn", name).Output()
+	return err == nil && containsField(string(out), group)
+}
+
+func containsField(s, f string) bool {
+	for _, x := range strings.Fields(s) {
+		if x == f {
+			return true
+		}
+	}
+	return false
+}
+
+func addToGroup(name, group string) error {
+	if inGroup(name, group) {
+		return nil
+	}
+	var last error
+	for _, args := range [][]string{{"usermod", "-aG", group, name}, {"gpasswd", "-a", name, group}, {"adduser", name, group}} {
+		if _, err := exec.LookPath(args[0]); err != nil {
+			continue
+		}
+		out, err := exec.Command(args[0], args[1:]...).CombinedOutput()
+		if err == nil {
+			return nil
+		}
+		last = fmt.Errorf("%s: %v: %s", args[0], err, strings.TrimSpace(string(out)))
+	}
+	if last == nil {
+		last = errors.New("no usermod, gpasswd or adduser here")
+	}
+	return last
+}
+
+// linkCLI points the command people run at the account's program, unless
+// a package manager's takt is there.
+func linkCLI(prog, link string) error {
+	if st, err := os.Lstat(link); err == nil && st.Mode().IsRegular() {
+		// An earlier install's copy: the link replaces it.
+		if err := os.Remove(link); err != nil {
+			return err
+		}
+	}
+	_ = os.MkdirAll(filepath.Dir(link), 0o755)
+	tmp := link + ".new"
+	_ = os.Remove(tmp)
+	if err := os.Symlink(prog, tmp); err != nil {
+		return err
+	}
+	return os.Rename(tmp, link)
+}
+
+// relinkPersonCLI makes the person's ~/.local/bin/takt (a per-user
+// install's program, which comes first on their PATH) point at the system
+// one, so they never run an old build that nothing updates.
+func relinkPersonCLI(person string) string {
+	u, err := user.Lookup(person)
+	if err != nil {
+		return ""
+	}
+	l := filepath.Join(u.HomeDir, ".local", "bin", "takt")
+	st, err := os.Lstat(l)
+	if err != nil {
+		return ""
+	}
+	if st.Mode()&os.ModeSymlink != 0 {
+		if t, _ := os.Readlink(l); t == cliLink {
+			return ""
+		}
+	}
+	if err := os.Remove(l); err != nil {
+		return fmt.Sprintf("couldn't replace %s (an old takt that would come first on %s's PATH): %v", l, person, err)
+	}
+	if err := os.Symlink(cliLink, l); err != nil {
+		return err.Error()
+	}
+	uid, _ := strconv.Atoi(u.Uid)
+	gid, _ := strconv.Atoi(u.Gid)
+	_ = os.Lchown(l, uid, gid)
+	return ""
+}
+
+func writeSudoers(sys paths.System) error {
+	if _, err := os.Stat("/etc/sudoers.d"); err != nil {
+		return errors.New("sudo isn't installed, so --here jobs run as Takt's account, not as you: install sudo, then run the installer again")
+	}
+	tmp := sudoersPath + ".new"
+	if err := os.WriteFile(tmp, []byte(SudoersRule(sys.Account, sys.Users)), 0o440); err != nil {
+		return err
+	}
+	if _, err := exec.LookPath("visudo"); err == nil {
+		if out, err := exec.Command("visudo", "-cf", tmp).CombinedOutput(); err != nil {
+			_ = os.Remove(tmp)
+			return fmt.Errorf("the sudo rule for --here jobs didn't check out: %s", strings.TrimSpace(string(out)))
+		}
+	}
+	return os.Rename(tmp, sudoersPath)
+}
+
+// migration is what moving a per-user install did.
+type migration struct {
+	moved       []string
+	notes       []string
+	coordinator bool // it ran a coordinator
+}
+
+// migrateLinux stops the person's per-user services and moves their
+// state (worker key, token and name, the coordinator's database), caches
+// and served builds into sys, keeping their settings.
+func migrateLinux(o Options, sys *paths.System) (migration, error) {
+	var m migration
+	u, err := user.Lookup(o.person())
+	if err != nil {
+		return m, err
+	}
+	home := u.HomeDir
+	userUnits := filepath.Join(home, ".config", "systemd", "user")
+	var overrides = map[string]string{}
+	var units []string
+	for _, n := range []string{"takt.service", "takt-worker.service"} {
+		p := filepath.Join(userUnits, n)
+		if b, err := os.ReadFile(p); err == nil {
+			units = append(units, n)
+			for k, v := range envOverrides(string(b)) {
+				overrides[k] = v
+			}
+			if n == "takt.service" {
+				m.coordinator = true
+			}
+		}
+	}
+	oldState := filepath.Join(home, ".local", "state", "takt")
+	if d := overrides["TAKT_STATE_DIR"]; d != "" {
+		oldState = d
+	}
+	oldConfig := filepath.Join(home, ".config", "takt", "worker.json")
+	if exists(filepath.Join(oldState, "takt.db")) {
+		m.coordinator = true
+	}
+	if len(units) == 0 && !exists(oldConfig) && !exists(filepath.Join(oldState, "worker.key")) && !m.coordinator {
+		return m, nil // nothing per-user to move
+	}
+	if exists(filepath.Join(sys.State, "worker.key")) || exists(filepath.Join(sys.State, "takt.db")) {
+		m.notes = append(m.notes, fmt.Sprintf("%s's own install stays as it is: this machine's system install already has its state (%s)", o.person(), sys.State))
+		return m, nil
+	}
+	o.printf("moving %s's own Takt install into the system install", o.person())
+
+	// 1. Its services stop, and stay stopped.
+	if len(units) > 0 {
+		args := append([]string{"disable", "--now"}, units...)
+		if err := userSystemctl(u, args...); err != nil {
+			return m, fmt.Errorf("stopping %s: %w", strings.Join(units, " and "), err)
+		}
+		for _, n := range units {
+			_ = os.Remove(filepath.Join(userUnits, n))
+		}
+		_ = userSystemctl(u, "daemon-reload")
+		m.moved = append(m.moved, "stopped and removed "+o.person()+"'s "+strings.Join(units, " and "))
+	}
+
+	// 2. The state: worker key, tokens, the coordinator's database, logs.
+	if err := os.MkdirAll(sys.State, 0o711); err != nil {
+		return m, err
+	}
+	if entries, err := os.ReadDir(oldState); err == nil {
+		for _, e := range entries {
+			if e.Name() == "coord.sock" || exists(filepath.Join(sys.State, e.Name())) {
+				continue
+			}
+			if err := moveInto(filepath.Join(oldState, e.Name()), filepath.Join(sys.State, e.Name())); err != nil {
+				return m, fmt.Errorf("moving %s: %w", filepath.Join(oldState, e.Name()), err)
+			}
+		}
+		_ = os.RemoveAll(oldState)
+		m.moved = append(m.moved, oldState+" -> "+sys.State)
+	}
+	if exists(oldConfig) {
+		if err := moveInto(oldConfig, filepath.Join(sys.State, "worker.json")); err != nil {
+			return m, err
+		}
+		_ = os.Chmod(filepath.Join(sys.State, "worker.json"), 0o640)
+		m.moved = append(m.moved, oldConfig+" -> "+filepath.Join(sys.State, "worker.json"))
+	}
+
+	// 3. The cache: kept where an override put it, else moved when it is
+	// on the same disk (a rename), else left for Takt to rebuild.
+	if d := overrides["TAKT_CACHE_DIR"]; d != "" {
+		sys.Cache = d
+		m.moved = append(m.moved, "the cache stays in "+d)
+	} else if oldCache := filepath.Join(home, ".cache", "takt"); exists(oldCache) {
+		if isEmptyDir(sys.Cache) {
+			_ = os.Remove(sys.Cache)
+			if err := os.MkdirAll(filepath.Dir(sys.Cache), 0o755); err != nil {
+				return m, err
+			}
+			if err := os.Rename(oldCache, sys.Cache); err == nil {
+				m.moved = append(m.moved, oldCache+" -> "+sys.Cache)
+			} else {
+				m.notes = append(m.notes, fmt.Sprintf("%s stays where it is (%v): Takt rebuilds what it needs in %s; delete the old one when you like", oldCache, err, sys.Cache))
+			}
+		}
+	}
+
+	// 4. The builds the coordinator serves.
+	if oldBuilds := filepath.Join(home, ".local", "share", "takt", "bin"); exists(oldBuilds) {
+		builds := filepath.Join(sys.Home, "builds")
+		if isEmptyDir(builds) {
+			_ = os.Remove(builds)
+			if err := moveInto(oldBuilds, builds); err != nil {
+				return m, err
+			}
+			m.moved = append(m.moved, oldBuilds+" -> "+builds)
+			_ = os.Remove(filepath.Dir(oldBuilds))
+		}
+	}
+
+	uid, gid, err := lookupAccount(sys.Account)
+	if err != nil {
+		return m, err
+	}
+	for _, d := range []string{sys.State, sys.Cache, filepath.Join(sys.Home, "builds")} {
+		if exists(d) {
+			if err := chownTree(d, uid, gid); err != nil {
+				return m, err
+			}
+		}
+	}
+	m.notes = append(m.notes, "Docker images Takt built for "+o.person()+"'s uid stay; jobs build their own for "+sys.Account+" once")
+	return m, nil
+}
+
+// userSystemctl runs systemctl --user in person's user manager, from root.
+func userSystemctl(u *user.User, args ...string) error {
+	out, err := exec.Command("systemctl", append([]string{"--user", "--machine=" + u.Username + "@.host"}, args...)...).CombinedOutput()
+	if err == nil {
+		return nil
+	}
+	// Older systemd: as them, with their runtime directory.
+	if _, lerr := os.Stat("/run/user/" + u.Uid); lerr != nil {
+		return nil // their manager doesn't run: nothing to stop
+	}
+	cmd := exec.Command("runuser", append([]string{"-u", u.Username, "--", "systemctl", "--user"}, args...)...)
+	cmd.Env = append(os.Environ(), "XDG_RUNTIME_DIR=/run/user/"+u.Uid, "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/"+u.Uid+"/bus")
+	if out2, err2 := cmd.CombinedOutput(); err2 != nil {
+		return fmt.Errorf("%v: %s / %v: %s", err, strings.TrimSpace(string(out)), err2, strings.TrimSpace(string(out2)))
+	}
+	return nil
+}

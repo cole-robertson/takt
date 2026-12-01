@@ -74,7 +74,7 @@ func SocketPath(stateDir string) string {
 	if stateDir == "" {
 		stateDir = DefaultStateDir()
 	}
-	return filepath.Join(stateDir, "coord.sock")
+	return filepath.Join(paths.SocketDir(stateDir), "coord.sock")
 }
 
 type Coordinator struct {
@@ -1433,11 +1433,19 @@ func (c *Coordinator) Status() (model.StatusSummary, error) {
 func (c *Coordinator) ServeUnix(ctx context.Context) error {
 	sock := SocketPath(c.stateDir)
 	_ = os.Remove(sock)
+	_ = os.MkdirAll(filepath.Dir(sock), 0o700)
 	ln, err := net.Listen("unix", sock)
 	if err != nil {
 		return err
 	}
-	_ = os.Chmod(sock, 0o600)
+	if sys, ok := paths.SystemInstall(); ok && filepath.Clean(c.stateDir) == filepath.Clean(sys.State) {
+		// A system install: the people who use this machine reach it too,
+		// each let in by who they are (peer.go).
+		_ = os.Chmod(sock, 0o666)
+		ln = &peerListener{Listener: ln, check: newPeerCheck(sys), logf: func(f string, a ...any) { fmt.Fprintf(os.Stderr, f+"\n", a...) }}
+	} else {
+		_ = os.Chmod(sock, 0o600)
+	}
 
 	c.StartLoops()
 	srv := &http.Server{Handler: c.routes()}

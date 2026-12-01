@@ -174,7 +174,7 @@ func scopeArgs(req ExecRequest, unit string) []string {
 	if req.Interactive {
 		args = append(args, "nice", "-n", "19")
 	}
-	return append(args, "sh", "-c", req.Command)
+	return append(args, shellArgv(req.Command, req.runAs)...)
 }
 
 // Exec runs a command in place, in one systemd scope capped at req.MemMB:
@@ -196,6 +196,14 @@ func Exec(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 		}
 		req.Command = posixPrepared(req.PrepareCmd, req.Command)
 	}
+	runAs, err := hereRunAs(req.WorkDir)
+	if err != nil {
+		if out != nil {
+			fmt.Fprintln(out, "takt worker:", err)
+		}
+		return ExecResult{ExitCode: 1, InfraError: err.Error()}
+	}
+	req.runAs = runAs
 	var cmd *exec.Cmd
 	if scoped {
 		prepareJobSlices(req.Interactive)
@@ -204,7 +212,7 @@ func Exec(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 		if req.MemMB > 0 && out != nil {
 			fmt.Fprintf(out, "takt: running here as a plain process, with no %s memory cap (no systemd user session on this machine)\n", formatMemCap(req.MemMB))
 		}
-		argv := []string{"sh", "-c", req.Command}
+		argv := shellArgv(req.Command, req.runAs)
 		if req.Interactive {
 			argv = append([]string{"nice", "-n", "19"}, argv...)
 		}
@@ -292,7 +300,7 @@ func Exec(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 			}
 		}
 	}()
-	err := cmd.Wait()
+	err = cmd.Wait()
 	close(doneWatch)
 	watchWG.Wait()
 

@@ -1,0 +1,150 @@
+package paths
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"runtime"
+	"sync"
+)
+
+// System is a machine-level install: Takt's services run as an account of
+// their own (Account) from the OS's service manager, start at boot with no
+// one logged in, and keep their files in system directories. The people who
+// use the machine (Users) reach the coordinator over its socket and run
+// --here jobs as themselves.
+//
+// The installer writes it to SystemMarker(); every Takt process on the
+// machine, the services and the people's CLI alike, reads it, so they agree
+// on where the state, the cache and the socket are. Without it Takt runs per
+// user, as before.
+type System struct {
+	Account string   `json:"account"`         // the services' account: takt
+	Home    string   `json:"home"`            // its home: Tart, slices and libvirt's session live there
+	State   string   `json:"state"`           // the state directory
+	Cache   string   `json:"cache"`           // the cache directory
+	Bin     string   `json:"bin"`             // the account's own folder of Takt's programs (self-update replaces them)
+	Run     string   `json:"run,omitempty"`   // where the coordinator's socket is, when not in State (Windows)
+	Users   []string `json:"users,omitempty"` // the people who use Takt here (--here jobs run as them)
+}
+
+// SystemLayout is where a system install keeps everything on goos.
+//
+//	         home / state                     cache                 programs
+//	Linux    /var/lib/takt, .../state         /var/cache/takt       /usr/local/lib/takt
+//	macOS    /var/db/takt, .../state          /Library/Caches/takt  /usr/local/lib/takt
+//	Windows  %ProgramData%\takt\state         ...\cache             ...\bin   (socket in ...\run)
+//
+// The programs folder belongs to the account, so the worker updates itself
+// with an atomic rename (Unix) or a new versioned build (Windows); the
+// command people run (/usr/local/bin/takt, or the folder on the system PATH)
+// points into it.
+func SystemLayout(goos string) System {
+	s := System{Account: "takt"}
+	switch goos {
+	case "windows":
+		root := filepath.Join(programData(), "takt")
+		s.Home = root
+		s.State = filepath.Join(root, "state")
+		s.Cache = filepath.Join(root, "cache")
+		s.Bin = filepath.Join(root, "bin")
+		s.Run = filepath.Join(root, "run")
+	case "darwin":
+		s.Home = "/var/db/takt"
+		s.State = "/var/db/takt/state"
+		s.Cache = "/Library/Caches/takt"
+		s.Bin = "/usr/local/lib/takt"
+	default:
+		s.Home = "/var/lib/takt"
+		s.State = "/var/lib/takt/state"
+		s.Cache = "/var/cache/takt"
+		s.Bin = "/usr/local/lib/takt"
+	}
+	return s
+}
+
+func programData() string {
+	if d := os.Getenv("ProgramData"); d != "" {
+		return d
+	}
+	return `C:\ProgramData`
+}
+
+// SystemMarker is where a system install describes itself.
+func SystemMarker() string {
+	if runtime.GOOS == "windows" {
+		return filepath.Join(programData(), "takt", "system.json")
+	}
+	return "/etc/takt/system.json"
+}
+
+var (
+	sysOnce sync.Once
+	sysVal  System
+	sysOK   bool
+)
+
+// SystemInstall is this machine's system install, when it has one.
+func SystemInstall() (System, bool) {
+	sysOnce.Do(func() { sysVal, sysOK = readSystem(SystemMarker()) })
+	return sysVal, sysOK
+}
+
+func readSystem(path string) (System, bool) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return System{}, false
+	}
+	var s System
+	if json.Unmarshal(data, &s) != nil || s.State == "" || s.Cache == "" || s.Account == "" {
+		return System{}, false
+	}
+	return s, true
+}
+
+// WriteSystem writes the marker (the installer, as an administrator).
+func WriteSystem(s System) error {
+	path := SystemMarker()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	data, _ := json.MarshalIndent(s, "", "  ")
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, append(data, '\n'), 0o644); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		return err
+	}
+	ReloadSystem()
+	return nil
+}
+
+// ReloadSystem makes the next SystemInstall read the marker again (the
+// installer, which writes or removes it in the same process).
+func ReloadSystem() {
+	sysOnce = sync.Once{}
+	sysVal, sysOK = System{}, false
+}
+
+// BuildsDir holds the takt builds the coordinator serves to workers (and
+// the canary's staged ones), which the operator's deploy puts there. On a
+// system install it is Takt's group's to write, so the people who run Takt
+// deploy without a password.
+func BuildsDir() string {
+	if s, ok := SystemInstall(); ok {
+		return filepath.Join(s.Home, "builds")
+	}
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".local", "share", "takt", "bin")
+}
+
+// SocketDir is the folder of the coordinator's socket for stateDir: the
+// system install's Run folder (Windows, where its state is the account's
+// alone), else stateDir itself.
+func SocketDir(stateDir string) string {
+	if s, ok := SystemInstall(); ok && s.Run != "" && filepath.Clean(stateDir) == filepath.Clean(s.State) {
+		return s.Run
+	}
+	return stateDir
+}

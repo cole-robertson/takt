@@ -61,6 +61,8 @@ type ExecRequest struct {
 
 	// objectsDir is the mirror's objects a container checkout borrows (never serialized).
 	objectsDir string
+	// runAs is the person a --here job runs as on a system install (here_unix.go).
+	runAs string
 }
 
 // ExecResult is the final status of a worker execution.
