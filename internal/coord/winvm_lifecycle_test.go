@@ -52,9 +52,10 @@ func startVM(t *testing.T, c *Coordinator, j model.Job, host string) string {
 	return name
 }
 
-// The coordinator restarting while a job ran in its Windows VM ends that
-// attempt: the VM goes, its worker is forgotten, and the job goes back to
-// the queue on a new attempt with no retry counted.
+// The coordinator restarting before the job started on its Windows VM's
+// worker (the VM was booting) ends that attempt: the VM goes, its worker is
+// forgotten, and the job goes back to the queue on a new attempt with no
+// retry counted.
 func TestCoordinatorRestartEndsWindowsVMAttempt(t *testing.T) {
 	t.Setenv("TAKT_WINDOWS_VMS", "off")
 	dir := t.TempDir()

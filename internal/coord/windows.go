@@ -85,6 +85,31 @@ func (t *tokenStore) jobVMs() []joinToken {
 	return out
 }
 
+// vmToken is the token of the job VM whose worker is name.
+func (t *tokenStore) vmToken(name string) (joinToken, bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for _, x := range t.load() {
+		if x.Machine == name && x.Job != "" && !x.Revoked {
+			return x, true
+		}
+	}
+	return joinToken{}, false
+}
+
+// markStarted records that the job runs on the worker of VM name.
+func (t *tokenStore) markStarted(name string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	toks := t.load()
+	for i := range toks {
+		if toks[i].Machine == name && toks[i].Job != "" {
+			toks[i].Started = true
+		}
+	}
+	_ = t.save(toks)
+}
+
 // drop forgets every token of a machine (a job's VM, gone with its job).
 func (t *tokenStore) drop(name string) {
 	t.mu.Lock()
@@ -169,14 +194,12 @@ func (c *Coordinator) runWindowsVMJob(ctx context.Context, j model.Job, host mod
 	start := time.Now()
 	// However the attempt ends (done, failed, cancelled, retried, sent back
 	// to the queue), its VM goes and its worker is forgotten. A coordinator
-	// restart ends it too: the VM goes now, and its token stays for the next
-	// coordinator, which sends the job back to the queue (reattachRunningJobs).
+	// stopping leaves both, with the token, to the next coordinator, which
+	// reattaches (reattachWindowsVM).
 	cleanup := func() {
-		if c.isStopping() {
-			c.stopWindowsVM(host, j.ID, j.Attempt())
-			return
+		if !c.isStopping() {
+			c.endWindowsVM(name, host.Name, j.ID, j.Attempt())
 		}
-		c.endWindowsVM(name, host.Name, j.ID, j.Attempt())
 	}
 	if host.SSHHost == "local" {
 		spec.BinaryPath = binary
@@ -233,6 +256,7 @@ func (c *Coordinator) runWindowsVMJob(ctx context.Context, j model.Job, host mod
 		c.handleInfraFailure(j, host, "start on the Windows VM: "+err.Error(), 0)
 		return true
 	}
+	c.tokens.markStarted(name)
 	_ = logFile.Close()
 	c.attachAndFinish(j, vm, 0, capMem)
 	return true
@@ -312,11 +336,54 @@ func (c *Coordinator) reconcileWindowsVMs() {
 	}
 }
 
+// reattachWindowsVM picks up, after a coordinator restart, j running in a
+// Windows VM: once the VM's worker dials in again (it keeps its token), the
+// coordinator attaches to the job there from where its log left off, as it
+// does on any joined machine, and the VM goes when the job ends. An attempt
+// the restart caught before the job started on the VM's worker (booting,
+// shipping the checkout), or whose worker doesn't come back within
+// LinkReattachWait, is lost: lostWindowsVMAttempt.
+func (c *Coordinator) reattachWindowsVM(j model.Job, capMem int) {
+	name := winVMMachine(j)
+	tok, ok := c.tokens.vmToken(name)
+	if !ok || !tok.Started {
+		c.lostWindowsVMAttempt(j)
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		select {
+		case <-c.stopCh:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	linked := c.waitLinked(ctx, name, LinkReattachWait)
+	cancel()
+	if c.isStopping() {
+		return
+	}
+	if !c.currentAttempt(j.ID, j.Attempt()) {
+		c.endWindowsVM(name, j.Machine, j.ID, j.Attempt()) // cancelled while its worker was away
+		return
+	}
+	vm, ok, _ := c.store.GetMachine(name)
+	if !linked || !ok {
+		c.lostWindowsVMAttempt(j)
+		return
+	}
+	defer func() {
+		if !c.isStopping() {
+			c.endWindowsVM(name, j.Machine, j.ID, j.Attempt())
+		}
+	}()
+	c.attachAndFinish(j, vm, readAttachOffset(j.LogPath), capMem)
+}
+
 // lostWindowsVMAttempt ends the attempt of j that ran in a Windows VM when
-// the coordinator stopped: the coordinator drove it (booting the VM,
-// shipping the checkout, attaching to its worker), so nothing can pick it
-// up again. Its VM goes, and j goes back to the queue on a new attempt
-// with no retry counted, as when its machine is stopped.
+// the coordinator stopped and that can't be picked up again (see
+// reattachWindowsVM). Its VM goes, and j goes back to the queue on a new
+// attempt with no retry counted, as when its machine is stopped.
 func (c *Coordinator) lostWindowsVMAttempt(j model.Job) {
 	c.endWindowsVM(winVMMachine(j), j.Machine, j.ID, j.Attempt())
 	c.mu.Lock()
@@ -333,7 +400,7 @@ func (c *Coordinator) lostWindowsVMAttempt(j model.Job) {
 		return
 	}
 	if f, err := os.OpenFile(j.LogPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600); err == nil {
-		_, _ = fmt.Fprintf(f, "\ntakt: the coordinator restarted while this job's Windows VM on %s ran it, so it went back to the queue\n", host)
+		_, _ = fmt.Fprintf(f, "\ntakt: the coordinator restarted and couldn't pick this job up again in its Windows VM on %s, so it went back to the queue\n", host)
 		_ = f.Close()
 	}
 	_ = os.Remove(attachOffsetPath(j.LogPath))

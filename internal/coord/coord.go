@@ -290,17 +290,6 @@ func (c *Coordinator) reattachRunningJobs() {
 	reattached := map[string]bool{}
 	if running, err := c.store.ListJobsByStates(model.StateRunning); err == nil {
 		for _, j := range running {
-			if c.tokens.ephemeralJob(winVMMachine(j)) == j.ID {
-				// It ran in a Windows VM this coordinator drove: lost.
-				reattached[j.ID] = true
-				go c.lostWindowsVMAttempt(j)
-				continue
-			}
-			m, ok, _ := c.store.GetMachine(j.Machine)
-			if !ok {
-				continue
-			}
-			offset := readAttachOffset(j.LogPath)
 			capMem := j.Needs.MemMB
 			if j.ReservedMemMB > capMem {
 				capMem = j.ReservedMemMB
@@ -308,6 +297,17 @@ func (c *Coordinator) reattachRunningJobs() {
 			if capMem <= 0 {
 				capMem = sched.DefaultMemMB
 			}
+			if c.tokens.ephemeralJob(winVMMachine(j)) == j.ID {
+				// It runs in a Windows VM: attach there once its worker is back.
+				reattached[j.ID] = true
+				go c.reattachWindowsVM(j, capMem)
+				continue
+			}
+			m, ok, _ := c.store.GetMachine(j.Machine)
+			if !ok {
+				continue
+			}
+			offset := readAttachOffset(j.LogPath)
 			reattached[j.ID] = true
 			go c.attachAndFinish(j, m, offset, capMem)
 		}

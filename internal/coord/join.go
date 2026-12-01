@@ -57,6 +57,9 @@ type joinToken struct {
 	Revoked bool      `json:"revoked,omitempty"`
 	Job     string    `json:"job,omitempty"`  // a Windows job's VM: good for that one job
 	Host    string    `json:"host,omitempty"` // a Windows job's VM: the machine that runs it
+	// Started: the job runs on the VM's worker, so a coordinator restarting
+	// reattaches to it there once the worker dials in again.
+	Started bool `json:"started,omitempty"`
 }
 
 type tokenStore struct {
