@@ -1489,7 +1489,9 @@ let logFilterState = 'failed';
 
 const cleanName = (j) => {
   let k = (j.kind || '').replace(/['"]/g, '').trim();
-  const looksGarbage = !k || /[()$<>|;&]/.test(k) || /^(bash|sh|zsh|export|where|set|cd)\b/.test(k) || k.startsWith('/tmp/') || k.startsWith('/var/');
+  // Parentheses are normal in a name ("docs preview (port 4000)"); shell
+  // syntax isn't.
+  const looksGarbage = !k || /[$<>|;&`]/.test(k) || /^\S+\(/.test(k) || /^(bash|sh|zsh|export|where|set|cd)\b/.test(k) || k.startsWith('/tmp/') || k.startsWith('/var/');
   if (!looksGarbage) return k;
   let raw = (j.command || k || j.id).trim();
   raw = raw.replace(/^(bash|sh|zsh)\s+(-lc|-c)\s+(['"])([\s\S]*)\3$/, '$4');
