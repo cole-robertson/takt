@@ -15,6 +15,14 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	os.Setenv("TAKT_CACHE_DIR", dir)
+	// No background git gc in tests: a detached auto-gc kept writing into a
+	// test's temp repo while t.TempDir removed it ("directory not empty"),
+	// failing TestSnapshotsShipFromAnotherMachineAsBundles now and then.
+	os.Setenv("GIT_CONFIG_COUNT", "2")
+	os.Setenv("GIT_CONFIG_KEY_0", "gc.auto")
+	os.Setenv("GIT_CONFIG_VALUE_0", "0")
+	os.Setenv("GIT_CONFIG_KEY_1", "gc.autoDetach")
+	os.Setenv("GIT_CONFIG_VALUE_1", "false")
 	// The coordinator's own machine is this one, in this process: never
 	// let a test's settings start a real Windows image build or pull here.
 	os.Setenv("TAKT_WINDOWS_VMS", "off")
