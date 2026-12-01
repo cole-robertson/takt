@@ -2,9 +2,11 @@ package worker
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -23,6 +25,27 @@ func tartBin() string {
 		return p
 	}
 	return ""
+}
+
+// ensureTart installs Tart for this user when a Mac has none, as the join
+// line's installer does: into ~/Applications, linked from ~/.local/bin.
+func ensureTart() error {
+	if runtime.GOOS != "darwin" || tartBin() != "" {
+		return nil
+	}
+	fmt.Println("takt: installing Tart, which runs this Mac's VMs")
+	home, _ := os.UserHomeDir()
+	script := `set -e; tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+curl -fsSL -o "$tmp/tart.tar.gz" https://github.com/cirruslabs/tart/releases/latest/download/tart.tar.gz
+mkdir -p "$HOME/Applications" "$HOME/.local/bin"
+tar -xzf "$tmp/tart.tar.gz" -C "$HOME/Applications"
+ln -sf "$HOME/Applications/tart.app/Contents/MacOS/tart" "$HOME/.local/bin/tart"`
+	cmd := exec.Command("sh", "-c", script)
+	cmd.Env = append(os.Environ(), "HOME="+home)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("installing Tart: %v: %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
 }
 
 // tartList is what Tart holds from source: "local" for its VMs, "oci" for

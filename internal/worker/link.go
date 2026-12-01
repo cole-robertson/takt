@@ -124,6 +124,10 @@ func Join(cfg link.WorkerConfig) error {
 		fmt.Printf("takt: %s joined %s. This machine has no systemd user manager (a container, say), so nothing starts its worker: run takt worker serve, and keep it running\n", cfg.Name, cfg.URL)
 		return nil
 	}
+	if err := ensureTart(); err != nil {
+		// The worker joins anyway; its card says what it lacks.
+		fmt.Fprintf(os.Stderr, "takt: %v; this Mac runs no VMs until Tart is installed\n", err)
+	}
 	if err := installService(); err != nil {
 		return err
 	}

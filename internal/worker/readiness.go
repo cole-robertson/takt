@@ -113,7 +113,7 @@ func macReadiness() []model.ReadyItem {
 		return nil // its VMs are off: it needs nothing
 	}
 	if tartBin() == "" {
-		return []model.ReadyItem{{What: "Tart", Detail: "not installed", Fix: "run the join line from takt join-command on this Mac again", Blocking: true}}
+		return []model.ReadyItem{{What: "Tart", Detail: "not installed", Fix: "takt setup on the coordinator's own Mac, else the join line from takt join-command on this Mac again", Blocking: true}}
 	}
 	pulled := tartImages()
 	if pulled == nil {
