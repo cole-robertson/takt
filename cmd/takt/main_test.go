@@ -94,3 +94,13 @@ func TestResolveEnvFlags(t *testing.T) {
 		t.Fatalf("unexpected resolved env: %+v", got)
 	}
 }
+
+// --kind, --name's old spelling, still works before the command, with a
+// note; after "--" it is the command's own.
+func TestDeprecatedKindFlag(t *testing.T) {
+	got := deprecatedSubmitArgs([]string{"--kind", "x", "-kind=y", "--", "cmd", "--kind", "z"})
+	want := []string{"--name", "x", "--name=y", "--", "cmd", "--kind", "z"}
+	if strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Fatalf("%q", got)
+	}
+}

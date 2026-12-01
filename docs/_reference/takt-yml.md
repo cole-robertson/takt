@@ -159,7 +159,7 @@ takt: takt.yml:4: jobs.ios.runs-on: on:build-mac names a machine; say what the j
 
 ## From `takt.toml`
 
-Takt reads only `takt.yml`. A `takt.toml` from an earlier Takt moves over in a few lines:
+Takt still reads a `takt.toml` from an earlier Takt, for now: when a project has both, `takt.yml` wins key by key and `takt.toml` fills in the rest, and every submit that reads it says so. `takt config migrate` writes the `takt.yml` (and leaves `takt.toml` for you to delete); by hand it is a few lines:
 
 ```toml
 dockerfile = "ci/Dockerfile"

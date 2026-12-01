@@ -98,9 +98,22 @@ func FindAndLoad(dir string) (*Config, string, error) {
 		return nil, "", err
 	}
 	for {
-		if p := filepath.Join(cur, "takt.yml"); isFile(p) {
-			cfg, err := LoadYAML(p)
-			return cfg, cur, err
+		ymlPath, tomlPath := filepath.Join(cur, "takt.yml"), filepath.Join(cur, "takt.toml")
+		hasYML, hasTOML := isFile(ymlPath), isFile(tomlPath)
+		if hasYML || hasTOML {
+			var yml *Config
+			if hasYML {
+				if yml, err = LoadYAML(ymlPath); err != nil || !hasTOML {
+					return yml, cur, err
+				}
+			}
+			tml, err := LoadTOML(tomlPath)
+			if err != nil {
+				return nil, cur, err
+			}
+			cfg := mergeTOML(yml, tml)
+			cfg.Warnings = append(cfg.Warnings, TOMLNote)
+			return cfg, cur, nil
 		}
 		if _, err := os.Stat(filepath.Join(cur, ".git")); err == nil {
 			return nil, cur, nil

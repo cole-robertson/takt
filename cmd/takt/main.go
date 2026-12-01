@@ -46,6 +46,8 @@ func main() {
 		runMachineSetup(args)
 	case "uninstall":
 		runUninstall(args)
+	case "config":
+		runConfig(args)
 	case "machines":
 		runMachines(stateDir)
 	case "capabilities":
@@ -174,6 +176,7 @@ Set up:
   takt join-command [--windows]  Print the line that joins another machine
   takt init                    Say how Takt runs this repo; write takt.yml
   takt uninstall               Remove Takt from this machine
+  takt config migrate          Write takt.yml from this project's takt.toml
 
 Jobs:
   takt run [flags] -- <cmd>    Run a command, print its log, exit with its code
@@ -339,6 +342,53 @@ func setupWindows(dir string) {
 	fmt.Printf("\nRun this machine's worker at each logon: in PowerShell (not as administrator), run\n\n  %s\n", install.WindowsWorkerTask(dir))
 }
 
+// deprecatedSubmitArgs turns --kind, --name's old spelling, into --name,
+// with a note, in the flags before the command.
+func deprecatedSubmitArgs(args []string) []string {
+	out := make([]string, 0, len(args))
+	for i, a := range args {
+		if a == "--" {
+			return append(out, args[i:]...)
+		}
+		switch {
+		case a == "--kind" || a == "-kind":
+			a = "--name"
+		case strings.HasPrefix(a, "--kind=") || strings.HasPrefix(a, "-kind="):
+			a = "--name=" + a[strings.Index(a, "=")+1:]
+		default:
+			out = append(out, a)
+			continue
+		}
+		fmt.Fprintln(os.Stderr, "takt: --kind is now --name; it still works for now")
+		out = append(out, a)
+	}
+	return out
+}
+
+// runConfig is `takt config migrate`: it writes the project's takt.yml from
+// its takt.toml, and leaves takt.toml for the person to delete.
+func runConfig(args []string) {
+	if len(args) != 1 || args[0] != "migrate" {
+		fatal(fmt.Errorf("usage: takt config migrate (writes takt.yml from this project's takt.toml)"))
+	}
+	wd, _ := os.Getwd()
+	_, dir, err := config.FindAndLoad(wd)
+	if err != nil {
+		fatal(err)
+	}
+	if dir == "" {
+		dir = wd
+	}
+	if _, err := os.Stat(filepath.Join(dir, "takt.toml")); err != nil {
+		fatal(fmt.Errorf("no takt.toml in %s: nothing to migrate", dir))
+	}
+	path, err := config.MigrateTOML(dir)
+	if err != nil {
+		fatal(err)
+	}
+	fmt.Printf("takt: wrote %s from takt.toml; check it, then delete takt.toml\n", path)
+}
+
 // runUninstall removes Takt from this machine; on Windows it prints the
 // PowerShell line that does, as takt setup prints the ones that set it up.
 func runUninstall(args []string) {
@@ -443,6 +493,7 @@ func runSubmit(stateDir string, args []string, block bool) {
 	var artifacts, envSpecs stringListFlag
 	fs.Var(&envSpecs, "env", "Pass NAME or NAME=VALUE to the job (repeatable; secrets go in takt.yml)")
 	fs.Var(&artifacts, "artifact", "A path or glob to copy back after the job (repeatable)")
+	args = deprecatedSubmitArgs(args)
 	_ = fs.Parse(args)
 	memMB := 0
 	if *mem != "" {
@@ -484,6 +535,9 @@ func runSubmit(stateDir string, args []string, block bool) {
 			case f == "":
 			case strings.HasPrefix(f, "on:"):
 				fatal(coord.ErrPinnedToMachine)
+			case f == "local":
+				fmt.Fprintln(os.Stderr, "takt: --feature local is now --here; it still works for now")
+				*here = true
 			default:
 				featList = append(featList, f)
 			}

@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -146,6 +147,11 @@ func submitJob(ctx context.Context, client *coord.Client, in SubmitInput, reques
 	prio, err := model.ParsePriority(in.Priority)
 	if err != nil {
 		return model.Job{}, notes, err
+	}
+	if i := slices.Index(in.Features, "local"); i >= 0 {
+		in.Features = slices.Delete(slices.Clone(in.Features), i, i+1)
+		in.Here = true
+		notes = append(notes, "features: local is now here: true; it still works for now")
 	}
 	project := ""
 	if in.WorkDir != "" {
