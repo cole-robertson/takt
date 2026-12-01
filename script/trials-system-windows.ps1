@@ -23,7 +23,7 @@ function Step($name, [scriptblock]$block) {
   Write-Host "== $name"
   $sw = [Diagnostics.Stopwatch]::StartNew()
   $global:LASTEXITCODE = 0
-  $out = & $block 2>&1 | ForEach-Object { if ($_ -is [Management.Automation.ErrorRecord]) { $_.Exception.Message } else { $_ } } | Out-String
+  $out = & $block 2>&1 | ForEach-Object { if ($_ -is [Management.Automation.ErrorRecord]) { $_.Exception.Message } else { $_ } } | Out-String -Width 4096
   $rc = $LASTEXITCODE
   $sw.Stop()
   $secs = '{0:N1}' -f $sw.Elapsed.TotalSeconds
@@ -66,7 +66,7 @@ $personFull = "$env:COMPUTERNAME\$person"
 $zip = Get-ChildItem dist -Filter 'takt_*_windows_amd64.zip' | Select-Object -First 1
 Expand-Archive -Force -Path $zip.FullName -DestinationPath "$dir\rel"
 $relExe = (Get-ChildItem -Recurse "$dir\rel" -Filter takt.exe | Select-Object -First 1).FullName
-& $relExe system script | Out-String | Invoke-Expression
+& $relExe system script | Out-String -Width 4096 | Invoke-Expression
 Initialize-TaktLsa
 [TaktLsa]::Add((Get-LocalUser -Name $person).SID.Value, 'SeBatchLogonRight')
 
@@ -74,9 +74,11 @@ Initialize-TaktLsa
 # their own profile, session 0) and returns what it printed.
 function RunAs($name, [string]$script, $timeout = 900) {
   $ps = "$dir\$name.ps1"; $log = "$dir\$name.log"
+  # Every line of it, errors too, goes to the log; a failure says where.
+  $script = "`$ErrorActionPreference = 'Continue'`r`ntry {`r`n" + $script + "`r`n} catch { Write-Host ('TRIAL-ERROR: ' + `$_ + ' at ' + `$_.InvocationInfo.PositionMessage) }"
   Set-Content -Path $ps -Value $script -Encoding UTF8
   Remove-Item $log -ErrorAction SilentlyContinue
-  $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -Command `"& '$ps' *> '$log'`"" -WorkingDirectory $dir
+  $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -Command `"& '$ps' *>&1 | Out-String -Stream -Width 4096 | Out-File -Encoding UTF8 -FilePath '$log'`"" -WorkingDirectory $dir
   $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::FromSeconds($timeout)) -AllowStartIfOnBatteries
   Register-ScheduledTask -TaskName "trial-$name" -Action $action -User $personFull -Password $pw -RunLevel Limited -Settings $settings -Force | Out-Null
   Start-ScheduledTask -TaskName "trial-$name"
@@ -98,12 +100,13 @@ Remove-Item env:TAKT_RELEASE_URL
 $bin = Join-Path $env:LOCALAPPDATA 'takt\bin'
 $env:Path = "$bin;$env:Path"
 $started = @()
-$out = takt setup --user 2>&1 | Out-String; Write-Host $out
+$out = takt setup --user 2>&1 | Out-String -Width 4096; Write-Host $out
 $line = ($out -split "`r?`n" | Where-Object { $_ -match '^\s+\$u = ' } | Select-Object -First 1)
 if ($line) { Invoke-Expression $line.Trim() }
+Write-Host "PERUSER|coordinator-line|$([bool]$line)"
 $started += Start-Process -PassThru -WindowStyle Hidden -FilePath (Join-Path $bin 'takt-worker.exe') -ArgumentList 'worker', 'supervise', 'coordinator'
 for ($i = 0; $i -lt 60; $i++) { $null = takt status 2>&1; if ($LASTEXITCODE -eq 0) { break }; Start-Sleep 1 }
-$out = takt setup --user 2>&1 | Out-String; Write-Host $out
+$out = takt setup --user 2>&1 | Out-String -Width 4096; Write-Host $out
 $line = ($out -split "`r?`n" | Where-Object { $_ -match "^\s+\`$u = .*'takt-worker'" } | Select-Object -First 1)
 if ($line) { Invoke-Expression $line.Trim() }
 $started += Start-Process -PassThru -WindowStyle Hidden -FilePath (Join-Path $bin 'takt-worker.exe') -ArgumentList 'worker', 'supervise'
@@ -112,11 +115,11 @@ takt machines
 Write-Host ("PERUSER|machine|" + ((takt machines 2>$null | Select-Object -First 1) -split '\s+')[0])
 $key = Join-Path $env:LOCALAPPDATA 'takt\state\worker.key'
 if (Test-Path $key) { Write-Host ("PERUSER|key|" + (Get-FileHash -Algorithm SHA256 $key).Hash) }
-$job = takt run --here --name 'per-user job' -- echo peruser-ok 2>&1 | Out-String
+$job = takt run --here --name 'per-user job' -- echo peruser-ok 2>&1 | Out-String -Width 4096
 Write-Host $job
 if ($job -match 'peruser-ok') { Write-Host 'PERUSER|job|ok' }
 foreach ($p in $started) { & taskkill.exe /F /T /PID $p.Id | Out-Null }
-exit 0
+Write-Host 'PERUSER|done'
 '@ -replace 'PORT', $port
 
 Write-Host '== per-user install, as the person'
@@ -140,7 +143,7 @@ Step 'setup-prints-line' { & "$personBin\takt.exe" setup }
 Check 'setup-line' ($Out -match 'Install-TaktSystem -Coordinator') 'takt setup printed no Install-TaktSystem line'
 $version = (& "$personBin\takt.exe" version).Trim()
 Step 'system-install' {
-  & "$personBin\takt.exe" system script | Out-String | Invoke-Expression
+  & "$personBin\takt.exe" system script | Out-String -Width 4096 | Invoke-Expression
   Install-TaktSystem -Coordinator -Source $personBin -Version $version -Person $personFull -Account $account
 }
 $env:Path = "$env:ProgramData\takt\bin;$env:Path"
@@ -164,7 +167,7 @@ Check 'marker' (Test-Path "$env:ProgramData\takt\system.json") 'no system.json'
 Check 'old-tasks-gone' (-not (Get-ScheduledTask -TaskName 'takt-worker' -ErrorAction SilentlyContinue) -and -not (Get-ScheduledTask -TaskName 'takt-coordinator' -ErrorAction SilentlyContinue)) 'a per-user Scheduled Task is still there'
 $newKey = "$env:ProgramData\takt\state\worker.key"
 Check 'same-key' ((Test-Path $newKey) -and (Get-FileHash -Algorithm SHA256 $newKey).Hash -eq $keyHash) 'the worker key changed or is missing'
-$online = WaitFor 120 { $m = & $takt machines 2>$null | Out-String; $m -match "(?m)^$machine\s" -and $m -notmatch 'offline' }
+$online = WaitFor 120 { $m = & $takt machines 2>$null | Out-String -Width 4096; $m -match "(?m)^$machine\s" -and $m -notmatch 'offline' }
 Step 'machines' { & $takt machines }
 Check 'same-machine-online' $online "$machine isn't online"
 Step 'status' { & $takt status }
@@ -189,7 +192,7 @@ Check 'person-cannot-read-state' ($r.Text -match 'PERSON\|state\|denied') "the p
 # 6. A restart of the worker service.
 Step 'restart-worker' { Restart-Service -Name 'takt-worker' -Force; (Get-Service takt-worker).Status }
 Start-Sleep 5
-$online = WaitFor 120 { $m = & $takt machines 2>$null | Out-String; $m -match "(?m)^$machine\s" -and $m -notmatch 'offline' }
+$online = WaitFor 120 { $m = & $takt machines 2>$null | Out-String -Width 4096; $m -match "(?m)^$machine\s" -and $m -notmatch 'offline' }
 Check 'online-after-restart' $online "$machine isn't back after the restart"
 
 # 7. Uninstall, then look for anything left.
