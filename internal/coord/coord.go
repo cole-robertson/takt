@@ -596,6 +596,17 @@ func (c *Coordinator) Submit(j model.Job) (model.Job, error) {
 		if why := sched.RefuseOversized(machines, j); why != "" {
 			return j, errors.New(why)
 		}
+		// Nor one whose secrets no machine that can run it can open.
+		if len(j.SecretNames) > 0 && !j.Here {
+			probe := j
+			probe.SealedFor = slices.Sorted(maps.Keys(j.SealedSecrets))
+			if probe.SealedFor == nil {
+				probe.SealedFor = []string{}
+			}
+			if why := unsealedWhy(machines, probe, true); why != "" {
+				return j, errors.New(why)
+			}
+		}
 	}
 	j.CreatedAt = now
 	j.State = model.StateQueued
@@ -705,6 +716,20 @@ func (c *Coordinator) scheduleTick() {
 		}
 		realQueued = append(realQueued, j)
 	}
+
+	// A job with secrets runs only where a box of them was sealed to; when
+	// none of those machines can ever run it, it fails now, not waits.
+	c.sealedForLocked(realQueued)
+	placeable := realQueued[:0]
+	for _, j := range realQueued {
+		_, kept := c.sealedSecrets[j.ID]
+		if why := unsealedWhy(machines, j, kept); why != "" {
+			c.failUnplaceableLocked(j, why)
+			continue
+		}
+		placeable = append(placeable, j)
+	}
+	realQueued = placeable
 
 	now := time.Now()
 	actions := sched.Plan(sched.Snapshot{
@@ -1160,8 +1185,12 @@ func (c *Coordinator) handleInfraFailure(j model.Job, m model.Machine, reason st
 		hasAlternative := false
 		if machines, merr := c.store.ListMachines(); merr == nil {
 			n := sched.EffectiveNeeds(j, nil)
+			c.mu.Lock()
+			probe := []model.Job{j} // only where a box of its secrets is
+			c.sealedForLocked(probe)
+			c.mu.Unlock()
 			for _, cand := range machines {
-				if sched.MachineFitsStatic(cand, j, n, now) {
+				if sched.MachineFitsStatic(cand, probe[0], n, now) {
 					hasAlternative = true
 					break
 				}
@@ -1360,6 +1389,7 @@ func (c *Coordinator) Status() (model.StatusSummary, error) {
 	p50, p90, waste, dedupeHits, _ := c.store.ComputeMetrics(time.Now().Add(-24 * time.Hour))
 
 	c.mu.Lock()
+	c.sealedForLocked(queued) // their wait reasons name machines without their secrets
 	draining := c.draining
 	held := make(map[string]string, len(c.held))
 	for k, v := range c.held {

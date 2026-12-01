@@ -168,6 +168,9 @@ func refusalWords(j model.Job, n model.Needs, machines []model.MachineStatus, us
 			}
 			label := machineLabelFor(m.Machine)
 			state, _, _ := strings.Cut(r.State, "; ")
+			if sched.IsUnsealed(r.State) {
+				state = r.State // resubmitting is the only way it ever runs there
+			}
 			part := label + ": " + state
 			if r.Need != "" && !saidNeed[r.Need] {
 				part += " (needs " + r.Need + ")"
@@ -206,6 +209,8 @@ func shortState(r sched.Refusal) string {
 		return "starting"
 	case strings.HasPrefix(s, "already tried"):
 		return "failed there once"
+	case sched.IsUnsealed(s):
+		return "joined after its secrets were sealed"
 	case strings.HasPrefix(s, "runs ") && strings.Contains(s, "Windows VMs already"):
 		return fmt.Sprintf("at its %d Windows VMs", sched.MaxWindowsVMs)
 	case r.Busy:

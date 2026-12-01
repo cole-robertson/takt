@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"takt.now/takt/internal/model"
+	"takt.now/takt/internal/sched"
 	"takt.now/takt/internal/secrets"
 )
 
@@ -38,7 +39,7 @@ func TestQueuedJobsSealedSecretsSurviveARestart(t *testing.T) {
 	j, err := c.Submit(model.Job{
 		Command: "true", Kind: "k", Detached: true,
 		SecretNames:   []string{"API_KEY"},
-		SealedSecrets: map[string]string{"gpubox": ct, "build-mac": "other-box"},
+		SealedSecrets: map[string]string{"away": ct, "build-mac": "other-box"},
 		Needs:         model.Needs{Cores: 1, MemMB: 128, Features: []string{"no-such-feature"}},
 	})
 	if err != nil {
@@ -71,7 +72,7 @@ func TestQueuedJobsSealedSecretsSurviveARestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer c2.Close()
-	if got := c2.sealedSecrets[j.ID]; got["gpubox"] != ct || got["build-mac"] != "other-box" {
+	if got := c2.sealedSecrets[j.ID]; got["away"] != ct || got["build-mac"] != "other-box" {
 		t.Fatalf("sealed secrets not restored: %v", got)
 	}
 	if err := c2.Cancel(j.ID, "test"); err != nil {
@@ -249,3 +250,110 @@ func checkSecretSeen(t *testing.T, stateDir string, done model.Job, wantLen int,
 // secretLenCommand prints the length of the job's RAILS_MASTER_KEY, never
 // its value.
 const secretLenCommand = `printf 'secret-len=%d\n' "$(printf %s "$RAILS_MASTER_KEY" | wc -c)"`
+
+// A job's secrets are sealed to the machines in the fleet when it is
+// submitted. A machine that joins later holds no box of them: the job
+// waits for one that does, saying why, rather than start where it can't
+// open them; and when no machine with a box is left to run it, it fails
+// at once with that reason.
+func TestAJobRunsOnlyWhereItsSecretsWereSealed(t *testing.T) {
+	hostJobs(t)
+	stateDir := t.TempDir()
+	t.Setenv("TAKT_STATE_DIR", stateDir) // the in-process workers' key lives here
+	pub, err := secrets.EnsureWorkerKey(secrets.DefaultWorkerKeyPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const secretVal = "a-rails-master-key-of-32-bytes!!"
+	ct, err := secrets.Seal(pub, map[string]string{"RAILS_MASTER_KEY": secretVal})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := New(Config{StateDir: stateDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	linkWorker(t, c, "gpubox", false)
+	linkWorker(t, c, "newbox", false)
+	if _, err := c.StopUsing("gpubox", true); err != nil {
+		t.Fatal(err)
+	}
+	c.StartLoops()
+
+	submit := func() (model.Job, error) {
+		return c.Submit(model.Job{
+			Command: secretLenCommand, Kind: "sealed-placement", Detached: true,
+			SecretNames:   []string{"RAILS_MASTER_KEY"},
+			SealedSecrets: map[string]string{"gpubox": ct}, // sealed before newbox joined
+			Needs:         model.Needs{Cores: 1, MemMB: 256},
+		})
+	}
+	j, err := submit()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := sched.UnsealedFor("newbox")
+	var last string
+	deadline := time.Now().Add(10 * time.Second)
+	for !strings.Contains(last, want) {
+		if time.Now().After(deadline) {
+			got, _, _ := c.store.GetJob(j.ID)
+			t.Fatalf("wait reason %q, want it to say %q (job %s on %q)", last, want, got.State, got.Machine)
+		}
+		time.Sleep(50 * time.Millisecond)
+		st, _ := c.Status()
+		for _, q := range st.Queued {
+			if q.ID == j.ID {
+				last = q.WaitReason
+			}
+		}
+	}
+	if got, _, _ := c.store.GetJob(j.ID); got.State != model.StateQueued {
+		t.Fatalf("it should wait for gpubox, not run on newbox: %s on %q", got.State, got.Machine)
+	}
+
+	if _, err := c.StopUsing("gpubox", false); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	done, err := c.Wait(ctx, j.ID)
+	if err != nil {
+		t.Fatalf("wait: %v", err)
+	}
+	if done.State != model.StateDone || done.Machine != "gpubox" {
+		t.Fatalf("expected done on gpubox, got %s on %q (reason=%q)", done.State, done.Machine, done.Reason)
+	}
+	checkSecretSeen(t, stateDir, done, len(secretVal), secretVal)
+
+	// gpubox goes while a job sealed for it waits: nothing can run it.
+	if _, err := c.StopUsing("gpubox", true); err != nil {
+		t.Fatal(err)
+	}
+	j2, err := submit()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.RemoveMachine("gpubox"); err != nil {
+		t.Fatal(err)
+	}
+	failed, err := c.Wait(ctx, j2.ID)
+	if err != nil {
+		t.Fatalf("wait: %v", err)
+	}
+	if failed.State != model.StateFailed || failed.Reason != want {
+		t.Fatalf("expected it failed with %q, got %s (reason=%q)", want, failed.State, failed.Reason)
+	}
+	if log, _ := os.ReadFile(failed.LogPath); !strings.Contains(string(log), want) {
+		t.Fatal("its log doesn't say why it failed")
+	}
+	if _, err := os.Stat(filepath.Join(stateDir, "sealed", j2.ID+".json")); !os.IsNotExist(err) {
+		t.Fatalf("sealed file should go when the job ends, stat err=%v", err)
+	}
+
+	// And one submitted now is refused outright.
+	if _, err := submit(); err == nil || err.Error() != want {
+		t.Fatalf("expected the submit refused with %q, got %v", want, err)
+	}
+}

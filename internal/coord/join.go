@@ -758,16 +758,20 @@ func (c *Coordinator) adoptLegacyLocal(name string) {
 		return
 	}
 	// Jobs submitted while the machine was "local" hold its secrets sealed
-	// under that name. They move before any of those jobs can start here,
-	// and also when the record moved earlier, under a coordinator that
+	// under that name. They move with the record, under the lock the
+	// scheduler holds, so it never sees the boxes under one name and the
+	// machine under the other (and fails those jobs as unplaceable). They
+	// move also when the record moved earlier, under a coordinator that
 	// stopped before it moved them.
 	c.mu.Lock()
 	c.renameSealedLocked(legacyLocal, name)
-	c.mu.Unlock()
 	if _, ok, _ := c.store.GetMachine(legacyLocal); !ok {
+		c.mu.Unlock()
 		return
 	}
-	if err := c.store.RenameMachine(legacyLocal, name); err != nil {
+	err := c.store.RenameMachine(legacyLocal, name)
+	c.mu.Unlock()
+	if err != nil {
 		fmt.Fprintf(os.Stderr, "takt: moving this machine's record from %q to %s: %v\n", legacyLocal, name, err)
 		return
 	}

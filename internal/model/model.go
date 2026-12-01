@@ -649,6 +649,7 @@ type Job struct {
 	RequestedBy   string            `json:"requested_by,omitempty"` // Requesting agent/session (e.g. "Claude Code (w1:pBV)", "Antigravity")
 	SecretNames   []string          `json:"secret_names,omitempty"`
 	SealedSecrets map[string]string `json:"-"` // In-memory only: machineName -> base64 NaCl sealed box; never persisted.
+	SealedFor     []string          `json:"-"` // In-memory only, set by the coordinator for placement: the machines holding a box of its secrets. nil places it anywhere.
 	Kind          string            `json:"kind"`
 	NamedJob      string            `json:"named_job,omitempty"` // the takt.yml job it runs (takt run <name>)
 	Needs         Needs             `json:"needs"`

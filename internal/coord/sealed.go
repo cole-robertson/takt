@@ -3,9 +3,15 @@ package coord
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"time"
+
+	"takt.now/takt/internal/model"
+	"takt.now/takt/internal/sched"
 )
 
 // Queued jobs' secrets outlive a coordinator restart as the sealed boxes the
@@ -56,6 +62,89 @@ func (c *Coordinator) renameSealedLocked(from, to string) {
 			fmt.Fprintf(os.Stderr, "takt: could not keep job %s's sealed secrets for %s across a restart: %v\n", id, to, err)
 		}
 	}
+}
+
+// sealedForLocked sets, on each job with secrets, the machines holding a
+// box of them (sched places it only there). A job whose boxes are gone
+// gets an empty list: no machine can run it.
+func (c *Coordinator) sealedForLocked(jobs []model.Job) {
+	for i := range jobs {
+		if len(jobs[i].SecretNames) == 0 || jobs[i].Here {
+			continue
+		}
+		jobs[i].SealedFor = slices.Sorted(maps.Keys(c.sealedSecrets[jobs[i].ID]))
+		if jobs[i].SealedFor == nil {
+			jobs[i].SealedFor = []string{}
+		}
+	}
+}
+
+// unsealedWhy says why no machine holding j's sealed secrets can ever run
+// it, or "" when one can. j.SealedFor is set (sealedForLocked).
+func unsealedWhy(machines []model.Machine, j model.Job, kept bool) string {
+	if j.SealedFor == nil {
+		return ""
+	}
+	if !kept {
+		return fmt.Sprintf("secret %s missing after coordinator restart; resubmit", strings.Join(j.SecretNames, ", "))
+	}
+	var holders, others []model.Machine
+	for _, m := range machines {
+		switch {
+		case m.EphemeralJob != "":
+		case slices.Contains(j.SealedFor, m.Name):
+			holders = append(holders, m)
+		default:
+			others = append(others, m)
+		}
+	}
+	if len(holders)+len(others) == 0 {
+		return "" // no machine known yet: nothing to judge by
+	}
+	if len(holders) > 0 && RefuseImpossible(holders, j) == "" {
+		return "" // one of them can run it, now or once it has room
+	}
+	// Name the machines it could run on but has no box for.
+	var could []string
+	for _, m := range others {
+		if RefuseImpossible([]model.Machine{m}, j) == "" {
+			could = append(could, m.Name)
+		}
+	}
+	if len(could) == 0 {
+		if len(holders) == 0 {
+			return fmt.Sprintf("secret %s was sealed for no machine in the fleet; resubmit", strings.Join(j.SecretNames, ", "))
+		}
+		return RefuseImpossible(holders, j)
+	}
+	return sched.UnsealedFor(joinAnd(could))
+}
+
+// failUnplaceableLocked ends queued job j, which no machine holding its
+// secrets can ever run, saying why in its log and its reason.
+func (c *Coordinator) failUnplaceableLocked(j model.Job, why string) {
+	j.SealedFor = nil
+	j.State = model.StateFailed
+	j.ExitCode = 1
+	j.Reason = why
+	j.EndedAt = time.Now()
+	if j.LogPath != "" {
+		if f, err := os.OpenFile(j.LogPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600); err == nil {
+			_, _ = fmt.Fprintln(f, "takt:", why)
+			_ = f.Close()
+		}
+	}
+	_ = c.store.SaveJob(j)
+	fmt.Fprintf(os.Stderr, "takt: job %s failed: %s\n", j.ID, why)
+	c.notifyWaitersLocked(j)
+}
+
+// joinAnd words names as "a", "a and b", "a, b and c".
+func joinAnd(names []string) string {
+	if len(names) <= 1 {
+		return strings.Join(names, "")
+	}
+	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
 }
 
 // writeSealedLocked writes a job's sealed boxes to its file, atomically.
