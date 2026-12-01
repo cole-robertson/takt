@@ -87,6 +87,7 @@ func runJoin(args []string) int {
 	token := fs.String("token", "", "Join token from takt join-command")
 	pin := fs.String("pin", "", "Coordinator key pin, sha256//…")
 	name := fs.String("name", defaultMachineName(), "This machine's name in Takt")
+	noAgents := fs.Bool("no-agents", false, "Don't install Takt's skill and MCP server for this machine's coding agents")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -108,6 +109,9 @@ func runJoin(args []string) int {
 	if err := Join(cfg); err != nil {
 		fmt.Fprintln(os.Stderr, "takt worker join:", err)
 		return 1
+	}
+	if !*noAgents {
+		TeachAgents(os.Stdout)
 	}
 	if hint := ContainersSetupHint(); hint != "" {
 		fmt.Println(hint)
@@ -254,6 +258,9 @@ func runServe() int {
 		return 0 // the service starts the new build
 	}
 	serveOS(exe, ctx.Done())
+	if home, err := os.UserHomeDir(); err == nil {
+		install.RefreshSkills(home) // an update brings its own skill
+	}
 	if runtime.GOOS == "linux" {
 		// A machine that joined before joining wrote the slices, or whose
 		// slices changed in this build, gets them now.
@@ -485,6 +492,8 @@ func removeWorkerFiles(ctx context.Context, home, exe string) (notes []string) {
 		return []string{"the coordinator runs here, so its files and Takt's slices stay"}
 	}
 	notes = append(notes, removeTaktDocker(ctx)...)
+	_, agentNotes := install.RemoveAgents(home)
+	notes = append(notes, agentNotes...)
 	notes = append(notes, install.RemoveOwnDirs()...)
 	if runtime.GOOS == "linux" {
 		for _, u := range install.SliceUnits(home) {
@@ -561,4 +570,30 @@ func collectArtifacts(repoID, jobID, workDir string, patterns []string, out io.W
 		return err
 	}
 	return gz.Close()
+}
+
+// TeachAgents installs Takt's skill and MCP server for the coding agents
+// on this machine, and says which got them.
+func TeachAgents(out io.Writer) install.AgentSetup {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return install.AgentSetup{}
+	}
+	exe, _ := os.Executable()
+	if real, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = real
+	}
+	if dir, base := filepath.Split(exe); strings.EqualFold(base, "takt-worker.exe") {
+		exe = filepath.Join(dir, "takt.exe") // the windowless build runs the tasks; agents run takt.exe
+	}
+	res, err := install.SetupAgents(home, exe)
+	if err != nil {
+		fmt.Fprintf(out, "takt: couldn't teach the coding agents here: %v\n", err)
+		return res
+	}
+	fmt.Fprintf(out, "takt: coding agents: %s\n", res.Summary())
+	for _, n := range res.Notes {
+		fmt.Fprintf(out, "takt: %s\n", n)
+	}
+	return res
 }

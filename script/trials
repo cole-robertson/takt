@@ -212,6 +212,16 @@ esac
 background release-server "$SERVE" "$TRIAL/dist" "127.0.0.1:$PORT"
 waitfor 10 curl -fsS "http://127.0.0.1:$PORT/install.sh" || rec serve FAIL 0 "the release server didn't start"
 
+# Coding agents for the installer to find: Claude Code by its folder, and
+# a codex CLI (a fake that keeps its MCP servers as files).
+if [ "$OS" != windows ]; then
+  mkdir -p "$HOME/.claude" "$TRIAL/agents-bin" "$TRIAL/agents-state"
+  printf '#!/bin/sh\ncase "$2" in get) [ -f "%s/$3" ] ;; add) echo "$*" >"%s/$3" ;; remove) rm "%s/$3" ;; esac\n' \
+    "$TRIAL/agents-state" "$TRIAL/agents-state" "$TRIAL/agents-state" >"$TRIAL/agents-bin/codex"
+  chmod +x "$TRIAL/agents-bin/codex"
+  PATH="$TRIAL/agents-bin:$PATH"; export PATH
+fi
+
 # 2. Install and start a fleet, in one command, as an agent would:
 # curl -fsSL https://takt.now/install | sh -s -- --coordinator --yes
 install() { curl -fsSL "http://127.0.0.1:$PORT/install.sh" | TAKT_RELEASE_URL="http://127.0.0.1:$PORT" sh -s -- --coordinator --yes; }
@@ -234,6 +244,13 @@ if [ "$OS" != windows ] && ! coordinator_up && printf '%s\n' "$SETUP_OUT" | grep
   SETUP_OUT=$OUT
 fi
 if waitfor 30 coordinator_up; then rec coordinator-up ok 0 ""; else rec coordinator-up FAIL 0 "takt status can't reach the coordinator"; fi
+if [ "$OS" != windows ]; then
+  miss=""
+  for p in "$HOME/.claude/skills/takt/SKILL.md" "$HOME/.codex/skills/takt/SKILL.md" "$HOME/.agents/skills/takt/SKILL.md"; do [ -f "$p" ] || miss="$miss $p"; done
+  grep -q "add takt -- .*takt mcp" "$TRIAL/agents-state/takt" 2>/dev/null || miss="$miss codex-mcp"
+  printf '%s\n' "$SETUP_OUT" | grep -q 'Agents: .*Claude Code (skill)' || miss="$miss summary"
+  [ -z "$miss" ] && rec agents ok 0 "" || rec agents FAIL 0 "missing:$miss"
+fi
 if [ "$OS" != windows ] && printf '%s\n' "$SETUP_OUT" | grep -q 'takt worker serve'; then
   background worker takt worker serve
 fi
@@ -305,6 +322,7 @@ expect "Choose" { send "\$pick\r" }
 expect "name in the fleet" { send "third\r" }
 expect "Run the fleet's jobs" { send "\r" }
 expect "use this machine yourself" { send "n\r" }
+expect "Teach your coding agents" { send "\r" }
 expect -re {code: ([A-Z0-9]{3}-[A-Z0-9]{3})} { set code \$expect_out(1,string) }
 exec env HOME=$HOME $BIN/takt approve \$code
 expect "Takt is set up on third"
@@ -378,6 +396,7 @@ done
 if [ "$OS" = windows ]; then
   for p in "$(cygpath -u "$LOCALAPPDATA")/takt" "$(cygpath -u "$APPDATA")/takt"; do [ -e "$p" ] && left="$left $p"; done
 fi
+[ -n "$TRIAL" ] && [ -f "$TRIAL/agents-state/takt" ] && left="$left codex-mcp-server"
 [ -z "$left" ] && rec leftover-files ok 0 "" || rec leftover-files FAIL 0 "$left"
 procs=""
 case $OS in

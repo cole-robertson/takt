@@ -12,16 +12,16 @@ The CLI and the MCP server work on every machine in the fleet. On the coordinato
 ## Setup and fleet
 
 ```sh
-takt setup
+takt setup [--no-agents]
 ```
 
-Sets up this machine as the coordinator: installs and starts the coordinator user service (`systemd --user` on Linux, `launchd` on macOS), sets up the protected `takt.slice` slices on Linux, installs the agent skill, and prints the MCP commands for Claude Code and Codex.
+Sets up this machine as the coordinator: installs and starts the coordinator user service (`systemd --user` on Linux, `launchd` on macOS), sets up the protected `takt.slice` slices on Linux, and teaches the coding agents installed here to use Takt: their skill, and Takt's MCP server where their CLI or `mcp.json` takes one (see [Your coding agents](/install-and-quickstart/#4-your-coding-agents); `--no-agents` skips it). Then it joins this machine's own worker.
 
 ```sh
 takt uninstall
 ```
 
-Removes Takt from this machine: its services, files, agent skills and program on Linux and macOS; on Windows it prints the PowerShell line that does. See [Uninstall](/install-and-quickstart/#5-uninstall).
+Removes Takt from this machine: its services, files, the agent skills and MCP servers it added, and its program on Linux and macOS; on Windows it prints the PowerShell line that does. See [Uninstall](/install-and-quickstart/#5-uninstall).
 
 ```sh
 takt init
@@ -38,7 +38,7 @@ Runs the coordinator in the foreground: the Unix socket for the CLI and MCP, the
 ```sh
 takt approve [code]
 takt deny <code>
-takt join <host> [--name <name>] [--not-used] [--host <address>]
+takt join <host> [--name <name>] [--not-used] [--host <address>] [--no-agents]
 takt join-command [--windows] [--not-used] [--host <address>]
 takt remove <machine>
 ```

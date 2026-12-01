@@ -52,8 +52,10 @@ type wizard struct {
 	fleet   string // join the found fleet by this name or address
 	script  string // Windows: where to write the PowerShell the installer runs
 	answers struct {
-		jobs, autoSleep, interactive string // "on", "off" or "" to ask
+		jobs, autoSleep, interactive, agents string // "on", "off" or "" to ask
 	}
+	teach  bool   // teach this machine's coding agents (skill + MCP)
+	agents string // what they got, for the summary
 }
 
 func runWizard(args []string) {
@@ -66,11 +68,15 @@ func runWizard(args []string) {
 	jobs := fs.String("jobs", "", "on or off: run the fleet's jobs here")
 	autoSleep := fs.String("auto-sleep", "", "on or off: sleep this machine when idle")
 	interactive := fs.String("interactive", "", "on or off: someone uses this machine, keep it responsive")
+	noAgents := fs.Bool("no-agents", os.Getenv("TAKT_NO_AGENTS") == "1", "Don't install Takt's skill and MCP server for this machine's coding agents")
 	script := fs.String("script", "", "Windows: write the PowerShell that registers Takt's tasks here")
 	cont := fs.Bool("continue", false, "Windows: the second step of a new fleet, once its coordinator runs")
 	_ = fs.Parse(args)
 	w := &wizard{in: bufio.NewReader(os.Stdin), out: os.Stdout, yes: *yes, name: *name, script: *script, fleet: *fleet}
 	w.answers.jobs, w.answers.autoSleep, w.answers.interactive = *jobs, *autoSleep, *interactive
+	if *noAgents {
+		w.answers.agents = "off"
+	}
 	if *script != "" {
 		_ = os.Remove(*script)
 	}
@@ -352,7 +358,18 @@ func (w *wizard) settings(coordinatorHere bool) (jobs, autoSleep bool, interacti
 	if in != laptop || w.answers.interactive != "" {
 		interactive = &in
 	}
+	w.teach = w.yesNo("Teach your coding agents to use Takt? (skill + MCP)", true, w.answers.agents)
 	return jobs, autoSleep, interactive
+}
+
+// teachAgents installs the skill and MCP server for this machine's coding
+// agents, when the person said yes.
+func (w *wizard) teachAgents() {
+	if !w.teach {
+		w.agents = "not set up (takt setup teaches them later)"
+		return
+	}
+	w.agents = worker.TeachAgents(w.out).Summary()
 }
 
 // joinByApproval asks the coordinator in o to let this machine join, and
@@ -407,8 +424,9 @@ func (w *wizard) joinWithCode(code string) {
 		fatal(err)
 	}
 	cfg.Name = w.machineName()
+	w.teach = w.yesNo("Teach your coding agents to use Takt? (skill + MCP)", true, w.answers.agents)
 	w.join(cfg, "the coordinator")
-	w.say("\ntakt: %s is in the fleet. Its settings are on the coordinator: takt machine set %s ... there, or the dashboard's ⋯ menu.", cfg.Name, cfg.Name)
+	w.say("\ntakt: %s is in the fleet; coding agents: %s. Its settings are on the coordinator: takt machine set %s ... there, or the dashboard's ⋯ menu.", cfg.Name, w.agents, cfg.Name)
 	w.windowsWorkerTask()
 }
 
@@ -418,6 +436,7 @@ func (w *wizard) join(cfg link.WorkerConfig, coordinator string) {
 	if err := worker.Join(cfg); err != nil {
 		fatal(err)
 	}
+	w.teachAgents()
 	if hint := worker.ContainersSetupHint(); hint != "" {
 		w.say("%s", hint)
 	}
@@ -431,7 +450,7 @@ func (w *wizard) join(cfg link.WorkerConfig, coordinator string) {
 // startNewFleet makes this machine the coordinator.
 func (w *wizard) startNewFleet(stateDir string) {
 	exe, _ := os.Executable()
-	if err := install.Init(exe); err != nil {
+	if _, err := install.InitWith(exe, false); err != nil { // the agents come once the questions are answered
 		fatal(err)
 	}
 	if runtime.GOOS == "windows" {
@@ -462,6 +481,7 @@ func (w *wizard) finishNewFleet(stateDir string) {
 	if err := joinOwnWorkerAs(stateDir, name); err != nil {
 		fatal(fmt.Errorf("this machine's worker didn't join: %v (run takt setup again once the coordinator is up)", err))
 	}
+	w.teachAgents()
 	client := coord.NewClient(stateDir)
 	bg := context.Background()
 	if interactive != nil {
@@ -547,6 +567,9 @@ func (w *wizard) summary(name, coordinator string, jobs, autoSleep bool, interac
 		w.say("  Auto-sleep:   %s", onOff(autoSleep))
 	}
 	w.say("  Interactive:  %s", in)
+	if w.agents != "" {
+		w.say("  Agents:       %s", w.agents)
+	}
 	w.say("  Try it:       takt run -- echo hello")
 	w.say("────────────────────────────────────────")
 }

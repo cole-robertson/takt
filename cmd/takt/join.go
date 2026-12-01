@@ -31,6 +31,8 @@ type sshRunner struct {
 	bin  string // ssh, or TAKT_SSH (tests use a fake)
 	host string
 	tty  bool // ssh -t, for a sudo or a host key prompt on the way
+
+	noAgents bool // the install skips the coding agents there
 }
 
 // output runs cmd on the host and returns what it printed.
@@ -107,7 +109,7 @@ type joinPlan struct {
 
 // planJoin makes the commands for a host of kind osKind from the join
 // lines (the token is only in install).
-func planJoin(osKind string, lines coord.JoinLines, name string) (joinPlan, error) {
+func planJoin(osKind string, lines coord.JoinLines, name string, noAgents bool) (joinPlan, error) {
 	m := lineBase.FindStringSubmatch(lines.Sh)
 	if m == nil {
 		return joinPlan{}, errors.New("the coordinator's join line has no address in it")
@@ -119,7 +121,11 @@ func planJoin(osKind string, lines coord.JoinLines, name string) (joinPlan, erro
 			return joinPlan{}, errors.New("this coordinator has no Windows join line yet (update it)")
 		}
 		p.check = "curl.exe -fsSk --max-time 10 " + p.base + "/version"
-		p.install = `powershell -NoProfile -ExecutionPolicy Bypass -Command "` + lines.PowerShell + ` -Name ` + name + `"`
+		extra := ""
+		if noAgents {
+			extra = " -NoAgents"
+		}
+		p.install = `powershell -NoProfile -ExecutionPolicy Bypass -Command "` + lines.PowerShell + ` -Name ` + name + extra + `"`
 	default:
 		pin := ""
 		if pm := linePin.FindStringSubmatch(lines.Sh); pm != nil {
@@ -127,6 +133,9 @@ func planJoin(osKind string, lines coord.JoinLines, name string) (joinPlan, erro
 		}
 		p.check = "curl -fsSk --max-time 10 " + pin + p.base + "/version"
 		p.install = lines.Sh + " --name " + name
+		if noAgents {
+			p.install += " --no-agents"
+		}
 	}
 	return p, nil
 }
@@ -153,11 +162,12 @@ func unreachableHint(host, base string, err error) error {
 }
 
 func runJoinHost(stateDir string, args []string) {
-	const usage = "usage: takt join <host> [--name <name>] [--not-used] [--host <address>]"
+	const usage = "usage: takt join <host> [--name <name>] [--not-used] [--host <address>] [--no-agents]"
 	fs := flag.NewFlagSet("join", flag.ExitOnError)
 	name := fs.String("name", "", "The machine's name in the fleet (default: the host's short name)")
 	notUsed := fs.Bool("not-used", false, "Join it with Run jobs here off: Takt sends it no fleet job until you turn it on")
 	host := fs.String("host", "", "The coordinator address the host dials (a tailnet name, or a public or tunnel address)")
+	noAgents := fs.Bool("no-agents", false, "Don't install Takt's skill and MCP server for the coding agents there")
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, usage)
 		fmt.Fprintln(os.Stderr, "Joins another machine over SSH, with your own ssh config and keys. Without SSH: takt join-command.")
@@ -187,6 +197,7 @@ func runJoinHost(stateDir string, args []string) {
 	r := sshRunner{bin: bin, host: target, tty: stdinIsTerminal()}
 	client := coord.NewClient(stateDir)
 	ctx := context.Background()
+	r.noAgents = *noAgents
 	if err := joinHost(ctx, client, r, *name, coord.JoinOptions{NotUsed: *notUsed, Host: *host}, os.Stdout, 2*time.Minute); err != nil {
 		fatal(err)
 	}
@@ -217,7 +228,7 @@ func joinHost(ctx context.Context, client joinClient, r sshRunner, name string, 
 	if err != nil {
 		return err
 	}
-	plan, err := planJoin(kind, probe, name)
+	plan, err := planJoin(kind, probe, name, r.noAgents)
 	if err != nil {
 		return err
 	}
@@ -229,7 +240,7 @@ func joinHost(ctx context.Context, client joinClient, r sshRunner, name string, 
 	if err != nil {
 		return err
 	}
-	if plan, err = planJoin(kind, lines, name); err != nil {
+	if plan, err = planJoin(kind, lines, name, r.noAgents); err != nil {
 		return err
 	}
 	fmt.Fprintf(out, "takt: installing Takt on %s and joining it as %s…\n", r.host, name)

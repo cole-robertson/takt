@@ -11,14 +11,6 @@ import (
 //go:embed SKILL.md
 var EmbeddedSkillMarkdown string
 
-// SkillTargets maps agent names to the directory where they discover skills.
-var SkillTargets = map[string]string{
-	"agents": ".agents/skills/takt",
-	"claude": ".claude/skills/takt",
-	"codex":  ".codex/skills/takt",
-	"cursor": ".cursor/skills/takt",
-}
-
 // InstallSkill writes the embedded SKILL.md to each requested agent's skill directory
 // under homeDir (defaults to os.UserHomeDir). Passing empty or ["all"] installs to all targets.
 func InstallSkill(homeDir string, agents []string) ([]string, error) {

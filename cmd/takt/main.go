@@ -194,8 +194,8 @@ Machines:
   takt remove <machine>        Remove a machine from the fleet
 
 Fleet setup:
-  takt setup                   Make this machine the coordinator
-  takt join <host> [--name <name>] [--not-used] [--host <address>]
+  takt setup [--no-agents]     Make this machine the coordinator
+  takt join <host> [--name <name>] [--not-used] [--host <address>] [--no-agents]
                                Join another machine over SSH, in one step
   takt join-command [--windows] [--not-used] [--host <address>]
                                Print the line that joins another machine
@@ -252,6 +252,9 @@ func runServe(stateDir string, args []string) {
 		fmt.Printf("takt workers dial in on %s\n", *linkAddr)
 		// The installer's wizard finds this coordinator on the local network.
 		go c.AdvertiseOnLAN(ctx)
+		if home, err := os.UserHomeDir(); err == nil {
+			install.RefreshSkills(home) // an update brings its own skill
+		}
 	}
 	go c.CollectRegistryGarbage(ctx)
 	fmt.Printf("takt coordinator listening on %s\n", coord.SocketPath(stateDir))
@@ -301,13 +304,15 @@ func runProjectInit(args []string) {
 func runMachineSetup(args []string) {
 	fs := flag.NewFlagSet("setup", flag.ExitOnError)
 	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: takt setup")
-		fmt.Fprintln(os.Stderr, "Set up this machine as the coordinator: the coordinator service, the takt protect slices (Linux), and the agent skills.")
-		fmt.Fprintln(os.Stderr, "Other machines join with the line takt join-command prints.")
+		fmt.Fprintln(os.Stderr, "usage: takt setup [--no-agents]")
+		fmt.Fprintln(os.Stderr, "Set up this machine as the coordinator: the coordinator service, the takt protect slices (Linux), and Takt's skill and MCP server for the coding agents here.")
+		fmt.Fprintln(os.Stderr, "Other machines join with takt join <host>, or by running the installer there.")
+		fs.PrintDefaults()
 	}
+	noAgents := fs.Bool("no-agents", false, "Don't install Takt's skill and MCP server for this machine's coding agents")
 	_ = fs.Parse(args)
 	exe, _ := os.Executable()
-	if err := install.Init(exe); err != nil {
+	if _, err := install.InitWith(exe, !*noAgents); err != nil {
 		fatal(err)
 	}
 	if runtime.GOOS == "windows" {
@@ -404,6 +409,13 @@ func runUninstall(args []string) {
 	exe, _ := os.Executable()
 	if runtime.GOOS == "windows" {
 		home, _ := os.UserHomeDir()
+		gone, agentNotes := install.RemoveAgents(home) // the agents' MCP servers: takt.exe can take those back itself
+		for _, g := range gone {
+			fmt.Println("takt: removed " + g)
+		}
+		for _, n := range agentNotes {
+			fmt.Println("takt: " + n)
+		}
 		fmt.Printf("In PowerShell (not as administrator), run this to remove Takt from this machine:\n\n  %s\n\n", install.WindowsUninstallLine(os.Getenv("LOCALAPPDATA"), os.Getenv("APPDATA"), home))
 		fmt.Println("It removes Takt's Scheduled Tasks, files and Linux VM (its WSL distro). Windows features Takt's setup turned on (the Hypervisor Platform, the Virtual Machine Platform, WSL), Git for Windows and QEMU stay, as other programs may use them; turn them off in Windows Features, or uninstall them in Settings, if nothing else needs them.")
 		fmt.Println("A coordinator forgets a machine with takt remove <machine>; this one goes offline until then.")

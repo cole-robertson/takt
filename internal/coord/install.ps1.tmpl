@@ -10,7 +10,8 @@
 function Join-Takt {
   param(
     [Parameter(Mandatory = $true)][string]$Token,
-    [string]$Name = ''
+    [string]$Name = '',
+    [switch]$NoAgents
   )
   $ErrorActionPreference = 'Stop'
   $url = '[[.URL]]'
@@ -134,6 +135,7 @@ Write-Host 'takt: Windows features its setup turned on (the Hypervisor Platform,
 
     $joinArgs = @('worker', 'join', '--url', $url, '--urls', $urls, '--pin', $pin, '--token', $Token)
     if ($Name) { $joinArgs += @('--name', $Name) }
+    if ($NoAgents) { $joinArgs += @('--no-agents') }
     & $exe @joinArgs
     if ($LASTEXITCODE -ne 0) { throw "takt install: takt worker join failed (exit $LASTEXITCODE)" }
     # What this machine's jobs and VMs need: Git for Windows, QEMU, the

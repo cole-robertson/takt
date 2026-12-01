@@ -11,11 +11,16 @@ import (
 	"takt.now/takt/internal/protect"
 )
 
-// Init sets up the coordinator service and skill files, and says how to join other machines.
-func Init(binPath string) error {
+// Init sets up the coordinator service and the coding agents' skill and
+// MCP server, and says how to join other machines.
+func Init(binPath string) error { _, err := InitWith(binPath, true); return err }
+
+// InitWith is Init, teaching the coding agents only when agents is true;
+// it returns what the agents got.
+func InitWith(binPath string, agents bool) (AgentSetup, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return err
+		return AgentSetup{}, err
 	}
 	if binPath == "" {
 		binPath = filepath.Join(home, ".local", "bin", "takt")
@@ -43,20 +48,21 @@ func Init(binPath string) error {
 		fmt.Printf("Takt can't install the coordinator as a service on %s; run `takt serve`.\n", runtime.GOOS)
 	}
 
-	// 2. Install embedded agent skill for all coding agents.
-	if written, err := InstallSkill(home, []string{"all"}); err == nil {
-		for _, p := range written {
-			fmt.Printf("Installed Takt agent skill: %s\n", p)
+	// 2. Teach this machine's coding agents: the skill, and Takt's MCP
+	// server where the agent's CLI or mcp.json takes one.
+	var res AgentSetup
+	if agents {
+		if res, err = SetupAgents(home, binPath); err != nil {
+			fmt.Fprintf(os.Stderr, "warning: coding agents: %v\n", err)
+		}
+		fmt.Printf("Coding agents: %s\n", res.Summary())
+		for _, n := range res.Notes {
+			fmt.Println("  " + n)
 		}
 	}
 
-	// 3. Print MCP config snippet for detected agents.
-	fmt.Println("\nAdd Takt MCP server to your coding agents:")
-	fmt.Printf("  Claude Code: claude mcp add takt -- %s mcp\n", binPath)
-	fmt.Printf("  Codex:       codex mcp add takt -- %s mcp\n", binPath)
-
-	fmt.Println("\nJoin your other machines: run `takt join-command` and run the line it prints on each (ssh <host> '<line>' works).")
-	return nil
+	fmt.Println("\nJoin your other machines: takt join <host> over SSH, or run the installer there (curl -fsSL https://takt.now/install | sh) and approve it here.")
+	return res, nil
 }
 
 func installSystemd(home, binPath string) error {

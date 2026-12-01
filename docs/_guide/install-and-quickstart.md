@@ -33,7 +33,7 @@ The installer puts `takt` in your user's directory with no administrator (`~/.lo
 
 1. **Join or start.** It looks for a Takt fleet on your network (the coordinator advertises itself as `_takt._tcp`) and on your tailnet, and offers to join it, to start a new fleet on this machine, or to take a join code.
 2. **Approval.** Joining shows a short code, like `K7P-4QX`. Approve it on the coordinator's dashboard (a banner says "laptop wants to join") or there with `takt approve K7P-4QX`, after checking it is the code this machine shows. Nobody joins without that, and the machine pins the coordinator's key as a join line does.
-3. **This machine.** Its name, whether it runs the fleet's jobs, auto-sleep where it can be woken, and Interactive mode (on by default for laptops). It ends with a summary and the dashboard's address.
+3. **This machine.** Its name, whether it runs the fleet's jobs, auto-sleep where it can be woken, Interactive mode (on by default for laptops), and whether to teach your coding agents to use Takt (its skill and MCP server, see [Your coding agents](#4-your-coding-agents)). It ends with a summary and the dashboard's address.
 
 Starting a new fleet makes this machine the coordinator: a user service (`systemd --user` with lingering on Linux, `launchd` on macOS, a Scheduled Task on Windows), the `takt.slice` slices that keep agent sessions safe from jobs on Linux, the agent skill, and this machine's own worker. On a Mac it installs Tart. On Windows it also installs what Windows jobs and VMs need, with one administrator step it explains first (see [Windows](/machines/#a-windows-machine-of-your-own)). On Linux without a systemd user manager (a container, or WSL without systemd) it says to keep `takt serve` running yourself, then to run `takt setup` again.
 
@@ -95,37 +95,20 @@ takt status
 
 A project with no image runs its jobs `--here`, on the submitting machine in the checkout as it is, and Takt says so. Add a Dockerfile with the project's tools to run them on any machine.
 
-## 4. Connect your coding agents
+## 4. Your coding agents
 
-Takt embeds its skill (`SKILL.md`) in the binary, so your agents always get the one that matches the Takt you run.
+Every install teaches the coding agents it finds on that machine to use Takt: the installer's wizard (it asks once, yes by default), `takt join`, a join line, and `takt setup`. For each agent installed there, found by its folder or its program, it writes Takt's skill (`SKILL.md`, the one built into this Takt, so it always matches), and registers Takt's MCP server (`takt mcp`) where it can:
 
-### Claude Code
+| Agent | Skill | MCP server |
+|---|---|---|
+| Claude Code | `~/.claude/skills/takt` | `claude mcp add --scope user takt -- <takt> mcp`, when `claude` is on the PATH |
+| Codex | `~/.codex/skills/takt`, `~/.agents/skills/takt` | `codex mcp add takt -- <takt> mcp`, when `codex` is on the PATH |
+| Cursor | `~/.cursor/skills/takt` | an entry in `~/.cursor/mcp.json` |
+| Others reading `~/.agents` | `~/.agents/skills/takt` | |
 
-The repository has a Claude Code plugin at `plugins/claude-code` with the MCP server and the skill:
+It leaves an MCP server named `takt` that is there already, an update rewrites the skill with the new one, and `takt uninstall` (or `takt remove` of a joined machine) takes back exactly what it added. The summary says which agents got what. `--no-agents` skips all of it (`sh -s -- --no-agents`, `takt setup --no-agents`, `takt join <host> --no-agents`; on Windows `$env:TAKT_NO_AGENTS = '1'`).
 
-```sh
-claude --plugin-dir /path/to/takt/plugins/claude-code
-```
-
-Or install them on their own:
-
-```sh
-takt skill install --agents claude
-claude mcp add takt -- ~/.local/bin/takt mcp
-```
-
-### Codex
-
-```sh
-takt skill install --agents codex
-codex mcp add takt -- ~/.local/bin/takt mcp
-```
-
-### Cursor and other agents
-
-```sh
-takt skill install --agents claude,codex,cursor
-```
+To do it by hand, or for an agent installed later: `takt skill install --agents claude,codex,cursor` writes the skill, and the commands in the table add the server. The repository also has a Claude Code plugin at `plugins/claude-code` with both.
 
 Every MCP tool description says: *Takt queues work across your machines; it never vetoes a task.* Agents submit heavy builds and tests instead of running them in their session, or skipping them when a machine is busy.
 

@@ -10,10 +10,12 @@ URLS='[[.URLs]]'
 PIN='[[.Pin]]'
 TOKEN=''
 NAME=''
+AGENTS=''
 while [ $# -gt 0 ]; do
   case "$1" in
     --token) TOKEN="$2"; shift 2 ;;
     --name) NAME="$2"; shift 2 ;;
+    --no-agents) AGENTS=--no-agents; shift ;;
     *) echo "takt install: unknown option $1" >&2; exit 2 ;;
   esac
 done
@@ -32,6 +34,7 @@ case "$(uname -s)" in
     q() { printf "'%s'" "$(printf %s "$1" | sed "s/'/''/g")"; }
     args="-Token $(q "$TOKEN")"
     [ -n "$NAME" ] && args="$args -Name $(q "$NAME")"
+    [ -n "$AGENTS" ] && args="$args -NoAgents"
     powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "Get-Content -Raw -LiteralPath $(q "$(cygpath -w "$ps1")") | Invoke-Expression; Join-Takt $args"
     exit $?
     ;;
@@ -72,6 +75,6 @@ if [ "$os" = darwin ] && ! command -v tart >/dev/null 2>&1 && [ ! -x "$bin/tart"
 fi
 
 if [ -n "$NAME" ]; then
-  exec "$bin/takt" worker join --url "$URL" --urls "$URLS" --pin "$PIN" --token "$TOKEN" --name "$NAME"
+  exec "$bin/takt" worker join --url "$URL" --urls "$URLS" --pin "$PIN" --token "$TOKEN" --name "$NAME" $AGENTS
 fi
-exec "$bin/takt" worker join --url "$URL" --urls "$URLS" --pin "$PIN" --token "$TOKEN"
+exec "$bin/takt" worker join --url "$URL" --urls "$URLS" --pin "$PIN" --token "$TOKEN" $AGENTS

@@ -1,0 +1,292 @@
+package install
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+)
+
+// Teaching this machine's coding agents to use Takt: every install path
+// (the installer's wizard, takt join, takt setup, a join line) writes the
+// skill this build carries for each agent it finds here, and registers
+// Takt's MCP server with those whose CLI or documented config file can
+// take it. It records what it added, so an update refreshes the skill and
+// uninstalling removes exactly that and nothing the person set up.
+
+// codingAgent is an agent Takt knows: where it looks for skills, how to
+// tell it is installed here, and how to register an MCP server with it.
+type codingAgent struct {
+	key, name string
+	skill     string   // skill directory, relative to home
+	dirs      []string // config directories that say it is installed
+	bins      []string // or binaries on the PATH
+	mcpCLI    string   // its CLI that adds MCP servers ("" for none)
+	mcpAdd    func(takt string) []string
+	mcpGet    []string
+	mcpRemove []string
+	mcpJSON   string // or its documented mcp.json, relative to home
+}
+
+var codingAgents = []codingAgent{
+	{key: "claude", name: "Claude Code", skill: ".claude/skills/takt", dirs: []string{".claude"}, bins: []string{"claude"},
+		mcpCLI: "claude", mcpAdd: func(t string) []string { return []string{"mcp", "add", "--scope", "user", "takt", "--", t, "mcp"} },
+		mcpGet: []string{"mcp", "get", "takt"}, mcpRemove: []string{"mcp", "remove", "--scope", "user", "takt"}},
+	{key: "codex", name: "Codex", skill: ".codex/skills/takt", dirs: []string{".codex"}, bins: []string{"codex"},
+		mcpCLI: "codex", mcpAdd: func(t string) []string { return []string{"mcp", "add", "takt", "--", t, "mcp"} },
+		mcpGet: []string{"mcp", "get", "takt"}, mcpRemove: []string{"mcp", "remove", "takt"}},
+	{key: "cursor", name: "Cursor", skill: ".cursor/skills/takt", dirs: []string{".cursor"}, bins: []string{"cursor", "cursor-agent"},
+		mcpJSON: ".cursor/mcp.json"},
+	// The shared skills folder other agents read (Codex among them).
+	{key: "agents", name: "agents reading ~/.agents", skill: ".agents/skills/takt", dirs: []string{".agents", ".codex"}, bins: []string{"codex"}},
+}
+
+// SkillTargets maps agent names to the directory where they discover skills.
+var SkillTargets = func() map[string]string {
+	m := map[string]string{}
+	for _, a := range codingAgents {
+		m[a.key] = a.skill
+	}
+	return m
+}()
+
+// agentRecord is what Takt added for the agents here.
+type agentRecord struct {
+	Skills []string `json:"skills,omitempty"` // skill files written
+	MCP    []string `json:"mcp,omitempty"`    // agents whose MCP server Takt registered
+	Takt   string   `json:"takt,omitempty"`   // the takt they run
+}
+
+func agentRecordPath(home string) string {
+	if dir, err := os.UserConfigDir(); err == nil && home == mustHome() {
+		return filepath.Join(dir, "takt", "agents.json")
+	}
+	return filepath.Join(home, ".config", "takt", "agents.json")
+}
+
+func mustHome() string { h, _ := os.UserHomeDir(); return h }
+
+func loadAgentRecord(home string) agentRecord {
+	var r agentRecord
+	if b, err := os.ReadFile(agentRecordPath(home)); err == nil {
+		_ = json.Unmarshal(b, &r)
+	}
+	return r
+}
+
+func saveAgentRecord(home string, r agentRecord) error {
+	p := agentRecordPath(home)
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		return err
+	}
+	b, _ := json.MarshalIndent(r, "", "  ")
+	return os.WriteFile(p, b, 0o644)
+}
+
+func (a codingAgent) installed(home string) bool {
+	for _, d := range a.dirs {
+		if fi, err := os.Stat(filepath.Join(home, d)); err == nil && fi.IsDir() {
+			return true
+		}
+	}
+	for _, b := range a.bins {
+		if _, err := exec.LookPath(b); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// AgentSetup is what SetupAgents did: the agents that got the skill, and
+// those that got Takt's MCP server too.
+type AgentSetup struct {
+	Skill []string // agent names
+	MCP   []string
+	Notes []string // what didn't work, and the command that does it
+}
+
+// Summary is one line for the installer's summary screen.
+func (s AgentSetup) Summary() string {
+	if len(s.Skill) == 0 {
+		return "none found here (takt skill install adds the skill later)"
+	}
+	var parts []string
+	for _, n := range s.Skill {
+		if slices.Contains(s.MCP, n) {
+			parts = append(parts, n+" (skill + MCP)")
+		} else {
+			parts = append(parts, n+" (skill)")
+		}
+	}
+	return strings.Join(parts, ", ")
+}
+
+// SetupAgents writes the skill for every coding agent installed under home
+// and registers Takt's MCP server (takt mcp) with those that take one. It
+// can run again: it rewrites the skill, and leaves an MCP server named
+// takt that is there already.
+func SetupAgents(home, takt string) (AgentSetup, error) {
+	var out AgentSetup
+	rec := loadAgentRecord(home)
+	rec.Takt = takt
+	for _, a := range codingAgents {
+		if !a.installed(home) {
+			continue
+		}
+		dst := filepath.Join(home, a.skill, "SKILL.md")
+		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+			return out, err
+		}
+		if err := os.WriteFile(dst, []byte(EmbeddedSkillMarkdown), 0o644); err != nil {
+			return out, err
+		}
+		if !slices.Contains(rec.Skills, dst) {
+			rec.Skills = append(rec.Skills, dst)
+		}
+		out.Skill = append(out.Skill, a.name)
+		added, err := a.addMCP(home, takt)
+		switch {
+		case err != nil:
+			out.Notes = append(out.Notes, a.name+": couldn't add Takt's MCP server ("+err.Error()+")")
+		case added || slices.Contains(rec.MCP, a.key):
+			out.MCP = append(out.MCP, a.name)
+			if added && !slices.Contains(rec.MCP, a.key) {
+				rec.MCP = append(rec.MCP, a.key)
+			}
+		}
+	}
+	return out, saveAgentRecord(home, rec)
+}
+
+// addMCP registers takt mcp with a; added is false when it can't take one,
+// or has a server named takt already.
+func (a codingAgent) addMCP(home, takt string) (added bool, err error) {
+	switch {
+	case a.mcpCLI != "":
+		if _, err := exec.LookPath(a.mcpCLI); err != nil {
+			return false, nil
+		}
+		if runAgentCLI(a.mcpCLI, a.mcpGet...) == nil {
+			return false, nil // one named takt is there: the person's, or ours from before
+		}
+		if err := runAgentCLI(a.mcpCLI, a.mcpAdd(takt)...); err != nil {
+			return false, err
+		}
+		return true, nil
+	case a.mcpJSON != "":
+		return editMCPJSON(filepath.Join(home, a.mcpJSON), func(servers map[string]any) bool {
+			if _, ok := servers["takt"]; ok {
+				return false
+			}
+			servers["takt"] = map[string]any{"command": takt, "args": []string{"mcp"}}
+			return true
+		})
+	}
+	return false, nil
+}
+
+func runAgentCLI(bin string, args ...string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, bin, args...).CombinedOutput()
+	if err != nil {
+		msg := strings.TrimSpace(string(out))
+		if i := strings.IndexByte(msg, '\n'); i >= 0 {
+			msg = msg[:i]
+		}
+		if msg == "" {
+			msg = err.Error()
+		}
+		return errors.New(msg)
+	}
+	return nil
+}
+
+// editMCPJSON changes the mcpServers of an mcp.json (Cursor's format),
+// keeping everything else in it; it writes only when change says so.
+func editMCPJSON(path string, change func(servers map[string]any) bool) (bool, error) {
+	doc := map[string]any{}
+	if b, err := os.ReadFile(path); err == nil {
+		if err := json.Unmarshal(b, &doc); err != nil {
+			return false, errors.New(path + " isn't JSON Takt can read; add takt mcp there yourself")
+		}
+	} else if !os.IsNotExist(err) {
+		return false, err
+	}
+	servers, _ := doc["mcpServers"].(map[string]any)
+	if servers == nil {
+		servers = map[string]any{}
+	}
+	if !change(servers) {
+		return false, nil
+	}
+	doc["mcpServers"] = servers
+	b, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return false, err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return false, err
+	}
+	return true, os.WriteFile(path, append(b, '\n'), 0o644)
+}
+
+// RemoveAgents takes back what SetupAgents added: the skills it wrote and
+// the MCP servers it registered, never one the person added.
+func RemoveAgents(home string) (removed, notes []string) {
+	rec := loadAgentRecord(home)
+	for _, a := range codingAgents {
+		if !slices.Contains(rec.MCP, a.key) {
+			continue
+		}
+		switch {
+		case a.mcpCLI != "":
+			if _, err := exec.LookPath(a.mcpCLI); err != nil {
+				notes = append(notes, a.name+" isn't here any more to remove Takt's MCP server from")
+			} else if err := runAgentCLI(a.mcpCLI, a.mcpRemove...); err != nil {
+				notes = append(notes, a.name+": couldn't remove Takt's MCP server ("+err.Error()+"): "+a.mcpCLI+" "+strings.Join(a.mcpRemove, " "))
+			} else {
+				removed = append(removed, a.name+"'s MCP server takt")
+			}
+		case a.mcpJSON != "":
+			p := filepath.Join(home, a.mcpJSON)
+			if ok, err := editMCPJSON(p, func(s map[string]any) bool { _, had := s["takt"]; delete(s, "takt"); return had }); err != nil {
+				notes = append(notes, err.Error())
+			} else if ok {
+				removed = append(removed, p+": takt")
+			}
+		}
+	}
+	for _, f := range rec.Skills {
+		if os.Remove(f) == nil {
+			removed = append(removed, f)
+		}
+		_ = os.Remove(filepath.Dir(f))               // .../skills/takt
+		_ = os.Remove(filepath.Dir(filepath.Dir(f))) // .../skills, if it held only Takt's
+	}
+	_ = os.Remove(agentRecordPath(home))
+	return removed, notes
+}
+
+// RefreshSkills rewrites each skill SetupAgents wrote (and any Takt skill
+// in an agent's folder) with this build's, after an update; it returns
+// how many changed.
+func RefreshSkills(home string) int {
+	n := 0
+	for _, a := range codingAgents {
+		p := filepath.Join(home, a.skill, "SKILL.md")
+		b, err := os.ReadFile(p)
+		if err != nil || string(b) == EmbeddedSkillMarkdown {
+			continue
+		}
+		if os.WriteFile(p, []byte(EmbeddedSkillMarkdown), 0o644) == nil {
+			n++
+		}
+	}
+	return n
+}

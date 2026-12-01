@@ -44,6 +44,10 @@ func Uninstall(exe string, running func() bool) (removed, notes []string, err er
 		return nil, nil, fmt.Errorf("a coordinator still runs here (takt serve, started by hand): stop it, then run takt uninstall again")
 	}
 
+	agentsGone, agentNotes := RemoveAgents(home)
+	removed = append(removed, agentsGone...)
+	notes = append(notes, agentNotes...)
+
 	var gone []string
 	switch runtime.GOOS {
 	case "linux":
