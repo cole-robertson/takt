@@ -231,6 +231,8 @@ A Mac downloads its VM images by itself after joining. It shows as getting ready
 
 Windows jobs (`--feature windows`, or `runs-on: windows` in `takt.yml`) run on a Windows machine that joined the fleet, or like GitHub's hosted Windows runners: each in a fresh Windows 11 VM that is thrown away afterwards, on a worker of its own. The VMs run on Linux x86_64 machines with KVM that have [Windows VMs on](#what-a-machine-runs), at most two at a time on each. With both, a job goes to a Windows machine that is online and has room, where it starts at once; placement stays by its needs, so when none has room it runs in a VM.
 
+For Windows jobs, declare what they need in `takt.yml` under [`windows`](/takt-yml/#windows-jobs): a `setup` script (`winget install ...`) and `env`. A fresh VM has only Windows, Git and PowerShell, so a job that passes on a Windows machine with Ruby installed fails in a VM with "'bundle' is not recognized" until the project declares it. A project that declares `windows` gets its own image, and its Windows jobs run only in VMs, reproducibly; `--feature windows-native` sends one to a Windows machine instead.
+
 ```sh
 takt run --name "myapp: windows tests" --feature windows --cores 4 --mem 8G -- cargo test --workspace
 ```
@@ -257,6 +259,12 @@ A machine with Windows VMs off, one someone stopped using, and a laptop running 
 
 The image lives in Takt's cache directory, under `images/windows` (`TAKT_CACHE_DIR` moves it, with the rest of the cache), and a build needs 60 GB free there. Turning Windows VMs off deletes it.
 
+### A project's own Windows image
+
+A project whose `takt.yml` has [`windows`](/takt-yml/#windows-jobs) gets an image of its own on each KVM host, built on the first job that needs it: a VM boots from the base image, runs the project's setup step by step, shuts down, and its disk stays as an overlay of the base image (`images/windows/projects/<key>` in Takt's cache). Each of the project's jobs boots a throwaway overlay on top of it, so a job starts as fast as from the base image. The key is a hash of the setup, the env and the base image, so a new base image means a new project image too.
+
+The job that builds it waits, with "building workstation's Windows image for ruby_llm (setup step 2 of 3)" in its log; its timeout starts after. With more than one KVM host, the builder shares the image through the coordinator's registry, as it does the base image, and the other hosts download it. A setup that fails fails its job with the setup's log and an event, and isn't tried again until the setup or the base image changes. An image unused for 30 days, or made on a replaced base image, goes with the [disk policy](#disk).
+
 ### Setting up a KVM host
 
 The worker needs libvirt, QEMU and the OVMF firmware, and the user in the `kvm` group (most distros open `/dev/kvm` to logged-in users already). Until they are in, the machine shows a note with the command, for example on Arch:
@@ -282,7 +290,7 @@ The line fetches the installer from the coordinator over HTTPS, trusting only th
 The Windows builds are unsigned unless the coordinator's operator configures signing (`script/sign-windows`, which `script/deploy-local` runs). Windows Defender's behavior detection can quarantine an unsigned `takt.exe` (`Behavior:Win32/Persistence.A!ml`); the machine then goes offline and its jobs run elsewhere.
 
 - **Git for Windows** checks the jobs out. Without it the machine says "needs setup" with the fix, `winget install --id Git.Git -e --scope user`, and takes no jobs until it is there; the worker finds it without a restart.
-- **Jobs** run natively as in a VM: a checkout of the job's snapshot, the command under `cmd.exe` in a Job Object capped at the job's memory, cancelled by ending the Job Object. The machine takes Windows jobs only; a job without `--feature windows` expects a Unix shell.
+- **Jobs** run natively as in a VM: a checkout of the job's snapshot, the command under `cmd.exe` in a Job Object capped at the job's memory, cancelled by ending the Job Object, with whatever the machine has installed. The machine takes Windows jobs only (a job without `--feature windows` expects a Unix shell), and not those of a project whose `takt.yml` declares [`windows`](/takt-yml/#windows-jobs), which run in VMs from its image, unless a job asks for `--feature windows-native`.
 - **Sleep:** the machine stays awake while a job runs (a power request; the display can still turn off). Takt doesn't put Windows machines to sleep or wake them: it shows whether one could be woken (never over Wi-Fi), and only reads those settings.
 
 Windows-only software that needs real hardware attached stays outside Takt.
