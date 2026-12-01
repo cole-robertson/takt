@@ -20,7 +20,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -632,6 +631,7 @@ func jobShares(req ExecRequest) []string {
 // mounted at its own path, the job's memory cap and CPU weight, its compose
 // sidecars, and warm cache volumes.
 func runInContainer(ctx context.Context, req ExecRequest, repoRoot string, out io.Writer) ExecResult {
+	out = shareWriter(out) // the OOM watch writes to it too
 	if req.TimeoutSec > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, time.Duration(req.TimeoutSec)*time.Second)
@@ -855,34 +855,13 @@ func runInContainer(ctx context.Context, req ExecRequest, repoRoot string, out i
 		case <-runCtx.Done():
 		}
 	}()
-	// A process killed at the memory cap leaves the rest of the job running
-	// without it (test runners wait forever on a dead worker, a browser tab
-	// crashes): stop the whole job then, so it retries with more memory.
-	var oomHit atomic.Bool
-	go func() {
-		t := time.NewTicker(5 * time.Second)
-		defer t.Stop()
-		for {
-			select {
-			case <-runCtx.Done():
-				return
-			case <-t.C:
-				ictx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-				oom, err := docker(ictx, "inspect", "--format", "{{.State.OOMKilled}}", id)
-				cancel()
-				if err == nil && oom == "true" && req.MemMB > 0 {
-					oomHit.Store(true)
-					fmt.Fprintf(out, "\ntakt: a process hit the memory cap %s; stopping the job\n", formatMemCap(req.MemMB))
-					kctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-					_, _ = docker(kctx, "kill", id)
-					cancel()
-					return
-				}
-			}
-		}
-	}()
+	// The kernel may kill some of the job's processes at its cap while the
+	// rest go on: say so in its log as it happens (Docker's OOMKilled tells
+	// only of the container's own process).
+	ooms := watchOOMKills(func() string { return cgroupDirFor(id) }, req.MemMB, out)
 	runErr := dockerStream(context.Background(), out, "start", "-a", id)
 	stopKill()
+	kills := ooms.stop(readOOMKills(cgroupDirFor(id)))
 	sidecarKilled := reportSidecarOOM(name, len(sidecars) > 0, out)
 	peakMB, avgCores, peakCores := stats.stop(time.Since(start))
 
@@ -896,14 +875,8 @@ func runInContainer(ctx context.Context, req ExecRequest, repoRoot string, out i
 	f := strings.Fields(state)
 	if len(f) == 2 {
 		res.ExitCode, _ = strconv.Atoi(f[0])
-		if (f[1] == "true" || oomHit.Load()) && req.MemMB > 0 {
-			res.ExitCode = 137
-			if res.PeakMemMB < req.MemMB {
-				res.PeakMemMB = req.MemMB // the kernel only kills at the cap
-			}
-			res.FailReason = fmt.Sprintf("killed: memory cap %s reached", formatMemCap(req.MemMB))
-			fmt.Fprintf(out, "\ntakt: %s\n", res.FailReason)
-			return res
+		if f[1] == "true" && kills == 0 {
+			kills = 1 // Docker saw it; the cgroup isn't readable from here
 		}
 	} else if exitErr, ok := runErr.(*exec.ExitError); ok {
 		// The container is gone (removed under us); docker start passed on its exit code.
@@ -916,6 +889,9 @@ func runInContainer(ctx context.Context, req ExecRequest, repoRoot string, out i
 	if ctx.Err() == context.DeadlineExceeded {
 		res.ExitCode = 124
 		res.InfraError = "timeout"
+	}
+	if ctx.Err() != context.Canceled { // a stopped job's kills decide nothing
+		settleOOMKills(&res, kills, req.MemMB, out)
 	}
 	if sidecarKilled != "" && res.ExitCode != 0 && res.FailReason == "" {
 		res.FailReason = sidecarKilled
@@ -1000,11 +976,18 @@ type containerStats struct {
 	statsCmd  *exec.Cmd
 }
 
+// cgroupRoot is where the cgroup v2 tree is mounted; tests use a fake one.
+var cgroupRoot = "/sys/fs/cgroup"
+
+// cgroupDirFor is the cgroup of container id when its daemon runs on this
+// kernel, "" when there is none (yet). Under the systemd cgroup driver
+// takt-containers.slice sits in takt.slice.
 func cgroupDirFor(id string) string {
 	for _, p := range []string{
-		"/sys/fs/cgroup/system.slice/docker-" + id + ".scope",
-		"/sys/fs/cgroup/" + ContainersSlice + "/docker-" + id + ".scope",
-		"/sys/fs/cgroup/docker/" + id,
+		cgroupRoot + "/system.slice/docker-" + id + ".scope",
+		cgroupRoot + "/takt.slice/" + ContainersSlice + "/docker-" + id + ".scope",
+		cgroupRoot + "/" + ContainersSlice + "/docker-" + id + ".scope",
+		cgroupRoot + "/docker/" + id,
 	} {
 		if _, err := os.Stat(filepath.Join(p, "cpu.stat")); err == nil {
 			return p

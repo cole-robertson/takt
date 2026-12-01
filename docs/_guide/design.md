@@ -7,7 +7,7 @@ description: Takt's five concepts, how a job runs, how the scheduler places it, 
 
 # Design
 
-Takt is GitHub CI for your own machines. A job is a command that runs in an isolated image on whichever machine fits it best. Workers dial in to one coordinator, get the job, run it, stream the log back and throw the box away. The coordinator keeps its state in one SQLite database.
+Takt is the job scheduler for your coding agents. A job is a command that runs in an isolated image on whichever machine fits it best. Workers dial in to one coordinator, get the job, run it, stream the log back and throw the box away. The coordinator keeps its state in one SQLite database.
 
 ## Five concepts
 
@@ -43,7 +43,7 @@ Around that:
 - **Sizing.** A job that names no size is sized from its own history of peak memory and cores. A request no machine can ever give is clamped to the most the biggest fitting machine can give, and the job says so.
 - **Retries.** A job killed at its memory cap is retried once with more. A job lost to the infrastructure (its machine dropped, its process killed by a signal) is retried once on another machine.
 - **Waste.** A failure in a group cancels its siblings on every machine. A newer job with the same supersede key cancels the older one. An identical job already in flight is joined.
-- **Ownership.** When the agent that ran `takt run` goes away, its job is cancelled. `takt submit` jobs are detached and keep running.
+- **Ownership.** When the agent that ran `takt run` goes away, its job is cancelled. `takt run --detach` jobs keep running on their own.
 
 ## Workers and transport
 

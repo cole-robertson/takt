@@ -3,7 +3,11 @@
 package worker
 
 import (
+	"bytes"
+	"context"
+	"os"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -15,6 +19,9 @@ import (
 // so turning it off reaches the jobs that started in it. A job started in
 // Interactive mode also runs at nice 19.
 func TestScopeArgsLeaveInteractiveModeToTheJobsSlice(t *testing.T) {
+	old := systemdVersion
+	systemdVersion = func() int { return 252 }
+	defer func() { systemdVersion = old }()
 	req := ExecRequest{JobID: "j", Command: "make test", Cores: 4, MemMB: 2048, Priority: model.PriorityCheck}
 	got := scopeArgs(req, "takt-j-r1")
 	want := []string{"--user", "--scope", "--quiet", "--collect", "--slice=takt-jobs.slice", "--unit=takt-j-r1",
@@ -30,6 +37,58 @@ func TestScopeArgsLeaveInteractiveModeToTheJobsSlice(t *testing.T) {
 		"--", "nice", "-n", "19", "sh", "-c", "make test"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("Interactive scope %q", got)
+	}
+}
+
+// A process killed at the cap leaves the rest of the job running, where
+// systemd can say so (253 on): otherwise it stops the whole scope.
+func TestScopeArgsKeepAJobGoingAfterAnOOMKill(t *testing.T) {
+	old := systemdVersion
+	systemdVersion = func() int { return 262 }
+	defer func() { systemdVersion = old }()
+	got := strings.Join(scopeArgs(ExecRequest{JobID: "j", Command: "make test", Cores: 4, MemMB: 2048}, "takt-j-r1"), " ")
+	if !strings.Contains(got, "-p MemorySwapMax=2048M -p OOMPolicy=continue --") {
+		t.Fatalf("scope %q", got)
+	}
+	if got := strings.Join(scopeArgs(ExecRequest{JobID: "j", Command: "make test", Cores: 4}, "takt-j-r1"), " "); strings.Contains(got, "OOMPolicy") {
+		t.Fatalf("uncapped scope %q", got)
+	}
+	if v := parseSystemdVersion("systemd 262 (262.2-1-arch)\n+PAM +AUDIT\n"); v != 262 {
+		t.Fatalf("version %d", v)
+	}
+	if v := parseSystemdVersion("bash: systemd-run: not found"); v != 0 {
+		t.Fatalf("version %d", v)
+	}
+}
+
+// systemd-run (254 on) expands "$" in a scope's command itself; the job's
+// shell must get it as written.
+func TestScopeCommandKeepsDollarsForTheShell(t *testing.T) {
+	old := systemdVersion
+	defer func() { systemdVersion = old }()
+	systemdVersion = func() int { return 262 }
+	if got := scopeCommand(`echo ${#x} $1 $$`); got != `echo $${#x} $$1 $$$$` {
+		t.Fatalf("262: %q", got)
+	}
+	systemdVersion = func() int { return 253 }
+	if got := scopeCommand(`echo ${#x} $1 $$`); got != `echo ${#x} $1 $$` {
+		t.Fatalf("253: %q", got)
+	}
+}
+
+func TestExecPassesDollarsToTheShellUnderSystemd(t *testing.T) {
+	if !hasSystemdUser() {
+		t.Skip("jobs run in scopes only under systemd")
+	}
+	var out bytes.Buffer
+	res := Exec(context.Background(), ExecRequest{JobID: "dollar-test", WorkDir: t.TempDir(), MemMB: 256,
+		Command: `set -- one; x=abcd; echo "len=${#x} first=$1 pid=$$ home=$HOME"`}, &out)
+	if res.ExitCode != 0 {
+		t.Fatalf("got %+v: %s", res, out.String())
+	}
+	home, _ := os.UserHomeDir()
+	if !regexp.MustCompile(`len=4 first=one pid=[0-9]+ home=` + regexp.QuoteMeta(home) + `\n`).MatchString(out.String()) {
+		t.Fatalf("the shell didn't get the command as written: %q", out.String())
 	}
 }
 

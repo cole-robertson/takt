@@ -11,7 +11,7 @@ Agents only type `takt run -- <command>` (or `takt run <job>` for a job named in
 
 ## How code reaches other machines
 
-Git carries the code, as it would be committed: tracked files, their uncommitted edits, and untracked files that aren't gitignored.
+Git carries the code, as it would be committed: tracked files, their uncommitted edits, and untracked files that aren't gitignored. A shallow clone (`git clone --depth`) ships its working tree as one commit without history, and without the default branch; `git fetch --unshallow` there ships the history too.
 
 1. **Snapshot.** At submit time Takt takes `HEAD` if the tree is clean, or builds a throwaway commit with a temporary index, without touching your index, stash or working tree. It pushes the commit to a bare repository on the coordinator.
 2. **Ship.** The coordinator sends the commit to the chosen worker over the worker's own connection, into a cached repository on that machine. The checkout also gets your default branch as `origin/<branch>`, so `git diff origin/main` works in the job.

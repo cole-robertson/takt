@@ -1,6 +1,7 @@
 package install
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -47,9 +48,10 @@ func Uninstall(exe string, running func() bool) (removed, notes []string, err er
 	switch runtime.GOOS {
 	case "linux":
 		dir, _ := userUnitDir(home)
-		for _, u := range []string{"takt.service", "takt-worker.service", "takt.slice", "takt-agents.slice", "takt-jobs.slice"} {
+		for _, u := range []string{"takt.service", "takt-worker.service"} {
 			gone = append(gone, filepath.Join(dir, u))
 		}
+		gone = append(gone, SliceUnits(home)...)
 	case "darwin":
 		for _, label := range []string{"now.takt.coordinator", "now.takt.worker"} {
 			gone = append(gone, filepath.Join(home, "Library", "LaunchAgents", label+".plist"))
@@ -105,10 +107,25 @@ func RemoveOwnDirs() (notes []string) {
 	}
 	for _, d := range ownDirs(home, &notes) {
 		if err := removeTree(d); err != nil {
+			if errors.Is(err, fs.ErrPermission) {
+				notes = append(notes, fmt.Sprintf("couldn't remove %s: files a job's container made as root are in it; sudo rm -rf %s removes them", d, d))
+				continue
+			}
 			notes = append(notes, fmt.Sprintf("couldn't remove %s: %v", d, err))
 		}
 	}
 	return notes
+}
+
+// SliceUnits are the systemd user slices Takt writes on Linux (takt.slice,
+// takt-agents.slice, takt-jobs.slice), in the user's unit directory.
+func SliceUnits(home string) []string {
+	dir, _ := userUnitDir(home)
+	var out []string
+	for _, u := range []string{"takt.slice", "takt-agents.slice", "takt-jobs.slice"} {
+		out = append(out, filepath.Join(dir, u))
+	}
+	return out
 }
 
 // ownDirs are the directories that are Takt's alone: its state, its

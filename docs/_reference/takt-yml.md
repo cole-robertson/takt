@@ -46,11 +46,11 @@ jobs:
 ```sh
 takt run test                  # the test job
 takt run --mem 10G system      # flags win over takt.yml
-takt submit lint               # returns the job id at once
+takt run --detach lint         # returns the job id at once
 takt run -- bin/rails test     # any command, as always
 ```
 
-Over MCP, `submit` takes `job` instead of `command`: `{"job": "test", "work_dir": "/path/to/repo"}`.
+Over MCP, `run` takes `job` instead of `command`: `{"job": "test", "work_dir": "/path/to/repo"}`.
 
 ## Running a named job
 

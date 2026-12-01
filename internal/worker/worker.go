@@ -75,6 +75,9 @@ type ExecResult struct {
 	RunSec        float64 `json:"run_sec,omitempty"`
 	InfraError    string  `json:"infra_error,omitempty"`
 	FailReason    string  `json:"fail_reason,omitempty"`
+	// OOMKills is how many of the job's processes the kernel killed at its
+	// memory cap while the job went on (memory.events' oom_kill).
+	OOMKills int `json:"oom_kills,omitempty"`
 }
 
 // homeDiskGB is the free and total gigabytes of the disk the home
@@ -124,10 +127,14 @@ func Probe(name string, freshPower bool) model.Machine {
 	m.Docker = sp.Docker
 	m.Power = loadPower(freshPower)
 	m.Laptop = isLaptop()
+	m.Headless = nobodyAtItNow()
+	if runtime.GOOS != "linux" { // a Mac's Linux VM, a Windows machine's WSL distro
+		m.VMDisks = vmDisks()
+	}
 	m.LastSleep = loadSleepAttempt()
 	m.WindowsVMHost = probeWindowsVMHost(freshPower)
 	m.LinuxVMHost = probeLinuxVMHost(freshPower)
-	m.Readiness = readiness(m)
+	m.Readiness = append(readiness(m), vmDiskNotes(m.VMDisks)...)
 	// Offer each GPU capability only where jobs can use it: CUDA on Linux
 	// only through Docker's NVIDIA runtime (a card can move to a machine
 	// without one), Metal only inside the Mac's macOS VMs.

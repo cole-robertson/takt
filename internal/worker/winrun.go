@@ -70,7 +70,7 @@ func runWindowsRunCLI(args []string) int {
 	if rel, err := filepath.Rel(repoRoot, cwd); err == nil && rel != "." && !strings.HasPrefix(rel, "..") {
 		req.WorkSubdir = rel
 	}
-	if branch, baseSHA := gitship.DefaultBranch(repoRoot); branch != "" {
+	if branch, baseSHA := gitship.DefaultBranch(repoRoot); branch != "" && !gitship.Shallow(repoRoot) {
 		if gitship.PushSnapshot(repoRoot, req.RemoteGitURL, req.SnapshotRef+"-base", baseSHA) == nil {
 			req.BaseRef, req.BaseBranch = req.SnapshotRef+"-base", branch
 		}

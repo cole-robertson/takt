@@ -199,3 +199,68 @@ func TestSnapshotOfARepositoryWithNoCommits(t *testing.T) {
 		t.Fatalf("the snapshot touched the index: %q", out)
 	}
 }
+
+// A shallow clone (git clone --depth 1, as CI and cloud machines make)
+// couldn't be shipped: "shallow update not allowed". Its snapshot is the
+// working tree alone, which pushes to the coordinator and bundles from
+// another machine, and the same tree makes the same commit.
+func TestAShallowCloneShips(t *testing.T) {
+	tmp := t.TempDir()
+	origin := filepath.Join(tmp, "origin")
+	git := func(dir string, args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=Test", "GIT_AUTHOR_EMAIL=test@example.com",
+			"GIT_COMMITTER_NAME=Test", "GIT_COMMITTER_EMAIL=test@example.com",
+		)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v (%s)", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	_ = os.MkdirAll(origin, 0o755)
+	git(origin, "init", "-q")
+	for i, v := range []string{"v1", "v2", "v3"} {
+		_ = os.WriteFile(filepath.Join(origin, "app.txt"), []byte(v+"\n"), 0o644)
+		git(origin, "add", "app.txt")
+		git(origin, "commit", "-q", "--no-gpg-sign", "-m", "commit "+string(rune('1'+i)))
+	}
+	clone := filepath.Join(tmp, "clone")
+	git(tmp, "clone", "-q", "--depth", "1", "file://"+origin, clone)
+	if !Shallow(clone) || Shallow(origin) {
+		t.Fatal("shallow misread")
+	}
+	_ = os.WriteFile(filepath.Join(clone, "new.txt"), []byte("dirty\n"), 0o644)
+
+	sha, err := SnapshotCommit(clone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again, _ := SnapshotCommit(clone); again != sha {
+		t.Fatalf("the same tree made another commit: %s, %s", sha, again)
+	}
+	if parents := git(clone, "rev-list", "--parents", "-n", "1", sha); strings.Contains(parents, " ") {
+		t.Fatalf("the snapshot has a parent: %s", parents)
+	}
+	// On the coordinator's machine: a push into its bare repository.
+	bare := filepath.Join(tmp, "coord.git")
+	if err := PushSnapshot(clone, bare, "refs/takt/snap-1", sha); err != nil {
+		t.Fatalf("push from a shallow clone: %v", err)
+	}
+	if got := git(bare, "show", sha+":new.txt"); got != "dirty" {
+		t.Fatalf("shipped new.txt %q", got)
+	}
+	// From another machine: a bundle the coordinator takes.
+	var b strings.Builder
+	empty, err := BundleSnapshot(clone, "refs/takt/snap-2", sha, nil, &b)
+	if err != nil || empty {
+		t.Fatalf("bundle from a shallow clone: empty=%v %v", empty, err)
+	}
+	path := filepath.Join(tmp, "snap.bundle")
+	_ = os.WriteFile(path, []byte(b.String()), 0o644)
+	if err := ReceiveBundle(filepath.Join(tmp, "other.git"), path); err != nil {
+		t.Fatalf("receive: %v", err)
+	}
+}

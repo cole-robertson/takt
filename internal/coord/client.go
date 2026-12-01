@@ -305,14 +305,27 @@ func (c *Client) CancelGroup(ctx context.Context, groupID string) error {
 // JoinCommand asks the coordinator for the lines that join a machine (one
 // token for both), and the addresses it answers at. PowerShell is empty
 // from a coordinator older than Windows workers.
-func (c *Client) JoinCommand(ctx context.Context) (JoinLines, []string, error) {
+func (c *Client) JoinCommand(ctx context.Context, opts JoinOptions) (JoinLines, []string, error) {
 	var out struct {
 		Line        string   `json:"line"`
 		WindowsLine string   `json:"windows_line"`
 		Hosts       []string `json:"hosts"`
+		NotUsed     bool     `json:"not_used"`
+		Host        string   `json:"host"`
 	}
-	err := c.doJSON(ctx, "POST", "/join-command", nil, &out)
-	return JoinLines{Sh: out.Line, PowerShell: out.WindowsLine}, out.Hosts, err
+	var body any
+	if opts != (JoinOptions{}) {
+		body = opts
+	}
+	if err := c.doJSON(ctx, "POST", "/join-command", body, &out); err != nil {
+		return JoinLines{}, nil, err
+	}
+	// A coordinator from before these options ignores them, and its line
+	// would join a machine that takes fleet jobs at once: say so instead.
+	if (opts.NotUsed && !out.NotUsed) || (opts.Host != "" && out.Host != opts.Host) {
+		return JoinLines{}, nil, errors.New("this coordinator runs an older Takt that can't make that join line (--not-used, --host); update it first")
+	}
+	return JoinLines{Sh: out.Line, PowerShell: out.WindowsLine}, out.Hosts, nil
 }
 
 // JoinSelf is the worker config that joins the coordinator's own machine,
@@ -395,6 +408,39 @@ func (c *Client) CheckAgain(ctx context.Context, name string) (model.MachineStat
 
 func (c *Client) Drain(ctx context.Context) error {
 	return c.doJSON(ctx, "POST", "/drain", nil, nil)
+}
+
+// PendingPairs lists the machines asking to join.
+func (c *Client) PendingPairs(ctx context.Context) ([]PairRequest, error) {
+	var out []PairRequest
+	err := c.doJSON(ctx, "GET", "/pairs", nil, &out)
+	return out, err
+}
+
+// DecidePair approves or denies the machine asking to join with code.
+func (c *Client) DecidePair(ctx context.Context, code string, approve bool) (PairRequest, error) {
+	d := "deny"
+	if approve {
+		d = "approve"
+	}
+	var out PairRequest
+	err := c.doJSON(ctx, "POST", "/pairs/"+url.PathEscape(code)+"/"+d, nil, &out)
+	return out, err
+}
+
+// JoinCode mints a join code, the word the installer takes instead of
+// asking to join.
+func (c *Client) JoinCode(ctx context.Context, opts JoinOptions) (string, error) {
+	var out struct {
+		Code string `json:"code"`
+	}
+	err := c.doJSON(ctx, "POST", "/join-code", opts, &out)
+	return out.Code, err
+}
+
+// CancelDrain lets a drained coordinator start jobs again.
+func (c *Client) CancelDrain(ctx context.Context) error {
+	return c.doJSON(ctx, "POST", "/drain/cancel", nil, nil)
 }
 
 func (c *Client) Logs(ctx context.Context, jobID string) (string, error) {

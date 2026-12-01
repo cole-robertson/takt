@@ -141,6 +141,9 @@ func (c *Coordinator) Wake(ctx context.Context, name string) (time.Duration, err
 		return 0, nil // already awake
 	}
 	if m.Power != nil && !m.Power.Wakeable {
+		if m.Power.Fix == "" {
+			return 0, fmt.Errorf("%s can't be woken over the network: %s", name, m.Power.Reason)
+		}
 		return 0, fmt.Errorf("%s can't be woken over the network: %s. Fix: %s", name, m.Power.Reason, m.Power.Fix)
 	}
 	if m.Power == nil || m.Power.MAC == "" {
@@ -209,6 +212,9 @@ func (c *Coordinator) SetAutoSleep(name string, on bool, from string) error {
 	}
 	if on && m.Coordinator {
 		return errors.New("the coordinator's own machine never sleeps")
+	}
+	if on && m.Power != nil && m.Power.Virtual != "" {
+		return fmt.Errorf("Takt can't auto-sleep %s: %s", name, m.Power.WhyNot())
 	}
 	if on && !m.Power.Ready() {
 		return fmt.Errorf("Takt can't sleep and wake %s yet: %s", name, m.Power.WhyNot())

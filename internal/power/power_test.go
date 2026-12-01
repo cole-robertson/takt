@@ -146,3 +146,65 @@ func TestTheMacsPermanentAddressAndPlaceholders(t *testing.T) {
 		}
 	}
 }
+
+// A cloud VM's public address is often a /32, whose "broadcast" was the
+// address itself: never offer a public address or a point-to-point link as
+// where a magic packet goes, only a private LAN's broadcast.
+func TestBroadcastIsOnlyAPrivateLANs(t *testing.T) {
+	cidr := func(s string) *net.IPNet {
+		ip, n, err := net.ParseCIDR(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n.IP = ip
+		return n
+	}
+	for _, c := range []struct {
+		addrs []string
+		want  string
+	}{
+		{[]string{"192.168.1.20/24"}, "192.168.1.255"},
+		{[]string{"203.0.113.7/32"}, ""},
+		{[]string{"203.0.113.7/24"}, ""},
+		{[]string{"10.0.0.2/32"}, ""},
+		{[]string{"203.0.113.7/32", "10.10.0.5/16"}, "10.10.255.255"},
+	} {
+		var nets []*net.IPNet
+		for _, a := range c.addrs {
+			nets = append(nets, cidr(a))
+		}
+		if got := BroadcastOf(nets); got != c.want {
+			t.Errorf("%v: %q, want %q", c.addrs, got, c.want)
+		}
+	}
+}
+
+// A card that supports no Wake-on-LAN has no setting to turn on.
+func TestEthtoolSaysWhetherTheCardCanWakeAtAll(t *testing.T) {
+	if can, known := EthtoolSupportsMagic("Settings for eth0:\n\tSupports Wake-on: d\n\tWake-on: d\n"); can || !known {
+		t.Fatalf("d: can=%v known=%v", can, known)
+	}
+	if can, _ := EthtoolSupportsMagic("\tSupports Wake-on: pumbg\n\tWake-on: d\n"); !can {
+		t.Fatal("pumbg read as unable")
+	}
+	if _, known := EthtoolSupportsMagic("Settings for eth0:\n"); known {
+		t.Fatal("no Supports line read as known")
+	}
+}
+
+// A cloud VM can't be woken by Wake-on-LAN: that is all auto-sleep says,
+// with no ethtool, udev or polkit fix.
+func TestACloudVMSaysWakeOnLANCantWakeIt(t *testing.T) {
+	vm := &Info{Virtual: "kvm", Reason: CloudVMReason}
+	if got := vm.WhyNot(); got != "a cloud VM can't be woken by Wake-on-LAN" {
+		t.Fatalf("%q", got)
+	}
+	if !CPUInfoHypervisor("processor\t: 0\nflags\t\t: fpu vme hypervisor lahf_lm\n") || CPUInfoHypervisor("flags\t\t: fpu vme lahf_lm\n") {
+		t.Fatal("the hypervisor flag misread")
+	}
+	// A card that can't wake has no command to run, and says none.
+	nic := &Info{Reason: "eth0's network card can't wake the machine", CanSuspend: true}
+	if got := nic.WhyNot(); strings.Contains(got, "Fix:") {
+		t.Fatalf("%q", got)
+	}
+}

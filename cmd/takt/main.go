@@ -46,43 +46,18 @@ func main() {
 		runMachineSetup(args)
 	case "uninstall":
 		runUninstall(args)
+	case "install-wizard": // hidden: what the one-line installers run once takt is installed
+		runWizard(args)
+	case "approve", "deny":
+		runApprove(stateDir, sub, args)
 	case "config":
 		runConfig(args)
-	case "machines":
+	case "machines": // hidden: takt status lists the machines too
 		runMachines(stateDir)
 	case "capabilities":
 		runCapabilities(stateDir, args)
 	case "join-command":
-		windowsOnly := len(args) == 1 && args[0] == "--windows"
-		if len(args) > 0 && !windowsOnly {
-			fatal(fmt.Errorf("usage: takt join-command [--windows]"))
-		}
-		lines, hosts, err := coord.NewClient(stateDir).JoinCommand(context.Background())
-		if err != nil {
-			fatal(err)
-		}
-		if windowsOnly {
-			// Only the line on stdout, so it can be passed on as it is.
-			if lines.PowerShell == "" {
-				fatal(fmt.Errorf("this coordinator has no Windows join line yet (update it)"))
-			}
-			fmt.Fprintln(os.Stderr, "Run this in PowerShell on the Windows machine (from cmd or over SSH: powershell -NoProfile -Command \"<line>\"); add -Name <name> at its end to choose its name. The token works once.")
-			fmt.Println(lines.PowerShell)
-			return
-		}
-		fmt.Println("Run this on a Linux or macOS machine to join it (or: ssh <host> '<line>'). The token works once.")
-		fmt.Println()
-		fmt.Println(lines.Sh)
-		if lines.PowerShell != "" {
-			fmt.Println()
-			fmt.Println("Or on a Windows machine, in PowerShell (from cmd or over SSH: powershell -NoProfile -Command \"<line>\"), with the same token. Add -Name <name> at its end to choose the machine's name:")
-			fmt.Println()
-			fmt.Println(lines.PowerShell)
-		}
-		if len(hosts) > 1 {
-			fmt.Println()
-			fmt.Printf("If %s doesn't reach this machine from there, replace it with %s. The worker tries every address.\n", hosts[0], strings.Join(hosts[1:], " or "))
-		}
+		runJoinCommand(stateDir, args)
 	case "sleep":
 		if len(args) != 1 {
 			fatal(fmt.Errorf("usage: takt sleep <machine>"))
@@ -101,7 +76,7 @@ func main() {
 			fatal(err)
 		}
 		fmt.Printf("takt: %s is awake (%s)\n", args[0], took.Round(time.Second))
-	case "stop-using", "use-again":
+	case "stop-using", "use-again": // hidden: takt machine set <machine> --jobs off|on's old names
 		if len(args) > 1 {
 			fatal(fmt.Errorf("usage: takt %s [machine] (no machine: this one, on a joined machine)", sub))
 		}
@@ -116,11 +91,20 @@ func main() {
 		if len(args) != 1 {
 			fatal(fmt.Errorf("usage: takt remove <machine>"))
 		}
-		if err := coord.NewClient(stateDir).RemoveMachine(context.Background(), args[0]); err != nil {
+		client := coord.NewClient(stateDir)
+		machineOS := ""
+		if ms, err := client.Machines(context.Background()); err == nil {
+			for _, m := range ms {
+				if m.Name == args[0] {
+					machineOS = m.OS
+				}
+			}
+		}
+		if err := client.RemoveMachine(context.Background(), args[0]); err != nil {
 			fatal(err)
 		}
-		fmt.Printf("takt: removed %s; a joined worker uninstalls itself when it next connects\n", args[0])
-	case "submit":
+		fmt.Println(removedMachineText(args[0], machineOS))
+	case "submit": // hidden: takt run --detach's old name, which agents and scripts use
 		runSubmit(stateDir, args, false)
 	case "run":
 		runSubmit(stateDir, args, true)
@@ -133,10 +117,20 @@ func main() {
 	case "skill":
 		runSkill(args)
 	case "drain":
+		if len(args) == 1 && args[0] == "--cancel" {
+			if err := coord.NewClient(stateDir).CancelDrain(context.Background()); err != nil {
+				fatal(err)
+			}
+			fmt.Println("takt: the coordinator starts jobs again")
+			return
+		}
+		if len(args) > 0 {
+			fatal(fmt.Errorf("usage: takt drain [--cancel]"))
+		}
 		if err := coord.NewClient(stateDir).Drain(context.Background()); err != nil {
 			fatal(err)
 		}
-		fmt.Println("takt coordinator drained (0 running jobs; safe to restart)")
+		fmt.Printf("takt: drained: no job runs, and none starts until the coordinator restarts. Without a restart it starts jobs again in %s by itself; takt drain --cancel does it now\n", coord.DrainHold)
 	case "status":
 		runStatus(stateDir, args)
 	case "protect":
@@ -169,31 +163,21 @@ func main() {
 }
 
 func usage() {
-	fmt.Println(`takt: run your builds and tests on your own machines
-
-Set up:
-  takt setup                   Make this machine the coordinator
-  takt join-command [--windows]  Print the line that joins another machine
-  takt init                    Say how Takt runs this repo; write takt.yml
-  takt uninstall               Remove Takt from this machine
-  takt config migrate          Write takt.yml from this project's takt.toml
+	fmt.Println(`takt: the job scheduler for your coding agents
 
 Jobs:
-  takt run [flags] -- <cmd>    Run a command, print its log, exit with its code
+  takt run [flags] -- <cmd>    Run a command, stream its log, exit with its code
   takt run [flags] <job>       Run a job from takt.yml
-  takt submit [flags] -- <cmd> Queue a command and print its id
-  takt wait <id>               Wait for a job to finish
+  takt run --detach ...        Queue it and print its id at once
+  takt wait <id>               Wait for a job and print how it ended
   takt logs <id>               Print a job's log
   takt cancel <id>             Cancel a job
-  takt status [--json]         Show machines, running and queued jobs
+  takt status [--json]         Machines, and running and queued jobs
+  takt capabilities [--json]   What jobs can ask for, and where it runs
 
 Machines:
-  takt machines                List machines and what they still need
-  takt capabilities [--json]   What jobs can ask for, and which machines run it
-  takt sleep <machine>         Put a machine to sleep
-  takt wake <machine>          Wake a machine
-  takt stop-using [machine]    Run nothing there; its jobs go back to the queue
-  takt use-again [machine]     Run jobs there again
+  takt machine set <machine> --jobs on|off
+                               Run jobs there, or nothing (they go back to the queue)
   takt machine set <machine> --auto-sleep on|off
                                Sleep it when idle, wake it when work needs it
   takt machine set <machine> --interactive on|off
@@ -201,19 +185,30 @@ Machines:
   takt machine set <machine> --windows|--macos|--linux-vm on|off
                                Run those jobs there in VMs, or not
   takt machine check <machine> Read its power settings again
+  takt sleep <machine>         Put a machine to sleep now
+  takt wake <machine>          Wake a machine now
+  takt approve [code]          Let a machine join (no code: list those asking)
+  takt deny <code>             Turn a machine away
+  takt remove <machine>        Remove a machine from the fleet
+
+Fleet setup:
+  takt setup                   Make this machine the coordinator
+  takt join-command [--windows] [--not-used] [--host <address>]
+                               Print the line that joins another machine
+  takt init                    Say how Takt runs this repo; write takt.yml
+  takt config migrate          Write takt.yml from this project's takt.toml
   takt machine setup-interactive
                                Once, as root on Linux: containers yield too
-  takt remove <machine>        Remove a machine
-  takt drain                   Wait for running jobs before a restart
+  takt drain [--cancel]        Hold new jobs and wait for running ones, for a restart
+  takt serve                   Run the coordinator in the foreground
+  takt uninstall               Remove Takt from this machine
+  takt version                 Print Takt's version
 
 Agents:
   takt protect --self          Shield the calling agent session from jobs
   takt agent [flags] -- <cmd>  Start an agent session in a protected scope
   takt skill install|print     Install or print the agent skill
   takt mcp                     Run the MCP server on stdio
-
-  takt serve                   Run the coordinator in the foreground
-  takt version                 Print Takt's version
 
 Run takt <command> -h for its flags.`)
 }
@@ -251,6 +246,8 @@ func runServe(stateDir string, args []string) {
 			}
 		}()
 		fmt.Printf("takt workers dial in on %s\n", *linkAddr)
+		// The installer's wizard finds this coordinator on the local network.
+		go c.AdvertiseOnLAN(ctx)
 	}
 	go c.CollectRegistryGarbage(ctx)
 	fmt.Printf("takt coordinator listening on %s\n", coord.SocketPath(stateDir))
@@ -351,6 +348,11 @@ func deprecatedSubmitArgs(args []string) []string {
 			return append(out, args[i:]...)
 		}
 		switch {
+		case a == "--fail-fast" || a == "-fail-fast" || a == "--fail-fast=true" || a == "--exclusive" || a == "-exclusive":
+			// Gone flags scripts still pass: a --group now fails fast by
+			// itself, and --exclusive did nothing for a while. Dropped
+			// quietly so the scripts keep working.
+			continue
 		case a == "--kind" || a == "-kind":
 			a = "--name"
 		case strings.HasPrefix(a, "--kind=") || strings.HasPrefix(a, "-kind="):
@@ -417,6 +419,109 @@ func runUninstall(args []string) {
 	fmt.Println("takt: Takt is gone from this machine. If it was a worker of another machine's coordinator, takt remove <machine> there forgets it.")
 }
 
+// removedMachineText says what takt remove did, and what the machine's
+// worker removes and keeps when it next connects.
+func removedMachineText(name, machineOS string) string {
+	head := fmt.Sprintf("takt: removed %s. Its worker uninstalls itself when it next connects", name)
+	switch machineOS {
+	case "windows":
+		return head + ": its Scheduled Task, files, programs and Linux VM (its WSL distro). The Windows features, Git and QEMU stay, as other programs may use them."
+	case "darwin":
+		return head + ": its service, Takt's files and caches. Tart and its VM images in ~/.tart stay, the Linux VM with the images Takt built in it among them: rm -rf ~/.tart on " + name + " removes them."
+	}
+	return head + ": its service, Takt's slices, files and caches, and the containers, images and volumes Takt made in Docker. The base images Takt's builds pulled and Docker's build cache stay, as other projects may use them: docker image prune -a and docker builder prune on " + name + " remove what nothing uses."
+}
+
+// runJoinCommand prints the lines that join a machine.
+func runJoinCommand(stateDir string, args []string) {
+	const joinUsage = "usage: takt join-command [--windows] [--not-used] [--host <address>]"
+	fs := flag.NewFlagSet("join-command", flag.ExitOnError)
+	windowsOnly := fs.Bool("windows", false, "Print only the Windows (PowerShell) line, on stdout")
+	notUsed := fs.Bool("not-used", false, "Join the machine with Run jobs here off: Takt sends it no fleet job until you turn it on (takt machine set <name> --jobs on); takt run --machine <name> from the coordinator's machine tests it meanwhile")
+	host := fs.String("host", "", "Fetch the installer from this coordinator address, and have the worker try it first (a tunnel's or a tailnet's), with or without a port")
+	fs.Usage = func() {
+		fmt.Fprintln(os.Stderr, joinUsage)
+		fs.PrintDefaults()
+	}
+	_ = fs.Parse(args)
+	if fs.NArg() > 0 {
+		fatal(errors.New(joinUsage))
+	}
+	lines, hosts, err := coord.NewClient(stateDir).JoinCommand(context.Background(), coord.JoinOptions{NotUsed: *notUsed, Host: *host})
+	if err != nil {
+		fatal(err)
+	}
+	notUsedNote := "It joins with Run jobs here off: Takt sends it no fleet job until you turn that on (takt machine set <name> --jobs on, or Run jobs here in its ⋯ menu). Meanwhile takt run --machine <name> from the coordinator's machine runs a test job there."
+	if *windowsOnly {
+		// Only the line on stdout, so it can be passed on as it is.
+		if lines.PowerShell == "" {
+			fatal(fmt.Errorf("this coordinator has no Windows join line yet (update it)"))
+		}
+		fmt.Fprintln(os.Stderr, "Run this in PowerShell on the Windows machine (from cmd or over SSH: powershell -NoProfile -Command \"<line>\"); add -Name <name> at its end to choose its name. The token works once.")
+		if *notUsed {
+			fmt.Fprintln(os.Stderr, notUsedNote)
+		}
+		fmt.Println(lines.PowerShell)
+		return
+	}
+	fmt.Println("Run this on a Linux or macOS machine to join it (or: ssh <host> '<line>'); add --name <name> at its end to choose the machine's name. The token works once.")
+	fmt.Println()
+	fmt.Println(lines.Sh)
+	if lines.PowerShell != "" {
+		fmt.Println()
+		fmt.Println("Or on a Windows machine, in PowerShell (from cmd or over SSH: powershell -NoProfile -Command \"<line>\"), with the same token. Add -Name <name> at its end to choose the machine's name:")
+		fmt.Println()
+		fmt.Println(lines.PowerShell)
+	}
+	if code, err := coord.NewClient(stateDir).JoinCode(context.Background(), coord.JoinOptions{NotUsed: *notUsed, Host: *host}); err == nil && code != "" {
+		fmt.Println()
+		fmt.Println("Or install with the one-line installer there and paste this join code when it asks (it works once):")
+		fmt.Println()
+		fmt.Println(code)
+	}
+	if *notUsed {
+		fmt.Println()
+		fmt.Println(notUsedNote)
+	}
+	if len(hosts) > 1 {
+		fmt.Println()
+		fmt.Printf("If %s doesn't reach this machine from there, replace it with %s, or print the line again with --host <address>. The worker tries every address.\n", hosts[0], strings.Join(hosts[1:], " or "))
+	}
+}
+
+// runApprove lets the machine asking to join with code in (takt approve),
+// or turns it away (takt deny); with no code it lists those asking.
+func runApprove(stateDir, sub string, args []string) {
+	client := coord.NewClient(stateDir)
+	if len(args) == 0 && sub == "approve" {
+		ps, err := client.PendingPairs(context.Background())
+		if err != nil {
+			fatal(err)
+		}
+		if len(ps) == 0 {
+			fmt.Println("takt: no machine is asking to join")
+			return
+		}
+		for _, p := range ps {
+			fmt.Printf("  %s  %s (%s/%s, from %s), asked %s ago\n", p.Code, p.Machine, p.OS, p.Arch, p.From, time.Since(p.At).Round(time.Second))
+		}
+		fmt.Println("Approve one only if that machine shows the same code: takt approve <code>")
+		return
+	}
+	if len(args) != 1 {
+		fatal(fmt.Errorf("usage: takt %s <code>", sub))
+	}
+	p, err := client.DecidePair(context.Background(), args[0], sub == "approve")
+	if err != nil {
+		fatal(err)
+	}
+	if sub == "approve" {
+		fmt.Printf("takt: %s may join; its installer finishes by itself\n", p.Machine)
+	} else {
+		fmt.Printf("takt: %s may not join\n", p.Machine)
+	}
+}
+
 // coordinatorRuns says whether a coordinator answers on this machine.
 func coordinatorRuns(stateDir string) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -428,11 +533,16 @@ func coordinatorRuns(stateDir string) bool {
 // joinOwnWorker joins this machine's worker to the coordinator just set up,
 // over loopback, so this machine runs jobs like every other.
 func joinOwnWorker(stateDir string) error {
+	return joinOwnWorkerAs(stateDir, worker.DefaultMachineName())
+}
+
+// joinOwnWorkerAs is joinOwnWorker under name.
+func joinOwnWorkerAs(stateDir, name string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	client := coord.NewClient(stateDir)
 	for {
-		cfg, err := client.JoinSelf(ctx, worker.DefaultMachineName())
+		cfg, err := client.JoinSelf(ctx, name)
 		if err == nil {
 			cfg.VMsByDefault = runtime.GOOS == "windows" // its setup installs what its VMs need (setupWindows)
 			return worker.Join(cfg)
@@ -470,7 +580,7 @@ func runMachines(stateDir string) {
 }
 
 func runSubmit(stateDir string, args []string, block bool) {
-	fs := flag.NewFlagSet("submit", flag.ExitOnError)
+	fs := flag.NewFlagSet("run", flag.ExitOnError)
 	prioStr := fs.String("priority", "P1", "Priority class: P0 (urgent/ship), P1 (check, default), P2 (explore), P3 (idle)")
 	cores := fs.Int("cores", 0, "CPU cores needed; omit to auto-size from history, 1 for a new name")
 	mem := fs.String("mem", "", "RAM needed (e.g. 512M, 4G); omit to auto-size from history, 2G for a new name")
@@ -484,17 +594,19 @@ func runSubmit(stateDir string, args []string, block bool) {
 	noCache := fs.Bool("no-cache", false, "Run afresh: attach to no identical job already running, and run a project's Windows setup again even if it failed before")
 	canary := fs.String("canary", "", "Run with this staged takt build (deploy canary; never attaches to an identical job)")
 	timeoutSec := fs.Int("timeout", 3600, "Timeout in seconds")
-	// Takt's own tools (the deploy canary) run a job on one machine on
-	// purpose; agents never see this, and place by needs instead.
-	var pinMachine *string
-	if os.Getenv("TAKT_OPERATOR") == "1" {
-		pinMachine = fs.String("machine", "", "Operator only: run on this machine (Takt's own canary)")
-	}
+	detach := fs.Bool("detach", false, "Queue it and print its id at once; takt wait <id> waits for it")
+	// Testing one machine (a new one, before it takes fleet jobs; Takt's
+	// own canary) needs a job sent there by name. Everything else asks for
+	// what it needs, so the whole fleet shares the work.
+	pinMachine := fs.String("machine", "", "Run on this machine only, to test it (a machine that is not used takes it only from the coordinator's machine). Jobs otherwise say what they need, never a machine")
 	var artifacts, envSpecs stringListFlag
 	fs.Var(&envSpecs, "env", "Pass NAME or NAME=VALUE to the job (repeatable; secrets go in takt.yml)")
 	fs.Var(&artifacts, "artifact", "A path or glob to copy back after the job (repeatable)")
 	args = deprecatedSubmitArgs(args)
 	_ = fs.Parse(args)
+	if *detach {
+		block = false
+	}
 	memMB := 0
 	if *mem != "" {
 		var ok bool
@@ -543,10 +655,6 @@ func runSubmit(stateDir string, args []string, block bool) {
 			}
 		}
 	}
-	operatorPin := ""
-	if pinMachine != nil && *pinMachine != "" {
-		operatorPin = *pinMachine
-	}
 
 	commandStr := joinCommandArgs(cmdParts)
 	resolvedEnv := resolveEnvFlags(envSpecs)
@@ -557,7 +665,7 @@ func runSubmit(stateDir string, args []string, block bool) {
 		Env:          resolvedEnv,
 		Kind:         *jobName,
 		Here:         *here,
-		PinMachine:   operatorPin,
+		PinMachine:   *pinMachine,
 		Project:      project,
 		RequestedBy:  requester(),
 		Priority:     prio,
@@ -770,8 +878,8 @@ func runStatus(stateDir string, args []string) {
 	for _, m := range st.Machines {
 		label := displayMachineName(m.Machine)
 		state := machineStateLine(m.Machine)
-		fmt.Printf("  %-18s %-20s cores=%d/%d  mem_res=%dMB  mem_avail=%dMB  running=%d\n",
-			label, state, m.ReservedCores, m.Cores, m.ReservedMemMB, m.MemAvailMB, m.RunningJobs)
+		fmt.Printf("  %-18s %-20s %s/%-5s cores=%d/%d  mem_res=%dMB  mem_avail=%dMB  running=%d\n",
+			label, state, m.OS, m.Arch, m.ReservedCores, m.Cores, m.ReservedMemMB, m.MemAvailMB, m.RunningJobs)
 		for _, r := range m.Readiness {
 			line := "      · " + r.What + ": " + r.Detail
 			if r.Fix != "" {
@@ -966,14 +1074,18 @@ func runMachineSet(stateDir string, args []string) {
 		fmt.Printf("takt: %s can auto-sleep\n", displayMachineName(ms.Machine))
 		return
 	}
-	const setUsage = "usage: takt machine set <machine> --auto-sleep on|off | --interactive on|off | --jobs on|off | --windows on|off | --macos on|off | --linux-vm on|off"
+	const setUsage = "usage: takt machine set <machine> --auto-sleep on|off | --interactive on|off | --jobs on|off | --windows on|off | --macos on|off | --linux-vm on|off\n(on a joined machine, takt machine set --jobs on|off with no machine acts on that one)"
 	if len(args) < 2 || args[0] != "set" {
 		fatal(errors.New(setUsage))
 	}
-	name := args[1]
+	// No machine: this one, for --jobs on a joined machine.
+	name, rest := args[1], args[2:]
+	if strings.HasPrefix(name, "-") {
+		name, rest = "", args[1:]
+	}
 	fs := flag.NewFlagSet("machine set", flag.ExitOnError)
 	auto := fs.String("auto-sleep", "", "on or off: sleep it when idle for 30 minutes, wake it when queued work needs it")
-	jobs := fs.String("jobs", "", "on or off: run jobs here, or run nothing here (its running jobs go back to the queue); the same as use-again and stop-using")
+	jobs := fs.String("jobs", "", "on or off: run jobs here, or run nothing here (its running jobs go back to the queue)")
 	interactive := fs.String("interactive", "", "on or off: someone is using this machine, so Takt keeps 2 cores (1 on 4 or fewer) and 4 GB free and runs jobs at the lowest priority")
 	windows := fs.String("windows", "", "on or off: run Windows jobs here in VMs (x86_64: Linux with KVM, or Windows with QEMU and the Windows Hypervisor Platform; off by default). Off stops its image build and deletes its Windows image")
 	macos := fs.String("macos", "", "on or off: run macOS jobs here in VMs (a Mac; on by default)")
@@ -982,7 +1094,7 @@ func runMachineSet(stateDir string, args []string) {
 		fmt.Fprintln(os.Stderr, setUsage)
 		fs.PrintDefaults()
 	}
-	_ = fs.Parse(args[2:])
+	_ = fs.Parse(rest)
 	caps := []struct{ flag, key, label, v string }{
 		{"--windows", "windows_vms", "Windows VMs", *windows},
 		{"--macos", "macos_vms", "macOS VMs", *macos},
@@ -1001,6 +1113,9 @@ func runMachineSet(stateDir string, args []string) {
 	}
 	if !set {
 		fatal(errors.New(setUsage))
+	}
+	if name == "" && (*auto != "" || *interactive != "" || *windows != "" || *macos != "" || *linuxVM != "") {
+		fatal(errors.New("name the machine: takt machine set <machine> ..."))
 	}
 	if *auto != "" {
 		if err := coord.NewClient(stateDir).SetAutoSleep(context.Background(), name, *auto == "on"); err != nil {
@@ -1054,7 +1169,7 @@ func runStopUsing(stateDir, name string, on bool) {
 	} else if res.Requeued > 1 {
 		requeued = fmt.Sprintf("the %d jobs running there went back to the queue", res.Requeued)
 	}
-	fmt.Printf("takt: stopped using %s since %s: Takt runs nothing there and doesn't sleep or wake it; %s. takt use-again %s lets it run jobs again\n",
+	fmt.Printf("takt: stopped using %s since %s: Takt runs nothing there and doesn't sleep or wake it; %s. takt machine set %s --jobs on lets it run jobs again\n",
 		label, sched.SinceClock(m.PausedSince, time.Now()), requeued, m.Name)
 }
 

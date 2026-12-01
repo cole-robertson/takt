@@ -86,6 +86,10 @@ func ShipProject(ctx context.Context, cl *Client, machines []model.Machine, j *m
 		}
 	}
 
+	shallow := gitship.Shallow(repoRoot)
+	if shallow {
+		note(ctx, "%s is a shallow clone, so the job gets its working tree without the git history (git fetch --unshallow there ships the history too)", filepath.Base(repoRoot))
+	}
 	snapSHA, err := gitship.SnapshotCommit(repoRoot)
 	if err != nil && windows {
 		return nil, fmt.Errorf("snapshot %s for its Windows VM: %w", filepath.Base(repoRoot), err)
@@ -104,7 +108,8 @@ func ShipProject(ctx context.Context, cl *Client, machines []model.Machine, j *m
 	j.GitCommit = snapSHA
 	// The default branch goes along, so checkouts have origin/main for tools
 	// that compare against it (undercover, changed-files lint).
-	if branch, baseSHA := gitship.DefaultBranch(repoRoot); branch != "" {
+	// A shallow clone's default branch has no history to ship either.
+	if branch, baseSHA := gitship.DefaultBranch(repoRoot); branch != "" && !shallow {
 		if err := cl.PushSnapshot(ctx, repoRoot, repoID, snapRef+"-base", baseSHA); err == nil {
 			j.BaseRef, j.BaseBranch = snapRef+"-base", branch
 		}

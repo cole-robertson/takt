@@ -67,6 +67,13 @@ func removeCache(_ context.Context, path string) error {
 	return os.RemoveAll(path)
 }
 
-func tidyElsewhere(context.Context, io.Writer) tidyReport { return tidyReport{} }
+// tidyElsewhere tidies Takt's WSL distro, where this machine runs its
+// container jobs, when it runs.
+func tidyElsewhere(ctx context.Context, log io.Writer) tidyReport {
+	out, err := wslTidy(ctx)
+	return readVMTidy(out, err, log)
+}
 
 func dockerDiskShort(context.Context) bool { return false }
+
+func dockerDiskSpace(context.Context) (free, size uint64, ok bool) { return 0, 0, false }

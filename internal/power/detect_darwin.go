@@ -57,3 +57,14 @@ func Detect() *Info {
 	info.Fix = strings.Join(fixes, ", and ")
 	return info
 }
+
+// Virtual says "vm" when this Mac is a virtual machine, else "".
+func Virtual() string {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	out, _ := exec.CommandContext(ctx, "sysctl", "-n", "kern.hv_vmm_present").Output()
+	if strings.TrimSpace(string(out)) == "1" {
+		return "vm"
+	}
+	return ""
+}
