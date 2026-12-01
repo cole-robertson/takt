@@ -1349,7 +1349,10 @@ function machineCtls(m) {
   let sleep = '';
   if (!m.coordinator) {
     const auto = !m.sleep_why_not ? autoBtn(m) : '';
-    if (asleep) {
+    if (asleep && (m.wake_failures || 0) >= 3) {
+      // Takt gave up waking it: a Wake button that can't work only misleads.
+      sleep = auto;
+    } else if (asleep) {
       sleep = `<button class="wake-btn" type="button" data-wake="${esc(m.name)}" title="Wake it now with a magic packet">Wake</button>${auto}`;
     } else if (!m.sleep_why_not) {
       sleep = auto;
@@ -2742,7 +2745,9 @@ function render(st) {
     const stateTag = (st === 'getting ready' || st === 'needs setup')
       ? `<span class="warn-tag">${esc(st)}</span>`
       : st === 'asleep'
-        ? `<span class="asleep-tag">asleep since ${esc(fmtHHMM(m.asleep_since))}</span>`
+        ? ((m.wake_failures || 0) >= 3
+          ? `<span class="asleep-tag" title="It didn't come back after 3 magic packets. It takes jobs again once it connects: open its lid or press its power button.">asleep since ${esc(fmtHHMM(m.asleep_since))} · won't wake over the network</span>`
+          : `<span class="asleep-tag">asleep since ${esc(fmtHHMM(m.asleep_since))}</span>`)
         : '';
     const usedTag = (machineState(m).paused ? notUsedTag(m) : '') + vmDiskTag(m);
 
