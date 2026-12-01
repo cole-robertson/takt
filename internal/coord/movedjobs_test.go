@@ -1,6 +1,7 @@
 package coord
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -60,6 +61,7 @@ func TestLogsFollowAMovedStateDir(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.Close()
+	_ = os.WriteFile(filepath.Join(state, "logs", "moved-log.log"), []byte("moved\n"), 0o600) // moved with the state
 	c, err = New(Config{StateDir: state})
 	if err != nil {
 		t.Fatal(err)

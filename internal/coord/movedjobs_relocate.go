@@ -1,6 +1,7 @@
 package coord
 
 import (
+	"os"
 	"path/filepath"
 
 	"takt.now/takt/internal/model"
@@ -19,7 +20,14 @@ func (c *Coordinator) relocateLogs() {
 		if j.LogPath == "" || filepath.Dir(j.LogPath) == c.logsDir {
 			continue
 		}
-		j.LogPath = filepath.Join(c.logsDir, filepath.Base(j.LogPath))
+		moved := filepath.Join(c.logsDir, filepath.Base(j.LogPath))
+		if _, err := os.Stat(j.LogPath); err == nil {
+			continue // where it says (a log kept elsewhere on purpose)
+		}
+		if _, err := os.Stat(moved); err != nil {
+			continue
+		}
+		j.LogPath = moved
 		_ = c.store.SaveJob(j)
 	}
 }
