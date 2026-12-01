@@ -4,7 +4,7 @@
 #
 #   linux-debian, linux-fedora  a fresh container (Takt job, the image below)
 #   darwin                      a fresh macOS VM (--feature darwin)
-#   windows                     a fresh Windows VM (--feature windows): Git
+#   windows                     a fresh Windows VM (--feature windows-vm): Git
 #                               Bash, then PowerShell
 #
 # In each it serves the release over HTTP on 127.0.0.1, installs with the
@@ -463,7 +463,7 @@ for env in "${envs[@]}"; do
   case $env in
     linux-*) feat=() cmd="sh trial.sh $env" ;;
     darwin) feat=(--feature darwin) cmd="sh trial.sh darwin" ;;
-    windows) feat=(--feature windows) cmd="bash trial.sh windows-gitbash & powershell -NoProfile -ExecutionPolicy Bypass -File trial.ps1" ;;
+    windows) feat=(--feature windows-vm) # a fresh VM, never a Windows machine of the fleet cmd="bash trial.sh windows-gitbash & powershell -NoProfile -ExecutionPolicy Bypass -File trial.ps1" ;;
   esac
   echo "== submitting the $env trial"
   # submit: the fleet's own takt may be older than --detach (run --detach after this deploy).
