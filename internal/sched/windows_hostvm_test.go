@@ -116,3 +116,39 @@ func TestWindowsWaitNamesAHostWaitingForTheImage(t *testing.T) {
 		t.Fatalf("%q", why)
 	}
 }
+
+// A host with Windows VMs on whose image isn't ready says why, and when it
+// tries again, to a job that waits for it, rather than "missing feature
+// windows-vm"; a pull says how far it got.
+func TestAWindowsVMJobSaysWhyTheImageIsntReady(t *testing.T) {
+	now := time.Now()
+	laptop := nativeWindows("zenbook-windows")
+	on := true
+	laptop.WindowsVMs = &on
+	laptop.Readiness = []model.ReadyItem{{What: "Windows image", Detail: ImageFailed + "the test VM didn't answer over SSH; next try in 9 min"}}
+	const want = "the Windows image isn't ready on zenbook-windows: the test VM didn't answer over SSH; next try in 9 min"
+	if got := WindowsImageWhy(laptop); got != want {
+		t.Fatalf("%q", got)
+	}
+	vmJob := model.Job{Needs: model.Needs{Features: []string{"windows-vm"}}, SnapshotRef: "s", WorkDir: "/w"}
+	if r := Refuse(laptop, Usage{}, vmJob, vmJob.Needs, now); r.State != want || !r.Busy {
+		t.Fatalf("windows-vm: %+v", r)
+	}
+	declared := model.Job{Needs: model.Needs{Features: []string{"windows"}}, WindowsSetup: "x", SnapshotRef: "s", WorkDir: "/w"}
+	if r := Refuse(laptop, Usage{}, declared, declared.Needs, now); r.State != want {
+		t.Fatalf("declared: %+v", r)
+	}
+	if why, ok := WindowsWait([]model.Machine{laptop}, declared, declared.Needs.Features); !ok || why != "needs windows: "+want {
+		t.Fatalf("%q", why)
+	}
+
+	laptop.Readiness = []model.ReadyItem{{What: "Windows image", Detail: "downloading the Windows image: 3.1 of 9.3 GB", Percent: 33}}
+	if r := Refuse(laptop, Usage{}, vmJob, vmJob.Needs, now); r.State != "downloading the Windows image: 3.1 of 9.3 GB" {
+		t.Fatalf("pulling: %+v", r)
+	}
+	off := laptop
+	off.WindowsVMs = nil
+	if r := Refuse(off, Usage{}, vmJob, vmJob.Needs, now); r.State != "missing feature windows-vm" {
+		t.Fatalf("off: %+v", r)
+	}
+}

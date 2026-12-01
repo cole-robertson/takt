@@ -47,9 +47,18 @@ func qemuImgCmd(ctx context.Context, args ...string) *exec.Cmd {
 // virtio-blk (the image has its driver), discs on SATA, an e1000e NIC on
 // user-mode networking with the guest's SSH forwarded to 127.0.0.1 only, the
 // clock in UTC, no display. Hyper-V's enlightenments are KVM's: under WHPX
-// the hypervisor gives Windows its own. kernel-irqchip=off has QEMU emulate
-// the interrupt controller, which WHPX's own does not do reliably for
-// Windows guests.
+// the hypervisor gives Windows its own.
+//
+// Measured on an AMD Ryzen AI 9 HX 370 under Windows 11 Home with QEMU
+// 11.1: the interrupt controller stays WHPX's own (with kernel-irqchip=off
+// Windows hung at its boot spinner), and the CPU is QEMU's max model without
+// XSAVE, SVM and VMX. QEMU's default model lacks the SSE4.2 and POPCNT
+// Windows 11 24H2 needs, and its SVM bit made the boot loader fault ("WHPX:
+// Unexpected VP exit code 4"); with XSAVE, QEMU can't read the guest's
+// extended state back from WHPX ("failed to get xsave state"), and its
+// models with XSAVE stop the VM. Without XSAVE the guest has no AVX. The
+// virtualization extensions go as WHPX doesn't nest. Windows then answers
+// over SSH in about 40 seconds.
 func qemuArgs(d winDomain) []string {
 	cache := d.DiskCache
 	if cache == "" {
@@ -63,7 +72,8 @@ func qemuArgs(d winDomain) []string {
 		"-name", qemuOpt(d.Name),
 		"-nodefaults", "-no-user-config",
 		"-machine", "q35",
-		"-accel", "whpx,kernel-irqchip=off",
+		"-accel", "whpx",
+		"-cpu", qemuCPU,
 		"-smp", fmt.Sprintf("%d,sockets=1,cores=%d,threads=1", d.Cores, d.Cores),
 		"-m", strconv.Itoa(d.MemMB),
 		"-drive", "if=pflash,format=raw,unit=0,readonly=on,file=" + qemuOpt(d.Code),
@@ -88,6 +98,9 @@ func qemuArgs(d winDomain) []string {
 		"-display", "none",
 	)
 }
+
+// qemuCPU is the CPU model a Windows host's VMs get (see qemuArgs).
+const qemuCPU = "max,-xsave,-svm,-vmx"
 
 // qemuOpt escapes a value inside one of QEMU's comma-separated options.
 func qemuOpt(s string) string { return strings.ReplaceAll(s, ",", ",,") }
