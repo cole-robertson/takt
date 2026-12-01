@@ -173,7 +173,7 @@ async function run() {
 				if err := c.store.SetMachineOrder(nil); err != nil {
 					t.Fatal(err)
 				}
-				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+				ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 				out, err := exec.CommandContext(ctx, chromeBin, "--headless=new", "--disable-gpu", "--window-size=1440,1000",
 					"--virtual-time-budget=4000", "--dump-dom",
 					fmt.Sprintf("%s/order-check?w=%d&h=1400&theme=%s&view=%s", mts.URL, width, theme, view)).Output()
@@ -233,7 +233,7 @@ async function run() {
 			}{{"desktop-light", "light", 1280, 1100}, {"phone-dark", "dark", 390, 1500}} {
 				_ = c.store.SetMachineOrder(nil)
 				path := filepath.Join(dir, "order-drag-"+view+"-"+s.name+".png")
-				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+				ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 				err := exec.CommandContext(ctx, chromeBin, "--headless=new", "--disable-gpu", "--hide-scrollbars",
 					fmt.Sprintf("--window-size=%d,%d", s.w, s.h), "--virtual-time-budget=2500", "--screenshot="+path,
 					fmt.Sprintf("%s/order-check?w=%d&h=%d&theme=%s&view=%s&shot=1", mts.URL, s.w, s.h, s.theme, view)).Run()

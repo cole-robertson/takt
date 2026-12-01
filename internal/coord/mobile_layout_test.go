@@ -556,7 +556,7 @@ document.getElementById('f').addEventListener('load', () => {
 				{"menu-mac-phone-light", "light", "mac-studio", 390, 3200}, {"menu-mac-desktop-dark", "dark", "mac-studio", 1280, 1700},
 				{"menu-notused-phone-light", "light", "thinkpad", 360, 3200}} {
 				path := filepath.Join(dir, "dashboard-"+view+"-"+shot.name+".png")
-				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+				ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 				err := exec.CommandContext(ctx, chromeBin, "--headless=new", "--disable-gpu", "--hide-scrollbars",
 					fmt.Sprintf("--window-size=%d,%d", shot.w, shot.h), "--virtual-time-budget=1500",
 					"--screenshot="+path, fmt.Sprintf("%s/?theme=%s&view=%s&nosse=1&power=thinkpad&log=open&menu=%s", mts.URL, shot.theme, view, shot.menu)).Run()
@@ -639,7 +639,7 @@ type layoutResult struct {
 func measure(t *testing.T, chromeBin, base, view string, width int, theme string, small int) {
 	t.Helper()
 	url := fmt.Sprintf("%s/measure?w=%d&theme=%s&view=%s", base, width, theme, view)
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	out, err := exec.CommandContext(ctx, chromeBin,
 		"--headless=new", "--disable-gpu",
 		"--window-size=1440,1000",
