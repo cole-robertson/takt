@@ -160,7 +160,7 @@ Every machine runs container jobs. What else it runs is a setting of its own, in
 
 | Setting | Flag | Where | Default |
 |---|---|---|---|
-| Windows VMs | `--windows on\|off` | Linux on x86_64 with KVM | off |
+| Windows VMs | `--windows on\|off` | x86_64: Linux with KVM, or Windows with QEMU and the Windows Hypervisor Platform | off |
 | macOS VMs | `--macos on\|off` | a Mac with Apple silicon | on |
 | Linux VM for containers | `--linux-vm on\|off` | a Mac with Apple silicon | on |
 
@@ -169,7 +169,7 @@ takt machine set gpubox --windows on
 takt machine set studio --linux-vm off
 ```
 
-The menu shows the settings a machine can't have greyed, with why ("needs KVM (/dev/kvm)", "only on a Mac"). A change is logged on the coordinator with who made it, takes effect at once and lasts through restarts. A joined machine can change its own; the coordinator's machine can change any machine's.
+The menu lists only the settings a machine can have. One it can't have yet is greyed, with what is missing and what to do once on the machine, with a Copy button: a Windows machine without the Windows Hypervisor Platform shows "Can't yet: the Windows Hypervisor Platform is off" and its fix (see [Windows VMs on a Windows machine](#windows-vms-on-a-windows-machine)). `takt capabilities` says the same under `windows-vm`. A change is logged on the coordinator with who made it, takes effect at once and lasts through restarts. A joined machine can change its own; the coordinator's machine can change any machine's.
 
 - **Windows VMs off:** the machine never downloads, builds or pulls the Windows image, isn't handed the build, and gets no Windows jobs. Turning them off stops a build or download running there and deletes that machine's Windows image and downloads, without asking: a Windows job's VM still running there finishes first. The coordinator's registry keeps its copy, so turning them on again pulls it in about a minute and a half. With no machine that has them on, a Windows job waits with "needs windows: no machine has Windows VMs on".
 - **macOS VMs off:** the Mac takes no macOS jobs and downloads no macOS images. The images it already has stay; delete them with `tart delete` if you need the space.
@@ -229,7 +229,7 @@ A Mac downloads its VM images by itself after joining. It shows as getting ready
 
 ## Windows
 
-Windows jobs (`--feature windows`, or `runs-on: windows` in `takt.yml`) run on a Windows machine that joined the fleet, or like GitHub's hosted Windows runners: each in a fresh Windows 11 VM that is thrown away afterwards, on a worker of its own. The VMs run on Linux x86_64 machines with KVM that have [Windows VMs on](#what-a-machine-runs), at most two at a time on each. With both, a job goes to a Windows machine that is online and has room, where it starts at once; placement stays by its needs, so when none has room it runs in a VM.
+Windows jobs (`--feature windows`, or `runs-on: windows` in `takt.yml`) run on a Windows machine that joined the fleet, or like GitHub's hosted Windows runners: each in a fresh Windows 11 VM that is thrown away afterwards, on a worker of its own. The VMs run on x86_64 machines that have [Windows VMs on](#what-a-machine-runs), at most two at a time on each: Linux machines with KVM, and Windows machines with QEMU on the Windows Hypervisor Platform (see [Windows VMs on a Windows machine](#windows-vms-on-a-windows-machine)). With both, a job goes to a Windows machine that is online and has room, where it starts at once; placement stays by its needs, so when none has room it runs in a VM.
 
 For Windows jobs, declare what they need in `takt.yml` under [`windows`](/takt-yml/#windows-jobs): a `setup` script (`winget install ...`) and `env`. A fresh VM has only Windows, Git and PowerShell, so a job that passes on a Windows machine with Ruby installed fails in a VM with "'bundle' is not recognized" until the project declares it. A project that declares `windows` gets its own image, and its Windows jobs run only in VMs, reproducibly; `--feature windows-native` sends one to a Windows machine instead.
 
@@ -294,3 +294,22 @@ The Windows builds are unsigned unless the coordinator's operator configures sig
 - **Sleep:** the machine stays awake while a job runs (a power request; the display can still turn off). Takt doesn't put Windows machines to sleep or wake them: it shows whether one could be woken (never over Wi-Fi), and only reads those settings.
 
 Windows-only software that needs real hardware attached stays outside Takt.
+
+### Windows VMs on a Windows machine
+
+A Windows machine can run Windows VMs too, Windows 11 Home included: QEMU for Windows on the Windows Hypervisor Platform (WHPX), with no Hyper-V and no libvirt. With [Windows VMs on](#what-a-machine-runs), it runs a project's Windows jobs (those of a project whose `takt.yml` declares [`windows`](/takt-yml/#windows-jobs), and jobs asking for `--feature windows-vm`) in fresh VMs, as a KVM host does: the same image and the project's own image on it, the same ephemeral worker in each VM, the same cleanup by attempt, at most two at a time, their cores and memory counted against the machine. Its other Windows jobs still run natively, and with Windows VMs off it runs only those.
+
+It needs, once:
+
+- **Virtualization on in the firmware** (Intel VT-x or AMD-V/SVM). Most laptops have it on.
+- **The Windows Hypervisor Platform**, an optional feature of Windows. Turning it on needs an administrator once, then a restart:
+
+  ```powershell
+  Enable-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform -All
+  ```
+
+- **QEMU for Windows**: `scoop install qemu` with [Scoop](https://scoop.sh), which needs no administrator, or `winget install -e --id SoftwareFreedomConservancy.QEMU`, which asks for an administrator's approval once. The worker finds it in `C:\Program Files\qemu`, `%LOCALAPPDATA%\Programs\qemu`, Scoop's folder, MSYS2's, on the PATH, or in `TAKT_QEMU_DIR`; it uses its `qemu-img.exe` and the UEFI firmware it ships (`share\edk2-x86_64-code.fd`).
+
+The worker checks all three without an administrator (the Hypervisor Platform's own `WHvGetCapability`, and Windows' CIM for the firmware) every few minutes, and the machine's ⋯ menu and `takt capabilities` show what is missing with its fix, in the order to do it. Windows VMs can't be turned on until nothing is; `takt machine check <machine>` reads the machine again after a fix.
+
+Each VM is a QEMU process of the worker's (`qemu-system-x86_64 -accel whpx`), outside its Job Object so it outlives a worker restart, below normal priority (idle in Interactive mode): q35 with UEFI, the disk on virtio, user-mode networking with the VM's SSH forwarded to a port on 127.0.0.1, as on Linux. Its record is in `images\windows\vms` in Takt's cache, by which the worker lists, destroys and reaps its VMs by name, `takt-winvm-<job>-r<attempt>`. A Windows machine never builds the base image (the build presses keys at the install disc's prompt through libvirt): it pulls the one a KVM host built from the coordinator's registry, and says "waiting for the Windows image" while there is none. A fleet whose coordinator has no registry, or whose registry can't hold the image, runs Windows VMs on its KVM hosts only. Project images are built on the Windows machine itself, as on a KVM host.
