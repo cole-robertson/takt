@@ -4,9 +4,11 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/base64"
 	"encoding/pem"
 	"errors"
 	"math/big"
@@ -62,6 +64,21 @@ func LoadOrCreateCert(dir string) (tls.Certificate, string, error) {
 		return tls.Certificate{}, "", err
 	}
 	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key, Leaf: cert}, PinOf(cert), nil
+}
+
+// OwnPin is the pin of the coordinator key kept in dir, when there is one
+// (it makes none).
+func OwnPin(dir string) (string, bool) {
+	key, err := loadKey(filepath.Join(dir, "link-key.pem"))
+	if err != nil {
+		return "", false
+	}
+	spki, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
+	if err != nil {
+		return "", false
+	}
+	sum := sha256.Sum256(spki)
+	return "sha256//" + base64.StdEncoding.EncodeToString(sum[:]), true
 }
 
 func loadKey(path string) (*ecdsa.PrivateKey, error) {

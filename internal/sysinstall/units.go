@@ -71,6 +71,7 @@ Group=%[1]s
 %[2]sExecStart=%[3]s serve
 Restart=on-failure
 RestartSec=3
+RestartPreventExitStatus=78
 Slice=takt.slice
 
 [Install]

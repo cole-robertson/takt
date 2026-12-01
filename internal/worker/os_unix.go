@@ -148,8 +148,37 @@ func hasSystemdUser() bool {
 	if _, err := exec.LookPath("systemd-run"); err != nil {
 		return false
 	}
-	_, err := os.Stat("/run/systemd/system")
-	return err == nil
+	if _, err := os.Stat("/run/systemd/system"); err != nil {
+		return false
+	}
+	// A user manager this process can reach: a process with no login
+	// session (a job's runner in the Mac's Linux VM, run there by tart exec
+	// for a system install) has systemd but no user bus, and must not
+	// depend on one.
+	return userBusPath(os.Getenv, os.Getuid()) != ""
+}
+
+// userBusPath is the user manager's bus socket this process would use, or
+// "" when there is none.
+func userBusPath(getenv func(string) string, uid int) string {
+	var candidates []string
+	if a := getenv("DBUS_SESSION_BUS_ADDRESS"); strings.HasPrefix(a, "unix:path=") {
+		p := strings.TrimPrefix(a, "unix:path=")
+		if i := strings.IndexByte(p, ','); i >= 0 {
+			p = p[:i]
+		}
+		candidates = append(candidates, p)
+	}
+	if rt := getenv("XDG_RUNTIME_DIR"); rt != "" {
+		candidates = append(candidates, filepath.Join(rt, "bus"))
+	}
+	candidates = append(candidates, fmt.Sprintf("/run/user/%d/bus", uid))
+	for _, p := range candidates {
+		if st, err := os.Stat(p); err == nil && st.Mode()&os.ModeSocket != 0 {
+			return p
+		}
+	}
+	return ""
 }
 
 // scopeArgs are systemd-run's arguments to run req's command in a scope of

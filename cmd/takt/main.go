@@ -19,6 +19,7 @@ import (
 	"takt.now/takt/internal/coord"
 	"takt.now/takt/internal/gitship"
 	"takt.now/takt/internal/install"
+	"takt.now/takt/internal/link"
 	mcpserver "takt.now/takt/internal/mcp"
 	"takt.now/takt/internal/model"
 	"takt.now/takt/internal/paths"
@@ -235,6 +236,25 @@ Agents:
 Run takt <command> -h for its flags.`)
 }
 
+// secondCoordinator says why a coordinator must not start here: this
+// machine's worker belongs to another machine's fleet, and a coordinator
+// here would advertise itself as a fleet and run a reaper. A coordinator
+// with a state directory of its own (TAKT_STATE_DIR: a test, a staged one)
+// may.
+func secondCoordinator(stateDir string) string {
+	if stateDir != "" {
+		return ""
+	}
+	cfg, ok, _ := worker.JoinedConfig()
+	if !ok || link.IsLocalURL(cfg.URL) {
+		return ""
+	}
+	if pin, ok := link.OwnPin(coord.DefaultStateDir()); ok && pin == cfg.Pin {
+		return "" // its worker pinned this very coordinator's key: it is this machine's
+	}
+	return fmt.Sprintf("this machine's worker belongs to the fleet of %s, so it runs no coordinator of its own (it would advertise itself as a fleet and reap jobs). Run takt serve on that machine; to make this one a coordinator, leave that fleet first (takt remove %s there).", cfg.URL, cfg.Name)
+}
+
 func runServe(stateDir string, args []string) {
 	fs := flag.NewFlagSet("serve", flag.ExitOnError)
 	defaultWeb := coord.DefaultWebAddr
@@ -245,6 +265,10 @@ func runServe(stateDir string, args []string) {
 	linkAddr := fs.String("link", coord.DefaultLinkAddr, "Address workers dial in on and fetch the installer from (empty to disable)")
 	_ = fs.Parse(args)
 
+	if why := secondCoordinator(stateDir); why != "" {
+		fmt.Fprintln(os.Stderr, "takt serve: "+why)
+		os.Exit(sysinstall.ExitRemoved) // the service manager doesn't start it again
+	}
 	c, err := coord.New(coord.Config{StateDir: stateDir})
 	if err != nil {
 		fatal(err)
@@ -327,15 +351,19 @@ func runMachineSetup(args []string) {
 		fmt.Fprintln(os.Stderr, "usage: takt setup [--user] [--no-agents]")
 		fmt.Fprintln(os.Stderr, "Set up this machine as the coordinator: the coordinator service and this machine's worker, the takt protect slices (Linux), and Takt's skill and MCP server for your coding agents.")
 		fmt.Fprintln(os.Stderr, "By default Takt runs for the whole machine, from boot, as an account of its own (sudo once); --user sets it up for you alone.")
+		if w := sysinstall.WorkerOf(os.Getenv("USER")); w != "" {
+			fmt.Fprintf(os.Stderr, "This machine is a worker of %s: takt setup moves its worker to the system install and runs no coordinator here (--coordinator would).\n", w)
+		}
 		fmt.Fprintln(os.Stderr, "Other machines join with takt join <host>, or by running the installer there.")
 		fs.PrintDefaults()
 	}
 	noAgents := fs.Bool("no-agents", false, "Don't install Takt's skill and MCP server for this machine's coding agents")
 	cache := fs.String("cache", "", "For the whole machine: keep Takt's cache (images, build caches, VM images) in this folder, on a disk of your choice")
 	move := addMoveFlags(fs)
+	asCoordinator := fs.Bool("coordinator", false, "Run a coordinator here even though this machine's worker belongs to another machine's fleet (a joined machine otherwise stays a worker)")
 	_ = fs.Parse(args)
 	if !*perUser && sysinstall.Supported() == nil {
-		systemSetup(*noAgents, *cache, move, args)
+		systemSetup(*noAgents, *asCoordinator, *cache, move, args)
 		return
 	}
 	exe, _ := os.Executable()

@@ -28,6 +28,7 @@ import (
 // Options say what to install.
 type Options struct {
 	Coordinator bool              // run the coordinator here too (takt setup)
+	WorkerOnly  bool              // a worker of another machine's fleet: no coordinator here, whatever the per-user install left (WorkerOf)
 	Person      string            // who ran the installer (InvokingUser: sudo or pkexec); "" or root for none
 	Cache       string            // the cache dir to use (takt setup --cache); "" keeps the install's, or the person's own
 	CopyCache   bool              // copy the person's cache when nothing faster can (takt setup --copy-cache)

@@ -211,5 +211,33 @@ vm wizard-uninstall "$P takt uninstall --remove-account"
 vm wizard-leftovers 'for p in /etc/takt /var/lib/takt /usr/local/lib/takt /etc/systemd/system/takt-worker.service; do [ -e "$p" ] && echo "left: $p"; done; id takt 2>/dev/null && echo "left: the account"; true'
 case $OUT in *left:*) rec wizard-nothing-left FAIL 0 "$(printf '%s' "$OUT" | tr '\n' ' ' | cut -c1-140)" ;; *) rec wizard-nothing-left ok 0 "" ;; esac
 
+# 8. A worker of another machine's fleet keeps its role: a coordinator runs
+# here, in this container (the VM reaches it at 10.0.2.2), the VM joins it
+# per user, then moves to the system install: its worker only, never a
+# coordinator of its own, and one started by hand refuses.
+FLEET=$W/fleet
+mkdir -p "$FLEET"
+TAKT_STATE_DIR=$FLEET TAKT_LINK_HOSTS=10.0.2.2 "$TAKT_BIN" serve --web '' >"$W/fleet.log" 2>&1 &
+FLEET_PID=$!
+fleet() { TAKT_STATE_DIR=$FLEET "$TAKT_BIN" "$@"; }
+waitfor 30 fleet status
+line=$(fleet join-command --host 10.0.2.2 2>/dev/null | grep -m1 '^ *curl ' | sed 's/^ *//')
+if [ -n "$line" ]; then
+  vm joined-per-user "$P $line --user --name joined"
+  if waitfor 90 sh -c "TAKT_STATE_DIR=$FLEET $TAKT_BIN status | grep -E '^  joined ' | grep -vq offline"; then rec joined-online ok 0 ""; else rec joined-online FAIL 0 "joined isn't online in the other fleet"; fi
+  vm joined-setup "$P takt setup"
+  expect joined-says-worker-of "this machine is a worker of https://10.0.2.2:7743"
+  vm joined-no-coordinator 'systemctl is-active takt-worker.service; test -e /etc/systemd/system/takt.service && echo has-a-coordinator-unit; pgrep -u takt -f "takt serve" >/dev/null && echo a-coordinator-runs; true'
+  case $OUT in *has-a-coordinator-unit* | *a-coordinator-runs*) rec joined-stays-a-worker FAIL 0 "a coordinator was installed or runs" ;; *active*) rec joined-stays-a-worker ok 0 "" ;; *) rec joined-stays-a-worker FAIL 0 "the worker service isn't active" ;; esac
+  if waitfor 90 sh -c "TAKT_STATE_DIR=$FLEET $TAKT_BIN status | grep -E '^  joined ' | grep -vq offline"; then rec joined-online-after-move ok 0 ""; else rec joined-online-after-move FAIL 0 "joined isn't back in the other fleet"; fi
+  vm joined-serve-refused 'sudo -u takt env HOME=/var/lib/takt /usr/local/lib/takt/takt serve --web "" --link "127.0.0.1:7799"; echo exit=$?'
+  expect joined-serve-says-why "belongs to the fleet of https://10.0.2.2:7743"
+  expect joined-serve-exit "exit=78"
+  vm joined-uninstall "$P takt uninstall --remove-account"
+else
+  rec joined-per-user FAIL 0 "the other fleet printed no join line"
+fi
+kill "$FLEET_PID" 2>/dev/null
+
 kill "$(cat "$W/qemu.pid")" 2>/dev/null
 exit 0

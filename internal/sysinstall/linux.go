@@ -93,6 +93,16 @@ func Install(o Options) (paths.System, Result, error) {
 		res.Notes = append(res.Notes, m.notes...)
 		coordinator = coordinator || m.coordinator
 	}
+	if o.WorkerOnly && !o.Coordinator {
+		// A worker of another machine's fleet: never a coordinator here, and
+		// one an earlier move installed by mistake goes.
+		coordinator = false
+		if exists(filepath.Join(unitDir, "takt.service")) {
+			_ = systemctl("disable", "--now", "takt.service")
+			_ = os.Remove(filepath.Join(unitDir, "takt.service"))
+			res.Notes = append(res.Notes, "removed takt.service: this machine is a worker of another machine's coordinator, and runs none of its own")
+		}
+	}
 
 	for _, d := range []struct {
 		path string

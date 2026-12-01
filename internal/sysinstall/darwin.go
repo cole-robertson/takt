@@ -89,6 +89,16 @@ func Install(o Options) (paths.System, Result, error) {
 		res.Migrated, res.Notes = m.moved, append(res.Notes, m.notes...)
 		coordinator = coordinator || m.coordinator
 	}
+	if o.WorkerOnly && !o.Coordinator {
+		// A worker of another machine's fleet: never a coordinator here, and
+		// one an earlier move installed by mistake goes.
+		coordinator = false
+		if exists(DaemonPlistPath(CoordinatorLabel)) {
+			_ = exec.Command("launchctl", "bootout", "system/"+CoordinatorLabel).Run()
+			_ = os.Remove(DaemonPlistPath(CoordinatorLabel))
+			res.Notes = append(res.Notes, "removed the coordinator's LaunchDaemon: this Mac is a worker of another machine's coordinator, and runs none of its own")
+		}
+	}
 	for _, d := range []struct {
 		path string
 		mode os.FileMode

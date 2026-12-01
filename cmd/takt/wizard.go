@@ -174,7 +174,7 @@ func (w *wizard) wholeMachine(perUser, elevated bool, args []string) bool {
 // their agent skill. It returns the install's state directory.
 func (w *wizard) installSystem(coordinator bool) string {
 	exe, _ := os.Executable()
-	sys, res, err := sysinstall.Install(sysinstall.Options{Coordinator: coordinator, Person: w.person, Exe: exe, Out: w.out})
+	sys, res, err := sysinstall.Install(sysinstall.Options{Coordinator: coordinator, WorkerOnly: !coordinator, Person: w.person, Exe: exe, Out: w.out})
 	if err != nil {
 		fatal(err)
 	}
