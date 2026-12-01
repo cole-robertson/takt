@@ -120,12 +120,21 @@ func Join(cfg link.WorkerConfig) error {
 	if err := os.WriteFile(path, data, 0o600); err != nil {
 		return err
 	}
+	if !HasServiceManager() {
+		fmt.Printf("takt: %s joined %s. This machine has no systemd user manager (a container, say), so nothing starts its worker: run takt worker serve, and keep it running\n", cfg.Name, cfg.URL)
+		return nil
+	}
 	if err := installService(); err != nil {
 		return err
 	}
 	fmt.Printf("takt: %s joined %s; the worker service connects on its own from now on\n", cfg.Name, cfg.URL)
 	return nil
 }
+
+// HasServiceManager says whether Takt can install its services here: a
+// systemd user manager on Linux, launchd on a Mac. Windows' Scheduled
+// Tasks are the installer's (install.ps1), never takt.exe's.
+func HasServiceManager() bool { return runtime.GOOS != "linux" || hasSystemdUser() }
 
 // DefaultMachineName is the name a machine joins as unless told otherwise.
 func DefaultMachineName() string { return defaultMachineName() }

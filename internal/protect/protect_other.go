@@ -9,6 +9,9 @@ import (
 	"runtime"
 )
 
+// HasSystemdUser is false: there is no systemd here.
+func HasSystemdUser() bool { return false }
+
 // EnsureSlices reports how sessions are protected where there are no
 // systemd slices: jobs run in VMs with memory of their own.
 func EnsureSlices() (Result, error) {

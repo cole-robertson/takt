@@ -13,6 +13,10 @@ import (
 	"syscall"
 )
 
+// HasSystemdUser says whether this machine runs systemd, whose user
+// manager runs Takt's services and slices.
+func HasSystemdUser() bool { return hasSystemdUser() }
+
 func hasSystemdUser() bool {
 	if _, err := exec.LookPath("systemctl"); err != nil {
 		return false

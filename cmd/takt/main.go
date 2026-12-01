@@ -307,6 +307,10 @@ func runMachineSetup(args []string) {
 		setupWindows(filepath.Dir(exe))
 		return
 	}
+	if !worker.HasServiceManager() && !coordinatorRuns(coord.DefaultStateDir()) {
+		fmt.Println("\nThis machine has no systemd user manager (a container, say), so nothing starts the coordinator: run takt serve, keep it running, then run takt setup again.")
+		return
+	}
 	if err := joinOwnWorker(coord.DefaultStateDir()); err != nil {
 		fmt.Fprintf(os.Stderr, "takt: this machine's worker didn't join: %v (run takt setup again once the coordinator is up)\n", err)
 	} else if hint := worker.ContainersSetupHint(); hint != "" {
@@ -319,10 +323,7 @@ func runMachineSetup(args []string) {
 // coordinator's, then, once it runs, this machine's worker's.
 func setupWindows(dir string) {
 	stateDir := coord.DefaultStateDir()
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	_, err := coord.NewClient(stateDir).Status(ctx)
-	cancel()
-	if err != nil {
+	if !coordinatorRuns(stateDir) {
 		fmt.Printf("\nStart the coordinator at each logon: in PowerShell (not as administrator), run\n\n  %s\n\nthen run takt setup again, and this machine runs jobs too.\n", install.WindowsCoordinatorTask(dir))
 		return
 	}
@@ -331,6 +332,14 @@ func setupWindows(dir string) {
 		return
 	}
 	fmt.Printf("\nRun this machine's worker at each logon: in PowerShell (not as administrator), run\n\n  %s\n", install.WindowsWorkerTask(dir))
+}
+
+// coordinatorRuns says whether a coordinator answers on this machine.
+func coordinatorRuns(stateDir string) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	_, err := coord.NewClient(stateDir).Status(ctx)
+	return err == nil
 }
 
 // joinOwnWorker joins this machine's worker to the coordinator just set up,

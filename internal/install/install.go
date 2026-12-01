@@ -24,6 +24,11 @@ func Init(binPath string) error {
 	// 1. Install coordinator service (systemd on Linux, launchd on macOS).
 	switch runtime.GOOS {
 	case "linux":
+		if !protect.HasSystemdUser() {
+			// A container, or WSL without systemd: nothing would start a
+			// unit, so the person runs the coordinator.
+			break
+		}
 		if err := installSystemd(home, binPath); err != nil {
 			fmt.Fprintf(os.Stderr, "warning: systemd setup: %v\n", err)
 		}
