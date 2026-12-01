@@ -728,8 +728,16 @@ func runInContainer(ctx context.Context, req ExecRequest, repoRoot string, out i
 	if user.Home != "" {
 		env["HOME"] = user.Home
 	}
+	// The job's root: its checkout, or the folder that holds it and the
+	// repositories it builds against (--with), mounted whole at its own
+	// path so relative paths between them resolve.
+	jobRoot := jobRootOf(repoRoot, req)
+	for _, kv := range withEnv(req, jobRoot, hostJoin) {
+		k, v, _ := strings.Cut(kv, "=")
+		env[k] = v
+	}
 	mounts := cacheMounts(ctx, repoRoot, project, image, user.Home, env)
-	volumeMounts := imageVolumeMounts(lowerName(project), imageVolumes(ctx, image), mounts, repoRoot, req.WorkDir)
+	volumeMounts := imageVolumeMounts(lowerName(project), imageVolumes(ctx, image), mounts, jobRoot, req.WorkDir)
 	labelVolumes(ctx, lowerName(project), volumeMounts)
 	mounts = append(mounts, volumeMounts...)
 	if !user.Root {
@@ -760,7 +768,7 @@ func runInContainer(ctx context.Context, req ExecRequest, repoRoot string, out i
 		"--add-host", "host.docker.internal:host-gateway",
 		"--entrypoint=",
 		"-w", req.WorkDir,
-		"-v", repoRoot+":"+repoRoot,
+		"-v", jobRoot+":"+jobRoot,
 	)
 	if req.MemMB > 0 {
 		args = append(args, "--memory", fmt.Sprintf("%dm", req.MemMB), "--memory-swap", fmt.Sprintf("%dm", req.MemMB))
@@ -768,6 +776,11 @@ func runInContainer(ctx context.Context, req ExecRequest, repoRoot string, out i
 	// The checkout borrows the mirror's objects; the container only reads them.
 	if req.objectsDir != "" {
 		args = append(args, "-v", req.objectsDir+":"+req.objectsDir+":ro")
+	}
+	for _, o := range req.withObjects {
+		if o != "" && o != req.objectsDir {
+			args = append(args, "-v", o+":"+o+":ro")
+		}
 	}
 	for _, m := range mounts {
 		args = append(args, "--mount", m)
@@ -860,7 +873,7 @@ func runInContainer(ctx context.Context, req ExecRequest, repoRoot string, out i
 	state, _ := docker(ictx, "inspect", "--format", "{{.State.ExitCode}} {{.State.OOMKilled}}", id)
 	cancel()
 	if user.Root {
-		fixOwnership(image, repoRoot)
+		fixOwnership(image, jobRoot)
 	}
 	f := strings.Fields(state)
 	if len(f) == 2 {

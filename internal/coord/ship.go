@@ -37,6 +37,19 @@ func (c *Coordinator) shipBundle(ctx context.Context, m model.Machine, j model.J
 	if err := c.remoteFor(m).ReceiveBundle(ctx, j.RepoID, &bundleBuf); err != nil {
 		return fmt.Errorf("unbundle on %s: %w", m.Name, err)
 	}
+	// Each repository it builds against (--with) goes to its own mirror there.
+	for _, w := range j.With {
+		bundleCmd := exec.CommandContext(ctx, "git", "-c", "safe.directory=*", "-C", filepath.Join(c.stateDir, "repos", w.RepoID+".git"), "bundle", "create", "-", w.SnapshotRef)
+		var buf, errBuf bytes.Buffer
+		bundleCmd.Stdout = &buf
+		bundleCmd.Stderr = &errBuf
+		if err := bundleCmd.Run(); err != nil {
+			return fmt.Errorf("create bundle of --with %s: %w (%s)", w.Path, err, strings.TrimSpace(errBuf.String()))
+		}
+		if err := c.remoteFor(m).ReceiveBundle(ctx, w.RepoID, &buf); err != nil {
+			return fmt.Errorf("unbundle --with %s on %s: %w", w.Path, m.Name, err)
+		}
+	}
 	return nil
 }
 

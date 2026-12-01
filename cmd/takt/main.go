@@ -720,9 +720,10 @@ func runSubmit(stateDir string, args []string, block bool) {
 	// own canary) needs a job sent there by name. Everything else asks for
 	// what it needs, so the whole fleet shares the work.
 	pinMachine := fs.String("machine", "", "Run on this machine only, to test it (a machine that is not used takes it only from the coordinator's machine). Jobs otherwise say what they need, never a machine")
-	var artifacts, envSpecs stringListFlag
+	var artifacts, envSpecs, withDirs stringListFlag
 	fs.Var(&envSpecs, "env", "Pass NAME or NAME=VALUE to the job (repeatable; secrets go in takt.yml)")
 	fs.Var(&artifacts, "artifact", "A path or glob to copy back after the job (repeatable)")
+	fs.Var(&withDirs, "with", "Another local git repository the job builds against, uncommitted changes included, checked out beside the job's own where it sits relative to it here (repeatable; e.g. --with ../lib)")
 	args = deprecatedSubmitArgs(args)
 	_ = fs.Parse(args)
 	if *detach {
@@ -796,6 +797,7 @@ func runSubmit(stateDir string, args []string, block bool) {
 		NoCache:      *noCache,
 		TimeoutSec:   *timeoutSec,
 		Artifacts:    artifacts,
+		WithDirs:     withDirs, // relative ones are from WorkDir
 		Detached:     !block,
 		SubmitterPID: os.Getpid(),
 		Needs: model.Needs{

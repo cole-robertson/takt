@@ -601,6 +601,9 @@ func (c *Coordinator) Submit(j model.Job) (model.Job, error) {
 	if !j.Here && j.SnapshotRef == "" && j.WorkDir != "" {
 		j.Here = true
 	}
+	if err := checkWith(&j); err != nil {
+		return j, err
+	}
 	if err := placeByNeeds(&j, c.selfName()); err != nil {
 		return j, err
 	}
@@ -941,6 +944,8 @@ func (c *Coordinator) runJob(j model.Job, m model.Machine) {
 		SnapshotRef:   j.SnapshotRef,
 		BaseRef:       j.BaseRef,
 		BaseBranch:    j.BaseBranch,
+		With:          j.With,
+		RepoPath:      j.RepoPath,
 		PrepareCmd:    j.PrepareCmd,
 		WindowsSetup:  j.WindowsSetup,
 		WindowsEnv:    j.WindowsEnv,

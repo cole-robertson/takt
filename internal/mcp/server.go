@@ -35,6 +35,7 @@ type SubmitInput struct {
 	TimeoutSec   int      `json:"timeout_sec,omitempty" jsonschema:"Hard timeout in seconds"`
 	Env          []string `json:"env,omitempty" jsonschema:"Plain environment variables (NAME or NAME=VALUE) to forward; secrets stay in [secrets]"`
 	Artifacts    []string `json:"artifacts,omitempty" jsonschema:"Output artifact paths or globs to copy back to work_dir after completion"`
+	With         []string `json:"with,omitempty" jsonschema:"Other local git repositories the job builds against (paths relative to work_dir, or absolute), uncommitted changes included: each is checked out beside the job's own where it sits relative to it here, so relative paths between them (a Cargo [patch] path) resolve"`
 }
 
 type WaitInput struct {

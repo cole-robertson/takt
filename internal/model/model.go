@@ -674,16 +674,26 @@ func (m Machine) TotalGPUMemMB(features ...string) int {
 
 // Job is a single unit of work submitted by an agent or CLI.
 type Job struct {
-	ID            string            `json:"id"`
-	Command       string            `json:"command"`
-	WorkDir       string            `json:"work_dir,omitempty"`
-	WorkSubdir    string            `json:"work_subdir,omitempty"` // Relative subdir inside shipped repo snapshot
-	Env           []string          `json:"env,omitempty"`         // Explicit plain K=V pairs from --env (secrets stay in [secrets])
-	GitCommit     string            `json:"git_commit,omitempty"`
-	RepoID        string            `json:"repo_id,omitempty"`
-	SnapshotRef   string            `json:"snapshot_ref,omitempty"`
-	BaseRef       string            `json:"base_ref,omitempty"`      // the default branch's commit, shipped beside the snapshot
-	BaseBranch    string            `json:"base_branch,omitempty"`   // its name, e.g. main: checkouts get origin/<it>
+	ID          string   `json:"id"`
+	Command     string   `json:"command"`
+	WorkDir     string   `json:"work_dir,omitempty"`
+	WorkSubdir  string   `json:"work_subdir,omitempty"` // Relative subdir inside shipped repo snapshot
+	Env         []string `json:"env,omitempty"`         // Explicit plain K=V pairs from --env (secrets stay in [secrets])
+	GitCommit   string   `json:"git_commit,omitempty"`
+	RepoID      string   `json:"repo_id,omitempty"`
+	SnapshotRef string   `json:"snapshot_ref,omitempty"`
+	BaseRef     string   `json:"base_ref,omitempty"`    // the default branch's commit, shipped beside the snapshot
+	BaseBranch  string   `json:"base_branch,omitempty"` // its name, e.g. main: checkouts get origin/<it>
+	// WithDirs are the other local repositories the job builds against, as
+	// the submitter asked for them (takt run --with, takt.yml with:):
+	// absolute paths on the submitting machine. ShipProject ships each one
+	// and records it in With.
+	WithDirs []string   `json:"with_dirs,omitempty"`
+	With     []WithRepo `json:"with,omitempty"`
+	// RepoPath is where the job's own checkout sits under its job's root,
+	// slash-separated, when it has With repositories beside it ("app");
+	// "" when the checkout is the root itself.
+	RepoPath      string            `json:"repo_path,omitempty"`
 	PrepareCmd    string            `json:"prepare_cmd,omitempty"`   // takt.yml prepare: runs before the job in its container or VM
 	WindowsSetup  string            `json:"windows_setup,omitempty"` // takt.yml windows.setup: what the project's Windows image gets
 	WindowsEnv    []string          `json:"windows_env,omitempty"`   // takt.yml windows.env, as sorted NAME=value
@@ -750,6 +760,42 @@ type Job struct {
 	CreatedAt  time.Time `json:"created_at"`
 	StartedAt  time.Time `json:"started_at"`
 	EndedAt    time.Time `json:"ended_at"`
+}
+
+// WithRepo is another local repository a job builds against, shipped
+// beside its own checkout and checked out where it sits relative to it on
+// the submitting machine, so relative paths between them (a Cargo [patch]
+// with path = "../lib") resolve the same in the job.
+type WithRepo struct {
+	Dir         string `json:"dir"`  // its folder on the submitting machine
+	Path        string `json:"path"` // its place under the job's root, slash-separated ("lib")
+	RepoID      string `json:"repo_id"`
+	SnapshotRef string `json:"snapshot_ref"`
+	Commit      string `json:"commit"` // the snapshot: its HEAD with uncommitted and untracked files
+}
+
+// Name is what the job's TAKT_WITH_<NAME> variable calls it: its folder's
+// name in capitals, with anything but letters and digits as _.
+func (w WithRepo) Name() string { return WithEnvName(w.Path) }
+
+// WithEnvName is the name of the variable that holds where the
+// repository at slash-separated path p is in a job: TAKT_WITH_ and its
+// folder's name in capitals ("fast-frame" is TAKT_WITH_FAST_FRAME).
+func WithEnvName(p string) string {
+	base := p
+	if i := strings.LastIndex(base, "/"); i >= 0 {
+		base = base[i+1:]
+	}
+	var b strings.Builder
+	b.WriteString("TAKT_WITH_")
+	for _, r := range strings.ToUpper(base) {
+		if (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') {
+			b.WriteRune(r)
+		} else {
+			b.WriteByte('_')
+		}
+	}
+	return b.String()
 }
 
 // Attempt numbers one run of the job: each infra retry and each trip back

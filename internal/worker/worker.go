@@ -11,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"takt.now/takt/internal/gitship"
 	"takt.now/takt/internal/model"
 	"takt.now/takt/internal/paths"
 	"takt.now/takt/internal/registry"
@@ -51,7 +50,12 @@ type ExecRequest struct {
 	BaseRef       string   `json:"base_ref,omitempty"`
 	BaseBranch    string   `json:"base_branch,omitempty"`
 	RemoteGitURL  string   `json:"remote_git_url,omitempty"`
-	PrepareCmd    string   `json:"prepare_cmd,omitempty"` // runs before the job, in its container or VM
+	// With are the repositories the job builds against (takt run --with),
+	// checked out beside its own, which then sits at RepoPath under the
+	// job's root (gitship.Layout).
+	With       []model.WithRepo `json:"with,omitempty"`
+	RepoPath   string           `json:"repo_path,omitempty"`
+	PrepareCmd string           `json:"prepare_cmd,omitempty"` // runs before the job, in its container or VM
 	// What the project's Windows jobs need (takt.yml windows), for a
 	// Windows VM: it boots from the project's own image (winproject.go).
 	WindowsSetup string           `json:"windows_setup,omitempty"`
@@ -69,6 +73,9 @@ type ExecRequest struct {
 
 	// objectsDir is the mirror's objects a container checkout borrows (never serialized).
 	objectsDir string
+	// withObjects are the objects of the --with repositories' mirrors
+	// their checkouts borrow (never serialized).
+	withObjects []string
 	// runAs is the person a --here job runs as on a system install (here_unix.go).
 	runAs string
 }
@@ -248,6 +255,9 @@ func runExec(ctx context.Context, req ExecRequest, wrappedOut io.Writer) ExecRes
 	return res
 }
 
+// macVMShare is where a macOS VM sees the job's checkout (its root).
+const macVMShare = "/Volumes/My Shared Files/work"
+
 // runMacJob checks the snapshot out and runs the job in a fresh macOS VM.
 func runMacJob(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 	if why := macOSVMsBlocked(); why != "" {
@@ -260,12 +270,9 @@ func runMacJob(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 		return ExecResult{ExitCode: 1, InfraError: "macOS VMs aren't ready on this Mac yet"}
 	}
 	tidyBeforeJob(out) // a VM clone needs room
-	workDir, err := gitship.WorkerCheckout("", req.RepoID, req.RemoteGitURL, req.SnapshotRef, req.JobID)
+	root, workDir, _, err := checkoutJob("", req, req.RemoteGitURL, false, out)
 	if err != nil {
 		return ExecResult{ExitCode: 1, InfraError: "git checkout: " + err.Error()}
-	}
-	if err := gitship.SetBase("", req.RepoID, req.RemoteGitURL, req.BaseRef, req.BaseBranch, workDir); err != nil {
-		fmt.Fprintf(out, "takt: no origin/%s in this checkout: %v\n", req.BaseBranch, err)
 	}
 	req.WorkDir = workDir
 	if req.WorkSubdir != "" {
@@ -273,7 +280,9 @@ func runMacJob(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 			req.WorkDir = filepath.Join(workDir, sub)
 		}
 	}
-	return runInMacVM(ctx, req, workDir, out)
+	// The VM sees the job's root as its share.
+	req.Env = append(req.Env, withEnv(req, macVMShare, slashJoin)...)
+	return runInMacVM(ctx, req, root, out)
 }
 
 // runContainerJob checks the snapshot out as a repository of its own and
@@ -283,12 +292,9 @@ func runContainerJob(ctx context.Context, req ExecRequest, out io.Writer) ExecRe
 		// Windows checks the job out in its WSL distro, on the distro's disk.
 		return runContainerInWSL(ctx, req, out)
 	}
-	repoRoot, objects, err := gitship.WorkerClone("", req.RepoID, req.RemoteGitURL, req.SnapshotRef, req.JobID)
+	_, repoRoot, objects, err := checkoutJob("", req, req.RemoteGitURL, true, out)
 	if err != nil {
 		return ExecResult{ExitCode: 1, InfraError: "git checkout: " + err.Error()}
-	}
-	if err := gitship.SetBase("", req.RepoID, req.RemoteGitURL, req.BaseRef, req.BaseBranch, repoRoot); err != nil {
-		fmt.Fprintf(out, "takt: no origin/%s in this checkout: %v\n", req.BaseBranch, err)
 	}
 	req.WorkDir = repoRoot
 	if req.WorkSubdir != "" {
@@ -296,7 +302,7 @@ func runContainerJob(ctx context.Context, req ExecRequest, out io.Writer) ExecRe
 			req.WorkDir = filepath.Join(repoRoot, sub)
 		}
 	}
-	req.objectsDir = objects
+	req.objectsDir, req.withObjects = objects[0], objects[1:]
 	var res ExecResult
 	if runtime.GOOS == "darwin" && !linuxVMOn() {
 		res = ExecResult{ExitCode: 1, InfraError: "the Linux VM for containers is off on this Mac"}

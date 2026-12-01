@@ -60,7 +60,7 @@ Over MCP, `run` takes `job` instead of `command`: `{"job": "test", "work_dir": "
 - A word `takt.yml` doesn't name runs as a command, and Takt says so in one line when the project has jobs.
 - Several words (`takt run make test`) are a command.
 
-Flags given on the command line win over the job's keys: `--mem`, `--cores`, `--gpu-mem`, `--timeout`, `--priority`, `--name`. `--feature`, `--env` and `--artifact` add to the job's. The job's name is its name in history, `takt status` and the dashboard, so Takt sizes it from its own past runs; `--name` replaces it.
+Flags given on the command line win over the job's keys: `--mem`, `--cores`, `--gpu-mem`, `--timeout`, `--priority`, `--name`. `--feature`, `--env`, `--artifact` and `--with` add to the job's. The job's name is its name in history, `takt status` and the dashboard, so Takt sizes it from its own past runs; `--name` replaces it.
 
 ## Top-level keys
 
@@ -70,6 +70,7 @@ Flags given on the command line win over the job's keys: `--mem`, `--cores`, `--
 | `prepare` | A command run before each job, where the job runs: inside its image or its macOS VM, never for `--here` or in a Windows VM. It stops at its first failing command, and the job fails with "prepare failed (exit N)" without running. |
 | `secrets` | Secrets every job gets, as environment variables. See [Secrets](#secrets). |
 | `windows` | What the project's Windows jobs need: `setup`, a PowerShell script, and `env`. See [Windows jobs](#windows-jobs). |
+| `with` | Other local git repositories every job builds against, one or a list, relative to `takt.yml`'s folder (`../lib`) or absolute. See [Build against another local repository](#build-against-another-local-repository). |
 | `jobs` | Named jobs. Each is a command (`lint: bin/rubocop`) or a set of the keys below. |
 
 ## Job keys
@@ -87,6 +88,7 @@ Flags given on the command line win over the job's keys: `--mem`, `--cores`, `--
 | `env` | Plain environment variables, `NAME: value`. Not for secrets. |
 | `secrets` | This job's own secrets, on top of the top-level ones (a name here wins). |
 | `artifacts` | Paths or globs copied back to the working directory after the job, one or a list. |
+| `with` | Other local git repositories this job builds against, on top of the top-level ones, like `--with`. |
 
 Job names take letters, digits and `_ . : -`, starting with a letter or digit.
 
@@ -133,6 +135,60 @@ windows:
   env:
     VCPKG_INSTALLATION_ROOT: C:\vcpkg
 ```
+
+## Build against another local repository
+
+An app often builds against a library you are changing in another checkout beside it, one that isn't pushed yet. `--with <folder>` (repeatable), or `with:` in `takt.yml`, ships that repository with the job, exactly as Takt ships the job's own: its `HEAD` plus uncommitted edits and untracked files that aren't gitignored. Nothing needs pushing.
+
+On the machine that runs the job, each repository is checked out where it sits relative to the job's own checkout on your machine. With the app at `src/app` and the library at `src/fastlib`, the job's root holds `app/` and `fastlib/` side by side, so the app's `../fastlib` is the library there too, in a container, a macOS or Windows VM alike. Takt finds the deepest folder that holds all of them and recreates the layout below it: `src/apps/app` with `src/libs/fastlib` becomes `apps/app` and `libs/fastlib`.
+
+```sh
+cd ~/src/app
+takt run --with ../fastlib -- cargo test
+```
+
+```yaml
+# takt.yml
+with: ../fastlib          # every job; relative to this file's folder
+jobs:
+  test:
+    run: cargo test
+    with: [../fastlib-ui] # this job too
+```
+
+Each job also gets `TAKT_WITH_<NAME>`, the absolute path of each repository in the job, for tools that need one: `--with ../fastlib` sets `TAKT_WITH_FASTLIB`, and `../fast-lib` sets `TAKT_WITH_FAST_LIB`.
+
+### Cargo
+
+Point the dependency at the library's folder by a relative path, in a `[patch]` for the source it normally comes from. Keep it out of the committed `Cargo.toml` with an untracked `.cargo/config.toml` in the app (untracked files ship; gitignored ones don't). Paths in it are from the app's folder:
+
+```toml
+# .cargo/config.toml, untracked
+[patch."https://github.com/example/fastlib"]
+fastlib = { path = "../fastlib" }
+fastlib-ui = { path = "../fastlib/crates/fastlib-ui" }
+```
+
+Or give the patch to cargo for one command, with paths from the working directory:
+
+```sh
+takt run --with ../fastlib -- cargo test --config 'patch."https://github.com/example/fastlib".fastlib.path="../fastlib"'
+```
+
+The patch changes `Cargo.lock`, so leave out `--locked` for these runs.
+
+### npm and Go
+
+- npm and pnpm: `"fastlib": "file:../fastlib"` in `package.json`, or an override (`"pnpm": { "overrides": { "fastlib": "link:../fastlib" } }`).
+- Go: an untracked `go.work` with `use ( . ../fastlib )`, or `replace example.com/fastlib => ../fastlib` in `go.mod`.
+
+### What Takt checks
+
+- Each folder must be in a git repository; Takt ships its repository's top folder. A folder that isn't is refused, naming it.
+- The repositories must share a folder below the filesystem's root (a library at `/opt/fastlib` beside an app in your home folder is refused: keep them under one folder), and none may hold another (a library inside the app ships with it, as a submodule).
+- Two repositories with the same folder name would share one `TAKT_WITH_<NAME>`, so Takt refuses that too.
+- An identical job attaches to a running one only when every `--with` snapshot matches as well. The image is built from the job's own repository only, so a library change never rebuilds it; package caches stay warm.
+- A `--here` job runs in your checkout, beside the others as they are: `--with` ships nothing then, and the job still gets `TAKT_WITH_<NAME>`.
 
 ## Secrets
 
