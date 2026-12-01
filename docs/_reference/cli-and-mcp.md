@@ -106,9 +106,10 @@ What a machine runs besides containers: Windows VMs (Linux on x86_64 with KVM; o
 
 ```sh
 takt drain
+takt drain --cancel
 ```
 
-Stops starting new jobs and waits until none are running, so the coordinator is safe to restart.
+Stops starting new jobs and waits until none are running, so the coordinator is safe to restart. The hold ends with the restart; without one, the coordinator starts jobs again by itself 10 minutes after it drained, at once when the drain is given up (Ctrl-C) before it finishes, or with `takt drain --cancel`.
 
 ```sh
 takt version

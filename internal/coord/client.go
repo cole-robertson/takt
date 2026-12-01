@@ -397,6 +397,11 @@ func (c *Client) Drain(ctx context.Context) error {
 	return c.doJSON(ctx, "POST", "/drain", nil, nil)
 }
 
+// CancelDrain lets a drained coordinator start jobs again.
+func (c *Client) CancelDrain(ctx context.Context) error {
+	return c.doJSON(ctx, "POST", "/drain/cancel", nil, nil)
+}
+
 func (c *Client) Logs(ctx context.Context, jobID string) (string, error) {
 	var b strings.Builder
 	err := c.StreamLogs(ctx, jobID, &b)

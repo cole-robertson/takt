@@ -7,7 +7,7 @@ description: Takt's five concepts, how a job runs, how the scheduler places it, 
 
 # Design
 
-Takt is GitHub CI for your own machines. A job is a command that runs in an isolated image on whichever machine fits it best. Workers dial in to one coordinator, get the job, run it, stream the log back and throw the box away. The coordinator keeps its state in one SQLite database.
+Takt is the job scheduler for your coding agents. A job is a command that runs in an isolated image on whichever machine fits it best. Workers dial in to one coordinator, get the job, run it, stream the log back and throw the box away. The coordinator keeps its state in one SQLite database.
 
 ## Five concepts
 

@@ -133,10 +133,20 @@ func main() {
 	case "skill":
 		runSkill(args)
 	case "drain":
+		if len(args) == 1 && args[0] == "--cancel" {
+			if err := coord.NewClient(stateDir).CancelDrain(context.Background()); err != nil {
+				fatal(err)
+			}
+			fmt.Println("takt: the coordinator starts jobs again")
+			return
+		}
+		if len(args) > 0 {
+			fatal(fmt.Errorf("usage: takt drain [--cancel]"))
+		}
 		if err := coord.NewClient(stateDir).Drain(context.Background()); err != nil {
 			fatal(err)
 		}
-		fmt.Println("takt coordinator drained (0 running jobs; safe to restart)")
+		fmt.Printf("takt: drained: no job runs, and none starts until the coordinator restarts. Without a restart it starts jobs again in %s by itself; takt drain --cancel does it now\n", coord.DrainHold)
 	case "status":
 		runStatus(stateDir, args)
 	case "protect":
@@ -169,7 +179,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Println(`takt: run your builds and tests on your own machines
+	fmt.Println(`takt: the job scheduler for your coding agents
 
 Jobs:
   takt run [flags] -- <cmd>    Run a command, stream its log, exit with its code
@@ -202,7 +212,7 @@ Fleet setup:
   takt config migrate          Write takt.yml from this project's takt.toml
   takt machine setup-interactive
                                Once, as root on Linux: containers yield too
-  takt drain                   Wait for running jobs before a restart
+  takt drain [--cancel]        Hold new jobs and wait for running ones, for a restart
   takt serve                   Run the coordinator in the foreground
   takt uninstall               Remove Takt from this machine
   takt version                 Print Takt's version
