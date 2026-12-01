@@ -101,7 +101,7 @@ Once a machine has joined, `takt run`, `takt status`, `takt wait`, `takt logs`, 
 - **getting ready** or **needs setup**: something is still downloading (a Mac's VM images), or something needs a fix, shown with the command to run. What only some jobs need is a note instead, and the machine stays ready for the rest: a Mac's Xcode image downloading, or a KVM host building its Windows image.
 - **asleep**: Takt put it to sleep, and can wake it for work.
 - **stopped since**: someone stopped using it. It runs nothing until someone uses it again.
-- **offline** or **waiting for login**: its worker isn't connected. A Mac with FileVault that shut down cleanly waits for someone to log in after a reboot.
+- **offline**, **waiting for disk unlock** or **waiting for login**: its worker isn't connected. A Mac with FileVault that shut down cleanly waits after a reboot: for its disk to be unlocked at its screen when Takt runs for the whole machine, or for someone to log in with a per-user install.
 
 A machine that fails two jobs in a row for infrastructure reasons sits out a short cooldown.
 
@@ -239,6 +239,8 @@ Docker's build cache is shared by every build on the machine, Takt's and yours, 
 ## Macs
 
 A Mac runs `takt worker` and Tart, nothing else. Each macOS job runs in a fresh Tart VM that is deleted afterwards: the base image for most jobs, and an image with Xcode for jobs that need `xcode` or `ios-simulator`. A Mac runs at most two macOS VMs at a time, as Apple's licence allows. Linux container jobs run on the Mac too, in one Linux VM that starts on demand and stops after 15 minutes without jobs.
+
+On a Mac, Takt runs for the whole machine by default: its coordinator and worker are LaunchDaemons (`/Library/LaunchDaemons/now.takt.*.plist`) that run as a hidden account of their own, `takt`, from boot, with no one logged in. Its files are in `/var/db/takt` and `/Library/Caches/takt`, and Tart, its images and VMs belong to that account. Installing needs `sudo` once, and moves a per-user install (LaunchAgents) in place, its worker key, name, settings and Tart images included. With FileVault on, a Mac boots only once someone unlocks its disk at the screen, and then Takt starts without a login; before a planned restart, `sudo fdesetup authrestart` unlocks it once by itself. `takt setup --user` (or `--user` at the end of the join line) keeps the per-user install, which starts at your login.
 
 A Mac downloads its VM images by itself after joining. It shows as getting ready until the images it needs are in. Either kind of VM can be turned off in its ⋯ menu (see [What a machine runs](#what-a-machine-runs)), and a Mac doesn't download the images of the ones that are off.
 
