@@ -60,6 +60,15 @@ Remove-LocalUser -Name $person -ErrorAction SilentlyContinue
 New-LocalUser -Name $person -Password $securePw -PasswordNeverExpires | Out-Null
 Add-LocalGroupMember -SID 'S-1-5-32-545' -Member $person -ErrorAction SilentlyContinue
 $personFull = "$env:COMPUTERNAME\$person"
+# A Scheduled Task with a password logs on as a batch job, which Windows
+# grants administrators alone by default: the person gets that right here,
+# through the release's own script (Initialize-TaktLsa).
+$zip = Get-ChildItem dist -Filter 'takt_*_windows_amd64.zip' | Select-Object -First 1
+Expand-Archive -Force -Path $zip.FullName -DestinationPath "$dir\rel"
+$relExe = (Get-ChildItem -Recurse "$dir\rel" -Filter takt.exe | Select-Object -First 1).FullName
+& $relExe system script | Out-String | Invoke-Expression
+Initialize-TaktLsa
+[TaktLsa]::Add((Get-LocalUser -Name $person).SID.Value, 'SeBatchLogonRight')
 
 # runAs runs a script as the person (a Scheduled Task with their password:
 # their own profile, session 0) and returns what it printed.
@@ -71,8 +80,8 @@ function RunAs($name, [string]$script, $timeout = 900) {
   $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::FromSeconds($timeout)) -AllowStartIfOnBatteries
   Register-ScheduledTask -TaskName "trial-$name" -Action $action -User $personFull -Password $pw -RunLevel Limited -Settings $settings -Force | Out-Null
   Start-ScheduledTask -TaskName "trial-$name"
-  Start-Sleep 2
-  $null = WaitFor $timeout { (Get-ScheduledTask -TaskName "trial-$name").State -ne 'Running' }
+  # Done once it has run (267011: not yet) and runs no more.
+  $null = WaitFor $timeout { $i = Get-ScheduledTaskInfo -TaskName "trial-$name"; $i.LastTaskResult -ne 267011 -and (Get-ScheduledTask -TaskName "trial-$name").State -ne 'Running' }
   $result = (Get-ScheduledTaskInfo -TaskName "trial-$name").LastTaskResult
   Unregister-ScheduledTask -TaskName "trial-$name" -Confirm:$false
   $text = if (Test-Path $log) { Get-Content -Raw $log } else { '' }
@@ -119,6 +128,12 @@ Check 'peruser-job' ($r.Text -match 'PERUSER\|job\|ok') "the per-user job's outp
 $profileDir = (Get-CimInstance Win32_UserProfile | Where-Object { $_.LocalPath -like "*\$person" } | Select-Object -First 1).LocalPath
 $personBin = Join-Path $profileDir 'AppData\Local\takt\bin'
 Check 'peruser-tasks' ([bool](Get-ScheduledTask -TaskName 'takt-worker' -ErrorAction SilentlyContinue)) 'the per-user Scheduled Task takt-worker is not there to migrate'
+if (-not $machine -or -not (Test-Path "$personBin\takt.exe")) {
+  Write-Host 'trial: the per-user install did not happen; the system install has nothing to move, so the trial stops here'
+  Stop-Process -Id $serve.Id -Force -ErrorAction SilentlyContinue
+  Remove-LocalUser -Name $person -ErrorAction SilentlyContinue
+  exit 0
+}
 
 # 2. takt setup prints the administrator's line; the administrator runs it.
 Step 'setup-prints-line' { & "$personBin\takt.exe" setup }
