@@ -805,6 +805,10 @@ func (c *Coordinator) scheduleTick() {
 				fmt.Fprintf(os.Stderr, "takt: job %s clamped on %s: %s\n", j.ID, act.Machine, act.ClampNote)
 			}
 			j.State = model.StateRunning
+			if j.LinkWait != "" {
+				// Its machine is back (or another took it): no longer waiting.
+				j.LinkWait, j.Reason = "", ""
+			}
 			j.Machine = act.Machine
 			j.VM = sched.VMKind(machineByName[act.Machine], j)
 			j.PlaceNote = act.Reason
@@ -958,6 +962,10 @@ func (c *Coordinator) runJob(j model.Job, m model.Machine) {
 		// The staged build runs this job; without it the job must fail, never
 		// quietly run the live build.
 		if err := c.fetchCanary(ctx, m, j.Canary); err != nil {
+			if link.LinkFailed(err) {
+				c.requeueForLink(j, m, logFile, err)
+				return
+			}
 			_, _ = fmt.Fprintf(logFile, "takt: canary build %s on %s: %v\n", j.Canary, m.Name, err)
 			// Retried like any infrastructure failure: a worker reconnecting
 			// after an update can't take the download for a moment, and
@@ -976,6 +984,10 @@ func (c *Coordinator) runJob(j model.Job, m model.Machine) {
 	if j.SnapshotRef != "" && j.RepoID != "" {
 		shipStart := time.Now()
 		if err := c.shipBundle(ctx, m, j); err != nil {
+			if link.LinkFailed(err) {
+				c.requeueForLink(j, m, logFile, err)
+				return
+			}
 			c.handleInfraFailure(j, m, "ship git bundle: "+err.Error(), 0)
 			return
 		}
@@ -985,6 +997,10 @@ func (c *Coordinator) runJob(j model.Job, m model.Machine) {
 		req.RemoteGitURL = ""
 	}
 	if err := c.remoteFor(m).StartDetachedJob(ctx, req); err != nil {
+		if link.LinkFailed(err) {
+			c.requeueForLink(j, m, logFile, err)
+			return
+		}
 		c.handleInfraFailure(j, m, err.Error(), 0)
 		return
 	}
@@ -995,6 +1011,51 @@ func (c *Coordinator) runJob(j model.Job, m model.Machine) {
 // LinkReattachWait is how long a running job waits for its worker's link to
 // come back before Takt treats the machine as failed.
 var LinkReattachWait = 3 * time.Minute
+
+// LinkStartRequeues caps how often, within LinkReattachWait, a job goes back
+// to the queue because its machine's link failed as the job was starting.
+var LinkStartRequeues = 3
+
+// requeueForLink sends j back to the queue when the link to m failed as j
+// was starting there (the worker restarting to update, a link that's going
+// away): the job never started, so nothing it did failed. It keeps its id
+// and its place in the queue, uses up no retry, and waits for m to
+// reconnect, unless another machine can take it first. A start whose
+// request reached the worker before the link broke may have left a run
+// there; that attempt is no longer the job's, so the reaper stops it.
+// Past LinkStartRequeues trips within LinkReattachWait, the job is lost.
+func (c *Coordinator) requeueForLink(j model.Job, m model.Machine, logFile io.Writer, err error) {
+	host := c.hostOf(m)
+	cur, ok, _ := c.store.GetJob(j.ID)
+	if !ok || cur.State != model.StateRunning || cur.Attempt() != j.Attempt() {
+		return // cancelled, or already back in the queue
+	}
+	if c.isStopping() {
+		return // the next coordinator starts it again
+	}
+	now := time.Now()
+	if cur.LinkFailedSince.IsZero() || now.Sub(cur.LinkFailedSince) > LinkReattachWait {
+		cur.LinkFailedSince, cur.LinkRequeues = now, 0
+	}
+	if cur.LinkRequeues >= LinkStartRequeues {
+		reason := fmt.Sprintf("infra failure: the link to %s failed %d times as the job was starting, so it never started (last: %v)", host.Name, cur.LinkRequeues+1, err)
+		_, _ = fmt.Fprintln(logFile, "takt: "+reason)
+		c.finishJob(j.ID, model.StateLost, 1, 0, 0, 0, reason, "infra", host)
+		return
+	}
+	// Offline now, before the hub's own word of the drop lands, so the
+	// scheduler doesn't send the job straight back to a link that's gone.
+	if !c.hub.Connected(host.Name) {
+		c.markOffline(host.Name)
+	}
+	_, _ = fmt.Fprintf(logFile, "takt: the link to %s failed as the job was starting (%v); it never started, and goes back to the queue until %s reconnects\n", host.Name, err, host.Name)
+	backToQueue(&cur)
+	cur.LinkRequeues++
+	cur.LinkWait = host.Name
+	cur.Reason = fmt.Sprintf("waits for %s to reconnect (its link failed as the job was starting: %v)", host.Name, err)
+	_ = c.store.SaveJob(cur)
+	c.triggerTick()
+}
 
 // waitLinked waits until a machine's link is up again, up to max.
 func (c *Coordinator) waitLinked(ctx context.Context, name string, max time.Duration) bool {

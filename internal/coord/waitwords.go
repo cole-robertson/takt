@@ -30,6 +30,14 @@ func waitWordsFor(j model.Job, machines []model.MachineStatus, used map[string]s
 		short, _, _ := strings.Cut(waking, " (")
 		return waitWords{why: waking, short: short}
 	}
+	if j.LinkWait != "" && !slices.ContainsFunc(machines, func(m model.MachineStatus) bool { return m.Name == j.LinkWait && m.Online }) {
+		short := "waits for " + j.LinkWait + " to reconnect"
+		why := j.Reason
+		if !strings.HasPrefix(why, short) {
+			why = short
+		}
+		return waitWords{why: why, short: short}
+	}
 	plain := make([]model.Machine, len(machines))
 	for i, m := range machines {
 		plain[i] = m.Machine

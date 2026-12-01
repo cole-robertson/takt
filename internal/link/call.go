@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -75,7 +76,10 @@ func (h *Hub) Call(ctx context.Context, name string, args []string, in io.Reader
 	req.Header.Set("X-Takt-Args", string(argsJSON))
 	resp, err := cc.RoundTrip(req)
 	if err != nil {
-		return fmt.Errorf("%s: %w", name, err)
+		if ctx.Err() == nil {
+			h.dropUnusable(name, cc)
+		}
+		return &linkError{name: name, err: err}
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -87,7 +91,10 @@ func (h *Hub) Call(ctx context.Context, name string, args []string, in io.Reader
 		out = io.Discard
 	}
 	if _, err := io.Copy(out, resp.Body); err != nil {
-		return fmt.Errorf("%s: output cut off: %w", name, err)
+		if ctx.Err() == nil {
+			h.dropUnusable(name, cc)
+		}
+		return &linkError{name: name, err: fmt.Errorf("output cut off: %w", err)}
 	}
 	if msg, ok := decodeTrailer(resp.Trailer.Get("X-Takt-Error")); ok {
 		return fmt.Errorf("%s %s: %s", name, args[0], msg)
@@ -100,6 +107,49 @@ func (h *Hub) Call(ctx context.Context, name string, args []string, in io.Reader
 		return fmt.Errorf("%s %s: no result", name, args[0])
 	}
 	return json.Unmarshal(raw, result)
+}
+
+// ErrLinkFailed marks a call the link itself failed: its connection was
+// unusable, closed or reset before the command answered. The command never
+// ran, or ran without its answer reaching the coordinator; it never failed
+// of its own accord.
+var ErrLinkFailed = errors.New("link failed")
+
+// linkError is a call the link failed. It reads as the transport's error
+// did ("tower: http2: client conn not usable").
+type linkError struct {
+	name string
+	err  error
+}
+
+func (e *linkError) Error() string   { return e.name + ": " + e.err.Error() }
+func (e *linkError) Unwrap() []error { return []error{ErrLinkFailed, e.err} }
+
+// LinkFailed says whether err is a call that failed for want of a working
+// link (none, or one going away), rather than the command's own error.
+func LinkFailed(err error) bool {
+	return errors.Is(err, ErrNotConnected) || errors.Is(err, ErrLinkFailed)
+}
+
+// dropUnusable forgets name's link when a call on it failed and it takes no
+// more calls. A worker shutting down to restart says so (an HTTP/2 GOAWAY)
+// while the streams of its running jobs still hold the connection open, so
+// the link looked connected until those ended. Forgotten, it reads as
+// disconnected at once, and the worker's next dial replaces it.
+func (h *Hub) dropUnusable(name string, cc *http.ClientConn) {
+	if cc.Err() == nil && cc.Available() > 0 {
+		return // that call failed; the link still takes others
+	}
+	h.mu.Lock()
+	current := h.conns[name] == cc
+	if current {
+		delete(h.conns, name)
+	}
+	h.mu.Unlock()
+	if current && h.OnDisconnect != nil {
+		// Its own goroutine: the caller may hold locks OnDisconnect takes.
+		go h.OnDisconnect(name)
+	}
 }
 
 // Trailers are base64: a message or a result may hold newlines and other
