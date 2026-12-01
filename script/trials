@@ -217,6 +217,9 @@ sudo -n tail -20 /var/db/takt/state/worker.log | sed 's/^/    worker.log | /'
 # 3. A --here job runs as the person, in their folder.
 HERE=/Users/Shared/takt-here-trial
 mkdir -p "$HERE"
+# A coordinator that just started lists its machines as they were until
+# their workers dial in again: wait until one takes a job.
+waitfor 60 sh -c "cd $HERE && takt run --here --name 'worker back' -- true" || true
 step here-job sh -c "cd $HERE && takt run --here --name 'here as the person' -- sh -c 'echo whoami=\$(id -un) pwd=\$(pwd) home=\$HOME'"
 case $OUT in *"whoami=$ME pwd=$HERE"*) rec here-as-person ok 0 "" ;; *) rec here-as-person FAIL 0 "the job didn't run as $ME in $HERE" ;; esac
 # Cancelling one stops it, though it runs as the person.
