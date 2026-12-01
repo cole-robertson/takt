@@ -9,7 +9,7 @@
 #
 # In each it serves the release over HTTP on 127.0.0.1, installs with the
 # one-line installer, runs takt setup as the coordinator, checks takt status
-# and takt machines, joins a worker (Linux: a second one too, with the line
+# and takt capabilities, joins a worker (Linux: a second one too, with the line
 # takt join-command prints), runs a job and checks its output, uninstalls,
 # and checks nothing is left: services, Scheduled Tasks or LaunchAgents,
 # processes, files, PATH. Each step is timed; a step fails on a non-zero
@@ -272,15 +272,16 @@ case $OS in
     fi
     ;;
 esac
-machine_online() { takt machines 2>/dev/null | grep -v 'offline' | grep -q '[a-z]'; }
-if waitfor 60 machine_online; then rec worker-online ok 0 ""; else rec worker-online FAIL 0 "no machine online in takt machines"; fi
+# A machine line in takt status: two spaces, its name, its state.
+machines_part() { takt status 2>/dev/null | awk '/^Machines/ { on = 1; next } /^$/ { on = 0 } on && /^  [^ ]/'; }
+machine_online() { machines_part | grep -v 'offline' | grep -q '[a-z]'; }
+if waitfor 60 machine_online; then rec worker-online ok 0 ""; else rec worker-online FAIL 0 "no machine online in takt status"; fi
 if [ "$OS" = darwin ]; then
   # A job's macOS VM runs no VMs of its own: its worker would download
   # tens of GB of VM images for nothing.
-  step vms-off takt machine set "$(takt machines | awk 'NR == 1 { print $1 }')" --macos off --linux-vm off
+  step vms-off takt machine set "$(machines_part | awk 'NR == 1 { print $1 }')" --macos off --linux-vm off
 fi
 step status takt status
-step machines takt machines
 step capabilities takt capabilities
 
 # 5. A job, end to end.
@@ -298,7 +299,7 @@ if [ "$OS" = linux ]; then
     if printf '%s\n' "$OUT" | grep -q 'takt worker serve'; then
       background second-worker env HOME="$H2" "$H2/.local/bin/takt" worker serve
     fi
-    second_online() { takt machines 2>/dev/null | grep '^second' | grep -vq offline; }
+    second_online() { machines_part | grep '^  second' | grep -vq offline; }
     if waitfor 60 second_online; then rec second-online ok 0 ""; else rec second-online FAIL 0 "second isn't online"; fi
     step second-job second "takt run --here --name 'second machine' -- echo second-ok"
     case $OUT in *second-ok*) ;; *) rec second-job-output FAIL 0 "the second machine's job output didn't come back" ;; esac
@@ -427,9 +428,8 @@ if ($line) {
   Step 'worker-task' { Invoke-Expression $line.Trim() }
   $started += Start-Process -PassThru -WindowStyle Hidden -FilePath (Join-Path $bin 'takt-worker.exe') -ArgumentList 'worker', 'supervise'
 }
-if (WaitFor 60 { (takt machines 2>$null | Where-Object { $_ -notmatch 'offline' -and $_ -match '[a-z]' }) }) { Rec 'worker-online' 'ok' 0 '' } else { Rec 'worker-online' 'FAIL' 0 'no machine online in takt machines' }
+if (WaitFor 60 { (takt status 2>$null | Where-Object { $_ -match '^  \S' -and $_ -notmatch 'offline|Here \(|queued|here ' }) }) { Rec 'worker-online' 'ok' 0 '' } else { Rec 'worker-online' 'FAIL' 0 'no machine online in takt status' }
 Step 'status' { takt status }
-Step 'machines' { takt machines }
 Step 'job' { takt run --here --name 'first run' -- echo first-run-ok }
 if ($Out -notmatch 'first-run-ok') { Rec 'job-output' 'FAIL' 0 "the job's output didn't come back" }
 
@@ -466,6 +466,7 @@ for env in "${envs[@]}"; do
     windows) feat=(--feature windows) cmd="bash trial.sh windows-gitbash & powershell -NoProfile -ExecutionPolicy Bypass -File trial.ps1" ;;
   esac
   echo "== submitting the $env trial"
+  # submit: the fleet's own takt may be older than --detach (run --detach after this deploy).
   id=$(takt submit --cwd "$dir" --priority P2 --name "takt trials: first run, $env" --timeout 3600 "${feat[@]}" -- "$cmd" | awk 'NR==1 { print $1 }')
   ids+=("$id")
   names+=("$env")

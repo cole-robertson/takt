@@ -215,8 +215,13 @@ func provisionLinuxVM(ctx context.Context, out io.Writer, canary bool) error {
 			return err
 		}
 		fmt.Fprintf(out, "takt: installing takt %s in the Linux VM\n", model.BuildVersion)
-		get := fmt.Sprintf("set -e; curl -fsSk --pinnedpubkey %s -o /tmp/takt.new %s%stakt-linux-%s; sudo install -m 755 /tmp/takt.new %s; echo %s | sudo tee %s >/dev/null",
-			shellQuote(cfg.Pin), strings.TrimRight(cfg.URL, "/"), binPath, runtime.GOARCH, bin, shellQuote(model.BuildVersion), versionFile)
+		// Jobs that start together on a Mac install at once: each into a
+		// download of its own, one at a time under a lock in the VM, again
+		// only if another hasn't meanwhile, renamed into place so a takt
+		// that runs is never written over, and with the VM's free space
+		// checked first (three canary jobs once all failed with curl's
+		// "Failure writing output" on one shared /tmp/takt.new).
+		get := vmInstallScript(cfg.Pin, strings.TrimRight(cfg.URL, "/")+binPath+"takt-linux-"+runtime.GOARCH, model.BuildVersion, versionFile, bin)
 		if o, err := vmExec(ctx, LinuxVMName, get); err != nil {
 			return fmt.Errorf("installing takt: %v %s", err, lastLines(o, 3))
 		}
@@ -354,3 +359,21 @@ func runContainerInWSL(context.Context, ExecRequest, io.Writer) ExecResult {
 }
 
 func probeLinuxVMHost(bool) *model.HostCheck { return nil }
+
+// vmInstallScript installs the takt at url (pinned to pin) in the Linux VM
+// as bin, recording version in versionFile.
+func vmInstallScript(pin, url, version, versionFile, bin string) string {
+	return fmt.Sprintf(`set -e
+exec 9>/tmp/takt-install.lock
+flock 9
+[ "$(cat %[4]s 2>/dev/null)" = %[3]s ] && exit 0
+free=$(df -Pk /usr/local/bin | awk 'NR == 2 { print $4 }')
+if [ "${free:-0}" -lt 262144 ]; then echo "the Linux VM's disk has $((${free:-0} / 1024)) MB free; takt needs 256 MB" >&2; exit 28; fi
+tmp=$(mktemp /tmp/takt.XXXXXX)
+trap 'rm -f "$tmp"' EXIT
+curl -fsSk --pinnedpubkey %[1]s -o "$tmp" %[2]s
+sudo install -m 755 "$tmp" %[5]s.new
+sudo mv -f %[5]s.new %[5]s
+echo %[3]s | sudo tee %[4]s >/dev/null`,
+		shellQuote(pin), shellQuote(url), shellQuote(version), versionFile, bin)
+}

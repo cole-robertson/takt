@@ -9,7 +9,7 @@ import (
 )
 
 // A cloud VM showed the desktop's advice: the Interactive-mode setup at
-// join, in takt machines and as a big box on the dashboard. Nobody sits at
+// join, in takt status and as a big box on the dashboard. Nobody sits at
 // it, so it gets none; a machine someone sits at still does.
 func TestNobodyAtAMachineGetsNoInteractiveSetupAdvice(t *testing.T) {
 	fakeInteractive(t, false)

@@ -13,7 +13,7 @@ import (
 
 // A cloud VM or a server in a closet has nobody at it: the advice for a
 // machine someone uses (the one-time setup that lets container jobs yield
-// in Interactive mode) only clutters its join, takt machines and its
+// in Interactive mode) only clutters its join, takt status and its
 // dashboard card. A machine counts as having nobody at it when it is a
 // virtual machine, or when no display is connected and nobody is logged in
 // at its own seat (a login over SSH has no seat).

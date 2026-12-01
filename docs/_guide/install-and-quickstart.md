@@ -53,10 +53,10 @@ takt join-command
 Run the line it prints on each machine you want to add, in a terminal there or over ssh (`ssh gpubox.local '<line>'`). The machine installs `takt` from the coordinator (which fetches the build for another OS or architecture from its own release the first time one joins), starts its worker and dials in. Then check the fleet:
 
 ```sh
-takt machines
+takt status
 ```
 
-A Linux machine needs Docker before it joins, as in step 1; if it joined without, `takt machines` names what's missing and the command that fixes it. A Mac needs nothing: the installer adds Tart, and the Mac downloads its VM images by itself. See [Machines](/machines/) for networks, removing a machine, and sleep and wake.
+A Linux machine needs Docker before it joins, as in step 1; if it joined without, `takt status` names what's missing and the command that fixes it. A Mac needs nothing: the installer adds Tart, and the Mac downloads its VM images by itself. See [Machines](/machines/) for networks, removing a machine, and sleep and wake.
 
 ## 3. Run jobs
 
@@ -78,8 +78,8 @@ takt run --name "film: render" --gpu-mem 8000 -- script/render
 Run a split suite as a group, so one half failing stops the other:
 
 ```sh
-UNIT=$(takt submit --group check-1 -- go test ./... | awk '{print $1}')
-LINT=$(takt submit --group check-1 -- golangci-lint run | awk '{print $1}')
+UNIT=$(takt run --detach --group check-1 -- go test ./... | awk '{print $1}')
+LINT=$(takt run --detach --group check-1 -- golangci-lint run | awk '{print $1}')
 takt wait "$UNIT" & takt wait "$LINT" & wait
 ```
 

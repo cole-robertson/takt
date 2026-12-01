@@ -221,7 +221,7 @@ func machineRoute(m model.Machine, j model.Job) (available *CapabilityMachine, r
 	switch m.MachineState() {
 	case model.StateMachineStopped:
 		state = "not used for jobs"
-		r.Command = joinCmd("takt use-again "+label+" (or the dashboard's ⋯ menu → Run jobs here)", r.Command)
+		r.Command = joinCmd("takt machine set "+label+" --jobs on (or the dashboard's ⋯ menu → Run jobs here)", r.Command)
 		r.AskUser = true
 	case model.StateAsleep, model.StateOffline:
 		if sched.WakeableForWork(m) {

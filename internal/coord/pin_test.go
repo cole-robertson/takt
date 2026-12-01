@@ -37,7 +37,7 @@ func TestRunOnOneMachineByName(t *testing.T) {
 		t.Fatal("a job pinned to spare fits gpubox")
 	}
 	err := refusePin(machines, fromLaptop)
-	if err == nil || !strings.Contains(err.Error(), "spare is not used") || !strings.Contains(err.Error(), "only from the coordinator's machine") || !strings.Contains(err.Error(), "takt use-again spare") {
+	if err == nil || !strings.Contains(err.Error(), "spare is not used") || !strings.Contains(err.Error(), "only from the coordinator's machine") || !strings.Contains(err.Error(), "takt machine set spare --jobs on") {
 		t.Fatalf("from another machine: %v", err)
 	}
 	if sched.MachineFitsStatic(spare, fromLaptop, fromLaptop.Needs, now) {

@@ -19,7 +19,14 @@ import (
 var errArgs = errors.New("wrong arguments")
 
 // Handler serves the coordinator's calls to the worker named name.
-func Handler(name string) http.Handler { return link.Handler(Calls(name)) }
+// It also answers a coordinator from before the calls (legacyexec.go).
+func Handler(name string) http.Handler {
+	calls := Calls(name)
+	mux := http.NewServeMux()
+	mux.Handle("/call", link.Handler(calls))
+	mux.Handle("/exec", legacyExec(calls))
+	return mux
+}
 
 // Calls are what the coordinator asks of the worker named name over its
 // link. They run in the worker's own process; a job's runner is the one

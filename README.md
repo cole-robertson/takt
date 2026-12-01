@@ -26,7 +26,7 @@ Set up the coordinator, then join your other machines:
 ```sh
 takt setup          # coordinator service, agent skill
 takt join-command   # prints a line; run it on each machine (ssh <host> '<line>' works)
-takt machines
+takt status
 ```
 
 Workers dial out to the coordinator over TLS; Takt uses no SSH and workers open no ports.
