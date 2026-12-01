@@ -211,7 +211,8 @@ func scopeCommand(command string) string {
 // Exec runs a command in place, in one systemd scope capped at req.MemMB:
 // a --here job, or `takt run` while the coordinator is down. Where there
 // is no systemd user session (a Mac, a container) it runs as a process
-// group of its own, with no memory cap, and says so.
+// group of its own, below the machine's own apps, and the worker stops its
+// processes at its memory cap itself (treecap.go).
 func Exec(ctx context.Context, req ExecRequest, out io.Writer) (result ExecResult) {
 	scoped := systemdScopes()
 	out = shareWriter(out) // the OOM watch writes to it too
@@ -242,12 +243,9 @@ func Exec(ctx context.Context, req ExecRequest, out io.Writer) (result ExecResul
 		cmd = exec.CommandContext(ctx, "systemd-run", scopeArgs(req, unit)...)
 	} else {
 		if req.MemMB > 0 && out != nil {
-			fmt.Fprintf(out, "takt: running here as a plain process, with no %s memory cap (no systemd user session on this machine)\n", formatMemCap(req.MemMB))
+			fmt.Fprintf(out, "takt: running here as a plain process (no systemd user session on this machine); Takt stops its processes at its %s memory cap\n", formatMemCap(req.MemMB))
 		}
-		argv := shellArgv(req.Command, req.runAs, req.WorkDir)
-		if req.Interactive {
-			argv = append([]string{"nice", "-n", "19"}, argv...)
-		}
+		argv := append(plainPriorityArgv(req.Interactive), shellArgv(req.Command, req.runAs, req.WorkDir)...)
 		cmd = exec.CommandContext(ctx, argv[0], argv[1:]...)
 		cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) } // the whole group
 	}
@@ -314,6 +312,12 @@ func Exec(ctx context.Context, req ExecRequest, out io.Writer) (result ExecResul
 		}
 	})
 	ooms := watchMemCap(func() string { return cg }, req.MemMB, out, stall)
+	// Without a scope, nothing else caps it: the worker watches its
+	// processes' memory itself (treecap.go).
+	var tree *treeCap
+	if !scoped {
+		tree = watchTreeCap(cmd.Process.Pid, req.MemMB, out)
+	}
 	doneWatch := make(chan struct{})
 	var watchWG sync.WaitGroup
 	watchWG.Add(1)
@@ -349,6 +353,9 @@ func Exec(ctx context.Context, req ExecRequest, out io.Writer) (result ExecResul
 	close(doneWatch)
 	watchWG.Wait()
 	kills := ooms.stop(readOOMKills(cg))
+	treePeakMB, treeKills := tree.stop()
+	kills += treeKills
+	peakWatchMB = max(peakWatchMB, treePeakMB)
 
 	wallSec := time.Since(startTime).Seconds()
 	if wallSec < 0.05 {
