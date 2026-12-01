@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"takt.now/takt/internal/paths"
 )
@@ -103,4 +104,12 @@ func splitAttemptKey(key string) (job string, attempt int, ok bool) {
 	}
 	job = strings.TrimSuffix(strings.TrimSuffix(key[:idx], "-prep"), "-mise")
 	return job, n, job != ""
+}
+
+// attemptStartedWithin says whether an attempt's runtime directory was set
+// up less than grace ago: a VM starting for a job the coordinator placed
+// after it made its keep list.
+func attemptStartedWithin(job string, attempt int, grace time.Duration, now time.Time) bool {
+	fi, err := os.Stat(filepath.Join(JobRuntimeDir(job, attempt), "req.json"))
+	return err == nil && now.Sub(fi.ModTime()) < grace
 }

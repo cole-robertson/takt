@@ -1,5 +1,3 @@
-//go:build !windows
-
 package worker
 
 import (
@@ -37,7 +35,7 @@ import (
 func StartWindowsVM(ctx context.Context, spec WinVMStart, log io.Writer) (WinVMStarted, error) {
 	var started WinVMStarted
 	if !windowsVMsWanted() {
-		return started, errors.New("Windows VMs run only on Linux x86_64 machines with KVM")
+		return started, errors.New("Windows VMs are off here, or this machine can't run them")
 	}
 	dir := windowsImageDir()
 	img := currentWindowsImage(dir)

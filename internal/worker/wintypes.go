@@ -134,6 +134,9 @@ type WinLeaseRequest struct {
 	// and the project it is for.
 	Key     string `json:"key,omitempty"`
 	Project string `json:"project,omitempty"`
+	// PullOnly: the host can't build the image (a Windows host), so it
+	// waits for one to pull rather than take the build lease.
+	PullOnly bool `json:"pull_only,omitempty"`
 }
 
 // WinLeaseReply is what the coordinator answers.

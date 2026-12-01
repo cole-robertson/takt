@@ -68,6 +68,9 @@ func (c *Coordinator) SetCapabilityFrom(name, key string, on bool, from string) 
 		return fmt.Errorf("%s is a Windows job's own VM; it has no settings", name)
 	}
 	if why := m.CapabilityWhyNot(key); on && why != "" {
+		if fix := m.CapabilityFix(key); fix != "" {
+			return fmt.Errorf("%s can't run %s yet: %s. Do this once on it: %s", name, label, why, fix)
+		}
 		return fmt.Errorf("%s can't run %s: %s", name, label, why)
 	}
 	changed := m.CapabilityOn(key) != on
@@ -102,6 +105,9 @@ func maskCapabilities(m *model.Machine) bool {
 	var drop []string
 	if m.OS == "linux" && !m.WindowsVMsOn() {
 		drop = append(drop, "windows", "windows-vm")
+	}
+	if m.OS == "windows" && !m.WindowsVMsOn() {
+		drop = append(drop, "windows-vm") // its Windows jobs still run natively
 	}
 	if m.OS == "darwin" && !m.MacOSVMsOn() {
 		drop = append(drop, "macos-vm", "macos-vm-xcode")

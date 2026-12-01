@@ -954,7 +954,7 @@ func Plan(snap Snapshot) []Action {
 		if IsWindowsVMJob(j) {
 			var native []cand
 			for _, c := range candidates {
-				if NativeWindows(c.m) {
+				if NativeWindows(c.m) && !InWindowsVM(c.m, j) {
 					native = append(native, c)
 				}
 			}

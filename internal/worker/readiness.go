@@ -433,11 +433,3 @@ func inDockerGroup() bool {
 	}
 	return false
 }
-
-func firstLine(s string) string {
-	s = strings.TrimSpace(s)
-	if i := strings.IndexByte(s, '\n'); i >= 0 {
-		return s[:i]
-	}
-	return s
-}
