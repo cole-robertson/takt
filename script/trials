@@ -388,7 +388,8 @@ function Step($name, [scriptblock]$block) {
   Write-Host "== $name"
   $sw = [Diagnostics.Stopwatch]::StartNew()
   $global:LASTEXITCODE = 0
-  $out = & $block 2>&1 | Out-String
+  # A native command's stderr lines arrive as error records: keep their text.
+  $out = & $block 2>&1 | ForEach-Object { if ($_ -is [Management.Automation.ErrorRecord]) { $_.Exception.Message } else { $_ } } | Out-String
   $rc = $LASTEXITCODE
   $sw.Stop()
   $secs = '{0:N1}' -f $sw.Elapsed.TotalSeconds
