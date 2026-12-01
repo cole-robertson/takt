@@ -492,6 +492,7 @@ func removeWorkerFiles(ctx context.Context, home, exe string) (notes []string) {
 		return []string{"the coordinator runs here, so its files and Takt's slices stay"}
 	}
 	notes = append(notes, removeTaktDocker(ctx)...)
+	removeTunnelKey(home)
 	_, agentNotes := install.RemoveAgents(home)
 	notes = append(notes, agentNotes...)
 	notes = append(notes, install.RemoveOwnDirs()...)
@@ -596,4 +597,26 @@ func TeachAgents(out io.Writer) install.AgentSetup {
 		fmt.Fprintf(out, "takt: %s\n", n)
 	}
 	return res
+}
+
+// removeTunnelKey takes out of authorized_keys the line takt join added
+// for the coordinator's SSH tunnel (it ends with the takt-tunnel comment).
+func removeTunnelKey(home string) {
+	p := filepath.Join(home, ".ssh", "authorized_keys")
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return
+	}
+	var kept []string
+	changed := false
+	for _, l := range strings.Split(string(b), "\n") {
+		if strings.HasSuffix(strings.TrimSpace(l), " takt-tunnel") {
+			changed = true
+			continue
+		}
+		kept = append(kept, l)
+	}
+	if changed {
+		_ = os.WriteFile(p, []byte(strings.Join(kept, "\n")), 0o600)
+	}
 }

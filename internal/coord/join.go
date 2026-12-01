@@ -538,6 +538,9 @@ func (c *Coordinator) RemoveMachine(name string) error {
 	if err := c.store.DeleteMachine(name); err != nil {
 		return err
 	}
+	// Its tunnel stays open a little: the worker dials in through it to
+	// hear it was removed, and uninstalls itself.
+	c.RemoveTunnel(name, tunnelLinger)
 	c.triggerTick()
 	return nil
 }

@@ -281,7 +281,7 @@ approve_pending() { # name: approve the request from that machine, by its code
 join_by_wizard() { # name home: install there and join by approval
   mname=$1 mhome=$2
   echo "== join-$mname (left running until approved)"
-  ( HOME=$mhome PATH="$mhome/.local/bin:$PATH"; export HOME PATH
+  ( HOME=$mhome PATH="$mhome/.local/bin:$PATH" TAKT_DEBUG_DISCOVER=1; export HOME PATH TAKT_DEBUG_DISCOVER
     curl -fsSL "http://127.0.0.1:$PORT/install.sh" | TAKT_RELEASE_URL="http://127.0.0.1:$PORT" sh -s -- --fleet "$(uname -n)" --yes --name "$mname" ) >"$LOGS/join-$mname.log" 2>&1 &
   jpid=$!
   s=$(now)
@@ -329,7 +329,7 @@ expect "Takt is set up on third"
 expect eof
 EXP
     s=$(now)
-    if HOME=$H3 PATH="$H3/.local/bin:$PATH" expect "$LOGS/interactive.exp" >"$LOGS/join-third.log" 2>&1 && grep -q "Takt is set up on third" "$LOGS/join-third.log"; then
+    if HOME=$H3 PATH="$H3/.local/bin:$PATH" TAKT_DEBUG_DISCOVER=1 expect "$LOGS/interactive.exp" >"$LOGS/join-third.log" 2>&1 && grep -q "Takt is set up on third" "$LOGS/join-third.log"; then
       rec join-third-interactive ok "$(secs "$s" "$(now)")" ""
     else
       rec join-third-interactive FAIL "$(secs "$s" "$(now)")" "$(tail -3 "$LOGS/join-third.log" | tr '\n' ' ' | cut -c1-140)"
@@ -347,29 +347,39 @@ EXP
     ssh-keygen -q -t ed25519 -N '' -f "$SD/id"
     cp "$SD/id.pub" "$SD/authorized_keys"
     [ "$(id -u)" = 0 ] && mkdir -p /run/sshd
-    printf 'Port 2222\nListenAddress 127.0.0.1\nHostKey %s/host_key\nAuthorizedKeysFile %s/authorized_keys\nPidFile %s/sshd.pid\nUsePAM no\nStrictModes no\nPasswordAuthentication no\n' "$SD" "$SD" "$SD" >"$SD/sshd_config"
+    printf 'Port 2222\nListenAddress 127.0.0.1\nHostKey %s/host_key\nAuthorizedKeysFile %s/authorized_keys .ssh/authorized_keys\nPidFile %s/sshd.pid\nUsePAM no\nStrictModes no\nPasswordAuthentication no\n' "$SD" "$SD" "$SD" >"$SD/sshd_config"
     printf 'Host sshbox\n  HostName 127.0.0.1\n  Port 2222\n  User %s\n  IdentityFile %s/id\n  StrictHostKeyChecking no\n  UserKnownHostsFile /dev/null\n  LogLevel ERROR\n' "$(id -un)" "$SD" >"$SD/ssh_config"
     printf '#!/bin/sh\nexec ssh -F %s/ssh_config "$@"\n' "$SD" >"$SD/ssh"
     chmod +x "$SD/ssh"
     background sshd /usr/sbin/sshd -D -e -f "$SD/sshd_config"
     sleep 1
-    : >"$LOGS/join-sshbox.log" # check_machine starts no second worker
-    echo "== join-over-ssh: takt join sshbox (left running until it is online)"
-    s=$(now)
-    TAKT_SSH="$SD/ssh" takt join sshbox </dev/null >"$LOGS/ssh-join.log" 2>&1 &
-    jpid=$!
-    if waitfor 90 grep -q 'takt worker serve' "$LOGS/ssh-join.log"; then
-      background sshbox-worker env HOME="$PHOME" "$PHOME/.local/bin/takt" worker serve # no service manager in the container
-    fi
-    wait $jpid; rc=$?
-    sed 's/^/    | /' "$LOGS/ssh-join.log"
-    if [ $rc -eq 0 ] && grep -q 'sshbox joined; it runs jobs now' "$LOGS/ssh-join.log"; then
-      rec join-over-ssh ok "$(secs "$s" "$(now)")" ""
-    else
-      rec join-over-ssh FAIL "$(secs "$s" "$(now)")" "exit $rc: $(grep -v '^ *$' "$LOGS/ssh-join.log" | tail -1 | cut -c1-140)"
-    fi
-    grep -q 'takt-join\|--token [A-Za-z0-9]' "$LOGS/ssh-join.log" && rec join-over-ssh-token FAIL 0 "the token is in takt join's output"
+    ssh_join() { # name step [takt join flags]: join the sshd's user as name
+      jn=$1 js=$2; shift 2
+      : >"$LOGS/join-$jn.log" # check_machine starts no second worker
+      echo "== $js: takt join sshbox --name $jn $* (left running until it is online)"
+      s=$(now)
+      TAKT_SSH="$SD/ssh" takt join sshbox --name "$jn" "$@" </dev/null >"$LOGS/ssh-$jn.log" 2>&1 &
+      jpid=$!
+      if waitfor 90 grep -q 'takt worker serve' "$LOGS/ssh-$jn.log"; then
+        background "$jn-worker" env HOME="$PHOME" "$PHOME/.local/bin/takt" worker serve # no service manager in the container
+      fi
+      wait $jpid; rc=$?
+      sed 's/^/    | /' "$LOGS/ssh-$jn.log"
+      if [ $rc -eq 0 ] && grep -q "$jn joined; it runs jobs now" "$LOGS/ssh-$jn.log"; then
+        rec "$js" ok "$(secs "$s" "$(now)")" ""
+      else
+        rec "$js" FAIL "$(secs "$s" "$(now)")" "exit $rc: $(grep -v '^ *$' "$LOGS/ssh-$jn.log" | tail -1 | cut -c1-140)"
+      fi
+      grep -q 'takt-join\|--token [A-Za-z0-9]' "$LOGS/ssh-$jn.log" && rec "$js-token" FAIL 0 "the token is in takt join's output"
+    }
+    ssh_join sshbox join-over-ssh
     check_machine sshbox "$PHOME"
+    # A host that can't reach the coordinator: through a reverse SSH tunnel
+    # the coordinator keeps open (17743: the coordinator holds 7743 here).
+    ssh_join sshtun join-through-tunnel --tunnel --tunnel-port 17743
+    if takt status --json 2>/dev/null | grep -q 'reached through an SSH tunnel'; then rec tunnel-card ok 0 ""; else rec tunnel-card FAIL 0 "the machine's card doesn't say it is reached through a tunnel"; fi
+    check_machine sshtun "$PHOME"
+    if grep -q 'takt-tunnel' "$PHOME/.ssh/authorized_keys" 2>/dev/null; then rec tunnel-key-removed FAIL 0 "the tunnel key stays in authorized_keys"; else rec tunnel-key-removed ok 0 ""; fi
   fi
 fi
 

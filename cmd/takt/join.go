@@ -33,6 +33,9 @@ type sshRunner struct {
 	tty  bool // ssh -t, for a sudo or a host key prompt on the way
 
 	noAgents bool // the install skips the coding agents there
+
+	tunnel     bool // join through a reverse SSH tunnel from the coordinator
+	tunnelPort int
 }
 
 // output runs cmd on the host and returns what it printed.
@@ -158,16 +161,18 @@ func unreachableHint(host, base string, err error) error {
 	if u, perr := url.Parse(base); perr == nil {
 		addr = u.Hostname()
 	}
-	return fmt.Errorf("%s can't reach %s (%v): a machine outside this network (a VPS) needs a tailnet (Tailscale) or --host <public or tunnel address> that it reaches", host, addr, err)
+	return fmt.Errorf("%s can't reach %s (%v): join it with --tunnel (an SSH tunnel this coordinator keeps open), or give it a way in: a tailnet (Tailscale) and --host <tailnet name>, or --host <public address>", host, addr, err)
 }
 
 func runJoinHost(stateDir string, args []string) {
-	const usage = "usage: takt join <host> [--name <name>] [--not-used] [--host <address>] [--no-agents]"
+	const usage = "usage: takt join <host> [--name <name>] [--not-used] [--host <address>] [--tunnel [--tunnel-port <port>]] [--no-agents]"
 	fs := flag.NewFlagSet("join", flag.ExitOnError)
 	name := fs.String("name", "", "The machine's name in the fleet (default: the host's short name)")
 	notUsed := fs.Bool("not-used", false, "Join it with Run jobs here off: Takt sends it no fleet job until you turn it on")
 	host := fs.String("host", "", "The coordinator address the host dials (a tailnet name, or a public or tunnel address)")
 	noAgents := fs.Bool("no-agents", false, "Don't install Takt's skill and MCP server for the coding agents there")
+	tunnel := fs.Bool("tunnel", false, "Join it through a reverse SSH tunnel this coordinator keeps open (for a host that can't reach it: a VPS with no tailnet)")
+	tunnelPort := fs.Int("tunnel-port", 7743, "The port the tunnel listens on, on the host's 127.0.0.1")
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, usage)
 		fmt.Fprintln(os.Stderr, "Joins another machine over SSH, with your own ssh config and keys. Without SSH: takt join-command.")
@@ -198,6 +203,10 @@ func runJoinHost(stateDir string, args []string) {
 	client := coord.NewClient(stateDir)
 	ctx := context.Background()
 	r.noAgents = *noAgents
+	r.tunnel, r.tunnelPort = *tunnel, *tunnelPort
+	if *tunnel && *host != "" {
+		fatal(errors.New("--tunnel and --host both say how the host reaches the coordinator: give one"))
+	}
 	if err := joinHost(ctx, client, r, *name, coord.JoinOptions{NotUsed: *notUsed, Host: *host}, os.Stdout, 2*time.Minute); err != nil {
 		fatal(err)
 	}
@@ -207,6 +216,8 @@ func runJoinHost(stateDir string, args []string) {
 type joinClient interface {
 	JoinCommand(ctx context.Context, opts coord.JoinOptions) (coord.JoinLines, []string, error)
 	Machines(ctx context.Context) ([]model.Machine, error)
+	TunnelKey(ctx context.Context) (string, error)
+	AddTunnel(ctx context.Context, t coord.Tunnel) error
 }
 
 func joinHost(ctx context.Context, client joinClient, r sshRunner, name string, opts coord.JoinOptions, out io.Writer, wait time.Duration) error {
@@ -232,9 +243,25 @@ func joinHost(ctx context.Context, client joinClient, r sshRunner, name string, 
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "takt: checking that %s reaches the coordinator at %s…\n", r.host, plan.base)
-	if _, err := r.output(ctx, plan.check); err != nil {
-		return unreachableHint(r.host, plan.base, err)
+	if !r.tunnel {
+		fmt.Fprintf(out, "takt: checking that %s reaches the coordinator at %s…\n", r.host, plan.base)
+		_, err := r.output(ctx, plan.check)
+		if err != nil && !(r.tty && kind == "unix" && askYes(fmt.Sprintf("%s\nJoin it through an SSH tunnel this coordinator keeps open instead?", unreachableHint(r.host, plan.base, err)))) {
+			return unreachableHint(r.host, plan.base, err)
+		}
+		r.tunnel = err != nil
+	}
+	if r.tunnel {
+		if kind != "unix" {
+			return fmt.Errorf("a tunnel joins Linux and macOS hosts; %s needs to reach the coordinator: a tailnet, or --host <address it reaches>", r.host)
+		}
+		if r.tunnelPort <= 0 {
+			r.tunnelPort = 7743
+		}
+		if err := openTunnel(ctx, client, r, name, out); err != nil {
+			return err
+		}
+		opts.Host = fmt.Sprintf("127.0.0.1:%d", r.tunnelPort)
 	}
 	lines, _, err := client.JoinCommand(ctx, opts)
 	if err != nil {
@@ -268,4 +295,82 @@ func joinHost(ctx context.Context, client joinClient, r sshRunner, name string, 
 		}
 		time.Sleep(time.Second)
 	}
+}
+
+// askYes asks a yes/no question on the terminal, yes by default.
+func askYes(q string) bool {
+	fmt.Printf("%s [Y/n]: ", q)
+	var a string
+	_, _ = fmt.Scanln(&a)
+	a = strings.ToLower(strings.TrimSpace(a))
+	return a == "" || strings.HasPrefix(a, "y")
+}
+
+// sshTarget is what the person's ssh config makes of a host: the address,
+// login and port, for the coordinator's ssh, which may not have that
+// config.
+func sshTarget(ctx context.Context, r sshRunner) (host, user string, port int, err error) {
+	out, err := exec.CommandContext(ctx, r.bin, "-G", r.host).Output()
+	if err != nil {
+		return "", "", 0, fmt.Errorf("reading the ssh config for %s: %v", r.host, err)
+	}
+	for _, l := range strings.Split(string(out), "\n") {
+		k, v, _ := strings.Cut(strings.TrimSpace(l), " ")
+		switch k {
+		case "hostname":
+			host = v
+		case "user":
+			user = v
+		case "port":
+			fmt.Sscan(v, &port)
+		}
+	}
+	if host == "" {
+		return "", "", 0, fmt.Errorf("ssh -G %s named no host", r.host)
+	}
+	return host, user, port, nil
+}
+
+// tunnelKeyLine is the authorized_keys line for the coordinator's tunnel
+// key: no shell, no pty, no agent, nothing but listening on the host's
+// 127.0.0.1:port.
+func tunnelKeyLine(key string, port int) string {
+	return fmt.Sprintf(`restrict,port-forwarding,permitlisten="127.0.0.1:%d",command="/bin/false" %s`, port, key)
+}
+
+// openTunnel puts the coordinator's tunnel key on the host, has the
+// coordinator keep the tunnel open, and waits until the host reaches the
+// coordinator through it.
+func openTunnel(ctx context.Context, client joinClient, r sshRunner, name string, out io.Writer) error {
+	key, err := client.TunnelKey(ctx)
+	if err != nil {
+		return err
+	}
+	if strings.ContainsAny(key, "'\n") || !strings.HasPrefix(key, "ssh-") {
+		return errors.New("the coordinator's tunnel key doesn't look like one")
+	}
+	fields := strings.Fields(key)
+	line := tunnelKeyLine(key, r.tunnelPort)
+	fmt.Fprintf(out, "takt: letting the coordinator open an SSH tunnel to %s (its own key, allowed only to listen on 127.0.0.1:%d there)…\n", r.host, r.tunnelPort)
+	add := `umask 077; mkdir -p ~/.ssh && touch ~/.ssh/authorized_keys && { grep -qF '` + fields[1] + `' ~/.ssh/authorized_keys || printf '%s\n' '` + line + `' >>~/.ssh/authorized_keys; }`
+	if _, err := r.output(ctx, add); err != nil {
+		return fmt.Errorf("adding the tunnel key on %s: %v", r.host, err)
+	}
+	host, user, port, err := sshTarget(ctx, r)
+	if err != nil {
+		return err
+	}
+	if err := client.AddTunnel(ctx, coord.Tunnel{Machine: name, Host: host, User: user, Port: port, Remote: r.tunnelPort}); err != nil {
+		return err
+	}
+	check := fmt.Sprintf("curl -fsSk --max-time 5 https://127.0.0.1:%d/version", r.tunnelPort)
+	var last error
+	for i := 0; i < 30; i++ {
+		if _, last = r.output(ctx, check); last == nil {
+			fmt.Fprintf(out, "takt: %s reaches the coordinator through the tunnel\n", r.host)
+			return nil
+		}
+		time.Sleep(time.Second)
+	}
+	return fmt.Errorf("the tunnel to %s didn't come up (%v): the coordinator's log says why (it logs in as %s with its own key)", r.host, last, user)
 }

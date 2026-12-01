@@ -48,9 +48,12 @@ From any machine in the fleet, join another one you can `ssh` to:
 ```sh
 takt join gpubox.local
 takt join vps-1 --host workstation.tailnet-name.ts.net   # a VPS dials the coordinator over the tailnet
+takt join vps-1 --tunnel                                   # or through an SSH tunnel the coordinator keeps open
 ```
 
 It checks that the host reaches the coordinator, installs Takt there with a join that needs no approval (you run the fleet), waits until it is online and says what it can run. It uses your own SSH config and keys, and works for Linux, macOS, and Windows hosts with OpenSSH. Without SSH, run the installer on the machine (it finds the fleet and you approve it), or paste the line `takt join-command` prints.
+
+Workers dial out to the coordinator, so a machine outside your network (a VPS) needs a way to reach it. When it can't, `takt join` offers a reverse SSH tunnel (`--tunnel` asks for one): the coordinator puts a key of its own on the host, allowed only to listen on the host's `127.0.0.1:7743` (no shell, no pty), keeps `ssh -N -R` open from its machine with keepalives, reconnecting when it drops, and the worker dials that end. It needs no tailnet and no port open at home; the machine's card says it is reached through the tunnel, and `takt remove` closes it once the worker has uninstalled (which takes the key back out). For machines you keep, a tailnet such as Tailscale is the better path (`--host <the coordinator's tailnet name>`). You can also open the coordinator's port 7743 to the internet and join with `--host <public address>`: every worker pins the coordinator's key and needs a one-time join token, so a stranger can't join or read jobs, but the port then answers anyone with the installer, the Takt builds it serves, and the TLS handshake.
 
 ## 2. Check the fleet
 

@@ -460,6 +460,18 @@ func (c *Client) DecidePair(ctx context.Context, code string, approve bool) (Pai
 
 // JoinCode mints a join code, the word the installer takes instead of
 // asking to join.
+// TunnelKey is the public key the coordinator's SSH tunnels log in with.
+func (c *Client) TunnelKey(ctx context.Context) (string, error) {
+	var out struct{ Key string }
+	err := c.doJSON(ctx, "GET", "/tunnel-key", nil, &out)
+	return out.Key, err
+}
+
+// AddTunnel has the coordinator keep a reverse SSH tunnel to a machine.
+func (c *Client) AddTunnel(ctx context.Context, t Tunnel) error {
+	return c.doJSON(ctx, "POST", "/tunnels", t, nil)
+}
+
 func (c *Client) JoinCode(ctx context.Context, opts JoinOptions) (string, error) {
 	var out struct {
 		Code string `json:"code"`

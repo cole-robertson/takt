@@ -20,8 +20,10 @@ import (
 const fakeSSH = `#!/bin/sh
 for a in "$@"; do printf '%s\n' "$a" >>"$FAKE_LOG"; done
 echo --- >>"$FAKE_LOG"
+[ "$1" = -G ] && { printf 'hostname 203.0.113.5\nuser carmine\nport 2222\n'; exit 0; }
 cmd=$(eval echo \${$#})
 case $cmd in
+  *"https://127.0.0.1:17743/version") echo 0.1.0 ;;
   "uname -s") [ "$FAKE_OS" = windows ] && { echo "'uname' is not recognized" >&2; exit 1; }; echo Linux ;;
   powershell*PSVersion*) [ "$FAKE_OS" = windows ] && echo 5 || exit 127 ;;
   *"/version") [ -n "$FAKE_UNREACHABLE" ] && { echo "curl: (7) Failed to connect" >&2; exit 7; }; echo 0.1.0 ;;
@@ -33,6 +35,16 @@ type fakeJoinClient struct {
 	minted  int
 	joined  bool
 	lastOpt coord.JoinOptions
+	tunnel  *coord.Tunnel
+}
+
+func (f *fakeJoinClient) TunnelKey(context.Context) (string, error) {
+	return "ssh-ed25519 AAAAC3NzaFAKE takt-tunnel", nil
+}
+
+func (f *fakeJoinClient) AddTunnel(_ context.Context, t coord.Tunnel) error {
+	f.tunnel = &t
+	return nil
 }
 
 func (f *fakeJoinClient) JoinCommand(_ context.Context, o coord.JoinOptions) (coord.JoinLines, []string, error) {
@@ -136,5 +148,35 @@ func TestHostShortName(t *testing.T) {
 		if got := hostShortName(in); got != want {
 			t.Errorf("%s: %s, want %s", in, got, want)
 		}
+	}
+}
+
+// A host that can't reach the coordinator joins through a reverse SSH
+// tunnel: the coordinator's key goes on it, allowed only to listen there,
+// the coordinator keeps the tunnel open to the address ssh -G resolved,
+// and the worker dials the tunnel's end.
+func TestJoinThroughTunnel(t *testing.T) {
+	r, log := fakeRunner(t, "linux", true)
+	r.tunnel, r.tunnelPort = true, 17743
+	f := &fakeJoinClient{}
+	var out bytes.Buffer
+	if err := joinHost(context.Background(), f, r, "vps-1", coord.JoinOptions{}, &out, 5*time.Second); err != nil {
+		t.Fatal(err, out.String())
+	}
+	if f.tunnel == nil || f.tunnel.Host != "203.0.113.5" || f.tunnel.User != "carmine" || f.tunnel.Port != 2222 || f.tunnel.Remote != 17743 || f.tunnel.Machine != "vps-1" {
+		t.Fatalf("tunnel: %+v", f.tunnel)
+	}
+	if f.lastOpt.Host != "127.0.0.1:17743" {
+		t.Errorf("the worker dials %q", f.lastOpt.Host)
+	}
+	calls, _ := os.ReadFile(log)
+	if !strings.Contains(string(calls), `restrict,port-forwarding,permitlisten="127.0.0.1:17743",command="/bin/false" ssh-ed25519 AAAAC3NzaFAKE takt-tunnel`) {
+		t.Errorf("authorized_keys line: %s", calls)
+	}
+	if strings.Contains(string(calls), "coord.example:7743/version") {
+		t.Errorf("--tunnel still checked the direct address: %s", calls)
+	}
+	if !strings.Contains(out.String(), "vps-1 joined; it runs jobs now") {
+		t.Errorf("output: %s", out.String())
 	}
 }

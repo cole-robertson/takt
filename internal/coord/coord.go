@@ -112,6 +112,7 @@ type Coordinator struct {
 	capabilitiesFn    func(ctx context.Context, m model.Machine, caps worker.Capabilities) error
 	draining          bool
 	pairs             pairings // machines asking to join through the installer (pair.go)
+	tunnels           tunnels  // reverse SSH tunnels to machines that can't reach this one (tunnel.go)
 	drainGen          int      // which drain draining belongs to, so an old one's timer lifts nothing newer
 	stopping          bool
 	startedAt         time.Time
@@ -1451,6 +1452,17 @@ func (c *Coordinator) Status() (model.StatusSummary, error) {
 		}
 		u := usageByMachine[m.Name]
 		item.RunningJobs, item.ReservedCores, item.ReservedMemMB = u.Jobs, u.Cores, u.MemMB
+		if t, ok := c.TunnelFor(m.Name); ok {
+			from := c.selfName()
+			if from == "" {
+				from = "the coordinator's machine"
+			}
+			detail := "reached through an SSH tunnel from " + from + " (" + t.Host + ")"
+			if !c.TunnelUp(m.Name) {
+				detail += ", reconnecting"
+			}
+			item.Readiness = append(append([]model.ReadyItem(nil), item.Readiness...), model.ReadyItem{What: "SSH tunnel", Detail: detail, Info: true})
+		}
 		ms = append(ms, item)
 	}
 	order := c.machineOrder(machines)
@@ -1635,6 +1647,24 @@ func (c *Coordinator) addRoutes(mux *http.ServeMux, remote bool) {
 		}
 		out, err := c.DecidePair(r.PathValue("code"), d == "approve")
 		writeJSON(w, out, err)
+	})))
+	// Reverse SSH tunnels (takt join --tunnel): the key they log in with,
+	// adding one, and whether one is connected.
+	mux.HandleFunc("GET /tunnel-key", withVersion(admin(func(w http.ResponseWriter, r *http.Request) {
+		key, err := c.TunnelKey()
+		writeJSON(w, map[string]string{"key": key}, err)
+	})))
+	mux.HandleFunc("POST /tunnels", withVersion(admin(func(w http.ResponseWriter, r *http.Request) {
+		var t Tunnel
+		if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&t); err != nil {
+			http.Error(w, err.Error(), 400)
+			return
+		}
+		writeJSON(w, map[string]bool{"ok": true}, c.AddTunnel(t))
+	})))
+	mux.HandleFunc("GET /tunnels/{machine}", withVersion(admin(func(w http.ResponseWriter, r *http.Request) {
+		_, ok := c.TunnelFor(r.PathValue("machine"))
+		writeJSON(w, map[string]bool{"recorded": ok, "up": c.TunnelUp(r.PathValue("machine"))}, nil)
 	})))
 	mux.HandleFunc("POST /join-code", withVersion(admin(func(w http.ResponseWriter, r *http.Request) {
 		var opts JoinOptions

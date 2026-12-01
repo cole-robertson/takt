@@ -195,7 +195,7 @@ Machines:
 
 Fleet setup:
   takt setup [--no-agents]     Make this machine the coordinator
-  takt join <host> [--name <name>] [--not-used] [--host <address>] [--no-agents]
+  takt join <host> [--name <name>] [--not-used] [--host <address>] [--tunnel] [--no-agents]
                                Join another machine over SSH, in one step
   takt join-command [--windows] [--not-used] [--host <address>]
                                Print the line that joins another machine
@@ -252,6 +252,7 @@ func runServe(stateDir string, args []string) {
 		fmt.Printf("takt workers dial in on %s\n", *linkAddr)
 		// The installer's wizard finds this coordinator on the local network.
 		go c.AdvertiseOnLAN(ctx)
+		c.StartTunnels(ctx) // reverse SSH tunnels to machines that can't reach this one
 		if home, err := os.UserHomeDir(); err == nil {
 			install.RefreshSkills(home) // an update brings its own skill
 		}
