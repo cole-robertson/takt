@@ -174,6 +174,29 @@ func (c *Client) newRequest(ctx context.Context, method, path string, body io.Re
 	return req, nil
 }
 
+// UnreachableError is a call that never got an answer from the
+// coordinator: nothing listens, the socket is missing, the connection
+// broke or timed out.
+type UnreachableError struct {
+	msg string
+	err error
+}
+
+func (e *UnreachableError) Error() string { return e.msg }
+func (e *UnreachableError) Unwrap() error { return e.err }
+
+// RefusedError is the coordinator's answer to a call it turned down (an
+// HTTP error status): it is up, and Msg says why.
+type RefusedError struct {
+	Method, Path string
+	Status       int
+	Msg          string
+}
+
+func (e *RefusedError) Error() string {
+	return fmt.Sprintf("coordinator %s %s: %s", e.Method, e.Path, e.Msg)
+}
+
 func (c *Client) do(req *http.Request) (*http.Response, error) {
 	resp, err := c.http.Do(req)
 	if err != nil {
@@ -181,7 +204,7 @@ func (c *Client) do(req *http.Request) (*http.Response, error) {
 		if c.Remote() {
 			hint = " (is the coordinator up and reachable from here?)"
 		}
-		return nil, fmt.Errorf("connect to takt coordinator (%s): %w%s", c.where, err, hint)
+		return nil, &UnreachableError{msg: fmt.Sprintf("connect to takt coordinator (%s): %v%s", c.where, err, hint), err: err}
 	}
 	if resp.StatusCode == http.StatusUnauthorized && c.Remote() {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
@@ -219,7 +242,7 @@ func (c *Client) doJSON(ctx context.Context, method, path string, in, out any) e
 	}
 	if resp.StatusCode >= 400 {
 		msg, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("coordinator %s %s: %s", method, path, strings.TrimSpace(string(msg)))
+		return &RefusedError{Method: method, Path: path, Status: resp.StatusCode, Msg: strings.TrimSpace(string(msg))}
 	}
 	if out != nil {
 		return json.NewDecoder(resp.Body).Decode(out)
@@ -265,8 +288,15 @@ func (c *Client) Wait(ctx context.Context, jobID string) (model.Job, error) {
 
 // Unreachable says whether err means the coordinator couldn't be reached
 // at all, as opposed to refusing the request.
+// Unreachable says whether err is a call the coordinator never answered;
+// an answer that refuses (RefusedError) is never one.
 func Unreachable(err error) bool {
-	return err != nil && strings.Contains(err.Error(), "connect to takt coordinator")
+	var refused *RefusedError
+	if err == nil || errors.As(err, &refused) {
+		return false
+	}
+	var unreachable *UnreachableError
+	return errors.As(err, &unreachable) || strings.Contains(err.Error(), "connect to takt coordinator")
 }
 
 func isTransientCoordError(err error) bool {

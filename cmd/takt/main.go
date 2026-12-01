@@ -522,6 +522,34 @@ func runApprove(stateDir, sub string, args []string) {
 	}
 }
 
+// runHereWithoutCoordinator says whether takt run may run a job in place
+// after its submit failed with err: only when no coordinator answered at
+// all, never when one refused it (its reason is the answer), and never
+// when the job names another machine with --machine.
+func runHereWithoutCoordinator(err error, pin string, here []string) bool {
+	if !coord.Unreachable(err) || errors.Is(err, coord.ErrNotJoined) {
+		return false
+	}
+	if pin == "" {
+		return true
+	}
+	for _, n := range here {
+		if n != "" && n == pin {
+			return true
+		}
+	}
+	return false
+}
+
+// thisMachineNames are the names this machine may go by in its fleet.
+func thisMachineNames() []string {
+	names := []string{worker.DefaultMachineName()}
+	if cfg, ok, _ := worker.JoinedConfig(); ok {
+		names = append(names, cfg.Name)
+	}
+	return names
+}
+
 // coordinatorRuns says whether a coordinator answers on this machine.
 func coordinatorRuns(stateDir string) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -715,7 +743,7 @@ func runSubmit(stateDir string, args []string, block bool) {
 
 	j, err := client.Submit(context.Background(), jobReq)
 	if err != nil {
-		if block && !errors.Is(err, coord.ErrNotJoined) {
+		if block && runHereWithoutCoordinator(err, *pinMachine, thisMachineNames()) {
 			// With no coordinator, run it here under a scope with the same
 			// memory cap, and say so: the work still gets done.
 			fmt.Fprintf(os.Stderr, "takt: coordinator unreachable (%v); running here under the same limits (mem=%dMB)\n", err, jobReq.Needs.MemMB)
