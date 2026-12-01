@@ -176,7 +176,7 @@ func WindowsUninstallLine(localAppData, appData, home string) string {
 	return `foreach ($t in 'takt-coordinator', 'takt-worker') { Stop-ScheduledTask -TaskName $t -ErrorAction SilentlyContinue; Unregister-ScheduledTask -TaskName $t -Confirm:$false -ErrorAction SilentlyContinue }; ` +
 		`$d = ` + q(dir) + `; ` +
 		`Get-Process takt, takt-worker -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$d\*" } | Stop-Process -Force; Start-Sleep 1; ` +
-		`if (Get-Command wsl.exe -ErrorAction SilentlyContinue) { wsl.exe --unregister takt-linux 2>&1 | Out-Null }; ` +
+		`if (Get-Command wsl.exe -ErrorAction SilentlyContinue) { wsl.exe --unregister takt-linux 2>&1 | Out-Null; $global:LASTEXITCODE = 0 }; ` +
 		`Remove-Item -Recurse -Force ` + strings.Join(files, ", ") + ` -ErrorAction SilentlyContinue; ` +
 		`$k = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true); $p = [string]$k.GetValue('Path', '', 'DoNotExpandEnvironmentNames'); ` +
 		`$k.SetValue('Path', (@($p -split ';' | Where-Object { $_ -and $_.TrimEnd('\') -ne "$d\bin" }) -join ';'), 'ExpandString'); $k.Close(); ` +

@@ -108,7 +108,10 @@ func planWSL(p *winPrep, s winPrepState) {
 		p.Skip = append(p.Skip, "the Linux VM (WSL 2), where container jobs run: this Windows has no WSL; update Windows")
 	case !w.Installed || w.VMP == 2 || w.WSL2Problem != "":
 		p.Admin = append(p.Admin, winPrepStep{What: "WSL 2 and the Virtual Machine Platform feature", Why: "container jobs run in a Linux VM of Takt's own in it",
-			PS: "wsl.exe --install --no-distribution"})
+			// The inbox WSL of an older Windows knows no --no-distribution:
+			// its features are turned on directly then, and the worker says
+			// after the restart if WSL still wants wsl --update.
+			PS: "wsl.exe --install --no-distribution; if ($LASTEXITCODE -ne 0) { $global:LASTEXITCODE = 0; Enable-WindowsOptionalFeature -Online -FeatureName Microsoft-Windows-Subsystem-Linux, VirtualMachinePlatform -All -NoRestart | Out-Null }"})
 		p.Restart = true
 	case w.VMP == 1 && w.Known && !w.Hypervisor:
 		p.Restart = true
@@ -121,6 +124,7 @@ func adminScript(steps []winPrepStep, result string) string {
 	q := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
 	var b strings.Builder
 	b.WriteString("$ErrorActionPreference = 'Continue'\r\n")
+	b.WriteString("$env:WSL_UTF8 = '1'\r\n") // wsl.exe writes UTF-16 otherwise
 	b.WriteString("$result = " + q(result) + "\r\n")
 	b.WriteString("Set-Content -Path $result -Value '' -Encoding UTF8\r\n")
 	for _, s := range steps {
