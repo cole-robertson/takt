@@ -101,8 +101,8 @@ func systemSetup(noAgents bool, cache string, move moveFlags, args []string) {
 	}
 	exe, _ := os.Executable()
 	person := sysinstall.InvokingUser()
-	moved, keys := prepareMove(person, move)
-	sys, res, err := sysinstall.Install(sysinstall.Options{Coordinator: true, Person: person, Exe: exe, Cache: cache, Moved: moved, MovedKeys: keys, Out: os.Stdout})
+	moved, keys, stop := prepareMove(person, move)
+	sys, res, err := sysinstall.Install(sysinstall.Options{Coordinator: true, Person: person, Exe: exe, Cache: cache, Moved: moved, MovedKeys: keys, StopJobs: stop, Out: os.Stdout})
 	if err != nil {
 		fatal(err)
 	}
@@ -166,8 +166,8 @@ func runSystem(args []string) {
 			fatal(sysinstall.ErrNeedAdmin)
 		}
 		exe, _ := os.Executable()
-		moved, keys := prepareMove(*person, move)
-		sys, res, err := sysinstall.Install(sysinstall.Options{Coordinator: *coordinator, Person: *person, Exe: exe, Cache: *cache, Moved: moved, MovedKeys: keys, Out: os.Stdout})
+		moved, keys, stop := prepareMove(*person, move)
+		sys, res, err := sysinstall.Install(sysinstall.Options{Coordinator: *coordinator, Person: *person, Exe: exe, Cache: *cache, Moved: moved, MovedKeys: keys, StopJobs: stop, Out: os.Stdout})
 		if err != nil {
 			fatal(err)
 		}

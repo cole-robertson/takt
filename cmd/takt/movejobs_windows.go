@@ -19,4 +19,6 @@ func addMoveFlags(fs *flag.FlagSet) moveFlags {
 	return moveFlags{running: fs.String("running", "", ""), wait: fs.Duration("wait", 0, "")}
 }
 
-func prepareMove(string, moveFlags) ([]sysinstall.MovedJob, []string) { return nil, nil }
+func prepareMove(string, moveFlags) ([]sysinstall.MovedJob, []string, []sysinstall.PersonJob) {
+	return nil, nil, nil
+}

@@ -41,10 +41,10 @@ func addMoveFlags(fs *flag.FlagSet) moveFlags {
 
 // prepareMove waits for person's per-user jobs and decides what becomes of
 // those still running; Install records it before the services start.
-func prepareMove(person string, f moveFlags) (moved []sysinstall.MovedJob, keys []string) {
+func prepareMove(person string, f moveFlags) (moved []sysinstall.MovedJob, keys []string, stop []sysinstall.PersonJob) {
 	jobs := sysinstall.RunningPersonJobs(person)
 	if len(jobs) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	fmt.Printf("takt: %d job(s) run in %s's own Takt install; the move waits up to %s for them (no new job starts here meanwhile)\n", len(jobs), person, *f.wait)
 	stopDrain := drainPersonCoordinator(person)
@@ -54,7 +54,7 @@ func prepareMove(person string, f moveFlags) (moved []sysinstall.MovedJob, keys 
 		jobs = waitPersonJobs(person, wait)
 		if len(jobs) == 0 {
 			fmt.Println("takt: they finished")
-			return nil, nil
+			return nil, nil, nil
 		}
 		how := *f.running
 		if how == "" && isTerminal() {
@@ -91,10 +91,12 @@ func prepareMove(person string, f moveFlags) (moved []sysinstall.MovedJob, keys 
 		if how == "leave" {
 			fmt.Printf("takt: left running outside Takt: %s; the coordinator marks them so\n", describeJobs(jobs))
 		} else {
-			sysinstall.StopPersonJobs(person, jobs)
-			fmt.Printf("takt: stopped %s; they run again once the system install is up\n", describeJobs(jobs))
+			// Stopped once the per-user install's services are, which would
+			// otherwise see them die and give up on them.
+			stop = jobs
+			fmt.Printf("takt: stopping %s with the per-user install; they run again once the system install is up\n", describeJobs(jobs))
 		}
-		return moved, keys
+		return moved, keys, stop
 	}
 }
 

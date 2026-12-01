@@ -585,6 +585,9 @@ func migrateLinux(o Options, sys *paths.System) (migration, error) {
 		_ = userSystemctl(u, "daemon-reload")
 		m.moved = append(m.moved, "stopped and removed "+o.person()+"'s "+strings.Join(units, " and "))
 	}
+	// The jobs that are to run again stop now that nothing of the per-user
+	// install watches them.
+	StopPersonJobs(o.person(), o.StopJobs)
 
 	// 2. The state: worker key, tokens, the coordinator's database, logs.
 	if err := os.MkdirAll(sys.State, 0o711); err != nil {

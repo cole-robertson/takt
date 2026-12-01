@@ -110,7 +110,7 @@ waitfor 30 q 'curl -fsS -o /dev/null http://127.0.0.1:8999/'
 # install in.
 vm setup-system "$P takt setup --wait 5s --running requeue"
 expect move-waited-for-the-job "the move waits"
-expect move-stopped-the-job "they run again once the system install is up"
+expect move-stops-the-job "they run again once the system install is up"
 expect cache-kept-said "stays in /srv/takt-cache"
 vm cache-kept 'grep "\"cache\"" /etc/takt/system.json; stat -c "%U %n" /srv/takt-cache; test ! -e /var/cache/takt/registry && echo no-new-cache'
 expect cache-kept-in-place '"cache": "/srv/takt-cache"'
@@ -146,6 +146,7 @@ if waitfor 90 q 'curl -fsS -o /dev/null http://127.0.0.1:8999/'; then rec dev-se
 vm dev-server-state "$P takt status --json | python3 -c 'import json,sys; f=lambda o: [x for v in (o.values() if isinstance(o,dict) else o if isinstance(o,list) else []) for x in f(v)] + ([o] if isinstance(o,dict) and o.get(\"id\")==sys.argv[1] else []); print(\"state=\"+f(json.load(sys.stdin))[0][\"state\"])' $DEV; ps -o user= -C python3 | sort | uniq -c"
 expect dev-server-running 'state=running'
 expect dev-server-as-ann ' ann'
+vm dev-server-log "$P takt logs $DEV | tail -8"
 vm dev-server-stop "$P takt cancel $DEV"
 # A restart of the worker service (a deploy) leaves a --here job running,
 # and the coordinator gets its end.

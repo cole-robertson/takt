@@ -517,6 +517,7 @@ func migrateMac(o Options, sys *paths.System, uid, gid int) (migration, error) {
 		_ = exec.Command("launchctl", "bootout", fmt.Sprintf("user/%d/%s", puid, l)).Run()
 		_ = os.Remove(filepath.Join(agents, l+".plist"))
 	}
+	StopPersonJobs(o.person(), o.StopJobs) // nothing of the per-user install watches them now
 	if len(labels) > 0 {
 		m.moved = append(m.moved, "stopped and removed "+o.person()+"'s LaunchAgents "+strings.Join(labels, ", "))
 		time.Sleep(2 * time.Second) // their programs end
