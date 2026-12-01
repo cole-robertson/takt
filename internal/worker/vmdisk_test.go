@@ -7,7 +7,9 @@ import (
 	"context"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -129,8 +131,8 @@ func TestTheVMDiskGrowsWhenTheMacHasRoom(t *testing.T) {
   "Display" : "1024x768",
   "Running" : true
 }`
-	if got := parseTartDiskGB(tartGet); got != 120 {
-		t.Fatalf("tart get: %d", got)
+	if got := parseTartGet(tartGet); got.Disk != 120 || !got.Running {
+		t.Fatalf("tart get: %+v", got)
 	}
 	if free, size, ok := parseDF("     Avail     1B-blocks\n3221225472 115964116992\n"); !ok || free != 3*gb || size != 108*gb {
 		t.Fatalf("df: %d %d %v", free, size, ok)
@@ -167,12 +169,149 @@ func TestTheHostReportsTheVMsDiskAndTidiesItOnPressure(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("a short VM disk started no pass")
 	}
-	note, ok := vmDiskNote(disks[0], "tart stop takt-linux; tart set takt-linux --disk-size 170")
-	if !ok || note.What != "Linux VM disk" || !note.Info || !strings.Contains(note.Detail, "Linux VM 3% free") || !strings.Contains(note.Fix, "--disk-size") {
+	// The card shows What, then Detail: the VM is named once ("Linux VM
+	// disk 3% free", never "Linux VM disk Linux VM 3% free"). With room on
+	// the Mac, Takt grows it itself and the note gives no command.
+	note, ok := vmDiskNote(disks[0], vmGrowPlan{From: 120, To: 180})
+	if !ok || note.What != "Linux VM disk" || !note.Info || !strings.HasPrefix(note.Detail, "3% free (3.3 GB of 108 GB)") ||
+		strings.Contains(note.Detail, "Linux VM") || !strings.HasSuffix(note.Detail, "; Takt grows it from 120 GB to 180 GB once no job runs in it") || note.Fix != "" {
 		t.Fatalf("note %+v", note)
 	}
-	if _, ok := vmDiskNote(model.VMDisk{Name: "Linux VM", FreeBytes: 50 * gb, SizeBytes: 108 * gb}, ""); ok {
+	// Without room, the command, after why.
+	plan := vmDiskGrowPlanFor(120, 100*gb, 1000*gb, true, "/Users/me/.local/bin/tart", "")
+	note, _ = vmDiskNote(disks[0], plan)
+	if !strings.HasSuffix(note.Detail, "make room on the Mac, then") || note.Fix != plan.Fix || plan.Fix == "" {
+		t.Fatalf("no room: %+v", note)
+	}
+	// While Takt grows it, the note says so, and not as Info: the dashboard
+	// adds that only the jobs that need it wait.
+	growing := disks[0]
+	growing.GrowFromGB, growing.GrowToGB = 120, 180
+	note, ok = vmDiskNote(growing, vmGrowPlan{})
+	if !ok || note.Info || note.Fix != "" || !strings.HasPrefix(note.Detail, "growing from 120 GB to 180 GB") {
+		t.Fatalf("growing: %+v", note)
+	}
+	if _, ok := vmDiskNote(model.VMDisk{Name: "Linux VM", FreeBytes: 50 * gb, SizeBytes: 108 * gb}, vmGrowPlan{}); ok {
 		t.Fatal("a roomy VM disk has a note")
+	}
+	_ = os.Remove(vmDiskFile())
+}
+
+// The command to grow the disk by hand names Tart by its path, quoted
+// (Tart lives in ~/.local/bin, which ssh's and a plain shell's PATH lack),
+// runs as Takt's account on a system install, and shows only when the Mac
+// hasn't the room for Takt to grow it.
+func TestTheManualVMDiskFixNamesTartByItsPath(t *testing.T) {
+	if p := vmDiskGrowPlanFor(120, 400*gb, 1000*gb, true, "/Users/me/.local/bin/tart", ""); p.Fix != "" || p.From != 120 || p.To != 180 {
+		t.Fatalf("room: %+v", p)
+	}
+	p := vmDiskGrowPlanFor(120, 100*gb, 1000*gb, true, "/Users/me/My Apps/tart", "")
+	want := `'/Users/me/My Apps/tart' stop takt-linux; '/Users/me/My Apps/tart' set takt-linux --disk-size 180`
+	if p.Fix != want || p.To != 0 {
+		t.Fatalf("no room: %+v, want %q", p, want)
+	}
+	p = vmDiskGrowPlanFor(120, 0, 0, false, "/var/takt/.local/bin/tart", "takt")
+	want = `sudo -u takt -H '/var/takt/.local/bin/tart' stop takt-linux; sudo -u takt -H '/var/takt/.local/bin/tart' set takt-linux --disk-size 180`
+	if p.Fix != want {
+		t.Fatalf("system install, the Mac's disk unknown: %q, want %q", p.Fix, want)
+	}
+	if p := vmDiskGrowPlanFor(120, 100*gb, 1000*gb, true, "", ""); !strings.HasPrefix(p.Fix, "tart stop takt-linux; tart set") {
+		t.Fatalf("no Tart found: %q", p.Fix)
+	}
+}
+
+// fakeVMOps records what growing the running VM's disk does.
+type fakeVMOps struct {
+	calls   []string
+	diskGB  int
+	macFree uint64
+	growing []vmDiskGrowth // what the probe saw while the VM was stopped
+}
+
+func (f *fakeVMOps) ops() linuxVMOps {
+	return linuxVMOps{
+		running:  func(context.Context) bool { return true },
+		diskGB:   func(context.Context) int { return f.diskGB },
+		hostDisk: func() (uint64, uint64, bool) { return f.macFree, 1000 * gb, true },
+		stop: func(context.Context) error {
+			f.calls = append(f.calls, "stop")
+			for _, d := range vmDisks() {
+				f.growing = append(f.growing, vmDiskGrowth{From: d.GrowFromGB, To: d.GrowToGB})
+			}
+			return nil
+		},
+		setDisk: func(_ context.Context, gb int) error {
+			f.calls = append(f.calls, "set "+strconv.Itoa(gb))
+			f.diskGB = gb
+			return nil
+		},
+		boot: func(context.Context, io.Writer) error { f.calls = append(f.calls, "boot"); return nil },
+		read: func(context.Context) (uint64, uint64, error) { return 0, 0, errVMNotRunning },
+	}
+}
+
+// Takt grows the running VM's disk by itself when it is still short after
+// a pass and the Mac has room: never while a job runs in the VM, with new
+// jobs held meanwhile (the probe says it's growing), and once per reading
+// taken before the growth.
+func TestTaktGrowsTheRunningVMsDiskOnlyWithNoJobInIt(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("TAKT_CACHE_DIR", t.TempDir())
+	oldOps, oldEvent, oldRead := vmOps, ReportEvent, vmDiskRead
+	defer func() { vmOps, ReportEvent, vmDiskRead = oldOps, oldEvent, oldRead }()
+	vmDiskRead = func(context.Context) (uint64, uint64, error) { return 0, 0, errVMNotRunning }
+	var events []string
+	ReportEvent = func(_ context.Context, kind, text string) error { events = append(events, kind+": "+text); return nil }
+	f := &fakeVMOps{diskGB: 120, macFree: 400 * gb}
+	vmOps = f.ops()
+	vmDiskWatch.Lock()
+	vmDiskWatch.lastCheck, vmDiskWatch.lastTidy = time.Now(), time.Now() // no background reads
+	vmDiskWatch.Unlock()
+	saveVMDisk(15*gb, 107*gb)
+
+	// A job runs in the VM: its marker names a live process.
+	jobs := filepath.Join(linuxVMStateDir(), "jobs")
+	_ = os.MkdirAll(jobs, 0o755)
+	mark := filepath.Join(jobs, "job-1")
+	_ = os.WriteFile(mark, []byte(strconv.Itoa(os.Getpid())), 0o644)
+	var out bytes.Buffer
+	growRunningLinuxVMDisk(context.Background(), &out)
+	if len(f.calls) != 0 || !strings.Contains(out.String(), "once no job runs in it") {
+		t.Fatalf("with a job in the VM: %v, %q", f.calls, out.String())
+	}
+	// A marker whose process is gone is no job.
+	_ = os.WriteFile(mark, []byte("0"), 0o644)
+
+	// The Mac without room: nothing, and the note gives the command.
+	f.macFree = 100 * gb
+	growRunningLinuxVMDisk(context.Background(), io.Discard)
+	if len(f.calls) != 0 {
+		t.Fatalf("without room on the Mac: %v", f.calls)
+	}
+
+	f.macFree = 400 * gb
+	out.Reset()
+	growRunningLinuxVMDisk(context.Background(), &out)
+	if want := []string{"stop", "set 180", "boot"}; !slices.Equal(f.calls, want) {
+		t.Fatalf("grew with %v, want %v", f.calls, want)
+	}
+	if len(f.growing) != 1 || f.growing[0].From != 120 || f.growing[0].To != 180 {
+		t.Fatalf("the probe while the VM was stopped: %+v", f.growing)
+	}
+	if !strings.Contains(out.String(), "grew the Linux VM's disk from 120 GB to 180 GB") ||
+		len(events) != 1 || !strings.HasPrefix(events[0], "disk: grew the Linux VM's disk on ") || !strings.HasSuffix(events[0], " from 120 GB to 180 GB") {
+		t.Fatalf("said %q, events %v", out.String(), events)
+	}
+	if d := vmDisks(); len(d) != 1 || d[0].GrowToGB != 0 {
+		t.Fatalf("after growing: %+v", d)
+	}
+	// The reading is from before the growth (the VM couldn't be read
+	// after): it doesn't grow again on it, at the next pass or start.
+	f.calls = nil
+	growRunningLinuxVMDisk(context.Background(), io.Discard)
+	growLinuxVMDisk(context.Background(), io.Discard)
+	if len(f.calls) != 0 {
+		t.Fatalf("grew again on the old reading: %v", f.calls)
 	}
 	_ = os.Remove(vmDiskFile())
 }

@@ -404,6 +404,20 @@ type VMDisk struct {
 	FreeBytes uint64    `json:"free_bytes"`
 	SizeBytes uint64    `json:"size_bytes"`
 	At        time.Time `json:"at"`
+	// GrowToGB is set while Takt has the VM stopped to grow its disk from
+	// GrowFromGB (in GB, as the VM's disk is set): jobs for the VM wait.
+	GrowFromGB int `json:"grow_from_gb,omitempty"`
+	GrowToGB   int `json:"grow_to_gb,omitempty"`
+}
+
+// VMDiskGrowing says whether m has its Linux VM stopped to grow its disk.
+func (m Machine) VMDiskGrowing() bool {
+	for _, d := range m.VMDisks {
+		if d.GrowToGB > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // FreePercent is how much of the disk is free, rounded down.

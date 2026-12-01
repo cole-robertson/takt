@@ -514,12 +514,18 @@ func readVMDiskNow(ctx context.Context) (free, size uint64, err error) {
 	return free, size, nil
 }
 
-// vmDiskGrowFix says how to give the distro a bigger disk: WSL grows its
+// vmDiskGrowPlan says how to give the distro a bigger disk: WSL grows its
 // virtual disk by itself up to its maximum, which --resize raises (WSL 2.5
 // or later); a full Windows drive needs room on the drive instead.
-func vmDiskGrowFix(d model.VMDisk) string {
-	return fmt.Sprintf("wsl --manage %s --resize %dGB", LinuxVMName, grownDiskGB(int((d.SizeBytes+(1<<30)-1)>>30)))
+func vmDiskGrowPlan(d model.VMDisk) vmGrowPlan {
+	return vmGrowPlan{
+		Fix: fmt.Sprintf("wsl --manage %s --resize %dGB", LinuxVMName, grownDiskGB(int((d.SizeBytes+(1<<30)-1)>>30))),
+		Why: "; to give it more room",
+	}
 }
+
+// loadVMDiskGrowing: Takt never stops the distro to grow its disk.
+func loadVMDiskGrowing() (vmDiskGrowth, bool) { return vmDiskGrowth{}, false }
 
 // grownDiskGB is the size a VM disk of cur GB grows to: half again, in
 // steps of 10 GB.

@@ -123,18 +123,47 @@ func readVMTidy(out string, err error, log io.Writer) tidyReport {
 	return rep
 }
 
+// vmGrowPlan is what Takt does about a short VM disk: it grows it from
+// From to To GB by itself (To > From), or someone runs Fix, which Why
+// introduces at the end of the note.
+type vmGrowPlan struct {
+	From, To int
+	Fix, Why string
+}
+
+// vmDiskGrowth is what the host keeps while it has the VM stopped to grow
+// its disk, the process doing it named so a crash leaves no lasting state.
+type vmDiskGrowth struct {
+	From int       `json:"from"`
+	To   int       `json:"to"`
+	PID  int       `json:"pid"`
+	At   time.Time `json:"at"`
+}
+
 // vmDiskNote is the note takt status and the dashboard show while the VM's
-// disk is short, with how to give it more room.
-func vmDiskNote(d model.VMDisk, grow string) (model.ReadyItem, bool) {
+// disk is short, or Takt is growing it: what Takt does about it, or how to
+// give it more room. The card shows What before Detail, so Detail doesn't
+// name the VM again.
+func vmDiskNote(d model.VMDisk, p vmGrowPlan) (model.ReadyItem, bool) {
+	what := d.Name + " disk"
+	if d.GrowToGB > 0 {
+		// Not Info: the dashboard adds that only the jobs that need it wait.
+		return model.ReadyItem{What: what, Detail: fmt.Sprintf("growing from %d GB to %d GB: Takt stopped the VM for it and starts it again in a minute or two", d.GrowFromGB, d.GrowToGB)}, true
+	}
 	if !vmDiskShort(d) {
 		return model.ReadyItem{}, false
 	}
-	detail := fmt.Sprintf("%s %d%% free (%s of %s) at %s. Takt removes its oldest images, build cache and volumes there hourly and before each job, and the VM takes no job with less than %d%% or 2 GB free",
-		d.Name, d.FreePercent(), fmtBytes(d.FreeBytes), fmtBytes(d.SizeBytes), d.At.Local().Format("15:04"), lastResortFreePercent)
-	if grow != "" {
-		detail += "; to give it more room"
+	detail := fmt.Sprintf("%d%% free (%s of %s) at %s. Takt removes its oldest images, build cache and volumes there hourly and before each job, and the VM takes no job with less than %d%% or 2 GB free",
+		d.FreePercent(), fmtBytes(d.FreeBytes), fmtBytes(d.SizeBytes), d.At.Local().Format("15:04"), lastResortFreePercent)
+	fix := ""
+	switch {
+	case p.To > p.From:
+		detail += fmt.Sprintf("; Takt grows it from %d GB to %d GB once no job runs in it", p.From, p.To)
+	case p.Fix != "":
+		detail += p.Why
+		fix = p.Fix
 	}
-	return model.ReadyItem{What: d.Name + " disk", Detail: detail, Fix: grow, Info: true}, true
+	return model.ReadyItem{What: what, Detail: detail, Fix: fix, Info: true}, true
 }
 
 func fmtBytes(n uint64) string {
@@ -203,6 +232,9 @@ func vmDiskList(d model.VMDisk, ok bool) []model.VMDisk {
 	if !ok {
 		return nil
 	}
+	if g, growing := loadVMDiskGrowing(); growing {
+		d.GrowFromGB, d.GrowToGB = g.From, g.To
+	}
 	return []model.VMDisk{d}
 }
 
@@ -210,7 +242,7 @@ func vmDiskList(d model.VMDisk, ok bool) []model.VMDisk {
 func vmDiskNotes(disks []model.VMDisk) []model.ReadyItem {
 	var out []model.ReadyItem
 	for _, d := range disks {
-		if it, ok := vmDiskNote(d, vmDiskGrowFix(d)); ok {
+		if it, ok := vmDiskNote(d, vmDiskGrowPlan(d)); ok {
 			out = append(out, it)
 		}
 	}

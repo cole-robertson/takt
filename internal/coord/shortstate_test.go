@@ -17,3 +17,13 @@ func TestShortStateNamesTheWindowsVMLimit(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 }
+
+// A Mac growing its Linux VM's disk says that, not "Linux VM full".
+func TestShortStateNamesTheLinuxVMDiskGrowing(t *testing.T) {
+	if got := shortState(sched.Refusal{State: sched.VMDiskGrowingState, Busy: true}); got != "Linux VM growing its disk" {
+		t.Fatalf("%q", got)
+	}
+	if got := shortState(sched.Refusal{State: "its " + sched.VMDiskGrowingState, Busy: true}); got != "Linux VM growing its disk" {
+		t.Fatalf("one machine: %q", got)
+	}
+}
