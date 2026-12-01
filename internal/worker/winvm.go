@@ -672,6 +672,20 @@ func reapWindowsVMs(reapable func(job string, attempt int) bool, jobsDir string)
 	sort.Strings(names)
 	for _, name := range names {
 		job, attempt, ok := winAttemptOfDomain(name)
+		if key, keyed := strings.CutPrefix(name, winSetupPrefix); keyed && !ok {
+			// A setup VM named by its image (an older build's, or
+			// windows-run's): it goes once no build holds the image's lock,
+			// as a build that ended with its process left it running.
+			pdir := filepath.Join(filepath.Dir(jobsDir), "projects", key)
+			if key == filepath.Base(key) && fileExists(pdir) && !winProjectLocked(pdir) {
+				if err := winHV.Destroy(ctx, name); err == nil {
+					reaped = append(reaped, name)
+				}
+				_ = os.Remove(filepath.Join(pdir, "disk-building.qcow2"))
+				_ = os.RemoveAll(filepath.Join(pdir, "vm"))
+			}
+			continue
+		}
 		if !ok || !reapable(job, attempt) {
 			continue
 		}
