@@ -225,9 +225,10 @@ func TestRefuseImpossibleAtSubmit(t *testing.T) {
 			t.Errorf("%v: %v", feats, err)
 		}
 	}
-	// --here runs where it was asked to, whatever the fleet has.
-	if _, err := c.Submit(model.Job{Command: "true", Here: true, Needs: model.Needs{Features: []string{"sparc"}}}); err != nil {
-		t.Errorf("--here: %v", err)
+	// --here runs only where it was sent from, so asking that machine for
+	// something it lacks is refused at once.
+	if _, err := c.Submit(model.Job{Command: "true", Here: true, Needs: model.Needs{Features: []string{"sparc"}}}); err == nil || !strings.Contains(err.Error(), "doesn't have sparc") {
+		t.Errorf("--here asking for sparc: %v", err)
 	}
 }
 
@@ -289,5 +290,22 @@ func TestSettingFromMCPIsLogged(t *testing.T) {
 	}
 	if fc.Any.Name != "any" || len(fc.Capabilities) != len(fleetFeatures) {
 		t.Errorf("capabilities: %+v", fc)
+	}
+}
+
+// A --here job runs only where it was sent from: one asking for something
+// that machine lacks is refused at once, not queued forever.
+func TestHereJobAskingForWhatItsMachineLacksIsRefused(t *testing.T) {
+	ms := []model.Machine{
+		{Name: "local", SSHHost: "local", Online: true, Features: []string{"linux", "amd64", "docker"}},
+		{Name: "winbox", Online: true, Features: []string{"windows", "amd64", "powershell"}},
+	}
+	here := model.Job{Here: true, Needs: model.Needs{Features: []string{"powershell", "local"}}}
+	if why := RefuseImpossible(ms, here); !strings.Contains(why, "doesn't have powershell") {
+		t.Fatalf("refusal %q", why)
+	}
+	ok := model.Job{Here: true, Needs: model.Needs{Features: []string{"docker", "local"}}}
+	if why := RefuseImpossible(ms, ok); why != "" {
+		t.Fatalf("a --here job its machine can run was refused: %q", why)
 	}
 }

@@ -414,7 +414,10 @@ func (c *Coordinator) Capabilities() (FleetCapabilities, error) {
 // and for a job that asks for nothing special, runs here or is pinned.
 func RefuseImpossible(machines []model.Machine, j model.Job) string {
 	asked := askedFeatures(j.Needs.Features)
-	if len(asked) == 0 || j.Here || len(asked) != len(j.Needs.Features) {
+	if j.Here {
+		return refuseImpossibleHere(machines, j, asked)
+	}
+	if len(asked) == 0 || len(asked) != len(j.Needs.Features) {
 		return ""
 	}
 	known := 0
@@ -556,4 +559,32 @@ func settingWait(machines []model.Machine, j model.Job, n model.Needs) (string, 
 		parts = append(parts[:2:2], fmt.Sprintf("%d more", len(parts)-2))
 	}
 	return "needs " + strings.Join(asked, ", ") + ": " + strings.Join(parts, " · "), true
+}
+
+// refuseImpossibleHere says why a --here job can never start: it runs only
+// on the machine that submitted it, and that machine lacks something the job
+// asks for (seen: a --here job asking for powershell, sent from Linux).
+func refuseImpossibleHere(machines []model.Machine, j model.Job, asked []string) string {
+	where := "local"
+	for _, f := range j.Needs.Features {
+		if name, ok := strings.CutPrefix(f, "on:"); ok {
+			where = name
+		}
+	}
+	for _, m := range machines {
+		if m.Name != where || len(m.Features) == 0 {
+			continue
+		}
+		var missing []string
+		for _, f := range asked {
+			if !m.HasFeature(f) {
+				missing = append(missing, f)
+			}
+		}
+		if len(missing) == 0 {
+			return ""
+		}
+		return fmt.Sprintf("--here runs on this machine (%s), which doesn't have %s; drop --here to run it where that exists (takt capabilities)", machineLabelFor(m), strings.Join(missing, ", "))
+	}
+	return ""
 }
