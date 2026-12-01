@@ -200,6 +200,9 @@ func submitJob(ctx context.Context, client *coord.Client, in SubmitInput, reques
 		job.SealedSecrets = sealed
 	}
 	j, err := client.Submit(ctx, job)
+	if err == nil && j.AttachedTo != "" {
+		notes = append(notes, j.Reason+" (no_cache runs it afresh)")
+	}
 	return j, notes, err
 }
 

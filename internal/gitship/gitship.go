@@ -132,13 +132,17 @@ func SnapshotCommit(repoRoot string) (string, error) {
 		"GIT_COMMITTER_EMAIL=takt@localhost",
 	)
 	args := []string{"commit-tree", tree, "-m", "takt working-tree snapshot"}
-	switch {
-	case shallow:
-		if date, err := outputGitEnv(repoRoot, os.Environ(), "show", "-s", "--format=%cI", head); err == nil {
-			date = strings.TrimSpace(date)
-			commitEnv = append(commitEnv, "GIT_AUTHOR_DATE="+date, "GIT_COMMITTER_DATE="+date)
+	// Dated like HEAD, never now: the same working tree on the same HEAD
+	// is the same commit in any checkout at any time, so identical jobs
+	// share a run, and different uncommitted or untracked files never do.
+	date := "2000-01-01T00:00:00Z" // a repository with no commits yet
+	if head != "" {
+		if d, err := outputGitEnv(repoRoot, os.Environ(), "show", "-s", "--format=%cI", head); err == nil {
+			date = strings.TrimSpace(d)
 		}
-	case head != "":
+	}
+	commitEnv = append(commitEnv, "GIT_AUTHOR_DATE="+date, "GIT_COMMITTER_DATE="+date)
+	if head != "" && !shallow {
 		args = append(args, "-p", head)
 	}
 	commitOut, err := outputGitEnv(repoRoot, commitEnv, args...)
