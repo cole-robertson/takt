@@ -990,6 +990,22 @@ func runWindowsImageCLI(args []string) int {
 		}
 		b.set(func(s *winBuildState) { *s = winBuildState{} })
 		return 0
+	case args[0] == "share-project" && len(args) == 2:
+		// Push a project's image to the coordinator, which the job that
+		// built it starts in the background.
+		w, done, err := logTo()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "takt worker windows-image share-project:", err)
+			return 1
+		}
+		defer done()
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Hour)
+		defer cancel()
+		if err := shareWinProjectImage(ctx, dir, args[1], w); err != nil {
+			fmt.Fprintf(w, "takt: not sharing the Windows project image %s: %v\n", args[1], err)
+			return 1
+		}
+		return 0
 	case args[0] == "retry":
 		if err := RetryWindowsImage(); err != nil {
 			fmt.Fprintln(os.Stderr, "takt worker windows-image retry:", err)
@@ -1015,6 +1031,6 @@ func runWindowsImageCLI(args []string) int {
 		}
 		return 0
 	}
-	fmt.Fprintln(os.Stderr, "usage: takt worker windows-image <build|pull TAG|share|retry|status>")
+	fmt.Fprintln(os.Stderr, "usage: takt worker windows-image <build|pull TAG|share|share-project KEY|retry|status>")
 	return 2
 }

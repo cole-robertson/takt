@@ -37,8 +37,8 @@ func runWindowsVMCLI([]string) int  { return runWindowsImageCLI(nil) }
 func KeepWindowsImage(context.Context) {}
 
 // StartWindowsVM boots a Windows job's VM (Linux KVM hosts only).
-func StartWindowsVM(context.Context, WinVMStart, io.Writer) error {
-	return fmt.Errorf("Windows VMs run only on Linux KVM hosts")
+func StartWindowsVM(context.Context, WinVMStart, io.Writer) (WinVMStarted, error) {
+	return WinVMStarted{}, fmt.Errorf("Windows VMs run only on Linux KVM hosts")
 }
 
 // StopWindowsVM destroys a Windows job's VM (Linux KVM hosts only).

@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
+	"time"
 
 	"takt.now/takt/internal/registry"
 )
@@ -30,7 +32,101 @@ type WinVMStart struct {
 	// BinaryPath is the Windows build on the coordinator's own machine;
 	// another host fetches it from the coordinator's /bin.
 	BinaryPath string `json:"binary_path,omitempty"`
+
+	// What the job's project declares its Windows jobs need (takt.yml
+	// windows): the VM boots from the project's own image, which the host
+	// builds from its base image the first time (winproject.go).
+	Setup   string   `json:"setup,omitempty"`
+	Env     []string `json:"env,omitempty"` // NAME=value
+	Project string   `json:"project,omitempty"`
+	// Host is the host's name in the fleet, for the job's log.
+	Host string `json:"host,omitempty"`
+	// SetupTimeoutSec bounds building the project's image (0: two hours).
+	SetupTimeoutSec int `json:"setup_timeout_sec,omitempty"`
 }
+
+// Declared says whether the job's project declares what its Windows jobs need.
+func (s WinVMStart) Declared() bool { return s.Setup != "" || len(s.Env) > 0 }
+
+// WinSetupBudget is the most building the project's image may take when
+// starting s: SetupTimeoutSec, two hours unless set, nothing without one.
+func WinSetupBudget(s WinVMStart) time.Duration {
+	if !s.Declared() {
+		return 0
+	}
+	if s.SetupTimeoutSec > 0 {
+		return time.Duration(s.SetupTimeoutSec) * time.Second
+	}
+	return 2 * time.Hour
+}
+
+// WinVMStarted is what starting a job's VM reports: how long building the
+// project's Windows image took, which the job's timeout doesn't count.
+type WinVMStarted struct {
+	SetupSec float64 `json:"setup_sec,omitempty"`
+}
+
+// WinVMStartedPrefix starts the line on stderr where `takt worker
+// windows-vm start` reports its WinVMStarted.
+const WinVMStartedPrefix = "takt-windows-vm-started: "
+
+// WinSetupExitCode is the exit code of `takt worker windows-vm start` when
+// the project's Windows setup failed (WinSetupCachedExitCode: it failed
+// before, and the script and the base image are the same).
+const (
+	WinSetupExitCode       = 3
+	WinSetupCachedExitCode = 4
+)
+
+// WinSetupError is a project's Windows setup failing: the job fails with
+// it (its log has the setup's output), and the same setup on the same base
+// image isn't tried again.
+type WinSetupError struct {
+	Project string
+	Step    int // 1-based; 0 when it failed before the first step
+	Steps   int
+	Code    int
+	What    string // the step's first line
+	Cached  bool   // it failed before, and wasn't run again
+}
+
+func (e *WinSetupError) Error() string {
+	where := "its Windows setup"
+	if e.Project != "" {
+		where = "the Windows setup of " + e.Project
+	}
+	if e.Step > 0 {
+		where += fmt.Sprintf(" failed at step %d of %d", e.Step, e.Steps)
+	} else {
+		where += " failed"
+	}
+	return fmt.Sprintf("%s (exit %d)", where, e.Code)
+}
+
+// WinProjectRepo is the registry repository of project's Windows images.
+func WinProjectRepo(project string) string {
+	var b strings.Builder
+	dash := false
+	for _, c := range strings.ToLower(project) {
+		ok := c >= 'a' && c <= 'z' || c >= '0' && c <= '9'
+		switch {
+		case ok:
+			b.WriteRune(c)
+			dash = false
+		case !dash && b.Len() > 0:
+			b.WriteByte('-')
+			dash = true
+		}
+	}
+	name := strings.TrimSuffix(b.String(), "-")
+	if name == "" {
+		name = "project"
+	}
+	return "takt/windows-setup/" + name
+}
+
+// WinProjectTag is the tag of a project's Windows image of key for arch.
+func WinProjectTag(key, arch string) string { return key + "-" + arch }
 
 // WinJoin is the join disc's TAKTJOIN.JSON, which the VM's worker reads.
 type WinJoin struct {
@@ -46,12 +142,16 @@ const WindowsBinary = "takt-windows-amd64.exe"
 
 // WinLeaseRequest is what a host tells the coordinator about its image.
 type WinLeaseRequest struct {
-	Op      string `json:"op"` // ask, progress, share, done, failed
+	Op      string `json:"op"` // ask, progress, share, done, failed; project, project-share
 	Arch    string `json:"arch"`
 	Format  int    `json:"format"`
 	Detail  string `json:"detail,omitempty"`
 	Percent int    `json:"percent,omitempty"`
 	Size    int64  `json:"size,omitempty"` // share: what the registry would hold
+	// A project's Windows image (ops project and project-share): its key
+	// and the project it is for.
+	Key     string `json:"key,omitempty"`
+	Project string `json:"project,omitempty"`
 }
 
 // WinLeaseReply is what the coordinator answers.

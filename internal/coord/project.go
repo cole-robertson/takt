@@ -30,9 +30,10 @@ func RunsInMacVM(features []string) bool {
 	return false
 }
 
-// RunsInWindowsVM reports whether a job's needs send it to a Windows VM.
+// RunsInWindowsVM reports whether a job's needs send it to Windows: a fresh
+// VM, or a Windows machine for windows-native.
 func RunsInWindowsVM(features []string) bool {
-	return hasAny(features, "windows", "windows-vm")
+	return hasAny(features, "windows", "windows-vm", "windows-native")
 }
 
 // ShipProject snapshots the git repository around j.WorkDir so any worker
@@ -137,6 +138,16 @@ func ShipProject(ctx context.Context, cl *Client, machines []model.Machine, j *m
 	// a POSIX shell command, which a Windows VM's cmd.exe wouldn't run.
 	if cfg != nil && j.PrepareCmd == "" && !windows {
 		j.PrepareCmd = cfg.Prepare.Command
+	}
+	// takt.yml's windows: is what the project's Windows jobs need: they run
+	// in a VM from the project's own image, which has it.
+	if cfg != nil && windows && cfg.Windows.Declared() {
+		j.WindowsSetup = cfg.Windows.Setup
+		j.WindowsEnv = nil
+		for k, v := range cfg.Windows.Env {
+			j.WindowsEnv = append(j.WindowsEnv, k+"="+v)
+		}
+		sort.Strings(j.WindowsEnv)
 	}
 	return sealSecrets(cfg, repoRoot, machines, j), nil
 }

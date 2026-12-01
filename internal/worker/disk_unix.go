@@ -827,6 +827,44 @@ func windowsImageItems(e *tidyEnv, w winTidy) []tidyItem {
 	return out
 }
 
+// windowsProjectItems: a project's Windows image (and a setup that failed)
+// goes once the base image it was made on is gone or replaced (its jobs get
+// a new one, built on the new base), when Windows VMs are off, or after
+// vmImageMaxAge unused; under pressure, least recently used first. Never
+// while a build or a VM runs.
+func windowsProjectItems(e *tidyEnv, w winTidy) []tidyItem {
+	if w.busy {
+		return nil
+	}
+	root := winProjectsDir(w.dir)
+	entries, _ := os.ReadDir(root)
+	base := ""
+	if w.current != nil && w.current.usable() {
+		base = winBaseVersion(*w.current)
+	}
+	var out []tidyItem
+	for _, en := range entries {
+		pdir := filepath.Join(root, en.Name())
+		if !en.IsDir() || winProjectLocked(pdir) {
+			continue
+		}
+		what, made, onBase := "Windows image "+en.Name(), time.Time{}, ""
+		var p winProjectImage
+		var f winSetupFailure
+		if raw, err := os.ReadFile(filepath.Join(pdir, "project.json")); err == nil && json.Unmarshal(raw, &p) == nil {
+			what, made, onBase = "Windows image for "+p.Project+" ("+en.Name()+")", p.BuiltAt, p.Base
+		} else if raw, err := os.ReadFile(filepath.Join(pdir, "failed.json")); err == nil && json.Unmarshal(raw, &f) == nil {
+			what, made, onBase = "failed Windows setup for "+f.Project+" ("+en.Name()+")", f.At, f.Base
+		}
+		used := latest(made, lastUsed(filepath.Join(pdir, "last-used")))
+		item := tidyItem{what: what, kind: tidyVMImages, disk: e.cacheDisk, used: used, bytes: dirBytes(pdir),
+			expired: onBase == "" || onBase != base || !w.wanted || e.now.Sub(used) > vmImageMaxAge,
+			remove:  func(context.Context) error { return os.RemoveAll(pdir) }}
+		out = append(out, item)
+	}
+	return out
+}
+
 // tartEntry is an image in Tart's OCI cache.
 type tartEntry struct {
 	Name string
@@ -980,7 +1018,10 @@ func newTidyEnv(ctx context.Context, root string, measure bool) *tidyEnv {
 				e.dockerDisk = e.cacheDisk // a rootful Docker's dir we can't stat: assume the same disk
 			}
 		}
-		e.vmImages = func(e *tidyEnv, ctx context.Context) []tidyItem { return windowsImageItems(e, realWinTidy(ctx)) }
+		e.vmImages = func(e *tidyEnv, ctx context.Context) []tidyItem {
+			w := realWinTidy(ctx)
+			return append(windowsImageItems(e, w), windowsProjectItems(e, w)...)
+		}
 	}
 	if runtime.GOOS == "darwin" && tartBin() != "" {
 		e.vmDisk = disks.at("the Mac's disk", tartHome())
