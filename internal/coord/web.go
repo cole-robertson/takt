@@ -15,6 +15,17 @@ import (
 //go:embed dashboard.html
 var dashboardHTML []byte
 
+// Takt's mark for the dashboard's tab, as files a browser caches by URL:
+// an inline data: icon or an HTML page at /favicon.ico leaves the tab blank.
+var (
+	//go:embed favicon.svg
+	faviconSVG []byte
+	//go:embed favicon.ico
+	faviconICO []byte
+	//go:embed apple-touch-icon.png
+	appleTouchIcon []byte
+)
+
 // DefaultWebAddr binds the live dashboard to localhost only by default.
 const DefaultWebAddr = "127.0.0.1:7742"
 
@@ -25,6 +36,16 @@ func (c *Coordinator) WebHandler() http.Handler {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = w.Write(dashboardHTML)
 	})
+	icon := func(body []byte, kind string) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", kind)
+			w.Header().Set("Cache-Control", "public, max-age=86400")
+			_, _ = w.Write(body)
+		}
+	}
+	mux.HandleFunc("GET /favicon.svg", icon(faviconSVG, "image/svg+xml"))
+	mux.HandleFunc("GET /favicon.ico", icon(faviconICO, "image/x-icon"))
+	mux.HandleFunc("GET /apple-touch-icon.png", icon(appleTouchIcon, "image/png"))
 	mux.HandleFunc("GET /api/status", func(w http.ResponseWriter, r *http.Request) {
 		st, err := c.Status()
 		writeJSON(w, st, err)

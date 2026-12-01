@@ -945,7 +945,7 @@ func (c *Coordinator) runJob(j model.Job, m model.Machine) {
 		WindowsSetup:  j.WindowsSetup,
 		WindowsEnv:    j.WindowsEnv,
 		Project:       j.Project,
-		Artifacts:     j.Artifacts,
+		Artifacts:     workerArtifactPatterns(j), // from the checkout's root, as the worker matches them
 		Container:     j.Container,
 		CanaryVersion: j.Canary,
 		Owner:         c.id,
