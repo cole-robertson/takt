@@ -1,8 +1,8 @@
 #!/usr/bin/env sh
-# Install the takt binary on Linux (amd64, arm64) or macOS (amd64, arm64).
-# On the machine that runs the coordinator, follow it with takt setup.
-# Other machines join with the line takt join-command prints on the
-# coordinator, which serves its own installer; this script is not for them.
+# Install takt on Linux, macOS or Windows (in Git Bash), amd64 or arm64,
+# into your user's directory, with no administrator, and put it on your
+# PATH. Then run takt setup on the machine that will run the coordinator;
+# other machines join with the line takt join-command prints there.
 #
 # Usage:
 #   curl -fsSL https://takt.now/install | sh
@@ -13,43 +13,60 @@ set -eu
 
 case "${1:-}" in
   ""|coordinator) ;;
-  worker)
-    # The old worker mode set up SSH for takt add. v2 has no SSH: a
-    # machine joins by running the coordinator's own join line.
-    echo "takt install: worker mode is gone. On the coordinator, run: takt join-command" >&2
-    echo "then run the line it prints on this machine (or: ssh <this-host> '<line>')." >&2
-    exit 2
-    ;;
   *) echo "takt install: unknown argument $1 (usage: sh install.sh)" >&2; exit 2 ;;
 esac
 
-OS=$(uname -s | tr '[:upper:]' '[:lower:]')
+case "$(uname -s)" in
+  Linux) OS=linux ;;
+  Darwin) OS=darwin ;;
+  MINGW*|MSYS*|CYGWIN*) OS=windows ;;
+  *) echo "takt install: Takt runs on Linux, macOS and Windows, not $(uname -s)" >&2; exit 1 ;;
+esac
 ARCH=$(uname -m)
+if [ "$OS" = windows ]; then
+  # Git Bash may itself run emulated: ask Windows what the machine is.
+  ARCH=${PROCESSOR_ARCHITEW6432:-${PROCESSOR_ARCHITECTURE:-$ARCH}}
+fi
 case "$ARCH" in
-  x86_64|amd64) ARCH=amd64 ;;
-  arm64|aarch64) ARCH=arm64 ;;
+  x86_64|amd64|AMD64) ARCH=amd64 ;;
+  arm64|aarch64|ARM64) ARCH=arm64 ;;
   *) echo "takt install: unsupported architecture: $ARCH" >&2; exit 1 ;;
 esac
-case "$OS" in
-  linux|darwin|freebsd) ;;
-  *) echo "takt install: unsupported OS: $OS (use install.ps1 on Windows)" >&2; exit 1 ;;
-esac
 
-INSTALL_DIR="${TAKT_INSTALL_DIR:-$HOME/.local/bin}"
 VERSION="${TAKT_VERSION:-0.1.0}"
-ARCHIVE="takt_${VERSION}_${OS}_${ARCH}.tar.gz"
-RAW_BIN="takt-${OS}-${ARCH}"
+if [ "$OS" = windows ]; then
+  INSTALL_DIR="${TAKT_INSTALL_DIR:-$(cygpath -u "$LOCALAPPDATA")/takt/bin}"
+  ARCHIVE="takt_${VERSION}_${OS}_${ARCH}.zip"
+  RAW_BIN="takt-${OS}-${ARCH}.exe"
+  EXE=takt.exe
+else
+  INSTALL_DIR="${TAKT_INSTALL_DIR:-$HOME/.local/bin}"
+  ARCHIVE="takt_${VERSION}_${OS}_${ARCH}.tar.gz"
+  RAW_BIN="takt-${OS}-${ARCH}"
+  EXE=takt
+fi
 TMPDIR=$(mktemp -d)
 trap 'rm -rf "$TMPDIR"' EXIT
+mkdir -p "$INSTALL_DIR" "$TMPDIR/x"
 
-mkdir -p "$INSTALL_DIR"
+# winpath is a path as PowerShell reads it in single quotes.
+winpath() { cygpath -w "$1" | sed "s/'/''/g"; }
+
+# unpack puts the archive's files in $TMPDIR/x: Git Bash's tar reads no
+# zip, so Windows' own PowerShell unpacks it.
+unpack() {
+  if [ "$OS" = windows ]; then
+    powershell.exe -NoProfile -Command "Expand-Archive -LiteralPath '$(winpath "$1")' -DestinationPath '$(winpath "$TMPDIR/x")' -Force"
+  else
+    tar -xzf "$1" -C "$TMPDIR/x"
+  fi
+}
 
 if [ -n "${TAKT_FROM_DIR:-}" ]; then
   if [ -f "${TAKT_FROM_DIR}/${ARCHIVE}" ]; then
-    tar -xzf "${TAKT_FROM_DIR}/${ARCHIVE}" -C "$TMPDIR"
-    cp "${TMPDIR}/takt" "${INSTALL_DIR}/takt.new"
+    unpack "${TAKT_FROM_DIR}/${ARCHIVE}"
   elif [ -f "${TAKT_FROM_DIR}/${RAW_BIN}" ]; then
-    cp "${TAKT_FROM_DIR}/${RAW_BIN}" "${INSTALL_DIR}/takt.new"
+    cp "${TAKT_FROM_DIR}/${RAW_BIN}" "$TMPDIR/x/$EXE"
   else
     echo "takt install: neither ${ARCHIVE} nor ${RAW_BIN} found in ${TAKT_FROM_DIR}" >&2
     exit 1
@@ -69,22 +86,44 @@ else
       [ "$ACTUAL" = "$EXPECTED" ] || { echo "takt install: checksum mismatch for ${ARCHIVE}" >&2; exit 1; }
     fi
   fi
-  tar -xzf "${TMPDIR}/${ARCHIVE}" -C "$TMPDIR"
-  cp "${TMPDIR}/takt" "${INSTALL_DIR}/takt.new"
+  unpack "${TMPDIR}/${ARCHIVE}"
 fi
 
-chmod 755 "${INSTALL_DIR}/takt.new"
-mv "${INSTALL_DIR}/takt.new" "${INSTALL_DIR}/takt"
-echo "Installed takt ${VERSION} to ${INSTALL_DIR}/takt"
+# place puts a program in the install dir. Windows won't overwrite one
+# that runs (an upgrade while the coordinator runs), but lets it be
+# renamed aside first.
+place() {
+  [ -f "$TMPDIR/x/$1" ] || return 0
+  chmod 755 "$TMPDIR/x/$1"
+  rm -f "$INSTALL_DIR/$1.old"
+  if ! cp "$TMPDIR/x/$1" "$INSTALL_DIR/$1.new" 2>/dev/null || ! mv -f "$INSTALL_DIR/$1.new" "$INSTALL_DIR/$1" 2>/dev/null; then
+    mv -f "$INSTALL_DIR/$1" "$INSTALL_DIR/$1.old"
+    mv -f "$INSTALL_DIR/$1.new" "$INSTALL_DIR/$1"
+  fi
+}
+place "$EXE"
+place takt-worker.exe # Windows: the windowless build Takt's Scheduled Tasks run
+echo "Installed takt ${VERSION} to ${INSTALL_DIR}/${EXE}"
 
-# The installer only installs the binary: setting up the coordinator
-# (services, slices, skills) is takt setup's job, and the person decides
-# which machine runs it.
-TAKT="${INSTALL_DIR}/takt"
+# On your PATH: on Windows in your user's PATH (for every new window,
+# Git Bash or not), elsewhere a line for your shell to add.
+TAKT="${INSTALL_DIR}/${EXE}"
 case ":${PATH}:" in
   *":${INSTALL_DIR}:"*) TAKT=takt ;;
-  *) echo "Note: ${INSTALL_DIR} is not on your PATH; add it, or run ${INSTALL_DIR}/takt." ;;
+  *)
+    if [ "$OS" = windows ]; then
+      WIN_DIR=$(winpath "$INSTALL_DIR")
+      powershell.exe -NoProfile -Command "\$p = [Environment]::GetEnvironmentVariable('Path', 'User'); if (-not ((\$p -split ';') -contains '$WIN_DIR')) { [Environment]::SetEnvironmentVariable('Path', (@('$WIN_DIR') + @(\$p -split ';' | Where-Object { \$_ })) -join ';', 'User') }"
+      echo "Added $(cygpath -w "$INSTALL_DIR") to your PATH: new windows find takt."
+    else
+      echo "Note: ${INSTALL_DIR} is not on your PATH; add it (export PATH=\"${INSTALL_DIR}:\$PATH\"), or run ${INSTALL_DIR}/takt."
+    fi
+    ;;
 esac
+
+# The installer only installs the program: setting up the coordinator
+# (services, slices, skills) is takt setup's job, and you decide which
+# machine runs it.
 echo ""
 echo "Next:"
 echo "  On the machine that will run the coordinator: ${TAKT} setup"
