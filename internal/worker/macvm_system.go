@@ -19,10 +19,10 @@ import (
 // TAKT_MACOS_VMS_FROM_DAEMON=1 (in the daemon's environment) tries anyway.
 
 // macOSVMsBlockedText is the card's note.
-const macOSVMsBlockedText = "they don't start from Takt's system service: Apple's Virtualization framework runs macOS guests only in a logged-in session, so this Mac runs Linux container jobs only"
+const macOSVMsBlockedText = "don't start from Takt's system service: Apple's Virtualization framework runs macOS guests only in a logged-in session, so this Mac runs Linux container jobs only"
 
 // macOSVMsBlockedFix is what gets them back.
-const macOSVMsBlockedFix = "set this Mac up per user (sudo takt uninstall, then takt setup --user as the person who logs in to it): macOS VMs then run from that login"
+const macOSVMsBlockedFix = "run sudo takt setup --user in a Terminal on this Mac's desktop: it moves Takt back to the person who logs in, keeping this machine's name, settings and caches, and macOS VMs run again"
 
 // macOSVMsBlocked says why macOS VMs can't run here, "" when they can.
 func macOSVMsBlocked() string {
