@@ -101,7 +101,7 @@ func FetchCanary(version string) error {
 				return (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, link.Network(addr), link.ResolveLocal(ctx, addr))
 			},
 		}}
-		resp, err := client.Get(strings.TrimRight(cfg.URL, "/") + "/bin/canary/" + name)
+		resp, err := getFromCoordinator(context.Background(), client, cfg, "/bin/canary/"+name)
 		if err != nil {
 			return err
 		}

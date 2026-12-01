@@ -338,11 +338,37 @@ func sayGoodbye(cfg link.WorkerConfig) {
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			return (&net.Dialer{Timeout: 2 * time.Second}).DialContext(ctx, link.Network(addr), link.ResolveLocal(ctx, addr))
 		}}}
-	req, _ := http.NewRequest(http.MethodPost, strings.TrimRight(cfg.URL, "/")+"/worker/bye", nil)
-	req.Header.Set("Authorization", "Bearer "+cfg.Token)
-	if resp, err := client.Do(req); err == nil {
-		resp.Body.Close()
+	for _, u := range cfg.Addresses() {
+		req, _ := http.NewRequest(http.MethodPost, strings.TrimRight(u, "/")+"/worker/bye", nil)
+		req.Header.Set("Authorization", "Bearer "+cfg.Token)
+		if resp, err := client.Do(req); err == nil {
+			resp.Body.Close()
+			return
+		}
 	}
+}
+
+// getFromCoordinator GETs path from the first of the coordinator's addresses
+// that answers, as the link itself connects: a Windows VM can't resolve a
+// .local name, so the first address alone isn't enough.
+func getFromCoordinator(ctx context.Context, client *http.Client, cfg link.WorkerConfig, path string) (*http.Response, error) {
+	var last error
+	for _, u := range cfg.Addresses() {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(u, "/")+path, nil)
+		if err != nil {
+			last = err
+			continue
+		}
+		resp, err := client.Do(req)
+		if err == nil {
+			return resp, nil
+		}
+		last = err
+	}
+	if last == nil {
+		last = fmt.Errorf("no coordinator address")
+	}
+	return nil, last
 }
 
 // selfUpdate puts the coordinator's build in place of this one when they
@@ -358,8 +384,7 @@ func selfUpdate(ctx context.Context, cfg link.WorkerConfig, exe string) bool {
 		},
 	}}
 	get := func(path string) (*http.Response, error) {
-		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(cfg.URL, "/")+path, nil)
-		return client.Do(req)
+		return getFromCoordinator(ctx, client, cfg, path)
 	}
 	resp, err := get("/version")
 	if err != nil {
