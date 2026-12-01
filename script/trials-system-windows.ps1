@@ -117,7 +117,7 @@ takt machines
 Write-Host ("PERUSER|machine|" + ((takt machines 2>$null | Select-Object -First 1) -split '\s+')[0])
 $key = Join-Path $env:LOCALAPPDATA 'takt\state\worker.key'
 if (Test-Path $key) { Write-Host ("PERUSER|key|" + (Get-FileHash -Algorithm SHA256 $key).Hash) }
-$job = takt run --here --name 'per-user job' -- echo peruser-ok 2>&1 | Out-String -Width 4096
+$job = (& cmd.exe /c 'takt run --here --name per-user-job -- echo peruser-ok 2>&1') -join [Environment]::NewLine
 Write-Host $job
 if ($job -match 'peruser-ok') { Write-Host 'PERUSER|job|ok' }
 foreach ($p in $started) { & taskkill.exe /F /T /PID $p.Id | Out-Null }

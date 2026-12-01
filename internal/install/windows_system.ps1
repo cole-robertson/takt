@@ -124,7 +124,7 @@ function Install-TaktSystem {
   # service control manager is given, never written anywhere.
   $plain = New-TaktPassword
   $secure = ConvertTo-SecureString $plain -AsPlainText -Force
-  $about = 'Takt: runs the jobs Takt sends this machine (takt uninstall removes it)'
+  $about = 'Takt: runs the jobs Takt sends this machine'
   $existing = Get-LocalUser -Name $L.Account -ErrorAction SilentlyContinue
   if ($existing -and $existing.Description -ne $about) {
     # Someone's own account by that name: never take it over.
@@ -328,7 +328,7 @@ function Uninstall-TaktSystem {
   $ErrorActionPreference = 'Continue'
   Assert-TaktAdmin
   $L = Get-TaktSystemLayout
-  $about = 'Takt: runs the jobs Takt sends this machine (takt uninstall removes it)'
+  $about = 'Takt: runs the jobs Takt sends this machine'
   Set-Location $env:SystemRoot
   [Environment]::CurrentDirectory = $env:SystemRoot
   foreach ($s in 'takt-worker', 'takt-coordinator') {
