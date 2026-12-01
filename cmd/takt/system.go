@@ -277,7 +277,14 @@ func setupWindowsSystem(exe string) {
 		fmt.Printf("\ntakt: Takt runs for the whole machine here (services takt-coordinator and takt-worker, as %s, from boot). To install this build again, run the line below as administrator.\n", sys.Account)
 	}
 	me := os.Getenv("USERDOMAIN") + `\` + os.Getenv("USERNAME")
-	fmt.Printf("\nRun Takt for the whole machine, from boot with no one logged on, as an account of its own: in PowerShell run as administrator (once), run\n\n  %s\n\n", install.WindowsSystemSetupLine(exe, model.BuildVersion, me))
+	line := install.WindowsSystemSetupLine(exe, model.BuildVersion, me)
+	if w := sysinstall.WorkerOf(os.Getenv("USERNAME")); w != "" {
+		// The machine keeps its role: a worker of another fleet moves its
+		// worker only.
+		fmt.Printf("\ntakt: this machine is a worker of %s; moving its worker to the whole machine (no coordinator here)\n", w)
+		line = install.WindowsSystemWorkerLine(exe, model.BuildVersion, me)
+	}
+	fmt.Printf("\nRun Takt for the whole machine, from boot with no one logged on, as an account of its own: in PowerShell run as administrator (once), run\n\n  %s\n\n", line)
 	fmt.Println("It makes the local account takt, moves your own Takt install (its Scheduled Tasks, worker key, database and caches) into %ProgramData%\\takt, and registers the services takt-coordinator and takt-worker. takt setup --user sets Takt up for you alone instead, at your logon.")
 }
 

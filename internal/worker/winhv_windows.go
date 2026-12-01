@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"takt.now/takt/internal/paths"
 	"time"
 	"unsafe"
 
@@ -72,8 +73,9 @@ func readWHPXHost() whpxHost {
 	if !h.Hypervisor {
 		h.OtherHypervisor, h.FirmwareVirt, h.Known = virtFlags()
 	}
-	cands := qemuCandidates(os.Getenv)
-	if p, err := exec.LookPath("qemu-system-x86_64"); err == nil {
+	_, system := paths.SystemInstall()
+	cands := qemuCandidatesFor(os.Getenv, system)
+	if p, err := exec.LookPath("qemu-system-x86_64"); err == nil && !(system && inAProfile(p, filepath.Join(os.Getenv("SystemDrive")+`\`, "Users"))) {
 		cands = append(cands, p)
 	}
 	for _, p := range cands {

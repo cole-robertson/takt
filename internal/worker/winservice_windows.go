@@ -67,6 +67,12 @@ func installUpdate(exe, want string, download func(name, dst string) error) erro
 		return err
 	}
 	if versioned {
+		// The command people run, takt.exe beside the builds, follows the
+		// worker: an update that left it behind left the person's CLI on
+		// the old build.
+		if err := updateCLI(dir, dst); err != nil {
+			fmt.Fprintf(os.Stderr, "takt worker: %s stays on its old build: %v\n", filepath.Join(dir, "takt.exe"), err)
+		}
 		return nil
 	}
 	return copyFile(dst, exe+".new") // the older supervisor renames it over takt.exe
@@ -210,6 +216,9 @@ func serveOS(exe string, done <-chan struct{}) {
 		}
 		for _, f := range oldSupervisors(dir) {
 			_ = os.Remove(f)
+		}
+		for _, f := range oldCLIs(dir) {
+			_ = os.Remove(f) // fails while a command still runs it
 		}
 	}
 	tidy()

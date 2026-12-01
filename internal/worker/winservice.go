@@ -3,6 +3,7 @@ package worker
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -150,4 +151,57 @@ func pathHas(list, dir string) bool {
 		}
 	}
 	return false
+}
+
+// updateCLI puts build in dir's takt.exe, when that is Takt's own copy:
+// a new file renamed over it, or, when a running takt.exe holds it,
+// renamed aside first (Windows lets a running program be renamed, not
+// replaced). What was set aside goes once nothing runs it (serveOS).
+func updateCLI(dir, build string) error {
+	cli := filepath.Join(dir, "takt.exe")
+	if !haveFile(cli) {
+		return nil // no takt.exe of Takt's here
+	}
+	tmp := cli + ".new"
+	if err := copyProgram(build, tmp); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, cli); err == nil {
+		return nil
+	}
+	aside := fmt.Sprintf("%s.old-%d", cli, time.Now().UnixNano())
+	if err := os.Rename(cli, aside); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, cli); err != nil {
+		_ = os.Rename(aside, cli)
+		return err
+	}
+	return nil
+}
+
+// oldCLIs are takt.exe builds an update moved aside.
+func oldCLIs(dir string) []string {
+	files, _ := filepath.Glob(filepath.Join(dir, "takt.exe.old-*"))
+	return files
+}
+
+// copyProgram copies the program src to dst.
+func copyProgram(src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o755)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(out, in)
+	if cerr := out.Close(); err == nil {
+		err = cerr
+	}
+	return err
 }
