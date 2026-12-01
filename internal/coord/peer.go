@@ -4,6 +4,8 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"os/user"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -72,6 +74,18 @@ func (p *peerCheck) lookup(uid int) bool {
 		return false
 	}
 	return slices.Contains(strings.Fields(string(groups)), p.sys.Account)
+}
+
+// ownsState says whether this process may write the coordinator's state
+// in stateDir itself (its git store): not a person's CLI on a system
+// install, which ships snapshots over the socket as a remote one does.
+func ownsState(stateDir string) bool {
+	sys, ok := paths.SystemInstall()
+	if !ok || filepath.Clean(stateDir) != filepath.Clean(sys.State) {
+		return true
+	}
+	u, err := user.Current()
+	return err == nil && u.Username == sys.Account // not root either: files it made there would be root's
 }
 
 // peerListener lets in the connections check allows and closes the rest.

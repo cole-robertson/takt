@@ -430,7 +430,7 @@ func (c *Client) PushSnapshot(ctx context.Context, repoRoot, repoID, ref, sha st
 	if c.err != nil {
 		return c.err
 	}
-	if !c.Remote() {
+	if !c.Remote() && ownsState(c.stateDir) {
 		return gitship.PushSnapshot(repoRoot, filepath.Join(c.stateDir, "repos", repoID+".git"), ref, sha)
 	}
 	var haves []string
