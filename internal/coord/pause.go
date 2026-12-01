@@ -205,6 +205,7 @@ func keepCoordinatorFields(updated *model.Machine, cur model.Machine) {
 	// this and it shows up as a machine of its own and gets settings.
 	updated.EphemeralJob = cur.EphemeralJob
 	updated.Coordinator = cur.Coordinator
+	updated.VMsByDefault = cur.VMsByDefault
 }
 
 // PauseResult is what stop-using and use-again answer: the machine, and how

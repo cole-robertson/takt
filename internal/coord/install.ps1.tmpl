@@ -87,6 +87,8 @@ Set-Location $env:TEMP
 Remove-Item (Join-Path $env:APPDATA 'takt\worker.json') -Force
 Stop-ScheduledTask -TaskName 'takt-worker'
 Unregister-ScheduledTask -TaskName 'takt-worker' -Confirm:$false
+# Takt's Linux VM, its WSL 2 distro, goes too; WSL itself stays.
+if (Get-Command wsl.exe) { wsl.exe --unregister takt-linux 2>&1 | Out-Null }
 # Takt's own programs from that folder end (the worker sees its config
 # gone); those still running after half a minute are stopped.
 $ours = { @(Get-Process -Name 'takt', 'takt-worker' | Where-Object { $_.Path -and $_.Path.StartsWith($dir, [StringComparison]::OrdinalIgnoreCase) -and $_.Id -ne $PID }) }
@@ -113,6 +115,7 @@ if (Get-ScheduledTask -TaskName 'takt-worker') { $left += 'the Scheduled Task ta
 if (Test-Path $dir) { $left += "$dir (delete it once nothing runs from it)" }
 if ($left.Count -eq 0) { Write-Host 'takt: removed the Takt worker from this machine' }
 else { Write-Host ('takt: removed the Takt worker, except ' + ($left -join ' and ')) }
+Write-Host 'takt: Windows features its setup turned on (the Hypervisor Platform, the Virtual Machine Platform, WSL), Git for Windows and QEMU stay, as other programs may use them; turn them off in Windows Features, or uninstall them in Settings, if nothing else needs them'
 '@
 
     # takt on this user's PATH, kept as the registry has it (%VARS% stay).
@@ -133,6 +136,11 @@ else { Write-Host ('takt: removed the Takt worker, except ' + ($left -join ' and
     if ($Name) { $joinArgs += @('--name', $Name) }
     & $exe @joinArgs
     if ($LASTEXITCODE -ne 0) { throw "takt install: takt worker join failed (exit $LASTEXITCODE)" }
+    # What this machine's jobs and VMs need: Git for Windows, QEMU, the
+    # Hypervisor Platform, WSL 2, wake-on-LAN. What is missing is installed,
+    # as this user where it can be, else in one administrator step it
+    # explains first; nothing changes when all is in place.
+    & $exe worker prepare-windows
 
     # The worker: at this user's logon, as them with their normal rights, on
     # battery too, with no time limit, started again if it fails. Its

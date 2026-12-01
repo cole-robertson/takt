@@ -646,6 +646,7 @@ func (c *Coordinator) linkConnected(name string, hello link.Hello) {
 		m = model.Machine{Name: name, OS: hello.OS, Arch: hello.Arch}
 	}
 	m.Coordinator = self
+	m.VMsByDefault = hello.VMsByDefault && hello.OS == "windows"
 	m.Version = hello.Version
 	m.EphemeralJob = c.tokens.ephemeralJob(name)
 	m.ShutDownAt = time.Time{}

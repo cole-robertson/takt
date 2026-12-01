@@ -28,6 +28,10 @@ type WorkerConfig struct {
 	Token string   `json:"token"` // minted by takt join-command
 	Pin   string   `json:"pin"`   // sha256//… of the coordinator's key
 	Name  string   `json:"name"`  // the machine's name in Takt
+	// VMsByDefault marks a Windows machine whose setup installed what its
+	// VMs need: its Windows VMs and Linux VM turn on once it can run them,
+	// as a Mac's do.
+	VMsByDefault bool `json:"vms_by_default,omitempty"`
 
 	// OnLink is told the address a link came up on, to remember it.
 	OnLink func(url string) `json:"-"`
@@ -130,6 +134,9 @@ func serveOnce(ctx context.Context, cfg WorkerConfig, hello Hello, handler http.
 	req.Header.Set("X-Takt-Version", hello.Version)
 	req.Header.Set("X-Takt-OS", hello.OS)
 	req.Header.Set("X-Takt-Arch", hello.Arch)
+	if hello.VMsByDefault {
+		req.Header.Set("X-Takt-VMs-By-Default", "1")
+	}
 	_ = conn.SetDeadline(time.Now().Add(15 * time.Second))
 	if err := req.Write(conn); err != nil {
 		conn.Close()

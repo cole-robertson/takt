@@ -42,6 +42,9 @@ func RunCLI(args []string) int {
 		return runWindowsImageCLI(args[1:])
 	case "windows-run":
 		return runWindowsRunCLI(args[1:])
+	case "prepare-windows": // the join line's installer: what a Windows machine's jobs and VMs need
+		PrepareWindows(os.Stdout)
+		return 0
 	case "sleep": // Windows: suspends, in a process apart from the worker (sleep_windows.go)
 		return suspendNow()
 	}

@@ -144,6 +144,17 @@ func migrateWindowsVMs(m *model.Machine) bool {
 	if m.WindowsVMs != nil || m.EphemeralJob != "" {
 		return false
 	}
+	if m.OS == "windows" && m.VMsByDefault {
+		// Its setup installed what Windows VMs need: on once it can run
+		// them (a restart may stand between), never decided off meanwhile.
+		if m.WindowsVMsWhyNot() != "" {
+			return false
+		}
+		on := true
+		m.WindowsVMs = &on
+		fmt.Fprintf(os.Stderr, "takt: Windows VMs on for %s, whose setup installed what they need\n", m.Name)
+		return true
+	}
 	on := m.OS == "linux" && m.HasFeature("windows-vm")
 	m.WindowsVMs = &on
 	if on {

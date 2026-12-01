@@ -90,7 +90,9 @@ func runJoin(args []string) int {
 		fmt.Fprintln(os.Stderr, "takt worker join: --url, --token and --pin are required; use the line from takt join-command")
 		return 2
 	}
-	cfg := link.WorkerConfig{URL: *url, Token: *token, Pin: *pin, Name: *name}
+	// A Windows machine joining with the installer has its setup run next
+	// (worker prepare-windows): its VMs turn on once it can run them.
+	cfg := link.WorkerConfig{URL: *url, Token: *token, Pin: *pin, Name: *name, VMsByDefault: runtime.GOOS == "windows"}
 	for _, u := range strings.Split(*urls, ",") {
 		if u = strings.TrimSpace(u); u != "" && !slices.Contains(cfg.URLs, u) {
 			cfg.URLs = append(cfg.URLs, u)
@@ -299,7 +301,7 @@ func runServe() int {
 	go keepMacImages(ctx)    // a Mac downloads the VM images it runs jobs in
 	go keepWindowsImage(ctx) // a KVM host builds the Windows image its Windows jobs run in
 	go keepDisksTidy(ctx)    // hourly: what Takt keeps goes when unused for long, or its disk is short
-	hello := link.Hello{Machine: cfg.Name, Version: model.BuildVersion, OS: runtime.GOOS, Arch: runtime.GOARCH}
+	hello := link.Hello{Machine: cfg.Name, Version: model.BuildVersion, OS: runtime.GOOS, Arch: runtime.GOARCH, VMsByDefault: cfg.VMsByDefault}
 	logf := func(f string, a ...any) { fmt.Fprintf(os.Stderr, f+"\n", a...) }
 	cfg.OnLink = func(url string) {
 		// Remember the address that worked, so the next start tries it first.

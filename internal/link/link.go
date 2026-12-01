@@ -57,6 +57,8 @@ type Hello struct {
 	Version string // its takt build
 	OS      string
 	Arch    string
+	// VMsByDefault: its setup installed what its VMs need (WorkerConfig).
+	VMsByDefault bool
 	// LocalIP is the coordinator's address this worker reached, filled in
 	// by the hub: a VM behind the worker can reach the coordinator there.
 	LocalIP string
@@ -87,6 +89,8 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Version: r.Header.Get("X-Takt-Version"),
 		OS:      r.Header.Get("X-Takt-OS"),
 		Arch:    r.Header.Get("X-Takt-Arch"),
+
+		VMsByDefault: r.Header.Get("X-Takt-VMs-By-Default") == "1",
 	}
 	if addr, ok := r.Context().Value(http.LocalAddrContextKey).(net.Addr); ok {
 		if host, _, err := net.SplitHostPort(addr.String()); err == nil {

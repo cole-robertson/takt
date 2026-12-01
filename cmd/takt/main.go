@@ -334,6 +334,8 @@ func setupWindows(dir string) {
 		fmt.Fprintf(os.Stderr, "takt: this machine's worker didn't join: %v\n", err)
 		return
 	}
+	fmt.Println("\nWhat this machine's jobs and VMs need:")
+	worker.PrepareWindows(os.Stdout)
 	fmt.Printf("\nRun this machine's worker at each logon: in PowerShell (not as administrator), run\n\n  %s\n", install.WindowsWorkerTask(dir))
 }
 
@@ -347,6 +349,7 @@ func runUninstall(args []string) {
 	if runtime.GOOS == "windows" {
 		home, _ := os.UserHomeDir()
 		fmt.Printf("In PowerShell (not as administrator), run this to remove Takt from this machine:\n\n  %s\n\n", install.WindowsUninstallLine(os.Getenv("LOCALAPPDATA"), os.Getenv("APPDATA"), home))
+		fmt.Println("It removes Takt's Scheduled Tasks, files and Linux VM (its WSL distro). Windows features Takt's setup turned on (the Hypervisor Platform, the Virtual Machine Platform, WSL), Git for Windows and QEMU stay, as other programs may use them; turn them off in Windows Features, or uninstall them in Settings, if nothing else needs them.")
 		fmt.Println("A coordinator forgets a machine with takt remove <machine>; this one goes offline until then.")
 		return
 	}
@@ -381,6 +384,7 @@ func joinOwnWorker(stateDir string) error {
 	for {
 		cfg, err := client.JoinSelf(ctx, worker.DefaultMachineName())
 		if err == nil {
+			cfg.VMsByDefault = runtime.GOOS == "windows" // its setup installs what its VMs need (setupWindows)
 			return worker.Join(cfg)
 		}
 		select {
