@@ -629,6 +629,13 @@ func (j Job) Where() string {
 	return j.Machine + " (" + j.VM + ")"
 }
 
+// WindowsSetupFeature is what a KVM host offers when its worker builds a
+// project's Windows image the way this build does. A job whose project
+// declares one goes only to such hosts: an older worker would ignore the
+// setup and boot the bare base image, or replay a setup failure its own
+// pre-setup caused. It changes with the pre-setup or the image's key.
+const WindowsSetupFeature = "windows-setup-2"
+
 // WindowsDeclared says whether the job's project declares what its Windows
 // jobs need (takt.yml windows.setup or windows.env): such jobs run in a VM
 // from the project's own Windows image.
