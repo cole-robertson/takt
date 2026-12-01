@@ -40,10 +40,11 @@ func runNativeWindowsJob(ctx context.Context, req ExecRequest, out io.Writer) Ex
 	if sub := filepath.Clean(req.WorkSubdir); req.WorkSubdir != "" && !filepath.IsAbs(sub) && !strings.HasPrefix(sub, "..") {
 		dir = filepath.Join(repoRoot, sub)
 	}
-	prepSec := time.Since(start).Seconds()
+	checkoutSec := time.Since(start).Seconds()
 	fmt.Fprintf(out, "takt: running on Windows (%s)\n", formatMemCap(req.MemMB))
 	defer keepSystemAwake()()
 	runStart := time.Now()
+	prepSec := 0.0
 	if req.PrepareCmd != "" {
 		// Prepare runs first, as cmd.exe runs it; the job runs only if it passes.
 		fmt.Fprintf(out, "takt: preparing: %s\n", req.PrepareCmd)
@@ -52,12 +53,14 @@ func runNativeWindowsJob(ctx context.Context, req ExecRequest, out io.Writer) Ex
 			if pres.InfraError == "" && pres.FailReason == "" {
 				fmt.Fprintln(out, prepareFailedLine(pres.ExitCode))
 			}
-			pres.PrepareSec, pres.RunSec = prepSec, time.Since(runStart).Seconds()
+			pres.CheckoutSec, pres.PrepareSec = checkoutSec, time.Since(runStart).Seconds()
 			return pres
 		}
+		prepSec = time.Since(runStart).Seconds()
 	}
+	cmdStart := time.Now()
 	res := runCapped(ctx, jobObjectName(req.JobID, req.Attempt), winCommandLine(req.Command), dir, req.Env, req.MemMB, req.Interactive, out)
-	res.PrepareSec, res.RunSec = prepSec, time.Since(runStart).Seconds()
+	res.CheckoutSec, res.PrepareSec, res.RunSec = checkoutSec, prepSec, time.Since(cmdStart).Seconds()
 	return res
 }
 

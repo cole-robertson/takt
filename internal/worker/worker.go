@@ -76,6 +76,7 @@ type ExecResult struct {
 	AvgCPUCores   float64 `json:"avg_cpu_cores,omitempty"`
 	PeakCPUCores  float64 `json:"peak_cpu_cores,omitempty"`
 	PrepareSec    float64 `json:"prepare_sec,omitempty"`
+	CheckoutSec   float64 `json:"checkout_sec,omitempty"` // checking the snapshot out, where that is its own step (a Windows job)
 	RunSec        float64 `json:"run_sec,omitempty"`
 	InfraError    string  `json:"infra_error,omitempty"`
 	FailReason    string  `json:"fail_reason,omitempty"`

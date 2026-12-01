@@ -601,6 +601,7 @@ type Job struct {
 	PeakCPUCores  float64           `json:"peak_cpu_cores,omitempty"`
 	ShipSec       float64           `json:"ship_sec,omitempty"`
 	PrepareSec    float64           `json:"prepare_sec,omitempty"`
+	CheckoutSec   float64           `json:"checkout_sec,omitempty"` // checking the snapshot out on its machine, where that is a step of its own (a Windows job)
 	// SetupSec is how long building the project's Windows image took (or,
 	// while it builds, the most it may take): the job's timeout doesn't
 	// count it.
@@ -677,13 +678,16 @@ func (j Job) UsageSummary() string {
 		dur := j.EndedAt.Sub(j.StartedAt).Seconds()
 		parts = append(parts, fmtDurShort(dur))
 	}
-	if j.ShipSec > 0 || j.SetupSec > 0 || j.PrepareSec > 0 || j.RunSec > 0 {
+	if j.ShipSec > 0 || j.SetupSec > 0 || j.CheckoutSec > 0 || j.PrepareSec > 0 || j.RunSec > 0 {
 		var phases []string
 		if j.SetupSec > 0 && !j.EndedAt.IsZero() {
 			phases = append(phases, "Windows image "+fmtDurShort(j.SetupSec))
 		}
 		if j.ShipSec > 0 {
 			phases = append(phases, "ship "+fmtDurShort(j.ShipSec))
+		}
+		if j.CheckoutSec > 0 {
+			phases = append(phases, "checkout "+fmtDurShort(j.CheckoutSec))
 		}
 		if j.PrepareSec > 0 {
 			phases = append(phases, "prepare "+fmtDurShort(j.PrepareSec))

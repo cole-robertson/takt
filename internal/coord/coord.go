@@ -1316,10 +1316,11 @@ func (c *Coordinator) completeJobExecution(ctx context.Context, j model.Job, m m
 		c.handleInfraFailure(cur, m, infraReason, res.PeakMemMB)
 		return
 	}
-	if res.PrepareSec > 0 || res.RunSec > 0 || res.SidecarPeakMB > 0 {
+	if res.PrepareSec > 0 || res.CheckoutSec > 0 || res.RunSec > 0 || res.SidecarPeakMB > 0 {
 		if latest, ok, _ := c.store.GetJob(j.ID); ok {
 			latest.SidecarPeakMB = res.SidecarPeakMB
 			latest.PrepareSec = res.PrepareSec
+			latest.CheckoutSec = res.CheckoutSec
 			latest.RunSec = res.RunSec
 			_ = c.store.SaveJob(latest)
 		}
