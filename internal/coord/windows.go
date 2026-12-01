@@ -246,7 +246,7 @@ func (c *Coordinator) runWindowsVMJob(ctx context.Context, j model.Job, host mod
 		time.Sleep(250 * time.Millisecond)
 		vm, ok, _ = c.store.GetMachine(name)
 	}
-	fmt.Fprintf(logFile, "takt: the Windows VM on %s is up after %.0fs (takt %s on Windows); running the job there\n", machineLabelFor(host), time.Since(start).Seconds(), vm.Version)
+	fmt.Fprintf(logFile, "takt: the Windows VM on %s is up after %.0fs (takt %s on Windows); running the job there\n", machineLabelFor(host), time.Since(start).Seconds()-started.SetupSec, vm.Version)
 	if j.SnapshotRef != "" && j.RepoID != "" {
 		if err := c.shipBundle(ctx, vm, j); err != nil {
 			c.handleInfraFailure(j, host, "ship git bundle to the Windows VM: "+err.Error(), 0)
