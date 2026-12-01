@@ -24,7 +24,8 @@ import (
 // exactly as given (`cmd /c` semantics), its output streamed, and its
 // memory capped by a Job Object named after the attempt, which also holds
 // every process the command starts, so a timeout or a cancel (Stop) ends
-// them all. The machine stays awake while it runs.
+// them all, and run below the worker's priority. The machine stays awake
+// while it runs.
 
 func runNativeWindowsJob(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 	start := time.Now()
@@ -46,7 +47,7 @@ func runNativeWindowsJob(ctx context.Context, req ExecRequest, out io.Writer) Ex
 	if req.PrepareCmd != "" {
 		// Prepare runs first, as cmd.exe runs it; the job runs only if it passes.
 		fmt.Fprintf(out, "takt: preparing: %s\n", req.PrepareCmd)
-		pres := runCapped(ctx, jobObjectName(req.JobID, req.Attempt)+"-prepare", winCommandLine(req.PrepareCmd), dir, req.Env, req.MemMB, out)
+		pres := runCapped(ctx, jobObjectName(req.JobID, req.Attempt)+"-prepare", winCommandLine(req.PrepareCmd), dir, req.Env, req.MemMB, req.Interactive, out)
 		if pres.ExitCode != 0 || pres.InfraError != "" {
 			if pres.InfraError == "" && pres.FailReason == "" {
 				fmt.Fprintln(out, prepareFailedLine(pres.ExitCode))
@@ -55,14 +56,20 @@ func runNativeWindowsJob(ctx context.Context, req ExecRequest, out io.Writer) Ex
 			return pres
 		}
 	}
-	res := runCapped(ctx, jobObjectName(req.JobID, req.Attempt), winCommandLine(req.Command), dir, req.Env, req.MemMB, out)
+	res := runCapped(ctx, jobObjectName(req.JobID, req.Attempt), winCommandLine(req.Command), dir, req.Env, req.MemMB, req.Interactive, out)
 	res.PrepareSec, res.RunSec = prepSec, time.Since(runStart).Seconds()
 	return res
 }
 
-// runCapped runs cmdline under cmd.exe in dir, in a Job Object called name
-// and capped at memMB.
-func runCapped(ctx context.Context, name, cmdline, dir string, env []string, memMB int, out io.Writer) ExecResult {
+// runCapped runs cmdline under cmd.exe in dir, in a Job Object called name:
+// capped at memMB, below the worker's priority (idle when someone uses the
+// machine, its Interactive mode), so a heavy build never starves the
+// worker's link. A Job Object's cap makes allocations past it fail rather
+// than kill the job, which leaves a build failing in odd places (rustc
+// aborts with STATUS_STACK_BUFFER_OVERRUN); so the job is stopped the
+// moment it reaches the cap, as on Linux, and the coordinator runs it
+// again with more.
+func runCapped(ctx context.Context, name, cmdline, dir string, env []string, memMB int, interactive bool, out io.Writer) ExecResult {
 	jobName, err := windows.UTF16PtrFromString(name)
 	if err != nil {
 		return ExecResult{ExitCode: 1, InfraError: "job object: " + err.Error()}
@@ -73,7 +80,11 @@ func runCapped(ctx context.Context, name, cmdline, dir string, env []string, mem
 	}
 	defer windows.CloseHandle(job)
 	var info windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
-	info.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+	info.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | windows.JOB_OBJECT_LIMIT_PRIORITY_CLASS
+	info.BasicLimitInformation.PriorityClass = windows.BELOW_NORMAL_PRIORITY_CLASS
+	if interactive {
+		info.BasicLimitInformation.PriorityClass = windows.IDLE_PRIORITY_CLASS
+	}
 	if memMB > 0 {
 		info.BasicLimitInformation.LimitFlags |= windows.JOB_OBJECT_LIMIT_JOB_MEMORY
 		info.JobMemoryLimit = uintptr(memMB) << 20
@@ -81,6 +92,7 @@ func runCapped(ctx context.Context, name, cmdline, dir string, env []string, mem
 	if _, err := windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info))); err != nil {
 		return ExecResult{ExitCode: 1, InfraError: "job object limits: " + err.Error()}
 	}
+	capHit := watchMemoryCap(job)
 
 	cmd := exec.Command("cmd.exe")
 	// Started suspended, so nothing it starts runs before it is in the Job
@@ -88,14 +100,7 @@ func runCapped(ctx context.Context, name, cmdline, dir string, env []string, mem
 	cmd.SysProcAttr = &syscall.SysProcAttr{CmdLine: `cmd.exe /d /s /c "` + cmdline + `"`,
 		CreationFlags: windows.CREATE_SUSPENDED | windows.CREATE_NO_WINDOW}
 	cmd.Dir = dir
-	cmd.Env = os.Environ()
-	for _, kv := range env {
-		k, _, ok := strings.Cut(kv, "=")
-		if !ok || strings.EqualFold(k, "PATH") || strings.EqualFold(k, "HOME") {
-			continue // the host's Linux paths would break Windows' own
-		}
-		cmd.Env = append(cmd.Env, kv)
-	}
+	cmd.Env = jobEnv(os.Environ(), env)
 	w := &lockedWriter{w: out}
 	cmd.Stdout, cmd.Stderr = w, w
 	if err := cmd.Start(); err != nil {
@@ -117,8 +122,14 @@ func runCapped(ctx context.Context, name, cmdline, dir string, env []string, mem
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
 	var waitErr error
+	hit := false
 	select {
 	case waitErr = <-done:
+	case <-capHit:
+		hit = true
+		fmt.Fprintf(w, "\ntakt: the job reached its memory cap %s; stopping it\n", formatMemCap(memMB))
+		_ = windows.TerminateJobObject(job, 1)
+		waitErr = <-done
 	case <-ctx.Done():
 		_ = windows.TerminateJobObject(job, 1)
 		<-done
@@ -134,10 +145,95 @@ func runCapped(ctx context.Context, name, cmdline, dir string, env []string, mem
 	} else if waitErr != nil {
 		res.ExitCode, res.InfraError = 1, waitErr.Error()
 	}
-	if memMB > 0 && res.ExitCode != 0 && res.PeakMemMB >= memMB-16 {
+	if hit {
+		if res.ExitCode == 0 {
+			res.ExitCode = 1
+		}
 		res.FailReason = fmt.Sprintf("killed: memory cap %s reached", formatMemCap(memMB))
 	}
 	return res
+}
+
+// watchMemoryCap reports on the channel when a process of job asks for
+// memory past the job's cap (JOB_OBJECT_MSG_JOB_MEMORY_LIMIT, through an
+// I/O completion port). It stops watching once the job's handle closes.
+func watchMemoryCap(job windows.Handle) <-chan struct{} {
+	hit := make(chan struct{})
+	port, err := windows.CreateIoCompletionPort(windows.InvalidHandle, 0, 0, 1)
+	if err != nil {
+		return hit
+	}
+	assoc := struct {
+		CompletionKey  uintptr
+		CompletionPort windows.Handle
+	}{1, port}
+	if _, err := windows.SetInformationJobObject(job, windows.JobObjectAssociateCompletionPortInformation, uintptr(unsafe.Pointer(&assoc)), uint32(unsafe.Sizeof(assoc))); err != nil {
+		windows.CloseHandle(port)
+		return hit
+	}
+	const msgJobMemoryLimit, msgActiveProcessZero = 10, 4
+	go func() {
+		defer windows.CloseHandle(port)
+		for {
+			var msg uint32
+			var key uintptr
+			var ov *windows.Overlapped
+			if err := windows.GetQueuedCompletionStatus(port, &msg, &key, &ov, windows.INFINITE); err != nil {
+				return
+			}
+			switch msg {
+			case msgJobMemoryLimit:
+				close(hit)
+				return
+			case msgActiveProcessZero:
+				return
+			}
+		}
+	}()
+	return hit
+}
+
+// jobEnv is the job's environment: the worker's own, with Git for
+// Windows' bin folder (bash, sh) on PATH, then the job's variables. A
+// PATH or HOME from the submitting machine is left out (its Linux paths
+// would break Windows' own). Git's usr\bin stays off: its MSYS perl and
+// link shadow the native ones builds need (openssl-src's nmake broke).
+func jobEnv(base, env []string) []string {
+	out := make([]string, 0, len(base)+len(env))
+	for _, kv := range base {
+		if k, v, ok := strings.Cut(kv, "="); ok && strings.EqualFold(k, "PATH") {
+			if bin := gitBinDir(); bin != "" && !pathHas(v, bin) {
+				kv = k + "=" + v + ";" + bin
+			}
+		}
+		out = append(out, kv)
+	}
+	for _, kv := range env {
+		k, _, ok := strings.Cut(kv, "=")
+		if !ok || strings.EqualFold(k, "PATH") || strings.EqualFold(k, "HOME") {
+			continue
+		}
+		out = append(out, kv)
+	}
+	return out
+}
+
+// gitBinDir is Git for Windows' bin folder (bash.exe, sh.exe), found from
+// git on PATH (...\Git\cmd\git.exe) or its usual places, or "".
+func gitBinDir() string {
+	var dirs []string
+	if git, err := exec.LookPath("git"); err == nil {
+		dirs = append(dirs, filepath.Join(filepath.Dir(filepath.Dir(git)), "bin"))
+	}
+	dirs = append(dirs,
+		filepath.Join(os.Getenv("ProgramFiles"), "Git", "bin"),
+		filepath.Join(os.Getenv("LOCALAPPDATA"), "Programs", "Git", "bin"))
+	for _, d := range dirs {
+		if _, err := os.Stat(filepath.Join(d, "bash.exe")); err == nil {
+			return d
+		}
+	}
+	return ""
 }
 
 var procSetThreadExecutionState = windows.NewLazySystemDLL("kernel32.dll").NewProc("SetThreadExecutionState")

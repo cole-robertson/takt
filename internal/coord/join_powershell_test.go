@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"takt.now/takt/internal/link"
+	"takt.now/takt/internal/model"
 )
 
 // The Windows join line checks the coordinator's key itself (PowerShell
@@ -63,7 +64,7 @@ func TestWindowsJoinLinePinsTheCoordinatorsKey(t *testing.T) {
 	// The installer, PowerShell, registers the task and writes its removal:
 	// takt.exe writes no program and no task (Defender quarantines one that does).
 	for _, want := range []string{"$url = 'https://coord.example:7743'", "$pin = '" + pin + "'", "FromBase64String('" + prefix + "')", "$keyHash = '" + hash + "'", "'--token', $Token",
-		"/bin/$($pair[0])", "'takt-worker-windows-amd64.exe'", "Register-ScheduledTask -TaskName $task", "-RunLevel Limited", "Unregister-ScheduledTask -TaskName 'takt-worker'", "'uninstall.ps1'", "SetSecurityDescriptor(\"$dacl(A;;FA;;;$sid)\", 0)"} {
+		"/bin/$($pair[0])", "'takt-worker-windows-amd64.exe'", "Register-ScheduledTask -TaskName $task", "-RunLevel Limited", "Unregister-ScheduledTask -TaskName 'takt-worker'", "'uninstall.ps1'", "(Join-Path $dir 'current')", "'takt-" + model.BuildVersion + ".exe'", "SetSecurityDescriptor(\"$dacl(A;;FA;;;$sid)\", 0)"} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("no %s in the installer", want)
 		}

@@ -63,6 +63,14 @@ function Join-Takt {
       Remove-Item "$f.old" -Force -ErrorAction SilentlyContinue
       try { Move-Item -Force "$f.new" $f } catch { Move-Item -Force $f "$f.old"; Move-Item -Force "$f.new" $f }
     }
+    # The worker runs a build of its own version (versions\takt-<version>.exe,
+    # the one `current` names), so an update adds a build and never renames
+    # over one a job still runs; takt.exe is the command line.
+    $versions = Join-Path $dir 'versions'
+    New-Item -ItemType Directory -Force -Path $versions | Out-Null
+    $build = Join-Path $versions 'takt-[[.Version]].exe'
+    if (-not (Test-Path $build)) { Copy-Item $exe "$build.download"; Move-Item -Force "$build.download" $build }
+    Set-Content -Path (Join-Path $dir 'current') -Value '[[.Version]]' -Encoding ASCII
 
     Set-Content -Path (Join-Path $dir 'uninstall.ps1') -Encoding UTF8 -Value @'
 # Removes this user's Takt worker: its Scheduled Task, its programs, its

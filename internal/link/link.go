@@ -41,6 +41,7 @@ const (
 var (
 	PingEvery   = 5 * time.Second
 	PingTimeout = 10 * time.Second
+	PingMisses  = 3
 )
 
 // ErrNotConnected is returned when a machine has no live link.
@@ -143,15 +144,26 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // watch drops a link once its connection is gone: a ping every few seconds
-// notices a worker that vanished without closing (power cut, sleep).
+// notices a worker that vanished without closing (power cut, sleep). A
+// worker on a machine a heavy build saturates can answer late, so only
+// PingMisses unanswered pings in a row drop it; a closed connection drops
+// it at once.
 func (h *Hub) watch(name string, cc *http2.ClientConn) {
 	t := time.NewTicker(PingEvery)
 	defer t.Stop()
+	missed := 0
 	for range t.C {
 		ctx, cancel := context.WithTimeout(context.Background(), PingTimeout)
 		err := cc.Ping(ctx)
 		cancel()
-		if err != nil || !cc.CanTakeNewRequest() {
+		if !cc.CanTakeNewRequest() {
+			break
+		}
+		if err == nil {
+			missed = 0
+			continue
+		}
+		if missed++; !errors.Is(err, context.DeadlineExceeded) || missed >= PingMisses {
 			break
 		}
 	}

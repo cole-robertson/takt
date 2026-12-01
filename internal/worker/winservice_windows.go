@@ -3,6 +3,7 @@ package worker
 import (
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"io"
 	"os"
 	"os/exec"
@@ -15,6 +16,7 @@ import (
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 
+	"takt.now/takt/internal/model"
 	"takt.now/takt/internal/paths"
 )
 
@@ -26,18 +28,105 @@ import (
 // registers the task after `takt worker join` (takt.exe writes no task).
 func installWindowsService(string) error { return nil }
 
-// finishUpdate leaves the downloaded takt.exe.new for the supervisor to
-// put in place once this worker exits, and stages the coordinator's new
-// windowless build beside its own (applyPendingUpdates). A coordinator
-// without that build leaves the supervisor as it is.
-func finishUpdate(exe string, download func(name, dst string) error) error {
-	svc := filepath.Join(filepath.Dir(exe), winServiceExe)
-	if _, err := os.Stat(svc); err == nil {
+// errUpdateLater means the update waits: it is tried again a minute later.
+var errUpdateLater = errors.New("an update waits until no job runs this build")
+
+// installUpdate installs the coordinator's build want. Under a supervisor
+// that starts the build `current` names, it adds versions\takt-<want>.exe
+// beside the running build and points `current` at it: nothing is renamed
+// over a program that runs, and a job's runner keeps its build. Under an
+// older supervisor, which renames takt.exe.new over takt.exe before it
+// starts the worker again and otherwise starts the old build at once (an
+// update loop), it waits until nothing else runs takt.exe. Either way the
+// new windowless supervisor is staged for the next logon, and the build is
+// put in versions for it.
+func installUpdate(exe, want string, download func(name, dst string) error) error {
+	dir := installDir(exe)
+	versioned := os.Getenv(winSupervisorEnv) == "versions"
+	if !versioned && othersRun(exe) {
+		return errUpdateLater
+	}
+	dst := versionedExe(dir, want)
+	if !haveFile(dst) {
+		_ = os.MkdirAll(filepath.Dir(dst), 0o755)
+		tmp := dst + ".download"
+		if err := download(ownBuild(), tmp); err != nil {
+			return err
+		}
+		if err := os.Rename(tmp, dst); err != nil {
+			_ = os.Remove(tmp)
+			return err
+		}
+	}
+	if svc := filepath.Join(dir, winServiceExe); haveFile(svc) {
 		if err := download(WindowsServiceBuild, svc+".new"); err != nil {
 			fmt.Fprintf(os.Stderr, "takt worker: the supervisor stays as it is: %v\n", err)
 		}
 	}
-	return nil
+	if err := setCurrentVersion(dir, want); err != nil {
+		return err
+	}
+	if versioned {
+		return nil
+	}
+	return copyFile(dst, exe+".new") // the older supervisor renames it over takt.exe
+}
+
+// installDir is the install folder of the build exe: its own folder, or
+// the one above versions.
+func installDir(exe string) string {
+	dir := filepath.Dir(exe)
+	if strings.EqualFold(filepath.Base(dir), "versions") {
+		return filepath.Dir(dir)
+	}
+	return dir
+}
+
+func copyFile(src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o755)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(out, in)
+	if cerr := out.Close(); err == nil {
+		err = cerr
+	}
+	return err
+}
+
+// othersRun says whether a process other than this one runs the program
+// exe (a job's runner, an attach still streaming).
+func othersRun(exe string) bool {
+	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
+	if err != nil {
+		return true // can't tell: don't risk the loop
+	}
+	defer windows.CloseHandle(snap)
+	self := uint32(os.Getpid())
+	var pe windows.ProcessEntry32
+	pe.Size = uint32(unsafe.Sizeof(pe))
+	for err = windows.Process32First(snap, &pe); err == nil; err = windows.Process32Next(snap, &pe) {
+		if pe.ProcessID == self || !strings.EqualFold(windows.UTF16ToString(pe.ExeFile[:]), filepath.Base(exe)) {
+			continue
+		}
+		h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pe.ProcessID)
+		if err != nil {
+			continue
+		}
+		buf := make([]uint16, windows.MAX_LONG_PATH)
+		n := uint32(len(buf))
+		if windows.QueryFullProcessImageName(h, 0, &buf[0], &n) == nil && strings.EqualFold(windows.UTF16ToString(buf[:n]), exe) {
+			windows.CloseHandle(h)
+			return true
+		}
+		windows.CloseHandle(h)
+	}
+	return false
 }
 
 // uninstallWindowsService runs the uninstall.ps1 the installer put beside
@@ -106,11 +195,24 @@ func refreshPath() {
 	}
 }
 
-// serveOS is what serving needs on Windows: the PATH kept current, and a
-// program the installer set aside (a job ran it then) deleted.
+// serveOS is what serving needs on Windows: the worker above its jobs'
+// priority (they run below normal, or idle in Interactive mode), so a
+// heavy build never starves its link to the coordinator; the PATH kept
+// current; and builds nothing runs any more deleted.
 func serveOS(exe string, done <-chan struct{}) {
+	_ = windows.SetPriorityClass(windows.CurrentProcess(), windows.ABOVE_NORMAL_PRIORITY_CLASS)
 	_ = os.Remove(exe + ".old")
-	refreshPath()
+	dir := installDir(exe)
+	tidy := func() {
+		refreshPath()
+		for _, f := range unusedBuilds(dir, currentVersion(dir), model.BuildVersion) {
+			_ = os.Remove(f) // fails while a job's runner still runs it
+		}
+		for _, f := range oldSupervisors(dir) {
+			_ = os.Remove(f)
+		}
+	}
+	tidy()
 	go func() {
 		t := time.NewTicker(time.Minute)
 		defer t.Stop()
@@ -119,10 +221,16 @@ func serveOS(exe string, done <-chan struct{}) {
 			case <-done:
 				return
 			case <-t.C:
-				refreshPath()
+				tidy()
 			}
 		}
 	}()
+}
+
+// oldSupervisors are supervisors an update moved aside.
+func oldSupervisors(dir string) []string {
+	files, _ := filepath.Glob(filepath.Join(dir, winServiceExe+".old*"))
+	return files
 }
 
 // runSupervise is `takt worker supervise`, what the Scheduled Task runs
@@ -131,7 +239,14 @@ func serveOS(exe string, done <-chan struct{}) {
 // exits, putting an update in place first, until the machine leaves Takt
 // (its config is gone). One runs per user.
 func runSupervise() int {
-	name, _ := windows.UTF16PtrFromString(`Local\takt-worker-supervisor`)
+	self, err := os.Executable()
+	if err != nil {
+		return 1
+	}
+	dir := filepath.Dir(self)
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(strings.ToLower(dir)))
+	name, _ := windows.UTF16PtrFromString(fmt.Sprintf(`Local\takt-worker-supervisor-%08x`, h.Sum32()))
 	m, err := windows.CreateMutex(nil, false, name)
 	if errors.Is(err, windows.ERROR_ALREADY_EXISTS) {
 		return 0
@@ -139,14 +254,11 @@ func runSupervise() int {
 	if err == nil {
 		defer windows.CloseHandle(m)
 	}
-	self, err := os.Executable()
-	if err != nil {
-		return 1
-	}
-	dir := filepath.Dir(self)
-	exe := filepath.Join(dir, "takt.exe")
+	_ = windows.SetPriorityClass(windows.CurrentProcess(), windows.ABOVE_NORMAL_PRIORITY_CLASS)
 	logPath := windowsWorkerLog()
-	_ = os.Remove(filepath.Join(dir, winServiceExe+".old"))
+	for _, f := range oldSupervisors(dir) {
+		_ = os.Remove(f)
+	}
 	// The worker leaves with the supervisor (the task ended, the person
 	// logged off); the jobs it started leave this Job Object and run on.
 	job, err := windows.CreateJobObject(nil, nil)
@@ -162,8 +274,9 @@ func runSupervise() int {
 			return 0 // removed from Takt
 		}
 		if err := applyPendingUpdates(dir); err != nil {
-			appendLog(logPath, fmt.Sprintf("takt worker supervise: putting the update in place: %v\n", err))
+			appendLog(logPath, fmt.Sprintf("takt worker supervise: the new supervisor waits for the next logon: %v\n", err))
 		}
+		exe := supervisedExe(dir)
 		started := time.Now()
 		code := superviseOnce(exe, logPath, job)
 		if _, err := os.Stat(linkConfigPath()); err != nil {
@@ -174,11 +287,12 @@ func runSupervise() int {
 		} else if backoff < time.Minute {
 			backoff *= 2
 		}
-		if _, err := os.Stat(exe + ".new"); err == nil {
-			backoff = time.Second // an update to put in place
+		wait := backoff
+		if supervisedExe(dir) != exe {
+			wait = time.Second // an update: start the new build at once
 		}
-		appendLog(logPath, fmt.Sprintf("takt worker supervise: the worker exited (%d); starting it again in %s\n", code, backoff))
-		time.Sleep(backoff)
+		appendLog(logPath, fmt.Sprintf("takt worker supervise: the worker exited (%d); starting it again in %s\n", code, wait))
+		time.Sleep(wait)
 	}
 }
 
@@ -190,8 +304,9 @@ func superviseOnce(exe, logPath string, job windows.Handle) int {
 	}
 	defer f.Close()
 	cmd := exec.Command(exe, "worker", "serve")
+	cmd.Env = append(os.Environ(), winSupervisorEnv+"=versions")
 	cmd.Stdout, cmd.Stderr = f, f
-	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: createNoWindow | windows.CREATE_SUSPENDED}
+	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: createNoWindow | windows.CREATE_SUSPENDED | windows.ABOVE_NORMAL_PRIORITY_CLASS}
 	if err := cmd.Start(); err != nil {
 		fmt.Fprintf(f, "takt worker supervise: %v\n", err)
 		return -1

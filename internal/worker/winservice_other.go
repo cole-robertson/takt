@@ -23,8 +23,19 @@ func runSupervise() int {
 
 func serveOS(string, <-chan struct{}) {}
 
-// finishUpdate puts the downloaded build over the running one, which Linux
-// and macOS allow; the service manager starts it.
-func finishUpdate(exe string, _ func(name, dst string) error) error {
-	return os.Rename(exe+".new", exe)
+// errUpdateLater is installUpdate waiting for a better moment (Windows).
+var errUpdateLater = errors.New("later")
+
+// installUpdate downloads this OS's build beside the running one and
+// renames it over it, which Linux and macOS allow; the service manager
+// starts it once this worker exits.
+func installUpdate(exe, _ string, download func(name, dst string) error) error {
+	if err := download(ownBuild(), exe+".new"); err != nil {
+		return err
+	}
+	if err := os.Rename(exe+".new", exe); err != nil {
+		_ = os.Remove(exe + ".new")
+		return err
+	}
+	return nil
 }

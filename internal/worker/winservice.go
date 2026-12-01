@@ -2,21 +2,30 @@ package worker
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
+	"time"
 )
 
 // A Windows machine's worker service is a per-user Scheduled Task, so
 // joining needs no administrator. The PowerShell installer the coordinator
 // serves (install.ps1) registers it with Register-ScheduledTask and writes
-// uninstall.ps1, which removes it: takt.exe itself never writes a program
-// or a scheduled task, which is what malware does to stay on a machine and
-// what Windows Defender's behavior detection stops (it quarantined a build
-// that did). The task runs takt-worker.exe, the coordinator's windowless
-// build of takt (a console program started at logon opens a window, in
-// Windows Terminal on Windows 11), which only supervises: it runs
-// `takt.exe worker serve` with no window, starts it again whenever it
-// exits, and puts updates in place while it isn't running.
+// uninstall.ps1, which removes it: takt.exe itself never writes a scheduled
+// task, which is what malware does to stay on a machine and what Windows
+// Defender's behavior detection stops (it quarantined a build that did).
+// The task runs takt-worker.exe, the coordinator's windowless build of takt
+// (a console program started at logon opens a window, in Windows Terminal
+// on Windows 11), which only supervises: it runs the current build's
+// `worker serve` with no window and starts it again whenever it exits.
+//
+// Builds are versioned so nothing is ever renamed over a program that
+// runs (Windows refuses, and a job's runner keeps its build open for as
+// long as the job runs): each build lives in versions\takt-<version>.exe,
+// the file `current` names the one the supervisor starts, an update adds a
+// build and points `current` at it, and a job's runner keeps the build it
+// started with. Builds nothing runs any more are deleted.
 
 // winServiceExe is the windowless build the task runs, as installed.
 const winServiceExe = "takt-worker.exe"
@@ -29,24 +38,102 @@ const WindowsServiceBuild = "takt-worker-windows-amd64.exe"
 // worker runs when the machine is removed from Takt.
 const winUninstallScript = "uninstall.ps1"
 
-// applyPendingUpdates puts the builds an update downloaded beside the
-// programs in dir (<name>.new) in their place: takt.exe, which doesn't run
-// then, at once; the running supervisor by moving it aside to .old first,
-// so the new one runs from the next logon.
+// winSupervisorEnv tells `worker serve` its supervisor starts the build
+// `current` names, so an update needs no rename; a worker started by an
+// older supervisor (which ran takt.exe itself) doesn't see it.
+const winSupervisorEnv = "TAKT_SUPERVISOR"
+
+// versionedExe is where the build of version lives under the install
+// folder dir.
+func versionedExe(dir, version string) string {
+	return filepath.Join(dir, "versions", "takt-"+version+".exe")
+}
+
+// currentVersion is the version `current` in dir names, or "".
+func currentVersion(dir string) string {
+	b, err := os.ReadFile(filepath.Join(dir, "current"))
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(b))
+}
+
+// setCurrentVersion points `current` in dir at version.
+func setCurrentVersion(dir, version string) error {
+	tmp := filepath.Join(dir, "current.tmp")
+	if err := os.WriteFile(tmp, []byte(version+"\n"), 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, filepath.Join(dir, "current"))
+}
+
+// supervisedExe is the build the supervisor starts: the one `current`
+// names when it is there, else takt.exe (an install from before versions).
+func supervisedExe(dir string) string {
+	if v := currentVersion(dir); v != "" {
+		if p := versionedExe(dir, v); haveFile(p) {
+			return p
+		}
+	}
+	return filepath.Join(dir, "takt.exe")
+}
+
+// unusedBuilds are the builds in dir's versions folder other than keep's,
+// and downloads an update left unfinished: deleting them fails for a build
+// a job still runs, which is deleted on a later try.
+func unusedBuilds(dir string, keep ...string) []string {
+	files, _ := filepath.Glob(filepath.Join(dir, "versions", "takt-*"))
+	var out []string
+	for _, f := range files {
+		kept := false
+		for _, k := range keep {
+			if k != "" && strings.EqualFold(f, versionedExe(dir, k)) {
+				kept = true
+			}
+		}
+		if !kept {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// applyPendingUpdates puts a new supervisor an update downloaded
+// (takt-worker.exe.new) in place, moving the running one aside (.old-*),
+// so the new one runs from the next logon; and, for an install from before
+// versions, a takt.exe.new over takt.exe when nothing runs it. A failure
+// leaves everything as it is.
 func applyPendingUpdates(dir string) error {
 	var errs []error
 	exe := filepath.Join(dir, "takt.exe")
-	if _, err := os.Stat(exe + ".new"); err == nil {
+	if haveFile(exe + ".new") {
 		errs = append(errs, os.Rename(exe+".new", exe))
 	}
 	svc := filepath.Join(dir, winServiceExe)
-	if _, err := os.Stat(svc + ".new"); err == nil {
-		_ = os.Remove(svc + ".old")
-		if err := os.Rename(svc, svc+".old"); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if haveFile(svc + ".new") {
+		// Aside under a name of its own: one moved aside before may still be
+		// open, and Windows refused to replace it.
+		aside := fmt.Sprintf("%s.old-%d", svc, time.Now().UnixNano())
+		if err := os.Rename(svc, aside); err != nil && !errors.Is(err, os.ErrNotExist) {
 			errs = append(errs, err)
 		} else {
 			errs = append(errs, os.Rename(svc+".new", svc))
 		}
 	}
 	return errors.Join(errs...)
+}
+
+func haveFile(p string) bool {
+	_, err := os.Stat(p)
+	return err == nil
+}
+
+// pathHas says whether the PATH value list names dir.
+func pathHas(list, dir string) bool {
+	for _, p := range strings.Split(list, ";") {
+		if strings.EqualFold(strings.TrimRight(p, `\/`), strings.TrimRight(dir, `\/`)) {
+			return true
+		}
+	}
+	return false
 }

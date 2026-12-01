@@ -371,11 +371,9 @@ func getFromCoordinator(ctx context.Context, client *http.Client, cfg link.Worke
 	return nil, last
 }
 
-// selfUpdate puts the coordinator's build in place of this one when they
-// differ, and reports whether it did. It downloads beside the binary as
-// <exe>.new; on Linux and macOS that is renamed over the running binary at
-// once, on Windows the supervisor renames it before it starts the worker
-// again (finishUpdate), as Windows can't replace a running program.
+// selfUpdate installs the coordinator's build when it differs from this
+// one (installUpdate), and reports whether this worker should exit for
+// its service to start the new one.
 func selfUpdate(ctx context.Context, cfg link.WorkerConfig, exe string) bool {
 	client := &http.Client{Timeout: 2 * time.Minute, Transport: &http.Transport{
 		TLSClientConfig: link.TLSConfigPinned(cfg.Pin),
@@ -419,11 +417,10 @@ func selfUpdate(ctx context.Context, cfg link.WorkerConfig, exe string) bool {
 		}
 		return err
 	}
-	if err := download(ownBuild(), exe+".new"); err != nil {
-		return false
-	}
-	if err := finishUpdate(exe, download); err != nil {
-		_ = os.Remove(exe + ".new")
+	if err := installUpdate(exe, want, download); err != nil {
+		if !errors.Is(err, errUpdateLater) {
+			fmt.Fprintf(os.Stderr, "takt worker: update to %s: %v\n", want, err)
+		}
 		return false
 	}
 	fmt.Fprintf(os.Stderr, "takt worker: updated %s -> %s\n", model.BuildVersion, want)
