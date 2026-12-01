@@ -192,6 +192,9 @@ func TestHereFromAnotherMachineIsPinnedToIt(t *testing.T) {
 }
 
 func TestSnapshotsShipFromAnotherMachineAsBundles(t *testing.T) {
+	// Git's automatic maintenance after a fetch runs detached and would
+	// still be writing in the coordinator's repository when the test ends.
+	t.Setenv("GIT_CONFIG_PARAMETERS", "'gc.auto=0' 'maintenance.auto=false'")
 	c, cfg := remoteFleet(t)
 	cl := NewRemoteClient(cfg)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
