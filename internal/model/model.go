@@ -755,6 +755,10 @@ type StatusSummary struct {
 	// Events is what happened outside jobs that someone may want to know
 	// (an image build that failed), newest first, until dismissed.
 	Events []Event `json:"events"`
+	// Order is the order someone dragged the machines into on the
+	// dashboard, first to last; Machines come in it, within their group
+	// (see SortMachines).
+	Order []string `json:"order"`
 }
 
 // Event is one line of the dashboard's event log: a machine's background

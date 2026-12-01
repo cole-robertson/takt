@@ -955,9 +955,34 @@ header {
 }
 .ev-row .jrow-meta { align-items: center; }
 .ev-x:hover { color: var(--text); border-color: var(--muted); }
+/* Machine order: a machine's header (a row in the compact view) is what
+   moves it, by dragging or with Alt+Up/Down while it has the focus. */
+.lane-head, .c-mrow > .c-id, .c-mrow > .c-bar, .c-mrow > .c-count, .c-away-item { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+@media (hover: hover) and (pointer: fine) {
+  .lane-head, .c-mrow > .c-id, .c-away-item { cursor: grab; }
+}
+.lane-head:focus-visible, .c-mrow:focus-visible, .c-away-item:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 4px; }
+.lane-head:focus:not(:focus-visible), .c-mrow:focus:not(:focus-visible), .c-away-item:focus:not(:focus-visible) { outline: none; }
+html.m-dragging, html.m-dragging * { cursor: grabbing !important; }
+/* The dragged machine lifts off the list and follows the pointer. */
+.m-drag-src { position: relative; z-index: 40; background: var(--bg); outline: 1px solid var(--line); box-shadow: 0 10px 28px rgba(0, 0, 0, 0.22); border-radius: 6px; }
+.m-drag-src > * { opacity: 0.8; }
+.drop-ind {
+  position: fixed;
+  z-index: 50;
+  pointer-events: none;
+  background: var(--accent);
+  border-radius: 2px;
+  box-shadow: 0 0 0 2px var(--ship-bg);
+  display: none;
+}
+.drop-ind.on { display: block; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 </style>
 </head>
 <body>
+<div class="drop-ind" id="drop-ind" aria-hidden="true"></div>
+<div class="sr-only" id="order-live" role="status" aria-live="polite"></div>
 <div class="wrap">
   <header>
     <div class="brand">
@@ -2264,7 +2289,7 @@ function renderCompact(running, machines, nowMs) {
     const card = powerCardHTML(m);
     const menu = menuHTML(m);
     const usedTag = machineState(m).paused ? notUsedTag(m) : '';
-    return `<div class="c-mrow" data-machine="${esc(m.name)}">
+    return `<div class="c-mrow" data-machine="${esc(m.name)}" data-group="${machineGroup(m)}" tabindex="0" aria-label="${esc(machineLabel(m))}: Alt+Up or Alt+Down moves it">
       <div class="c-id"><span class="dot ${dotClass}"></span><span class="c-name">${esc(machineLabel(m))}</span>${stateTag}${usedTag}${machineCtls(m)}</div>
       <div class="c-bar"><span class="alloc-lbl">CPU</span><div class="strip" aria-label="cores reserved by job">${a.coreSegs}</div><span class="alloc-cap" title="${a.resCores} of ${m.cores || 0} cores reserved"><strong>${a.resCores}</strong>/${m.cores || 0}</span></div>
       <div class="c-bar"><span class="alloc-lbl">MEM</span><div class="strip" aria-label="memory reserved by job">${a.memSegs}</div><span class="alloc-cap" title="${fmtMem(a.resMem)} of ${fmtMem(m.mem_total_mb)} reserved"><strong>${fmtMem(a.resMem)}</strong>/${fmtMem(m.mem_total_mb)}</span></div>
@@ -2278,17 +2303,31 @@ function renderCompact(running, machines, nowMs) {
   const awayHTML = machines.filter(m => !m.online).map(m => {
     const { offLabel, asleep, waitLogin, dotClass } = machineState(m);
     const name = `<strong>${esc(machineLabel(m))}</strong>`;
+    const attrs = `data-machine="${esc(m.name)}" data-group="${machineGroup(m)}" tabindex="0"`;
     if (asleep) {
-      return `<span class="c-away-item" data-machine="${esc(m.name)}"><span class="dot asleep"></span>${name} asleep ${machineCtls(m)}</span>`;
+      return `<span class="c-away-item" ${attrs}><span class="dot asleep"></span>${name} asleep ${machineCtls(m)}</span>`;
     }
-    return `<span class="c-away-item" data-machine="${esc(m.name)}"><span class="dot ${waitLogin ? 'warn' : dotClass}"></span>${name} ${esc(offLabel)}${machineCtls(m)}</span>`;
+    return `<span class="c-away-item" ${attrs}><span class="dot ${waitLogin ? 'warn' : dotClass}"></span>${name} ${esc(offLabel)}${machineCtls(m)}</span>`;
   }).join('');
 
   // The menu of an asleep machine opens under the line of away machines.
   const away = machines.find(m => !m.online && m.name === menuOpen);
-  setHTML(document.getElementById('compact'), `
+  // A redraw keeps the focus on the machine that had it, and when the order
+  // changed the machines slide to their new place.
+  const el = document.getElementById('compact');
+  const items = () => el.querySelectorAll('.c-mrow[data-machine], .c-away-item[data-machine]');
+  const focused = document.activeElement && document.activeElement.matches && document.activeElement.matches('.c-mrow, .c-away-item') ? document.activeElement.dataset.machine : '';
+  const orderSig = machines.map(m => m.name).join('\n');
+  const before = el.dataset.order !== undefined && el.dataset.order !== orderSig ? rectsOf(items()) : new Map();
+  setHTML(el, `
     <div class="c-machines">${rowsHTML}</div>
     <div class="c-away">${awayHTML}<div class="c-away-menu">${away ? menuHTML(away) : ''}</div></div>`);
+  el.dataset.order = orderSig;
+  if (view === 'compact') moveSmoothly(before, items());
+  if (focused && document.activeElement !== machineItem(focused)) {
+    const it = machineItem(focused);
+    if (it) it.focus({ preventScroll: true });
+  }
 }
 
 // The queue. Jobs that wait for the same room (every machine they could use
@@ -2369,12 +2408,220 @@ function setHTML(el, html) {
   el.dataset.html = html;
 }
 
+// Machine order. Machines come in groups, top to bottom: working or ready;
+// getting ready or needing setup; asleep; not used; offline or waiting for
+// login. Within a group they keep the order someone dragged them into,
+// which the coordinator keeps (status's order), so every browser shows the
+// same; machines never placed come after, the coordinator's own machine
+// first, then by name. takt status sorts the same way (model.SortMachines).
+function machineGroup(m) {
+  const st = machineState(m).st;
+  return st === 'ready' ? 0 : (st === 'getting ready' || st === 'needs setup') ? 1 : st === 'asleep' ? 2 : st === 'stopped' ? 3 : 4;
+}
+const isLocalMachine = (m) => m.ssh_host === 'local' || m.name === 'local';
+function orderMachines(machines, order) {
+  const pos = new Map();
+  (order || []).forEach((n, i) => { if (!pos.has(n)) pos.set(n, i); });
+  const far = (order || []).length;
+  return machines.map(m => ({ m, g: machineGroup(m), p: pos.has(m.name) ? pos.get(m.name) : far, l: isLocalMachine(m) }))
+    .sort((a, b) => a.g - b.g || a.p - b.p || (a.l === b.l ? 0 : a.l ? -1 : 1) || (a.m.name < b.m.name ? -1 : a.m.name > b.m.name ? 1 : 0))
+    .map(x => x.m);
+}
+// An order just set here wins over statuses built before the coordinator
+// had it, so a machine dropped somewhere doesn't jump back for a moment.
+let pendingOrder = null; // { names, until }
+function currentOrder(st) {
+  const got = (st && st.order) || [];
+  if (pendingOrder) {
+    if (Date.now() > pendingOrder.until || got.join('\n') === pendingOrder.names.join('\n')) pendingOrder = null;
+    else return pendingOrder.names;
+  }
+  return got;
+}
+let shownOrder = []; // the machines' names as last drawn, top to bottom
+async function saveOrder(names, moved, focus) {
+  pendingOrder = { names, until: Date.now() + 8000 };
+  if (lastStatus) render(lastStatus);
+  if (focus) focusMachine(moved);
+  const live = document.getElementById('order-live');
+  const m = ((lastStatus && lastStatus.machines) || []).find(x => x.name === moved);
+  const i = names.indexOf(moved);
+  live.textContent = m ? `${machineLabel(m)} moved${i > 0 ? ' after ' + machineLabel(((lastStatus.machines || []).find(x => x.name === names[i - 1])) || { name: names[i - 1] }) : ' to the top'}` : '';
+  try {
+    const { ok, out } = await postJSON('/api/machine-order', { names });
+    if (ok) {
+      if (lastStatus) lastStatus.order = out.order || names;
+      return;
+    }
+    live.textContent = out.error || 'Moving the machine failed';
+  } catch (err) {
+    live.textContent = 'Moving the machine failed';
+  }
+  pendingOrder = null;
+  if (lastStatus) render(lastStatus);
+  if (focus) focusMachine(moved);
+}
+// What moves a machine, in the view shown: its lane's header, its compact
+// row, or its entry in the compact view's line of away machines.
+const dragHandleSel = '.lane-head, .c-mrow, .c-away-item';
+function machineItem(name) {
+  const n = CSS.escape(name);
+  return view === 'compact'
+    ? document.querySelector(`#compact .c-mrow[data-machine="${n}"], #compact .c-away-item[data-machine="${n}"]`)
+    : document.querySelector(`#lanes > .lane[data-machine="${n}"]`);
+}
+function focusMachine(name) {
+  const it = machineItem(name);
+  const f = it && (it.classList.contains('lane') ? it.querySelector('.lane-head') : it);
+  if (f) f.focus({ preventScroll: false });
+}
+// The machines a machine can move among: its own group, in the same list.
+const groupPeers = (it) => [...it.parentElement.children].filter(el => el.dataset.machine && el.dataset.group === it.dataset.group);
+// newOrder is the order shown with name moved before (or after) target.
+function newOrder(name, target, after) {
+  const names = shownOrder.filter(n => n !== name);
+  let i = names.indexOf(target);
+  if (i < 0) return null;
+  names.splice(after ? i + 1 : i, 0, name);
+  return names.join('\n') === shownOrder.join('\n') ? null : names;
+}
+// Alt+Up and Alt+Down on a focused header or row move it within its group.
+document.addEventListener('keydown', (e) => {
+  if (!e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+  const h = e.target.closest && e.target.closest(dragHandleSel);
+  if (!h || e.target !== h) return;
+  const it = h.classList.contains('lane-head') ? h.closest('.lane') : h;
+  const peers = groupPeers(it);
+  const i = peers.indexOf(it);
+  const j = e.key === 'ArrowUp' ? i - 1 : i + 1;
+  e.preventDefault();
+  if (i < 0 || j < 0 || j >= peers.length) return;
+  const names = newOrder(it.dataset.machine, peers[j].dataset.machine, j > i);
+  if (names) saveOrder(names, it.dataset.machine, true);
+});
+// Dragging: a mouse or pen drags at once, a finger after holding still for
+// a moment, so a swipe still scrolls the page. The dragged machine fades
+// and a line shows where it lands; it lands only among its own group.
+let drag = null;
+const dropInd = () => document.getElementById('drop-ind');
+document.addEventListener('pointerdown', (e) => {
+  if (e.button !== 0 || drag) return;
+  const h = e.target.closest && e.target.closest(dragHandleSel);
+  if (!h || e.target.closest('button, a, input, select, textarea, pre, .c-jobs, .c-power, .jdetails, .m-menu, .power-card')) return;
+  const it = h.classList.contains('lane-head') ? h.closest('.lane') : h;
+  if (!it || !it.dataset.machine) return;
+  drag = { name: it.dataset.machine, id: e.pointerId, x: e.clientX, y: e.clientY, touch: e.pointerType === 'touch', started: false, target: null };
+  if (drag.touch) drag.timer = setTimeout(() => { if (drag && !drag.started) startDrag(); }, 280);
+});
+function startDrag() {
+  const it = machineItem(drag.name);
+  if (!it) { drag = null; return; }
+  drag.started = true;
+  drag.horizontal = it.classList.contains('c-away-item');
+  it.classList.add('m-drag-src');
+  document.documentElement.classList.add('m-dragging');
+  const sel = window.getSelection();
+  if (sel) sel.removeAllRanges();
+}
+function dragTarget(x, y) {
+  const it = machineItem(drag.name);
+  if (!it) return null;
+  const peers = groupPeers(it).filter(el => el !== it);
+  if (!peers.length) return null;
+  if (drag.horizontal) {
+    let best = null, bd = Infinity;
+    peers.forEach(el => {
+      const r = el.getBoundingClientRect();
+      const dx = x < r.left ? r.left - x : x > r.right ? x - r.right : 0;
+      const dy = y < r.top ? r.top - y : y > r.bottom ? y - r.bottom : 0;
+      const d = dy * 4 + dx;
+      if (d < bd) { bd = d; best = el; }
+    });
+    const r = best.getBoundingClientRect();
+    return { el: best, after: x > (r.left + r.right) / 2 };
+  }
+  const first = peers.find(el => { const r = el.getBoundingClientRect(); return y < (r.top + r.bottom) / 2; });
+  return first ? { el: first, after: false } : { el: peers[peers.length - 1], after: true };
+}
+function showDropInd(t) {
+  const ind = dropInd();
+  if (!t) { ind.classList.remove('on'); return; }
+  const r = t.el.getBoundingClientRect();
+  if (drag.horizontal) {
+    Object.assign(ind.style, { left: `${(t.after ? r.right + 3 : r.left - 6)}px`, top: `${r.top - 2}px`, width: '3px', height: `${r.height + 4}px` });
+  } else {
+    const list = t.el.parentElement.getBoundingClientRect();
+    const gap = t.el.classList.contains('lane') ? 9 : 1;
+    Object.assign(ind.style, { left: `${list.left}px`, top: `${(t.after ? r.bottom + gap : r.top - gap) - 1.5}px`, width: `${list.width}px`, height: '3px' });
+  }
+  ind.classList.add('on');
+}
+document.addEventListener('pointermove', (e) => {
+  if (!drag || e.pointerId !== drag.id) return;
+  const moved = Math.hypot(e.clientX - drag.x, e.clientY - drag.y);
+  if (!drag.started) {
+    if (drag.touch) { if (moved > 8) endDrag(false); return; }
+    if (moved < 5) return;
+    startDrag();
+    if (!drag) return;
+  }
+  e.preventDefault();
+  // The machine follows the pointer, along its list.
+  const it = machineItem(drag.name);
+  if (it) it.style.transform = drag.horizontal ? `translate(${e.clientX - drag.x}px, ${e.clientY - drag.y}px)` : `translateY(${e.clientY - drag.y}px)`;
+  drag.target = dragTarget(e.clientX, e.clientY);
+  showDropInd(drag.target);
+});
+// Once a finger drags a machine, the page doesn't scroll under it.
+document.addEventListener('touchmove', (e) => { if (drag && drag.started) e.preventDefault(); }, { passive: false });
+function endDrag(drop) {
+  if (!drag) return;
+  const d = drag;
+  drag = null;
+  clearTimeout(d.timer);
+  showDropIndOff();
+  document.documentElement.classList.remove('m-dragging');
+  document.querySelectorAll('.m-drag-src').forEach(el => { el.classList.remove('m-drag-src'); el.style.transform = ''; });
+  if (!d.started) return;
+  // The click that ends a drag is not a click on what is under it.
+  const swallow = (ev) => { ev.stopPropagation(); ev.preventDefault(); };
+  document.addEventListener('click', swallow, { capture: true, once: true });
+  setTimeout(() => document.removeEventListener('click', swallow, { capture: true }), 0);
+  const names = drop && d.target ? newOrder(d.name, d.target.el.dataset.machine, d.target.after) : null;
+  if (names) saveOrder(names, d.name, false);
+  else if (lastStatus) render(lastStatus);
+}
+function showDropIndOff() { dropInd().classList.remove('on'); }
+document.addEventListener('pointerup', (e) => { if (drag && e.pointerId === drag.id) endDrag(true); });
+document.addEventListener('pointercancel', (e) => { if (drag && e.pointerId === drag.id) endDrag(false); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && drag && drag.started) endDrag(false); });
+window.addEventListener('blur', () => endDrag(false));
+// moveSmoothly slides the items that changed place in a list from where
+// they were, so a machine changing group glides there instead of jumping.
+const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+function moveSmoothly(before, items) {
+  if (reduceMotion || !before.size) return;
+  [...items].forEach(el => {
+    const was = before.get(el.dataset.machine);
+    if (!was || !el.animate) return;
+    const now = el.getBoundingClientRect();
+    const dy = was.top - now.top, dx = was.left - now.left;
+    if (Math.abs(dy) < 1 && Math.abs(dx) < 1) return;
+    el.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'none' }], { duration: 240, easing: 'cubic-bezier(.2,.8,.2,1)' });
+  });
+}
+const rectsOf = (els) => new Map([...els].map(el => [el.dataset.machine, el.getBoundingClientRect()]));
+
 function render(st) {
   lastStatus = st;
+  // While a machine is dragged nothing moves under it: the next status
+  // after the drop draws everything.
+  if (drag && drag.started) return;
   const running = st.running || [];
   const queued = st.queued || [];
   const recent = st.recent || [];
-  const machines = st.machines || [];
+  const machines = orderMachines(st.machines || [], currentOrder(st));
+  shownOrder = machines.map(m => m.name);
   const nowMs = Date.now();
 
   document.getElementById('summary-left').innerHTML =
@@ -2404,6 +2651,10 @@ function render(st) {
   const existingLanes = new Map();
   lanesEl.querySelectorAll('.lane[data-machine]').forEach(el => existingLanes.set(el.getAttribute('data-machine'), el));
   const seenMachines = new Set();
+  // Lanes move only when the order changed, and then slide to their place.
+  const laneOrder = [...existingLanes.keys()].join('\n');
+  const laneRects = laneOrder !== shownOrder.filter(n => existingLanes.has(n)).join('\n') ? rectsOf(existingLanes.values()) : new Map();
+  let prevLane = null;
 
   machines.forEach(m => {
     seenMachines.add(m.name);
@@ -2412,16 +2663,18 @@ function render(st) {
       laneEl = document.createElement('section');
       laneEl.className = 'lane';
       laneEl.setAttribute('data-machine', m.name);
-      laneEl.innerHTML = `<div class="lane-head"></div><div class="menu-slot"></div><div class="ready-list"></div><div class="power-slot"></div><div class="lane-stats"></div><div class="oma-drawer"></div><div class="alloc"></div><div class="jobrows"></div><div class="exit-row"></div>`;
+      laneEl.innerHTML = `<div class="lane-head" tabindex="0"></div><div class="menu-slot"></div><div class="ready-list"></div><div class="power-slot"></div><div class="lane-stats"></div><div class="oma-drawer"></div><div class="alloc"></div><div class="jobrows"></div><div class="exit-row"></div>`;
       laneEl.querySelector('.lane-stats').addEventListener('click', () => {
         if (expandedStats.has(m.name)) expandedStats.delete(m.name);
         else expandedStats.add(m.name);
         if (lastStatus) render(lastStatus);
       });
-      lanesEl.appendChild(laneEl);
-    } else {
-      lanesEl.appendChild(laneEl); // preserve server order (local always first)
     }
+    const want = prevLane ? prevLane.nextElementSibling : lanesEl.firstElementChild;
+    if (laneEl !== want) lanesEl.insertBefore(laneEl, want);
+    prevLane = laneEl;
+    laneEl.dataset.group = machineGroup(m);
+    laneEl.querySelector('.lane-head').setAttribute('aria-label', `${machineLabel(m)}: Alt+Up or Alt+Down moves it`);
 
     const mRun = running.filter(j => j.machine === m.name);
     const { offLabel, st, dotClass } = machineState(m);
@@ -2482,6 +2735,7 @@ function render(st) {
   });
 
   existingLanes.forEach((el, name) => { if (!seenMachines.has(name)) el.remove(); });
+  moveSmoothly(laneRects, lanesEl.children);
   newlyExited.forEach(x => spawnExitChip(x.machine, x.label, x.state));
   renderCompact(running, machines, nowMs);
   document.getElementById('board').classList.toggle('no-queue', !queued.length);

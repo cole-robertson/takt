@@ -90,6 +90,10 @@ CREATE TABLE IF NOT EXISTS images (
 	used_at INTEGER NOT NULL,
 	PRIMARY KEY (repo, tag, machine)
 );
+CREATE TABLE IF NOT EXISTS machine_order (
+	name TEXT PRIMARY KEY,
+	pos INTEGER NOT NULL
+);
 `
 	if _, err := s.db.Exec(schema); err != nil {
 		return err
@@ -120,8 +124,48 @@ func (s *Store) UpsertMachine(m model.Machine) error {
 
 // DeleteMachine forgets a machine.
 func (s *Store) DeleteMachine(name string) error {
-	_, err := s.db.Exec(`DELETE FROM machines WHERE name = ?`, name)
+	if _, err := s.db.Exec(`DELETE FROM machines WHERE name = ?`, name); err != nil {
+		return err
+	}
+	_, err := s.db.Exec(`DELETE FROM machine_order WHERE name = ?`, name)
 	return err
+}
+
+// MachineOrder is the order someone put the machines in on the dashboard,
+// first to last. Machines never placed aren't in it.
+func (s *Store) MachineOrder() ([]string, error) {
+	rows, err := s.db.Query(`SELECT name FROM machine_order ORDER BY pos`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []string{}
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			return nil, err
+		}
+		out = append(out, n)
+	}
+	return out, rows.Err()
+}
+
+// SetMachineOrder replaces the machine order with names, first to last.
+func (s *Store) SetMachineOrder(names []string) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`DELETE FROM machine_order`); err != nil {
+		return err
+	}
+	for i, n := range names {
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO machine_order(name, pos) VALUES(?, ?)`, n, i); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 func (s *Store) ListMachines() ([]model.Machine, error) {
