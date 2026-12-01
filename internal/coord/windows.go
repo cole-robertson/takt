@@ -28,8 +28,9 @@ import (
 
 // --- One-job tokens ---------------------------------------------------
 
-// mintFor makes a token already bound to machine name, for one job's VM.
-func (t *tokenStore) mintFor(name, job string) (string, error) {
+// mintFor makes a token already bound to machine name, for one job's VM
+// on host.
+func (t *tokenStore) mintFor(name, job, host string) (string, error) {
 	tok, err := t.mint()
 	if err != nil {
 		return "", err
@@ -40,7 +41,7 @@ func (t *tokenStore) mintFor(name, job string) (string, error) {
 	toks := t.load()
 	for i := range toks {
 		if toks[i].Hash == h {
-			toks[i].Machine, toks[i].Job = name, job
+			toks[i].Machine, toks[i].Job, toks[i].Host = name, job, host
 		}
 	}
 	return tok, t.save(toks)
@@ -56,6 +57,32 @@ func (t *tokenStore) ephemeralJob(name string) string {
 		}
 	}
 	return ""
+}
+
+// vmHost is the machine that runs the job VM whose worker is name, or "".
+func (t *tokenStore) vmHost(name string) string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for _, x := range t.load() {
+		if x.Machine == name && x.Job != "" {
+			return x.Host
+		}
+	}
+	return ""
+}
+
+// jobVMs are the tokens of job VMs: each job attempt's VM this coordinator
+// started and hasn't forgotten.
+func (t *tokenStore) jobVMs() []joinToken {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	var out []joinToken
+	for _, x := range t.load() {
+		if x.Job != "" && x.Machine != "" {
+			out = append(out, x)
+		}
+	}
+	return out
 }
 
 // drop forgets every token of a machine (a job's VM, gone with its job).
@@ -79,6 +106,16 @@ func winVMMachine(j model.Job) string {
 		id = id[i+1:]
 	}
 	return fmt.Sprintf("win-%s-r%d", strings.ToLower(id), j.Attempt())
+}
+
+// winVMAttempt is the job attempt a job VM's worker name is for.
+func winVMAttempt(name string) (int, bool) {
+	i := strings.LastIndex(name, "-r")
+	if !strings.HasPrefix(name, "win-") || i < 0 {
+		return 0, false
+	}
+	n, err := strconv.Atoi(name[i+2:])
+	return n, err == nil && n >= 0
 }
 
 // --- Running a Windows job on its VM's worker -------------------------
@@ -123,18 +160,23 @@ func (c *Coordinator) runWindowsVMJob(ctx context.Context, j model.Job, host mod
 		return false
 	}
 	name := winVMMachine(j)
-	token, err := c.tokens.mintFor(name, j.ID)
+	token, err := c.tokens.mintFor(name, j.ID, host.Name)
 	if err != nil {
 		return false
 	}
 	spec := worker.WinVMStart{Machine: name, JobID: j.ID, Attempt: j.Attempt(), Cores: req.Cores, MemMB: req.MemMB,
 		URLs: c.vmLinkURLs(host), Pin: c.linkPin, Token: token, Interactive: req.Interactive, Owner: c.id}
 	start := time.Now()
+	// However the attempt ends (done, failed, cancelled, retried, sent back
+	// to the queue), its VM goes and its worker is forgotten. A coordinator
+	// restart ends it too: the VM goes now, and its token stays for the next
+	// coordinator, which sends the job back to the queue (reattachRunningJobs).
 	cleanup := func() {
-		c.tokens.drop(name)
-		c.hub.Drop(name)
-		_ = c.store.DeleteMachine(name)
-		c.stopWindowsVM(host, j)
+		if c.isStopping() {
+			c.stopWindowsVM(host, j.ID, j.Attempt())
+			return
+		}
+		c.endWindowsVM(name, host.Name, j.ID, j.Attempt())
 	}
 	if host.SSHHost == "local" {
 		spec.BinaryPath = binary
@@ -171,7 +213,7 @@ func (c *Coordinator) runWindowsVMJob(ctx context.Context, j model.Job, host mod
 		time.Sleep(250 * time.Millisecond)
 		vm, ok, _ = c.store.GetMachine(name)
 	}
-	fmt.Fprintf(logFile, "takt: %s is up after %.0fs (takt %s on Windows); running the job there\n", name, time.Since(start).Seconds(), vm.Version)
+	fmt.Fprintf(logFile, "takt: the Windows VM on %s is up after %.0fs (takt %s on Windows); running the job there\n", host.Name, time.Since(start).Seconds(), vm.Version)
 	if j.SnapshotRef != "" && j.RepoID != "" {
 		if err := c.shipBundle(ctx, vm, j); err != nil {
 			c.handleInfraFailure(j, host, "ship git bundle to the Windows VM: "+err.Error(), 0)
@@ -196,20 +238,65 @@ func (c *Coordinator) runWindowsVMJob(ctx context.Context, j model.Job, host mod
 	return true
 }
 
-// stopWindowsVM has host destroy j's VM and delete its disks.
-func (c *Coordinator) stopWindowsVM(host model.Machine, j model.Job) {
+// stopWindowsVM has host destroy the VM of a job's attempt and delete its
+// disks.
+func (c *Coordinator) stopWindowsVM(host model.Machine, jobID string, attempt int) {
+	if c.stopWinVMFn != nil {
+		c.stopWinVMFn(host, jobID, attempt)
+		return
+	}
 	if host.SSHHost == "local" {
-		worker.StopWindowsVM(j.ID, j.Attempt())
+		worker.StopWindowsVM(jobID, attempt)
+		return
+	}
+	if c.hub == nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	_, _ = c.hub.Exec(ctx, host.Name, []string{"windows-vm", "stop", j.ID, strconv.Itoa(j.Attempt())}, nil, nil, nil)
+	if _, err := c.hub.Exec(ctx, host.Name, []string{"windows-vm", "stop", jobID, strconv.Itoa(attempt)}, nil, nil, nil); err != nil {
+		// Its reaper destroys it once the host answers: the attempt is over.
+		fmt.Fprintf(os.Stderr, "takt: destroying job %s's Windows VM on %s: %v\n", jobID, host.Name, err)
+	}
 }
 
-// forgetFinishedVMs deletes the machines of job VMs whose job no longer
-// runs (a coordinator restart left them behind).
-func (c *Coordinator) forgetFinishedVMs() {
+// endWindowsVM ends the VM of a job's attempt: its worker (name) is
+// forgotten, its token stops working, and host (when known) destroys the
+// VM and its overlay.
+func (c *Coordinator) endWindowsVM(name, host, jobID string, attempt int) {
+	c.tokens.drop(name)
+	if c.hub != nil {
+		c.hub.Drop(name)
+	}
+	_ = c.store.DeleteMachine(name)
+	if host == "" {
+		return // a token from before hosts were recorded: the host's reaper takes the VM
+	}
+	h, ok, _ := c.store.GetMachine(host)
+	if !ok {
+		return
+	}
+	c.stopWindowsVM(h, jobID, attempt)
+}
+
+// currentAttempt says whether attempt is the one job runs now.
+func (c *Coordinator) currentAttempt(jobID string, attempt int) bool {
+	j, ok, _ := c.store.GetJob(jobID)
+	return ok && (j.State == model.StateRunning || j.State == model.StatePaused) && j.Attempt() == attempt
+}
+
+// reconcileWindowsVMs ends every job VM whose attempt isn't its job's
+// current running one (a coordinator restart, a retry elsewhere, or a
+// cleanup that never ran left it behind), and forgets their workers. It
+// sees only this coordinator's VMs: those it minted tokens for and whose
+// workers joined it. A VM no token names any more is its host's reaper's.
+func (c *Coordinator) reconcileWindowsVMs() {
+	for _, t := range c.tokens.jobVMs() {
+		attempt, ok := winVMAttempt(t.Machine)
+		if !ok || !c.currentAttempt(t.Job, attempt) {
+			c.endWindowsVM(t.Machine, t.Host, t.Job, attempt)
+		}
+	}
 	machines, err := c.store.ListMachines()
 	if err != nil {
 		return
@@ -218,13 +305,40 @@ func (c *Coordinator) forgetFinishedVMs() {
 		if m.EphemeralJob == "" {
 			continue
 		}
-		if j, ok, _ := c.store.GetJob(m.EphemeralJob); ok && j.State == model.StateRunning {
+		if attempt, ok := winVMAttempt(m.Name); ok && c.currentAttempt(m.EphemeralJob, attempt) {
 			continue
 		}
-		c.tokens.drop(m.Name)
-		c.hub.Drop(m.Name)
-		_ = c.store.DeleteMachine(m.Name)
+		c.endWindowsVM(m.Name, "", m.EphemeralJob, 0)
 	}
+}
+
+// lostWindowsVMAttempt ends the attempt of j that ran in a Windows VM when
+// the coordinator stopped: the coordinator drove it (booting the VM,
+// shipping the checkout, attaching to its worker), so nothing can pick it
+// up again. Its VM goes, and j goes back to the queue on a new attempt
+// with no retry counted, as when its machine is stopped.
+func (c *Coordinator) lostWindowsVMAttempt(j model.Job) {
+	c.endWindowsVM(winVMMachine(j), j.Machine, j.ID, j.Attempt())
+	c.mu.Lock()
+	cur, ok, _ := c.store.GetJob(j.ID)
+	if !ok || cur.State != model.StateRunning || cur.Attempt() != j.Attempt() {
+		c.mu.Unlock()
+		return
+	}
+	host := cur.Machine
+	backToQueue(&cur)
+	err := c.store.SaveJob(cur)
+	c.mu.Unlock()
+	if err != nil {
+		return
+	}
+	if f, err := os.OpenFile(j.LogPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600); err == nil {
+		_, _ = fmt.Fprintf(f, "\ntakt: the coordinator restarted while this job's Windows VM on %s ran it, so it went back to the queue\n", host)
+		_ = f.Close()
+	}
+	_ = os.Remove(attachOffsetPath(j.LogPath))
+	fmt.Fprintf(os.Stderr, "takt: job %s's Windows VM on %s ended with the coordinator's restart; it went back to the queue\n", j.ID, host)
+	c.triggerTick()
 }
 
 // --- The Windows image's build lease -----------------------------------
@@ -369,6 +483,7 @@ func (c *Coordinator) addEvent(from string, e WorkerEvent) (int64, error) {
 	if len(e.Text) > 500 {
 		e.Text = e.Text[:500]
 	}
+	from = c.hostName(from) // a job VM's worker reports for the machine that runs it
 	id, err := c.store.AddEvent(model.Event{Machine: from, Kind: e.Kind, Text: e.Text, At: e.At, Retryable: e.Retryable || e.Kind == "image"})
 	if err == nil {
 		fmt.Fprintf(os.Stderr, "takt: %s: %s\n", from, e.Text)

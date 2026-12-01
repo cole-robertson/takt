@@ -198,6 +198,9 @@ func TestWindowsJobDomainNames(t *testing.T) {
 	if name != "takt-winvm-20261130-120000-abcdef01-r2" || winJobOfDomain(name) != "20261130-120000-abcdef01" {
 		t.Fatalf("%s → %s", name, winJobOfDomain(name))
 	}
+	if job, attempt, ok := winAttemptOfDomain(name); !ok || job != "20261130-120000-abcdef01" || attempt != 2 {
+		t.Fatalf("attempt of %s: %s %d %v", name, job, attempt, ok)
+	}
 	for _, n := range []string{"takt-winbuild-20261130-120000", "takt-wincheck-x", "win11", "takt-20261130-120000-abcdef01-r1"} {
 		if j := winJobOfDomain(n); j != "" {
 			t.Errorf("%s belongs to job %q", n, j)
@@ -205,12 +208,16 @@ func TestWindowsJobDomainNames(t *testing.T) {
 	}
 }
 
-// The reaper destroys only VMs of jobs the coordinator forgot, never the
-// image build's, a windows-run's or anything not Takt's, and deletes
-// overlays nothing runs.
+// The reaper destroys only VMs of job attempts the coordinator forgot
+// (including an earlier attempt of a job it still runs), never the image
+// build's, a windows-run's or anything not Takt's, and deletes overlays,
+// join discs and runtime directories nothing runs.
 func TestReapWindowsVMs(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CACHE_HOME", "")
+	t.Setenv("TAKT_CACHE_DIR", "")
 	const kept, gone, orphan = "20261130-120000-aaaaaaaa", "20261130-120000-bbbbbbbb", "20261130-120000-cccccccc"
-	running := []string{"takt-winvm-" + kept + "-r1", "takt-winvm-" + gone + "-r1", "takt-winvm-windows-run-20261130-120000-r0", "takt-winbuild-20261130-120000", "someone-elses-vm"}
+	running := []string{"takt-winvm-" + kept + "-r1", "takt-winvm-" + kept + "-r0", "takt-winvm-" + gone + "-r1", "takt-winvm-windows-run-20261130-120000-r0", "takt-winbuild-20261130-120000", "someone-elses-vm"}
 	var destroyed []string
 	old := virsh
 	virsh = func(_ context.Context, args ...string) (string, error) {
@@ -224,14 +231,21 @@ func TestReapWindowsVMs(t *testing.T) {
 	}
 	defer func() { virsh = old }()
 	jobs := t.TempDir()
-	for _, n := range []string{"takt-winvm-" + kept + "-r1", "takt-winvm-" + gone + "-r1", "takt-winvm-" + orphan + "-r3", "takt-winvm-windows-run-20261130-120000-r0"} {
+	for _, n := range []string{"takt-winvm-" + kept + "-r1", "takt-winvm-" + kept + "-r0", "takt-winvm-" + gone + "-r1", "takt-winvm-" + orphan + "-r3", "takt-winvm-windows-run-20261130-120000-r0"} {
 		if err := os.MkdirAll(filepath.Join(jobs, n), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
-	reapable := func(job string) bool { return job != kept && coordinatorJobID.MatchString(job) }
+	_ = os.WriteFile(filepath.Join(jobs, "takt-winvm-"+gone+"-r1-join.iso"), nil, 0o600)
+	rt := JobRuntimeDir(gone, 1)
+	_ = os.MkdirAll(rt, 0o700)
+	reapable := func(job string, attempt int) bool {
+		return !(job == kept && attempt == 1) && coordinatorJobID.MatchString(job)
+	}
 	reaped := reapWindowsVMs(reapable, jobs)
-	if want := []string{"takt-winvm-" + gone + "-r1"}; !reflect.DeepEqual(reaped, want) || !reflect.DeepEqual(destroyed, want) {
+	sort.Strings(reaped)
+	sort.Strings(destroyed)
+	if want := []string{"takt-winvm-" + kept + "-r0", "takt-winvm-" + gone + "-r1"}; !reflect.DeepEqual(reaped, want) || !reflect.DeepEqual(destroyed, want) {
 		t.Fatalf("reaped %v, destroyed %v", reaped, destroyed)
 	}
 	var left []string
@@ -243,6 +257,9 @@ func TestReapWindowsVMs(t *testing.T) {
 	if want := []string{"takt-winvm-" + kept + "-r1", "takt-winvm-windows-run-20261130-120000-r0"}; !reflect.DeepEqual(left, want) {
 		t.Fatalf("left %v", left)
 	}
+	if _, err := os.Stat(rt); !os.IsNotExist(err) {
+		t.Fatal("the reaped attempt's runtime directory is still there")
+	}
 }
 
 // A reaper that can't list the VMs touches nothing.
@@ -253,7 +270,7 @@ func TestReapWindowsVMsWithoutLibvirtTouchesNothing(t *testing.T) {
 	jobs := t.TempDir()
 	dir := filepath.Join(jobs, "takt-winvm-20261130-120000-bbbbbbbb-r1")
 	_ = os.MkdirAll(dir, 0o755)
-	reapWindowsVMs(func(string) bool { return true }, jobs)
+	reapWindowsVMs(func(string, int) bool { return true }, jobs)
 	if _, err := os.Stat(dir); err != nil {
 		t.Fatal("deleted an overlay without knowing whether it runs")
 	}

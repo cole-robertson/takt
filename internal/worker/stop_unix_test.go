@@ -221,3 +221,46 @@ func processRunning(pid int) bool {
 	out, err := exec.Command("ps", "-o", "stat=", "-p", strconv.Itoa(pid)).Output()
 	return err == nil && !strings.HasPrefix(strings.TrimSpace(string(out)), "Z")
 }
+
+// The reaper takes a job's Windows VM by attempt: an earlier attempt of a
+// job the coordinator still runs (retried, here or elsewhere) goes, the
+// current one stays, and so do another coordinator's and one that only
+// just started.
+func TestReapTakesWindowsVMsOfOldAttempts(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CACHE_HOME", "")
+	t.Setenv("TAKT_CACHE_DIR", "")
+	oldBases := cgroupBases
+	cgroupBases = func() []string { return []string{t.TempDir()} }
+	defer func() { cgroupBases = oldBases }()
+	oldContainers, oldMac, oldWin := ReapContainers, ReapMacVMs, ReapWindowsVMs
+	defer func() { ReapContainers, ReapMacVMs, ReapWindowsVMs = oldContainers, oldMac, oldWin }()
+	ReapContainers, ReapMacVMs = nil, nil
+	var reapable func(string, int) bool
+	ReapWindowsVMs = func(f func(string, int) bool) { reapable = f }
+
+	const mine, theirs, fresh = "20991231-000000-0000a001", "20991231-000000-0000b001", "20991231-000000-0000c001"
+	vm := func(job string, attempt int, owner string, age time.Duration) {
+		dir := JobRuntimeDir(job, attempt)
+		_ = os.MkdirAll(dir, 0o700)
+		raw, _ := json.Marshal(map[string]any{"job_id": job, "attempt": attempt, "owner": owner, "windows_vm": true})
+		p := filepath.Join(dir, "req.json")
+		_ = os.WriteFile(p, raw, 0o600)
+		at := time.Now().Add(-age)
+		_ = os.Chtimes(p, at, at)
+	}
+	vm(mine, 0, "me", time.Hour)
+	vm(mine, 1, "me", time.Hour)
+	vm(theirs, 0, "other", time.Hour)
+	vm(fresh, 0, "me", 0)
+	Reap(map[string]bool{mine + "-r1": true}, time.Minute, "me")
+	for _, c := range []struct {
+		job     string
+		attempt int
+		want    bool
+	}{{mine, 0, true}, {mine, 1, false}, {theirs, 0, false}, {fresh, 0, false}} {
+		if got := reapable(c.job, c.attempt); got != c.want {
+			t.Errorf("%s r%d: reapable %v, want %v", c.job, c.attempt, got, c.want)
+		}
+	}
+}

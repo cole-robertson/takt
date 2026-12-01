@@ -57,8 +57,8 @@ var InteractiveApplyTimeout = 20 * time.Second
 // mode they were sent with.
 func (c *Coordinator) applyInteractive(name string) {
 	m, ok, _ := c.store.GetMachine(name)
-	if !ok {
-		return
+	if !ok || m.EphemeralJob != "" {
+		return // a Windows job's own VM has no settings
 	}
 	on := m.InteractiveMode()
 	ctx, cancel := context.WithTimeout(context.Background(), InteractiveApplyTimeout)

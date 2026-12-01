@@ -542,7 +542,7 @@ func runSubmit(stateDir string, args []string, block bool) {
 		fmt.Fprintf(os.Stderr, "takt: %s %s (%s; %s)\n", done.ID, done.State, detail, usage)
 	} else {
 		fmt.Fprintf(os.Stderr, "takt: %s %s on %s in %.1fs (%s)\n",
-			done.ID, done.State, done.Machine, ranSeconds(done), detail)
+			done.ID, done.State, done.Where(), ranSeconds(done), detail)
 	}
 	if done.SizingHint != "" {
 		fmt.Fprintf(os.Stderr, "takt: hint: %s\n", done.SizingHint)
@@ -576,7 +576,7 @@ func runWait(stateDir string, args []string) {
 		fmt.Printf("%s %s exit=%d (%s) %s\n", j.ID, j.State, j.ExitCode, usage, j.Reason)
 	} else {
 		fmt.Printf("%s %s on %s exit=%d duration=%.1fs peak_mem=%dMB %s\n",
-			j.ID, j.State, j.Machine, j.ExitCode, ranSeconds(j), j.PeakMemMB, j.Reason)
+			j.ID, j.State, j.Where(), j.ExitCode, ranSeconds(j), j.PeakMemMB, j.Reason)
 	}
 	if j.SizingHint != "" {
 		fmt.Printf("takt: hint: %s\n", j.SizingHint)

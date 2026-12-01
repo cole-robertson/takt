@@ -25,7 +25,7 @@ func TestOneJobTokens(t *testing.T) {
 	if name != "win-ab12cd34-r0" {
 		t.Fatalf("name %s", name)
 	}
-	tok, err := ts.mintFor(name, j.ID)
+	tok, err := ts.mintFor(name, j.ID, "workstation")
 	if err != nil {
 		t.Fatal(err)
 	}

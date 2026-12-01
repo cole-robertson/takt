@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -587,6 +588,16 @@ func winJobOfDomain(name string) string {
 	return rest[:i]
 }
 
+// winAttemptOfDomain is the job attempt a VM name belongs to.
+func winAttemptOfDomain(name string) (job string, attempt int, ok bool) {
+	job = winJobOfDomain(name)
+	if job == "" {
+		return "", 0, false
+	}
+	n, err := strconv.Atoi(name[len(winJobPrefix)+len(job)+2:])
+	return job, n, err == nil && n >= 0
+}
+
 // freeLocalPort picks a free TCP port on 127.0.0.1 for a VM's SSH.
 func freeLocalPort() (int, error) {
 	l, err := net.Listen("tcp", "127.0.0.1:0")
@@ -763,10 +774,11 @@ func runInWindowsVM(ctx context.Context, img winImage, jobsDir string, req ExecR
 	return res
 }
 
-// ReapWindowsVMs destroys the Windows VMs of jobs reapable accepts (ones the
-// coordinator no longer runs) and deletes their overlays, including those a
-// worker restart or a host reboot left behind. Tests set it to nil.
-var ReapWindowsVMs = func(reapable func(job string) bool) {
+// ReapWindowsVMs destroys the Windows VMs of job attempts reapable accepts
+// (ones the coordinator no longer runs) and deletes their overlays, join
+// discs and runtime directories, including those a worker restart or a
+// host reboot left behind. Tests set it to nil.
+var ReapWindowsVMs = func(reapable func(job string, attempt int) bool) {
 	// Capable, not wanted: a job's VM outlives Windows VMs being turned off.
 	if !windowsVMsCapable() || os.Getenv("TAKT_WINDOWS_VMS") == "off" || !lookTool("virsh") {
 		return
@@ -775,7 +787,7 @@ var ReapWindowsVMs = func(reapable func(job string) bool) {
 	reapWindowsVMs(reapable, filepath.Join(dir, "jobs"))
 }
 
-func reapWindowsVMs(reapable func(job string) bool, jobsDir string) []string {
+func reapWindowsVMs(reapable func(job string, attempt int) bool, jobsDir string) []string {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	var reaped []string
@@ -793,31 +805,40 @@ func reapWindowsVMs(reapable func(job string) bool, jobsDir string) []string {
 	}
 	sort.Strings(names)
 	for _, name := range names {
-		job := winJobOfDomain(name)
-		if job == "" || !reapable(job) {
+		job, attempt, ok := winAttemptOfDomain(name)
+		if !ok || !reapable(job, attempt) {
 			continue
 		}
 		if _, err := virsh(ctx, "destroy", name); err == nil {
 			reaped = append(reaped, name)
 		}
-		_ = os.RemoveAll(filepath.Join(jobsDir, name))
+		removeWinJobFiles(jobsDir, name, job, attempt)
 	}
 	entries, _ := os.ReadDir(jobsDir)
 	for _, e := range entries {
-		job := winJobOfDomain(e.Name())
-		if job == "" {
+		name := strings.TrimSuffix(strings.TrimSuffix(e.Name(), "-join.iso"), "-join")
+		job, attempt, ok := winAttemptOfDomain(name)
+		if !ok || running[name] {
+			continue // a running VM is reaped above, or is a `takt worker windows-run`'s, which cleans up after itself
+		}
+		if coordinatorJobID.MatchString(job) && !reapable(job, attempt) {
 			continue
 		}
-		if coordinatorJobID.MatchString(job) {
-			if !reapable(job) {
-				continue
-			}
-		} else if running[e.Name()] {
-			continue // a `takt worker windows-run`, which cleans up after itself
-		}
-		_ = os.RemoveAll(filepath.Join(jobsDir, e.Name()))
+		removeWinJobFiles(jobsDir, name, job, attempt)
 	}
 	return reaped
+}
+
+// removeWinJobFiles deletes what a job VM leaves on its host: its overlay
+// directory, its join disc and, for a coordinator's job, its attempt's
+// runtime directory.
+func removeWinJobFiles(jobsDir, name, job string, attempt int) {
+	_ = os.RemoveAll(filepath.Join(jobsDir, name))
+	_ = os.Remove(winJoinDisc(filepath.Join(jobsDir, name)))
+	_ = os.RemoveAll(filepath.Join(jobsDir, name) + "-join")
+	if coordinatorJobID.MatchString(job) {
+		_ = os.RemoveAll(JobRuntimeDir(job, attempt))
+	}
 }
 
 var errWinBuildRunning = errors.New("a Windows image build is already running")
