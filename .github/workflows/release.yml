@@ -28,11 +28,15 @@ jobs:
             echo "Release tags must point to a commit already on origin/main." >&2
             exit 1
           fi
+      # A prerelease (v0.1.0-rc.1) takes its own notes if there are any,
+      # else those of the release it previews (0.1.0.md).
       - name: Require committed release notes
         run: |
-          notes="docs/releases/${GITHUB_REF_NAME#v}.md"
+          version=${GITHUB_REF_NAME#v}
+          notes="docs/releases/$version.md"
+          [[ -s $notes || $version != *-* ]] || notes="docs/releases/${version%%-*}.md"
           if [[ ! -s $notes ]]; then
-            echo "Commit the release notes at $notes before tagging." >&2
+            echo "Commit the release notes at docs/releases/$version.md before tagging." >&2
             exit 1
           fi
 
@@ -123,10 +127,11 @@ jobs:
             Compress-Archive "$dir\*" "dist\takt_${version}_windows_${arch}.zip"
             New-Item -ItemType Directory "dist\windows-${arch}" | Out-Null
             Copy-Item "$dir\*" "dist\windows-${arch}"
-            native-packages build --version $version --target "windows-${arch}" --defer-recipes --output "$env:RUNNER_TEMP\windows-packages"
+            # Each build wants an --output of its own.
+            native-packages build --version $version --target "windows-${arch}" --defer-recipes --output "$env:RUNNER_TEMP\windows-packages\${arch}"
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
-          Copy-Item "$env:RUNNER_TEMP\windows-packages\packages\*\msi\*.msi" dist\
+          Copy-Item "$env:RUNNER_TEMP\windows-packages\*\packages\*\msi\*.msi" dist\
       - uses: actions/upload-artifact@v7
         with:
           name: windows
@@ -199,22 +204,37 @@ jobs:
           path: dist
       - name: Checksums
         run: cd dist && sha256sum * > checksums.txt
+      # The archives the Linux packages and recipes start from (packaging).
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-assets
+          path: dist/*
+          if-no-files-found: error
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          version=${GITHUB_REF_NAME#v}
+          notes="docs/releases/$version.md"
           prerelease=()
-          [[ $GITHUB_REF_NAME == *-* ]] && prerelease=(--prerelease)
+          if [[ $version == *-* ]]; then
+            prerelease=(--prerelease)
+            [[ -s $notes ]] || notes="docs/releases/${version%%-*}.md"
+          fi
           gh release create "$GITHUB_REF_NAME" dist/* --verify-tag \
-            --title "takt ${GITHUB_REF_NAME#v}" \
-            --notes-file "docs/releases/${GITHUB_REF_NAME#v}.md" "${prerelease[@]}"
+            --title "takt $version" --notes-file "$notes" "${prerelease[@]}"
 
+  # DEB, RPM, Arch and Alpine packages attached to the release, and the AUR
+  # and Homebrew recipes pushed. A prerelease builds and attaches its DEB
+  # and RPM alone (native-packages.preview.yaml): native-packages publishes
+  # a prerelease nowhere but its GitHub prerelease.
   packaging:
-    if: ${{ !contains(github.ref_name, '-') }}
     needs: publish
     permissions:
       contents: write
     uses: ./.github/workflows/packaging.yml
     with:
       version: ${{ github.ref_name }}
+      config: ${{ contains(github.ref_name, '-') && 'native-packages.preview.yaml' || 'native-packages.yaml' }}
+      source-artifact: release-assets
     secrets: inherit

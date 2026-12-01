@@ -1,0 +1,31 @@
+# The DEB, RPM, Arch and Alpine packages' metadata and files, shared by
+# native-packages.yaml and native-packages.preview.yaml.
+---
+maintainer: Carmine Paolino <carmine@paolino.me>
+homepage: https://takt.now
+description: The agent-native job scheduler for your software factory
+license: AGPL-3.0-only
+recommends:
+- systemd
+name: takt
+contents:
+- src: "@PAYLOAD@/takt"
+  dst: "/usr/bin/takt"
+  file_info:
+    mode: 493
+- src: "@PAYLOAD@/packaging/systemd/takt.service"
+  dst: "/usr/lib/systemd/user/takt.service"
+  file_info:
+    mode: 420
+- src: "@PAYLOAD@/packaging/systemd/takt-jobs.slice"
+  dst: "/usr/lib/systemd/user/takt-jobs.slice"
+  file_info:
+    mode: 420
+- src: "@PAYLOAD@/LICENSE"
+  dst: "/usr/share/licenses/takt/LICENSE"
+  file_info:
+    mode: 420
+- src: "@PAYLOAD@/README.md"
+  dst: "/usr/share/doc/takt/README.md"
+  file_info:
+    mode: 420

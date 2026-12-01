@@ -7,35 +7,7 @@ schema: 1
 tool:
   version: 0.12.0
   nfpm: 2.47.0
-nfpm:
-  maintainer: Carmine Paolino <carmine@paolino.me>
-  homepage: https://takt.now
-  description: The agent-native job scheduler for your software factory
-  license: AGPL-3.0-only
-  recommends:
-  - systemd
-  name: takt
-  contents:
-  - src: "@PAYLOAD@/takt"
-    dst: "/usr/bin/takt"
-    file_info:
-      mode: 493
-  - src: "@PAYLOAD@/packaging/systemd/takt.service"
-    dst: "/usr/lib/systemd/user/takt.service"
-    file_info:
-      mode: 420
-  - src: "@PAYLOAD@/packaging/systemd/takt-jobs.slice"
-    dst: "/usr/lib/systemd/user/takt-jobs.slice"
-    file_info:
-      mode: 420
-  - src: "@PAYLOAD@/LICENSE"
-    dst: "/usr/share/licenses/takt/LICENSE"
-    file_info:
-      mode: 420
-  - src: "@PAYLOAD@/README.md"
-    dst: "/usr/share/doc/takt/README.md"
-    file_info:
-      mode: 420
+nfpm: packaging/nfpm.yaml
 # Windows programs and installers are signed through Azure Artifact Signing
 # as PlentyLabs when the windows-signing environment provides the account
 # (PACKAGING.md, "Windows signing").
@@ -94,6 +66,9 @@ targets:
 release:
   repository: crmne/takt
   checksums: checksums.txt
+  # A prerelease (v0.1.0-rc.1) builds only the MSIs from this file, with
+  # its recipes deferred; native-packages.preview.yaml has its DEB and RPM.
+  prereleases: true
 assets:
   LINUX_AMD64:
     file: takt_@VERSION@_linux_amd64.tar.gz

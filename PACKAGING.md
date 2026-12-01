@@ -13,8 +13,12 @@ The workflow then:
 2. runs the tests and builds `takt` for Linux, macOS and Windows on amd64 and arm64 (`script/release-build`), each with what its archive holds;
 3. signs the Windows programs and builds the Windows Installer packages (Windows signing, below);
 4. signs and notarizes the macOS builds (macOS notarization, below);
-5. publishes the GitHub release: the archives (`takt_<version>_<os>_<arch>.tar.gz`, `.zip` for Windows, from `script/release-archive`), the MSIs and `checksums.txt`, with the notes as its description. A tag with a `-` (`v0.2.0-rc.1`) is a prerelease;
-6. for a release that isn't a prerelease, runs [`.github/workflows/packaging.yml`](.github/workflows/packaging.yml): native-packages builds the DEB, RPM, Arch and Alpine packages from the Linux archives, attaches them, and pushes the AUR (`takt-bin`) and Homebrew (`crmne/homebrew-tap`) recipes from `packaging/arch/` and `packaging/homebrew/`.
+5. publishes the GitHub release: the archives (`takt_<version>_<os>_<arch>.tar.gz`, `.zip` for Windows, from `script/release-archive`), the MSIs and `checksums.txt`, with the notes as its description;
+6. runs [`.github/workflows/packaging.yml`](.github/workflows/packaging.yml) on the run's own archives: native-packages builds the DEB, RPM, Arch and Alpine packages, attaches them, and pushes the AUR (`takt-bin`) and Homebrew (`crmne/homebrew-tap`) recipes from `packaging/arch/` and `packaging/homebrew/` (each only when the repository variable `PUBLISH_AUR` or `PUBLISH_HOMEBREW` is `true`).
+
+## Prereleases
+
+A tag with a `-` (`v0.1.0-rc.1`, `-alpha.N`, `-beta.N`) runs the same workflow as a prerelease: everything is built, signed and notarized, and the GitHub release is marked a prerelease. Its notes are `docs/releases/0.1.0-rc.1.md` if committed, else those of the release it previews (`0.1.0.md`). Its Linux packages are DEB and RPM alone, from [`native-packages.preview.yaml`](native-packages.preview.yaml), attached to the prerelease; native-packages builds a prerelease no Arch or Alpine package or recipe and publishes it nowhere but GitHub, so the AUR, the Homebrew tap and takt.now never see one. Both configurations share the packages' metadata in [`packaging/nfpm.yaml`](packaging/nfpm.yaml). Delete a test prerelease with `gh release delete v0.1.0-rc.1 --cleanup-tag`.
 
 `takt.now/install` installs the newest release's archive for the machine it runs on.
 

@@ -1,0 +1,36 @@
+# A prerelease's Linux packages (v0.1.0-rc.1): DEB and RPM only, with no
+# AUR or Homebrew recipe and nowhere to publish but the GitHub prerelease.
+# native-packages allows prereleases only those formats, and refuses them
+# any recipe or destination other than GitHub. release.yml picks this file
+# for a tag with a "-"; native-packages.yaml packages the stable releases.
+---
+schema: 1
+tool:
+  version: 0.12.0
+  nfpm: 2.47.0
+nfpm: packaging/nfpm.yaml
+targets:
+  linux-amd64:
+    platform: linux
+    arch: amd64
+    libc: static
+    formats:
+    - deb
+    - rpm
+    input:
+      local: dist/takt_@VERSION@_linux_amd64.tar.gz
+      release_asset: takt_@VERSION@_linux_amd64.tar.gz
+  linux-arm64:
+    platform: linux
+    arch: arm64
+    libc: static
+    formats:
+    - deb
+    - rpm
+    input:
+      local: dist/takt_@VERSION@_linux_arm64.tar.gz
+      release_asset: takt_@VERSION@_linux_arm64.tar.gz
+release:
+  repository: crmne/takt
+  checksums: checksums.txt
+  prereleases: true

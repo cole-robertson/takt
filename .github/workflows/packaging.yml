@@ -3,9 +3,9 @@ name: Packaging
 on:
   push:
     branches: [main]
-    paths: [native-packages.yaml, packaging/**, script/release-*, .github/workflows/packaging.yml, .github/workflows/release.yml, go.mod, go.sum]
+    paths: [native-packages.yaml, native-packages.preview.yaml, packaging/**, script/release-*, .github/workflows/packaging.yml, .github/workflows/release.yml, go.mod, go.sum]
   pull_request:
-    paths: [native-packages.yaml, packaging/**, script/release-*, .github/workflows/packaging.yml, .github/workflows/release.yml, go.mod, go.sum]
+    paths: [native-packages.yaml, native-packages.preview.yaml, packaging/**, script/release-*, .github/workflows/packaging.yml, .github/workflows/release.yml, go.mod, go.sum]
   workflow_dispatch:
     inputs:
       version:
@@ -24,6 +24,15 @@ on:
       publish:
         type: boolean
         default: true
+      # native-packages.preview.yaml for a prerelease: DEB and RPM only.
+      config:
+        type: string
+        default: native-packages.yaml
+      # The release run's own archives (release.yml), so the packages need
+      # no download from the release, which a private repository refuses.
+      source-artifact:
+        type: string
+        default: ''
     secrets:
       AUR_SSH_KEY:
         required: false
@@ -45,6 +54,8 @@ jobs:
       version: ${{ inputs.version }}
       targets: linux-amd64,linux-arm64 # the Windows installers build on Windows (release.yml)
       publish: ${{ inputs.publish == true }}
+      config: ${{ inputs.config || 'native-packages.yaml' }}
+      source-artifact: ${{ inputs.source-artifact || '' }}
     secrets: inherit
 
   binary-packages:
@@ -71,6 +82,7 @@ jobs:
           script/release-build 0.0.0 dist
           script/release-archive dist/takt_0.0.0_linux_*/ dist/takt_0.0.0_darwin_*/
           native-packages validate
+          native-packages --config native-packages.preview.yaml validate
           native-packages build --version 0.0.0 --output dist/snapshot-packages --target linux-amd64 --target linux-arm64
       - uses: actions/upload-artifact@v4
         with:
