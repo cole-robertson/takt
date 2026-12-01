@@ -14,6 +14,9 @@
 #                               the account takt), then uninstalled
 #   windows                     a fresh Windows VM (--feature windows): Git
 #                               Bash, then PowerShell
+#   windows-system              a fresh Windows VM: a per-user install moved
+#                               into Windows services as their own account,
+#                               uninstall (script/trials-system-windows.ps1)
 #
 # In each it serves the release over HTTP on 127.0.0.1, installs with the
 # one-line installer, runs takt setup as the coordinator, checks takt status
@@ -24,7 +27,7 @@
 # exit, and is marked WARN when its output says warning, error or the like.
 # A summary table follows; every step's output is in the job logs above it.
 #
-#   script/trials [linux] [linux-system] [darwin] [darwin-system] [windows]    (all when none is given)
+#   script/trials [linux] [linux-system] [darwin] [darwin-system] [windows] [windows-system]    (all when none is given)
 set -euo pipefail
 shopt -s inherit_errexit
 cd "$(dirname "$0")/.."
@@ -64,11 +67,11 @@ envs=()
 for a in "$@"; do
   case $a in
     linux) envs+=(linux-debian linux-fedora linux-system) ;;
-    linux-system | darwin | darwin-system | windows) envs+=("$a") ;;
-    *) echo "usage: script/trials [linux] [linux-system] [darwin] [darwin-system] [windows]" >&2; exit 2 ;;
+    linux-system | darwin | darwin-system | windows | windows-system) envs+=("$a") ;;
+    *) echo "usage: script/trials [linux] [linux-system] [darwin] [darwin-system] [windows] [windows-system]" >&2; exit 2 ;;
   esac
 done
-[ ${#envs[@]} -gt 0 ] || envs=(linux-debian linux-fedora linux-system darwin darwin-system windows)
+[ ${#envs[@]} -gt 0 ] || envs=(linux-debian linux-fedora linux-system darwin darwin-system windows windows-system)
 
 # The version the installers fetch when told none, so the trial sets
 # nothing a new user wouldn't.
@@ -106,6 +109,11 @@ make_repo() {
     windows)
       cp "$dist/rel/takt_${version}_windows_amd64.zip" "$dir/dist/"
       cp "$dist/serve/serve-windows-amd64.exe" "$dir/serve.exe"
+      ;;
+    windows-system) # the machine-level install: script/trials-system-windows.ps1
+      cp "$dist/rel/takt_${version}_windows_amd64.zip" "$dir/dist/"
+      cp "$dist/serve/serve-windows-amd64.exe" "$dir/serve.exe"
+      cp script/trials-system-windows.ps1 "$dir/"
       ;;
   esac
   grep -F "$(ls "$dir/dist" | grep -E '\.(tar\.gz|zip)$')" "$dist/rel/checksums.txt" >"$dir/dist/checksums.txt"
@@ -609,6 +617,7 @@ for env in "${envs[@]}"; do
     darwin) feat=(--feature darwin) cmd="sh trial.sh darwin" ;;
     darwin-system) feat=(--feature darwin) cmd="sh trial-mac-system.sh" ;;
     windows) feat=(--feature windows) cmd="bash trial.sh windows-gitbash & powershell -NoProfile -ExecutionPolicy Bypass -File trial.ps1" ;;
+    windows-system) feat=(--feature windows) cmd="powershell -NoProfile -ExecutionPolicy Bypass -File trials-system-windows.ps1" ;;
   esac
   echo "== submitting the $env trial"
   id=$(takt submit --cwd "$dir" --priority P2 --name "takt trials: first run, $env" --timeout 3600 "${feat[@]}" -- "$cmd" | awk 'NR==1 { print $1 }')
