@@ -240,9 +240,12 @@ func (c *Coordinator) reattachRunningJobs(machine string) {
 		return
 	}
 	for _, j := range running {
-		if machine == "" && c.tokens.ephemeralJob(winVMMachine(j)) == j.ID {
-			// It ran in a Windows VM this coordinator drove: lost.
-			go c.lostWindowsVMAttempt(j)
+		if c.tokens.ephemeralJob(winVMMachine(j)) == j.ID {
+			// It runs in a Windows VM, not on its host: attach there once
+			// the VM's worker is back (once, at the coordinator's start).
+			if machine == "" {
+				go c.reattachWindowsVM(j, jobCapMem(j))
+			}
 			continue
 		}
 		if machine != "" && j.Machine != machine {
@@ -255,12 +258,16 @@ func (c *Coordinator) reattachRunningJobs(machine string) {
 		if !ok {
 			continue
 		}
-		capMem := max(j.Needs.MemMB, j.ReservedMemMB)
-		if capMem <= 0 {
-			capMem = sched.DefaultMemMB
-		}
-		go c.attachAndFinish(j, m, readAttachOffset(j.LogPath), capMem)
+		go c.attachAndFinish(j, m, readAttachOffset(j.LogPath), jobCapMem(j))
 	}
+}
+
+// jobCapMem is the memory cap a running job was started with.
+func jobCapMem(j model.Job) int {
+	if capMem := max(j.Needs.MemMB, j.ReservedMemMB); capMem > 0 {
+		return capMem
+	}
+	return sched.DefaultMemMB
 }
 
 // CoordinatorID names the coordinator whose state is stateDir. It is made
