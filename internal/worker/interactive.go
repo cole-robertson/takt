@@ -108,7 +108,7 @@ func setupInteractiveFix() string {
 // on a Linux machine whose containers can't yield in Interactive mode until the
 // one-time setup runs, or "".
 func ContainersSetupHint() string {
-	if !containersNeedSetup() {
+	if !containersNeedSetup() || nobodyAtItNow() {
 		return ""
 	}
 	return "takt: so container jobs yield to whoever uses this machine in Interactive mode, run this once:\n  " + setupInteractiveFix()

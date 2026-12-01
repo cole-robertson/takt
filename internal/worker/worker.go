@@ -124,6 +124,7 @@ func Probe(name string, freshPower bool) model.Machine {
 	m.Docker = sp.Docker
 	m.Power = loadPower(freshPower)
 	m.Laptop = isLaptop()
+	m.Headless = nobodyAtItNow()
 	m.LastSleep = loadSleepAttempt()
 	m.WindowsVMHost = probeWindowsVMHost(freshPower)
 	m.LinuxVMHost = probeLinuxVMHost(freshPower)

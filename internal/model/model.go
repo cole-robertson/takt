@@ -128,6 +128,7 @@ type Machine struct {
 	AutoSleep    bool        `json:"auto_sleep,omitempty"`     // sleep it when idle, wake it when work needs it
 	Interactive  *bool       `json:"interactive,omitempty"`    // someone uses it: keep it responsive (nil: never set, see InteractiveMode)
 	Laptop       bool        `json:"laptop,omitempty"`         // it has a battery: Interactive mode is on unless someone turned it off
+	Headless     bool        `json:"headless,omitempty"`       // nobody sits at it (a cloud VM, a server with no display and nobody logged in at it): no desktop advice
 	WindowsVMs   *bool       `json:"windows_vms,omitempty"`    // it runs Windows jobs in VMs (nil: never set, off)
 	VMsByDefault bool        `json:"vms_by_default,omitempty"` // a Windows machine whose setup installed what its VMs need: they turn on once it can run them
 	// WindowsVMHost is what a Windows machine lacks to run Windows VMs

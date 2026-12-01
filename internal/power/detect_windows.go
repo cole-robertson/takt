@@ -158,3 +158,7 @@ func defaultAdapter() (WindowsAdapter, int, string) {
 	}
 	return WindowsAdapter{}, 0, ""
 }
+
+// Virtual is "" on Windows: a Windows machine's wake settings say for
+// themselves whether a magic packet reaches it.
+func Virtual() string { return "" }

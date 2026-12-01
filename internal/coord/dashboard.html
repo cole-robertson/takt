@@ -1392,6 +1392,8 @@ function sentence(s) {
 function powerProblems(m) {
   const p = m.power;
   if (!p) return [{ what: "Takt can't tell whether it can sleep", why: "Its worker doesn't say: it runs an older Takt. Update Takt on it, then check again." }];
+  // A cloud VM: no magic packet wakes it, and there is nothing to fix.
+  if (p.virtual) return [{ what: "Takt can't sleep and wake it", why: sentence(p.reason) }];
   const out = [];
   if (!p.wakeable) out.push({ what: "Takt can't wake it over the network", why: sentence(p.reason), fix: p.fix });
   if (!p.can_suspend) out.push({ what: "Takt can't put it to sleep", why: p.suspend_reason ? sentence(p.suspend_reason) : "Its worker isn't allowed to suspend it without a password.", fix: p.suspend_fix });
@@ -1410,8 +1412,10 @@ function powerCardHTML(m) {
       <div class="pc-fix"><pre><code>${esc(pr.fix)}</code></pre><button class="wake-btn pc-copy" type="button" data-copy="${esc(m.name)}" data-idx="${i}">${copied ? esc(ui.copiedText) : 'Copy'}</button></div>` : '';
     return `<div class="pc-item"><div class="pc-what">${esc(pr.what)}</div><div class="pc-why">${esc(pr.why)}</div>${fix}</div>`;
   }).join('');
-  return `<div class="power-card" role="region" aria-label="Why ${esc(name)} can't auto-sleep">${items}
-    <div class="pc-foot"><button class="wake-btn" type="button" data-check-again="${esc(m.name)}"${ui.busy ? ' disabled' : ''}>Check again</button><span class="pc-status" role="status">${esc(ui.msg || 'After the fix, check again.')}</span></div>
+  // A cloud VM has no fix to check again after.
+  const foot = m.power && m.power.virtual ? '' : `
+    <div class="pc-foot"><button class="wake-btn" type="button" data-check-again="${esc(m.name)}"${ui.busy ? ' disabled' : ''}>Check again</button><span class="pc-status" role="status">${esc(ui.msg || 'After the fix, check again.')}</span></div>`;
+  return `<div class="power-card" role="region" aria-label="Why ${esc(name)} can't auto-sleep">${items}${foot}
   </div>`;
 }
 // The machine's ⋯ button, its rightmost control: it opens the machine's
