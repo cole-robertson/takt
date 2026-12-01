@@ -45,10 +45,8 @@ func TestDashboardOrdersMachines(t *testing.T) {
 	}
 	defer c.Close()
 	now := time.Now()
-	if local, ok, _ := c.store.GetMachine("local"); ok {
-		local.Hostname, local.Online, local.Readiness, local.Cores, local.MemTotalMB, local.MemAvailMB = "tower", true, nil, 8, 16384, 12000
-		_ = c.store.UpsertMachine(local)
-	}
+	// The coordinator's own machine, ready.
+	_ = c.store.UpsertMachine(model.Machine{Name: "local", Hostname: "tower", Coordinator: true, OS: "linux", Online: true, Cores: 8, MemTotalMB: 16384, MemAvailMB: 12000})
 	for _, m := range []model.Machine{
 		{Name: "flow", OS: "linux", Online: true, Cores: 12, MemTotalMB: 32768, MemAvailMB: 30000},
 		{Name: "mini", OS: "darwin", Online: true, Cores: 10, MemTotalMB: 16384, MemAvailMB: 12000},

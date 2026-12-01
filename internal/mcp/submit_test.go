@@ -131,7 +131,8 @@ func TestSubmitNotesInToolResult(t *testing.T) {
 		t.Fatal(err)
 	}
 	text, isErr := callText(t, cs, "submit", map[string]any{"job": "test", "work_dir": dir, "features": []string{"sparc"}})
-	if !isErr || !strings.Contains(text, "sparc") {
+	// No image, so it runs --here, and this test's machine runs no worker.
+	if !isErr || !strings.Contains(text, "run takt setup") {
 		t.Errorf("refused: %q", text)
 	}
 	if n := strings.Count(text, "takt.yml: ignoring colour (not a key Takt reads)"); n != 1 {

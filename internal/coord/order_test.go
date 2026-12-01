@@ -34,10 +34,8 @@ func TestTheMachineOrderIsKeptOnTheCoordinator(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if local, ok, _ := c.store.GetMachine("local"); ok {
-		local.Online, local.Readiness = true, nil // ready, whatever this machine lacks
-		_ = c.store.UpsertMachine(local)
-	}
+	// The coordinator's own machine, ready.
+	_ = c.store.UpsertMachine(model.Machine{Name: "local", Coordinator: true, Online: true})
 	srv := httptest.NewServer(c.WebHandler())
 	defer srv.Close()
 	post := func(body string, header bool) (int, string) {
