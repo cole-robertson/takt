@@ -7,3 +7,5 @@ package worker
 func wmiGPUs() []hostGPU { return nil }
 
 func windowsHasBattery() bool { return false }
+
+func windowsGPULive([]hostGPU) {}

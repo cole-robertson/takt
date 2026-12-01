@@ -3,7 +3,6 @@
 package worker
 
 import (
-	"encoding/json"
 	"math"
 	"os"
 	"path/filepath"
@@ -11,54 +10,11 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 
 	"takt.now/takt/internal/model"
-	"takt.now/takt/internal/paths"
 )
-
-type probeCounters struct {
-	Timestamp  int64    `json:"ts"`
-	CPUUser    uint64   `json:"cpu_user"`
-	CPUSys     uint64   `json:"cpu_sys"`
-	CPUIdle    uint64   `json:"cpu_idle"`
-	CPUTotal   uint64   `json:"cpu_total"`
-	CoreTotal  []uint64 `json:"core_total,omitempty"`
-	CoreIdle   []uint64 `json:"core_idle,omitempty"`
-	DiskReadB  uint64   `json:"disk_read_b"`
-	DiskWriteB uint64   `json:"disk_write_b"`
-	NetRxB     uint64   `json:"net_rx_b"`
-	NetTxB     uint64   `json:"net_tx_b"`
-}
-
-var counterMu sync.Mutex
-
-func countersPath() string {
-	return filepath.Join(paths.DefaultCacheDir(), "probe-counters.json")
-}
-
-func loadCounters() probeCounters {
-	var c probeCounters
-	data, err := os.ReadFile(countersPath())
-	if err != nil {
-		return c
-	}
-	_ = json.Unmarshal(data, &c)
-	return c
-}
-
-func saveCounters(c probeCounters) {
-	p := countersPath()
-	_ = os.MkdirAll(filepath.Dir(p), 0o755)
-	if data, err := json.Marshal(c); err == nil {
-		tmp := p + ".tmp"
-		if os.WriteFile(tmp, data, 0o600) == nil {
-			_ = os.Rename(tmp, p)
-		}
-	}
-}
 
 // probeTelemetry collects OmaStats-grade machine telemetry (Linux & macOS).
 func probeTelemetry(memTotalMB, memAvailMB int, gpus []model.GPU) *model.MachineTelemetry {
@@ -250,10 +206,7 @@ func probeLinuxDiskNet(t *model.MachineTelemetry, cur *probeCounters, prev probe
 		}
 		cur.DiskReadB = rSec * 512
 		cur.DiskWriteB = wSec * 512
-		if validDelta && cur.DiskReadB >= prev.DiskReadB && cur.DiskWriteB >= prev.DiskWriteB {
-			t.DiskReadBPS = int64(float64(cur.DiskReadB-prev.DiskReadB) / dtSec)
-			t.DiskWriteBPS = int64(float64(cur.DiskWriteB-prev.DiskWriteB) / dtSec)
-		}
+		diskRates(t, *cur, prev, validDelta, dtSec)
 	}
 	if data, err := os.ReadFile("/proc/net/dev"); err == nil {
 		var rx, tx uint64
@@ -277,10 +230,7 @@ func probeLinuxDiskNet(t *model.MachineTelemetry, cur *probeCounters, prev probe
 		}
 		cur.NetRxB = rx
 		cur.NetTxB = tx
-		if validDelta && cur.NetRxB >= prev.NetRxB && cur.NetTxB >= prev.NetTxB {
-			t.NetRxBPS = int64(float64(cur.NetRxB-prev.NetRxB) / dtSec)
-			t.NetTxBPS = int64(float64(cur.NetTxB-prev.NetTxB) / dtSec)
-		}
+		netRates(t, *cur, prev, validDelta, dtSec)
 	}
 }
 
@@ -405,9 +355,18 @@ func probeDarwinMem(t *model.MachineTelemetry, memTotalMB, memAvailMB int) {
 		t.SwapTotalMB = total
 		t.SwapUsedMB = used
 	}
+	if level, free, ok := sysctlMemPressure(); ok {
+		t.MemPressure, t.MemPressureNote = darwinPressure(level, free)
+	}
 }
 
 func probeDarwinDiskNet(t *model.MachineTelemetry, cur *probeCounters, prev probeCounters, validDelta bool, dtSec float64) {
+	if out, err := liveOutput("ioreg", ioregDiskArgs...); err == nil {
+		if r, w, ok := parseIORegBlockStorage(string(out)); ok {
+			cur.DiskReadB, cur.DiskWriteB = r, w
+			diskRates(t, *cur, prev, validDelta, dtSec)
+		}
+	}
 	if out, err := liveOutput("netstat", "-ibn"); err == nil {
 		var rx, tx uint64
 		seen := map[string]bool{}
@@ -428,10 +387,7 @@ func probeDarwinDiskNet(t *model.MachineTelemetry, cur *probeCounters, prev prob
 		}
 		cur.NetRxB = rx
 		cur.NetTxB = tx
-		if validDelta && cur.NetRxB >= prev.NetRxB && cur.NetTxB >= prev.NetTxB {
-			t.NetRxBPS = int64(float64(cur.NetRxB-prev.NetRxB) / dtSec)
-			t.NetTxBPS = int64(float64(cur.NetTxB-prev.NetTxB) / dtSec)
-		}
+		netRates(t, *cur, prev, validDelta, dtSec)
 	}
 }
 
@@ -485,14 +441,4 @@ func probeTopProcesses(cores int) (topCPU, topMem []model.ProcStat) {
 		}
 	}
 	return topCPU, topMem
-}
-
-func clampPct(v float64) float64 {
-	if v < 0 {
-		return 0
-	}
-	if v > 100 {
-		return 100
-	}
-	return v
 }

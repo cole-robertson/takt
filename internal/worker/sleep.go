@@ -20,7 +20,7 @@ import (
 
 // sleepCommand is how this OS suspends without a password: systemctl suspend
 // through logind (with a polkit rule for a background service), pmset sleepnow
-// on a Mac. A Windows worker would call SetSuspendState from powrprof.dll.
+// on a Mac. A Windows worker calls SetSuspendState itself (sleep_windows.go).
 func sleepCommand() (string, error) {
 	switch runtime.GOOS {
 	case "linux":
@@ -32,8 +32,15 @@ func sleepCommand() (string, error) {
 }
 
 // runSleep suspends this machine two seconds from now, so the coordinator
-// hears back before the link drops.
-func runSleep() int {
+// hears back before the link drops. now is the Windows worker's own second
+// step, which suspends.
+func runSleep(now bool) int {
+	if runtime.GOOS == "windows" {
+		if now {
+			return suspendNow()
+		}
+		return startSuspend()
+	}
 	cmd, err := sleepCommand()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "takt worker sleep:", err)

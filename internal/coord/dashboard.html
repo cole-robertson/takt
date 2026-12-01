@@ -1388,7 +1388,7 @@ function powerProblems(m) {
   if (!p) return [{ what: "Takt can't tell whether it can sleep", why: "Its worker doesn't say: it runs an older Takt. Update Takt on it, then check again." }];
   const out = [];
   if (!p.wakeable) out.push({ what: "Takt can't wake it over the network", why: sentence(p.reason), fix: p.fix });
-  if (!p.can_suspend) out.push({ what: "Takt can't put it to sleep", why: "Its worker isn't allowed to suspend it without a password.", fix: p.suspend_fix });
+  if (!p.can_suspend) out.push({ what: "Takt can't put it to sleep", why: p.suspend_reason ? sentence(p.suspend_reason) : "Its worker isn't allowed to suspend it without a password.", fix: p.suspend_fix });
   if (!out.length) out.push({ what: "Takt can't auto-sleep it", why: sentence(m.sleep_why_not) });
   return out;
 }
@@ -1399,7 +1399,7 @@ function powerCardHTML(m) {
   const ui = powerUi.get(m.name) || {};
   const items = powerProblems(m).map((pr, i) => {
     const copied = ui.copied === String(i) && Date.now() - (ui.copiedAt || 0) < 2000;
-    const cmd = pr.fix && /^(sudo |echo |cat |systemctl )|\n/.test(pr.fix);
+    const cmd = pr.fix && /^(sudo |echo |cat |systemctl |powercfg |Enable-NetAdapter)|\n/.test(pr.fix);
     const fix = pr.fix ? `<div class="pc-fixlbl">${cmd ? `Run this on ${esc(name)}:` : 'To fix it:'}</div>
       <div class="pc-fix"><pre><code>${esc(pr.fix)}</code></pre><button class="wake-btn pc-copy" type="button" data-copy="${esc(m.name)}" data-idx="${i}">${copied ? esc(ui.copiedText) : 'Copy'}</button></div>` : '';
     return `<div class="pc-item"><div class="pc-what">${esc(pr.what)}</div><div class="pc-why">${esc(pr.why)}</div>${fix}</div>`;
@@ -1712,11 +1712,35 @@ function gpuShort(g) {
   const model = g.model || 'GPU';
   return v && model.toLowerCase().startsWith(v.toLowerCase() + ' ') ? model.slice(v.length + 1) : model;
 }
-// NVIDIA and AMD cards report load and VRAM; an iGPU shares system memory.
-function gpuLive(g) { return !g.shared && (g.vendor === 'nvidia' || g.vendor === 'amd' || !g.vendor) && g.mem_mb > 0; }
+// A card shows its load only when its worker measured it (util_known): on
+// Linux NVIDIA and AMD cards, the Mac's GPU, and Windows' cards. Workers
+// before util_known sent it for NVIDIA and AMD cards with VRAM.
+function gpuLive(g) { return !!g.util_known || (!g.shared && (g.vendor === 'nvidia' || g.vendor === 'amd' || !g.vendor) && g.mem_mb > 0); }
+// Its memory: used of VRAM, or what it has in use of the memory it shares.
 function gpuVram(g) {
-  if (g.shared) return 'shared memory';
+  if (g.shared || !g.mem_mb) return g.mem_used_mb ? `${fmtMem(g.mem_used_mb)} in use` : 'shared memory';
   return g.mem_used_mb ? `${fmtMem(g.mem_used_mb)}/${fmtMem(g.mem_mb)}` : fmtMem(g.mem_mb);
+}
+// Disk and network rates are shown only when measured; workers before
+// disk_io_known and net_known sent them only where they could, so a figure
+// above zero from one counts too.
+function diskKnown(t) { return !!t.disk_io_known || (t.disk_read_bps || 0) > 0 || (t.disk_write_bps || 0) > 0; }
+function netKnown(t) { return !!t.net_known || (t.net_rx_bps || 0) > 0 || (t.net_tx_bps || 0) > 0; }
+// Memory pressure, said the same way on every OS: Linux's PSI as a
+// percentage ("pressure 0.3%"), macOS's and Windows' own level ("pressure
+// normal", warn, critical). null when the worker can't read one.
+function memPressure(m) {
+  const t = m.telemetry || {};
+  if (m.os === 'linux') {
+    const v = m.mem_psi || 0;
+    return { text: `pressure ${v.toFixed(1)}%`, cls: v >= 10 ? 'hot' : (v >= 4 ? 'warn' : ''), tip: `pressure ${v.toFixed(1)}% (time some tasks waited for memory)` };
+  }
+  if (!t.mem_pressure) return null;
+  return {
+    text: `pressure ${t.mem_pressure}`,
+    cls: t.mem_pressure === 'critical' ? 'hot' : (t.mem_pressure === 'warn' ? 'warn' : ''),
+    tip: `pressure ${t.mem_pressure}${t.mem_pressure_note ? ' (' + t.mem_pressure_note + ')' : ''}`,
+  };
 }
 function gpuCapTags(g) {
   const caps = g.caps || [];
@@ -1738,30 +1762,31 @@ function renderOmaStrip(m) {
 
   const usedMemMB = Math.max(0, (m.mem_total_mb || 0) - (m.mem_avail_mb || 0));
   const memPct = m.mem_total_mb ? Math.round(usedMemMB / m.mem_total_mb * 100) : 0;
-  const psiCls = (m.mem_psi || 0) >= 10 ? 'hot' : ((m.mem_psi || 0) >= 4 ? 'warn' : '');
+  const pressure = memPressure(m);
   const cpuTot = Math.round(m.cpu_use_pct || 0);
-  const loadStr = (m.load_1 || 0).toFixed(1);
+  // Windows has no load average.
+  const loadStr = m.os === 'windows' ? '' : (m.load_1 || 0).toFixed(1);
   const isOpen = expandedStats.has(m.name);
   // An offline machine's figures are from its last good probe: say when, and grey them out.
   const asOf = !m.online ? (fmtHHMM(m.last_success_at) || fmtHHMM(m.last_probe_at)) : '';
   const staleTag = !m.online ? `<span class="stale-tag">${asOf ? `as of ${esc(asOf)}` : 'last known'}</span>` : '';
 
   let html = staleTag + `
-    <span class="oma-mod" title="CPU: ${cpuTot}% (${Math.round(t.cpu_user_pct||0)}% user, ${Math.round(t.cpu_sys_pct||0)}% system) · load ${loadStr}">
+    <span class="oma-mod" title="CPU: ${cpuTot}% (${Math.round(t.cpu_user_pct||0)}% user, ${Math.round(t.cpu_sys_pct||0)}% system)${loadStr ? ' · load ' + loadStr : ''}">
       ${stackLbl('CPU')}
       ${svgHistoryGraph([cpuU, cpuS], ['var(--oma-s1)', 'var(--oma-s2)'], { ceiling: 100, width: 42, height: 22 })}
-      <span class="oma-fig"><strong>${cpuTot}%</strong><span class="sub">load ${loadStr}</span></span>
+      <span class="oma-fig"><strong>${cpuTot}%</strong>${loadStr ? `<span class="sub">load ${loadStr}</span>` : ''}</span>
     </span>
     <span class="oma-sep"></span>
-    <span class="oma-mod" title="Memory: ${fmtMem(usedMemMB)}/${fmtMem(m.mem_total_mb)} used (${fmtMem(m.mem_avail_mb)} free)${m.os==='linux' ? ' · pressure ' + (m.mem_psi||0).toFixed(1) + '% (time some tasks waited for memory)' : ''}">
+    <span class="oma-mod" title="Memory: ${fmtMem(usedMemMB)}/${fmtMem(m.mem_total_mb)} used (${fmtMem(m.mem_avail_mb)} free)${pressure ? ' · ' + esc(pressure.tip) : ''}">
       ${stackLbl('MEM')}
       ${svgHistoryGraph([memP], ['var(--oma-s1)'], { ceiling: 100, width: 42, height: 22 })}
-      <span class="oma-fig ${psiCls}"><strong>${memPct}% · ${fmtMem(m.mem_avail_mb)} free</strong>${m.os==='linux' ? `<span class="sub">pressure ${(m.mem_psi||0).toFixed(1)}%</span>` : ''}</span>
+      <span class="oma-fig ${pressure ? pressure.cls : ''}"><strong>${memPct}% · ${fmtMem(m.mem_avail_mb)} free</strong>${pressure ? `<span class="sub">${esc(pressure.text)}</span>` : ''}</span>
     </span>`;
 
   // Every card: the history graph is the first one's (the telemetry ring
-  // keeps one GPU). A card with no live figures (an iGPU, the Mac's) shows
-  // what jobs can use it for instead.
+  // keeps one GPU). A card whose load its worker can't read shows what jobs
+  // can use it for instead.
   (m.gpus || []).forEach((g, i) => {
     const caps = (g.caps || []).join(' ');
     const tip = `GPU: ${gpuName(g)}${caps ? ' · ' + caps : ' · no job can use it yet'}`;
@@ -1776,26 +1801,31 @@ function renderOmaStrip(m) {
     }
     const vram = gpuVram(g);
     html += `
-      <span class="oma-mod" title="${esc(tip)} · ${g.util_pct||0}% load · VRAM ${vram}${g.temp_c ? ' · ' + g.temp_c + '°C' : ''}">
+      <span class="oma-mod" title="${esc(tip)} · ${g.util_pct||0}% load · ${g.shared || !g.mem_mb ? 'memory' : 'VRAM'} ${vram}${g.temp_c ? ' · ' + g.temp_c + '°C' : ''}">
         ${stackLbl('GPU')}
         ${i === 0 ? svgHistoryGraph([gpuU], ['var(--oma-s3)'], { ceiling: 100, width: 36, height: 22 }) : ''}
         <span class="oma-fig"><strong>${g.util_pct||0}%${i > 0 ? ' · ' + esc(gpuShort(g)) : ''}</strong><span class="sub">${vram}${g.temp_c ? ' · ' + g.temp_c + '°' : ''}</span></span>
       </span>`;
   });
 
+  // Disk and network rates only where they were measured: free space
+  // alone, and no network module, rather than a made-up 0 B/s.
+  const disk = diskKnown(t);
   html += `
     <span class="oma-sep"></span>
-    <span class="oma-mod" title="Disk I/O: read ${fmtRate(t.disk_read_bps)} / write ${fmtRate(t.disk_write_bps)} · ${m.free_disk_gb||0}G free">
+    <span class="oma-mod" title="${disk ? `Disk I/O: read ${fmtRate(t.disk_read_bps)} / write ${fmtRate(t.disk_write_bps)} · ` : ''}${m.free_disk_gb||0}G free">
       ${stackLbl('DSK')}
-      ${svgMirrorGraph(dskR, dskW, 'var(--oma-s3)', 'var(--oma-s4)', { width: 36, height: 22, floor: 1024 * 512 })}
-      <span class="oma-fig"><strong>${m.free_disk_gb||0}G free</strong><span class="sub">R ${fmtRate(t.disk_read_bps)}</span></span>
-    </span>
+      ${disk ? svgMirrorGraph(dskR, dskW, 'var(--oma-s3)', 'var(--oma-s4)', { width: 36, height: 22, floor: 1024 * 512 }) : ''}
+      <span class="oma-fig"><strong>${m.free_disk_gb||0}G free</strong>${disk ? `<span class="sub">R ${fmtRate(t.disk_read_bps)} · W ${fmtRate(t.disk_write_bps)}</span>` : ''}</span>
+    </span>`;
+  if (netKnown(t)) html += `
     <span class="oma-sep"></span>
     <span class="oma-mod" title="Network: up ${fmtRate(t.net_tx_bps)} / down ${fmtRate(t.net_rx_bps)}">
       ${stackLbl('NET')}
       ${svgMirrorGraph(netTx, netRx, 'var(--oma-s2)', 'var(--oma-s1)', { width: 36, height: 22, floor: 10240 })}
       <span class="oma-fig"><strong>↓ ${fmtRate(t.net_rx_bps)}</strong><span class="sub">↑ ${fmtRate(t.net_tx_bps)}</span></span>
-    </span>
+    </span>`;
+  html += `
     <span class="oma-toggle">${isOpen ? 'Hide' : 'Stats'}</span>`;
   return html;
 }
@@ -1817,7 +1847,7 @@ function renderOmaDrawer(m) {
     ? `<div class="oma-cores">${t.per_core_pct.map((p, i) => svgMiniRing(p, p >= 80 ? 'var(--red)' : 'var(--oma-s1)', `Core ${i}: ${p.toFixed(0)}%`)).join('')}</div>`
     : '';
   const cpuCard = `<div class="oma-card">
-    <div class="oma-card-hdr"><span>CPU</span><span class="right">load ${(t.load1||m.load_1||0).toFixed(2)} ${(t.load5||0).toFixed(2)} ${(t.load15||0).toFixed(2)} · up ${fmtUptime(t.uptime_sec)}</span></div>
+    <div class="oma-card-hdr"><span>CPU</span><span class="right">${m.os === 'windows' ? '' : `load ${(t.load1||m.load_1||0).toFixed(2)} ${(t.load5||0).toFixed(2)} ${(t.load15||0).toFixed(2)} · `}up ${fmtUptime(t.uptime_sec)}</span></div>
     ${svgHistoryGraph([cpuU, cpuS], ['var(--oma-s1)', 'var(--oma-s2)'], { ceiling: 100, width: 220, height: 42, barWidth: 3, gap: 1 })}
     <div class="oma-legend">
       <span><i class="dot-l" style="background:var(--oma-s1)"></i>User <strong>${Math.round(t.cpu_user_pct||0)}%</strong></span>
@@ -1837,13 +1867,13 @@ function renderOmaDrawer(m) {
     { value: appsM / totM, color: 'var(--oma-s1)' },
     { value: cachedM / totM, color: 'var(--oma-s2)' }
   ], { valueText: `${Math.round(usedM / totM * 100)}%`, label: 'MEMORY', sub: fmtMem(usedM) });
-  const swapRing = svgRingGauge([
+  const swapRing = !(t.swap_total_mb > 0) ? '' : svgRingGauge([
     { value: t.swap_total_mb > 0 ? t.swap_used_mb / t.swap_total_mb : 0, color: 'var(--oma-s3)' }
   ], { valueText: `${swapPct}%`, label: 'SWAP', sub: fmtMem(t.swap_used_mb || 0) });
   const psiRing = m.os === 'linux' ? svgRingGauge([
     { value: Math.min(1, (m.mem_psi || 0) / 100), color: (m.mem_psi || 0) >= 10 ? 'var(--red)' : 'var(--oma-s4)' }
   ], { valueText: `${(m.mem_psi || 0).toFixed(0)}%`, label: 'PSI', sub: `full ${(t.mem_psi_full||0).toFixed(0)}%` }) : '';
-
+  const pressure = m.os === 'linux' ? null : memPressure(m);
   const memCard = `<div class="oma-card">
     <div class="oma-card-hdr"><span>Memory</span><span class="right">Takt res ${fmtMem(m.reserved_mem_mb)} · ${fmtMem(m.mem_avail_mb)} avail</span></div>
     <div class="oma-rings">${memRing}${swapRing}${psiRing}</div>
@@ -1851,6 +1881,7 @@ function renderOmaDrawer(m) {
       <div class="oma-kv"><span class="k"><i class="dot-l" style="background:var(--oma-s1);display:inline-block;width:6px;height:6px;border-radius:50%;margin-right:5px"></i>Apps</span><span class="v">${fmtMem(appsM)}</span></div>
       ${cachedM ? `<div class="oma-kv"><span class="k"><i class="dot-l" style="background:var(--oma-s2);display:inline-block;width:6px;height:6px;border-radius:50%;margin-right:5px"></i>Cached</span><span class="v">${fmtMem(cachedM)}</span></div>` : ''}
       <div class="oma-kv"><span class="k">Available / Total</span><span class="v">${fmtMem(m.mem_avail_mb)} / ${fmtMem(m.mem_total_mb)}</span></div>
+      ${pressure ? `<div class="oma-kv" title="${esc(t.mem_pressure_note || '')}"><span class="k">Pressure</span><span class="v">${esc(t.mem_pressure)}${t.mem_pressure_note ? ' · ' + esc(t.mem_pressure_note) : ''}</span></div>` : ''}
     </div>
   </div>`;
 
@@ -1864,11 +1895,13 @@ function renderOmaDrawer(m) {
       </div>`;
     }
     const vramPct = g.mem_mb > 0 ? Math.round((g.mem_used_mb || 0) / g.mem_mb * 100) : 0;
+    const vramRing = g.shared || !g.mem_mb ? '' : svgRingGauge([{ value: vramPct / 100, color: 'var(--oma-s2)' }], { valueText: `${vramPct}%`, label: 'VRAM', sub: `${fmtMem(g.mem_used_mb||0)}/${fmtMem(g.mem_mb)}` });
     return `<div class="oma-card">${hdr}
       <div class="oma-rings">
         ${svgRingGauge([{ value: (g.util_pct || 0) / 100, color: 'var(--oma-s3)' }], { valueText: `${g.util_pct || 0}%`, label: 'LOAD', sub: g.power_w ? `${g.power_w} W` : '' })}
-        ${svgRingGauge([{ value: vramPct / 100, color: 'var(--oma-s2)' }], { valueText: `${vramPct}%`, label: 'VRAM', sub: `${fmtMem(g.mem_used_mb||0)}/${fmtMem(g.mem_mb)}` })}
+        ${vramRing}
       </div>
+      ${vramRing ? '' : `<div class="oma-legend"><span>Memory <strong>${esc(gpuVram(g))}</strong></span></div>`}
       ${i === 0 ? svgHistoryGraph([gpuU], ['var(--oma-s3)'], { ceiling: 100, width: 220, height: 30, barWidth: 3, gap: 1 }) : ''}
       <div class="oma-legend">
         ${g.temp_c ? `<span>Temp <strong>${g.temp_c}°C</strong></span>` : ''}
@@ -1882,10 +1915,10 @@ function renderOmaDrawer(m) {
   // Disk & Network card
   const ioCard = `<div class="oma-card">
     <div class="oma-card-hdr"><span>Disk & Network</span><span class="right">${m.free_disk_gb||0}G / ${t.disk_total_gb||'?'}G free</span></div>
-    <div class="oma-legend"><span><i class="dot-l" style="background:var(--oma-s3)"></i>Read <strong>${fmtRate(t.disk_read_bps)}</strong></span><span><i class="dot-l" style="background:var(--oma-s4)"></i>Write <strong>${fmtRate(t.disk_write_bps)}</strong></span></div>
-    ${svgMirrorGraph(dskR, dskW, 'var(--oma-s3)', 'var(--oma-s4)', { width: 220, height: 28, barWidth: 3, gap: 1, floor: 1024 * 512 })}
-    <div class="oma-legend"><span><i class="dot-l" style="background:var(--oma-s2)"></i>Up <strong>${fmtRate(t.net_tx_bps)}</strong></span><span><i class="dot-l" style="background:var(--oma-s1)"></i>Down <strong>${fmtRate(t.net_rx_bps)}</strong></span></div>
-    ${svgMirrorGraph(netTx, netRx, 'var(--oma-s2)', 'var(--oma-s1)', { width: 220, height: 28, barWidth: 3, gap: 1, floor: 10240 })}
+    ${diskKnown(t) ? `<div class="oma-legend"><span><i class="dot-l" style="background:var(--oma-s3)"></i>Read <strong>${fmtRate(t.disk_read_bps)}</strong></span><span><i class="dot-l" style="background:var(--oma-s4)"></i>Write <strong>${fmtRate(t.disk_write_bps)}</strong></span></div>
+    ${svgMirrorGraph(dskR, dskW, 'var(--oma-s3)', 'var(--oma-s4)', { width: 220, height: 28, barWidth: 3, gap: 1, floor: 1024 * 512 })}` : ''}
+    ${netKnown(t) ? `<div class="oma-legend"><span><i class="dot-l" style="background:var(--oma-s2)"></i>Up <strong>${fmtRate(t.net_tx_bps)}</strong></span><span><i class="dot-l" style="background:var(--oma-s1)"></i>Down <strong>${fmtRate(t.net_rx_bps)}</strong></span></div>
+    ${svgMirrorGraph(netTx, netRx, 'var(--oma-s2)', 'var(--oma-s1)', { width: 220, height: 28, barWidth: 3, gap: 1, floor: 10240 })}` : ''}
   </div>`;
 
   // Sensors + Top Processes card
