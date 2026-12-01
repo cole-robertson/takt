@@ -22,6 +22,8 @@ func RunCLI(args []string) int {
 		return runServe()
 	case "supervise": // what Windows' Scheduled Task runs: keeps serve running
 		return runSupervise(args[1:])
+	case "service": // what a Windows system install's services run: the same, under the SCM
+		return runService(args[1:])
 	case "ephemeral": // a Windows job's VM, serving that job only
 		return runEphemeral(args[1:])
 	case "run-detached": // a job's runner, which outlives the worker
@@ -38,6 +40,8 @@ func RunCLI(args []string) int {
 		return runPushImage(args[1])
 	case "vm-container": // inside a Mac's Linux VM
 		return runVMContainer()
+	case "here-shell": // a --here job, as its person, under sudo (here_unix.go)
+		return runHereShell(args[1:])
 	case "tidy-disk": // inside a Mac's Linux VM or a Windows machine's WSL distro
 		return runTidyDiskCLI(args[1:])
 	case "windows-image":

@@ -115,23 +115,27 @@ type DockerEngine struct {
 // Machine is a worker host: every machine, the coordinator's own too,
 // runs a worker that dialed in on its link.
 type Machine struct {
-	Name         string      `json:"name"`
-	Hostname     string      `json:"hostname,omitempty"`
-	Coordinator  bool        `json:"coordinator,omitempty"`    // the coordinator runs here: its worker dialed in over loopback
-	Version      string      `json:"version,omitempty"`        // the takt build its worker runs
-	FileVault    bool        `json:"filevault,omitempty"`      // macOS disk encryption on: after a reboot, nothing runs until someone logs in
-	Power        *power.Info `json:"power,omitempty"`          // whether it can sleep and be woken over the network
-	AsleepSince  time.Time   `json:"asleep_since,omitempty"`   // Takt put it to sleep; a magic packet wakes it
-	Readiness    []ReadyItem `json:"readiness,omitempty"`      // what it still needs before it takes some or all jobs
-	EphemeralJob string      `json:"ephemeral_job,omitempty"`  // a Windows job's VM: it runs that job only, and goes with it
-	State        string      `json:"state,omitempty"`          // filled in for status: see MachineState
-	AutoSleep    bool        `json:"auto_sleep,omitempty"`     // sleep it when idle, wake it when work needs it
-	Interactive  *bool       `json:"interactive,omitempty"`    // someone uses it: keep it responsive (nil: never set, see InteractiveMode)
-	Laptop       bool        `json:"laptop,omitempty"`         // it has a battery: Interactive mode is on unless someone turned it off
-	Headless     bool        `json:"headless,omitempty"`       // nobody sits at it (a cloud VM, a server with no display and nobody logged in at it): no desktop advice
-	VMDisks      []VMDisk    `json:"vm_disks,omitempty"`       // the disks of the VMs Takt runs jobs in here, as last read
-	WindowsVMs   *bool       `json:"windows_vms,omitempty"`    // it runs Windows jobs in VMs (nil: never set, off)
-	VMsByDefault bool        `json:"vms_by_default,omitempty"` // a Windows machine whose setup installed what its VMs need: they turn on once it can run them
+	Name        string `json:"name"`
+	Hostname    string `json:"hostname,omitempty"`
+	Coordinator bool   `json:"coordinator,omitempty"` // the coordinator runs here: its worker dialed in over loopback
+	Version     string `json:"version,omitempty"`     // the takt build its worker runs
+	FileVault   bool   `json:"filevault,omitempty"`   // macOS disk encryption on: after a reboot, nothing runs until someone logs in
+	// SystemService: Takt runs here for the whole machine (a LaunchDaemon,
+	// a system unit, a Windows service), from boot with no one logged in. A
+	// FileVault Mac then needs only its disk unlocked, not a login.
+	SystemService bool        `json:"system_service,omitempty"`
+	Power         *power.Info `json:"power,omitempty"`          // whether it can sleep and be woken over the network
+	AsleepSince   time.Time   `json:"asleep_since,omitempty"`   // Takt put it to sleep; a magic packet wakes it
+	Readiness     []ReadyItem `json:"readiness,omitempty"`      // what it still needs before it takes some or all jobs
+	EphemeralJob  string      `json:"ephemeral_job,omitempty"`  // a Windows job's VM: it runs that job only, and goes with it
+	State         string      `json:"state,omitempty"`          // filled in for status: see MachineState
+	AutoSleep     bool        `json:"auto_sleep,omitempty"`     // sleep it when idle, wake it when work needs it
+	Interactive   *bool       `json:"interactive,omitempty"`    // someone uses it: keep it responsive (nil: never set, see InteractiveMode)
+	Laptop        bool        `json:"laptop,omitempty"`         // it has a battery: Interactive mode is on unless someone turned it off
+	Headless      bool        `json:"headless,omitempty"`       // nobody sits at it (a cloud VM, a server with no display and nobody logged in at it): no desktop advice
+	VMDisks       []VMDisk    `json:"vm_disks,omitempty"`       // the disks of the VMs Takt runs jobs in here, as last read
+	WindowsVMs    *bool       `json:"windows_vms,omitempty"`    // it runs Windows jobs in VMs (nil: never set, off)
+	VMsByDefault  bool        `json:"vms_by_default,omitempty"` // a Windows machine whose setup installed what its VMs need: they turn on once it can run them
 	// WindowsVMHost is what a Windows machine lacks to run Windows VMs
 	// itself (QEMU on the Windows Hypervisor Platform): nil from a worker
 	// too old to say, or a machine that isn't Windows.
@@ -410,6 +414,7 @@ const (
 	StateAsleep         = "asleep"
 	StateMachineStopped = "stopped"
 	StateWaitingLogin   = "waiting for login"
+	StateWaitingUnlock  = "waiting for disk unlock"
 	StateOffline        = "offline"
 )
 
@@ -420,6 +425,8 @@ func (m Machine) MachineState() string {
 	switch {
 	case m.Asleep():
 		return StateAsleep
+	case m.WaitingForLogin() && m.SystemService:
+		return StateWaitingUnlock
 	case m.WaitingForLogin():
 		return StateWaitingLogin
 	case !m.Online:

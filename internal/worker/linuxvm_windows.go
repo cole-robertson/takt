@@ -213,7 +213,9 @@ func runContainerInWSL(ctx context.Context, req ExecRequest, out io.Writer) Exec
 		}
 		return ExecResult{ExitCode: 1, InfraError: "Linux VM (WSL 2): " + err.Error()}
 	}
-	// WSL's clock stops while Windows sleeps: never start a job behind.
+	// WSL's clock stops while Windows sleeps: never start a job behind. On
+	// a system install the distro is the service account's, and so is this
+	// worker's wsl.exe, which reaches it as root the same way.
 	noteHostSkew(req.SentAt, time.Now(), out)
 	if err := syncGuestClock(ctx, wslRoot, time.Now, out); err != nil {
 		return ExecResult{ExitCode: 1, InfraError: "Linux VM (WSL 2): " + err.Error()}

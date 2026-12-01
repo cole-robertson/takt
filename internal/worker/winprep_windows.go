@@ -13,6 +13,7 @@ import (
 
 	"golang.org/x/sys/windows"
 
+	"takt.now/takt/internal/paths"
 	"takt.now/takt/internal/power"
 )
 
@@ -22,6 +23,7 @@ func readWindowsPrepState() winPrepState {
 	_, err := exec.LookPath("git")
 	s.Git = err == nil || gitBinDir() != ""
 	s.Winget, s.Scoop = s.WHPX.Winget, s.WHPX.Scoop
+	_, s.System = paths.SystemInstall()
 	if info := power.Detect(); info != nil && !info.Wakeable {
 		s.WakeFix = info.Fix
 	}
@@ -33,7 +35,8 @@ func readWindowsPrepState() winPrepState {
 // for administrator approval once, after saying what for. It reports
 // whether Windows must restart.
 func PrepareWindows(out io.Writer) (restart bool) {
-	p := planWindowsPrep(readWindowsPrepState())
+	s := readWindowsPrepState()
+	p := planWindowsPrep(s)
 	if p.empty() {
 		fmt.Fprintln(out, "takt: this machine has what its jobs and VMs need")
 		for _, s := range p.Skip {
@@ -64,7 +67,11 @@ func PrepareWindows(out io.Writer) (restart bool) {
 		fmt.Fprintln(out, "takt: left out: "+s)
 	}
 	if p.Restart || after.Restart {
-		fmt.Fprintln(out, "takt: restart Windows to finish: what was turned on works after it. This machine's worker starts at your next logon, checks again, and takt status on the coordinator says what is still missing.")
+		when := "starts at your next logon"
+		if s.System {
+			when = "starts with Windows" // a service of a system install
+		}
+		fmt.Fprintf(out, "takt: restart Windows to finish: what was turned on works after it. This machine's worker %s, checks again, and takt status on the coordinator says what is still missing.\n", when)
 		return true
 	}
 	return false

@@ -10,10 +10,12 @@ URLS='[[.URLs]]'
 PIN='[[.Pin]]'
 TOKEN=''
 NAME=''
+PER_USER=''
 while [ $# -gt 0 ]; do
   case "$1" in
     --token) TOKEN="$2"; shift 2 ;;
     --name) NAME="$2"; shift 2 ;;
+    --user) PER_USER=1; shift ;;
     *) echo "takt install: unknown option $1" >&2; exit 2 ;;
   esac
 done
@@ -47,6 +49,39 @@ case "$os" in
   linux|darwin) ;;
   *) echo "takt install: $os isn't supported by this installer" >&2; exit 1 ;;
 esac
+
+# For the whole machine, where a service manager starts it at boot: the
+# worker runs as an account of its own (takt), from boot, with no one logged
+# in. That needs an administrator once; --user installs for this user alone.
+system=''
+if [ -z "$PER_USER" ] && { [ "$os" = darwin ] || { [ "$os" = linux ] && [ -d /run/systemd/system ]; }; }; then
+  system=1
+fi
+if [ -n "$system" ]; then
+  if [ "$(id -u)" = 0 ]; then
+    SUDO=''
+  elif command -v sudo >/dev/null 2>&1 && { sudo -n true 2>/dev/null || (: </dev/tty) 2>/dev/null; }; then
+    SUDO=sudo
+  else
+    echo "takt install: Takt installs for the whole machine (it runs from boot, as an account of its own), which needs an administrator once." >&2
+    echo "  Run this line as root, or where sudo can ask for your password (ssh -t <host> '<line>'), or add --user at its end to install for yourself alone." >&2
+    exit 1
+  fi
+  tmp=$(mktemp -d)
+  trap 'rm -rf "$tmp"' EXIT
+  echo "takt: installing takt [[.Version]] for $os/$arch for the whole machine"
+  if ! curl -fsSk --pinnedpubkey "$PIN" -o "$tmp/takt" "$URL/bin/takt-$os-$arch"; then
+    echo "takt install: couldn't download takt for $os/$arch from $URL" >&2
+    exit 1
+  fi
+  chmod 755 "$tmp"
+  chmod 755 "$tmp/takt"
+  set -- system install --url "$URL" --urls "$URLS" --pin "$PIN" --token "$TOKEN"
+  [ -n "$NAME" ] && set -- "$@" --name "$NAME"
+  [ -n "$SUDO" ] && echo "takt: sudo asks for your password once"
+  $SUDO "$tmp/takt" "$@"
+  exit $?
+fi
 
 bin="$HOME/.local/bin"
 mkdir -p "$bin"

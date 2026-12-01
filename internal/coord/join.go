@@ -32,6 +32,7 @@ import (
 
 	"takt.now/takt/internal/link"
 	"takt.now/takt/internal/model"
+	"takt.now/takt/internal/paths"
 )
 
 // Machines join by running one line the coordinator prints (takt
@@ -623,10 +624,7 @@ func (c *Coordinator) serveInstallerPS1(w http.ResponseWriter, r *http.Request) 
 
 // BinDir holds the takt binaries the coordinator serves to workers,
 // takt-<os>-<arch>, put there by script/deploy-local.
-func BinDir() string {
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".local", "share", "takt", "bin")
-}
+func BinDir() string { return paths.BuildsDir() }
 
 // The Windows build comes twice: takt.exe, and the windowless build of the
 // same code (-H windowsgui) a Windows machine's Scheduled Task runs.

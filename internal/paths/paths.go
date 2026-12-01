@@ -19,6 +19,9 @@
 //	macOS     ~/Library/Application Support/takt    ~/Library/Caches/takt
 //	Windows   %LOCALAPPDATA%\takt\state             %LOCALAPPDATA%\takt\cache
 //
+// A machine-level install (System, which the installer writes) moves both
+// to system directories for every process on the machine: see SystemLayout.
+//
 // A machine that already has state in ~/.local/state/takt (where every OS
 // kept it before) keeps using it, so nothing is lost on upgrade.
 package paths
@@ -40,6 +43,7 @@ type env struct {
 	getenv func(string) string
 	home   string
 	exists func(string) bool
+	system func() (System, bool) // the machine's system install, if any
 }
 
 func osEnv() env {
@@ -47,7 +51,14 @@ func osEnv() env {
 	if err != nil || home == "" {
 		home = os.TempDir()
 	}
-	return env{goos: runtime.GOOS, getenv: os.Getenv, home: home, exists: isDir}
+	return env{goos: runtime.GOOS, getenv: os.Getenv, home: home, exists: isDir, system: SystemInstall}
+}
+
+func (e env) sys() (System, bool) {
+	if e.system == nil {
+		return System{}, false
+	}
+	return e.system()
 }
 
 func isDir(p string) bool {
@@ -71,6 +82,9 @@ func legacyStateDir(e env) string { return filepath.Join(e.home, ".local", "stat
 func stateDir(e env) string {
 	if d := e.getenv("TAKT_STATE_DIR"); d != "" {
 		return d
+	}
+	if s, ok := e.sys(); ok {
+		return s.State
 	}
 	var dir string
 	switch e.goos {
@@ -104,6 +118,9 @@ func cacheDir(e env) string {
 }
 
 func defaultCacheDir(e env) string {
+	if s, ok := e.sys(); ok {
+		return s.Cache
+	}
 	switch e.goos {
 	case "darwin":
 		return filepath.Join(e.home, "Library", "Caches", "takt")

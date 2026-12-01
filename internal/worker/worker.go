@@ -69,6 +69,8 @@ type ExecRequest struct {
 
 	// objectsDir is the mirror's objects a container checkout borrows (never serialized).
 	objectsDir string
+	// runAs is the person a --here job runs as on a system install (here_unix.go).
+	runAs string
 }
 
 // ExecResult is the final status of a worker execution.
@@ -123,6 +125,7 @@ func Probe(name string, freshPower bool) model.Machine {
 	if runtime.GOOS == "darwin" {
 		m.FileVault = exec.Command("fdesetup", "isactive").Run() == nil
 	}
+	_, m.SystemService = paths.SystemInstall()
 	m.MemTotalMB, m.MemAvailMB, m.MemPSI = probeMemory()
 	m.MemPSI, m.MemPSIJobs = machineMemPressure(m.MemPSI)
 	m.FreeDiskGB, _ = homeDiskGB()

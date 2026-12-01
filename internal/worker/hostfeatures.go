@@ -81,5 +81,9 @@ func appendHostFeatures(features []string) []string {
 		add("chrome")
 		add("browser")
 	}
+	// On a system install, --here jobs run as the people too, with theirs.
+	for _, f := range peopleHostFeatures() {
+		add(f)
+	}
 	return features
 }

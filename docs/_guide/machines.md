@@ -25,11 +25,14 @@ It prints one line like this, with a fresh token:
 curl -fsSk --pinnedpubkey 'sha256//…' https://workstation.local:7743/install | sh -s -- --token tkj_…
 ```
 
-Run that line on the machine you want to add. You can paste it in a terminal there, or run it over plain ssh: `ssh gpubox.local '<line>'`. The installer:
+Run that line on the machine you want to add. You can paste it in a terminal there, or run it over ssh: `ssh -t gpubox.local '<line>'`. The installer:
 
-- downloads the matching `takt` binary from the coordinator into `~/.local/bin`,
+- asks for an administrator once (sudo; none as root),
+- downloads the matching `takt` binary from the coordinator,
 - installs Tart on a Mac,
-- installs the worker as a service and joins.
+- installs the worker as a machine-level service that starts at boot with no one logged in, as the account `takt`, and joins (see [Services](#services)).
+
+With `--user` at the end of the line it installs for the machine's user alone, with no administrator, into `~/.local/bin`, as a user service.
 
 The download is pinned to the coordinator's key, so the line only works against your coordinator. Running it twice changes nothing. A token that nobody uses expires after a day. Add `--name <name>` at the end of the line to choose the machine's name.
 
@@ -44,9 +47,21 @@ sudo apt install docker.io docker-compose-v2 docker-buildx            # Debian, 
 sudo systemctl enable --now docker && sudo usermod -aG docker $USER
 ```
 
-Install it before joining: the worker runs as a service that keeps running after you log out, so a group added later only reaches it after a reboot. `takt status` says what is missing and the command that fixes it.
+Install it before joining, and the installer puts the `takt` account in the `docker` group. Added later, `sudo usermod -aG docker takt && sudo systemctl restart takt-worker` does it. `takt machines` says what is missing and the command that fixes it.
 
 Joining a Linux machine also writes the systemd user slices its jobs run in (`takt.slice`, `takt-agents.slice` and `takt-jobs.slice`, see [protecting agent sessions](#protecting-agent-sessions)); nothing needs setting up by hand. A Windows machine joins with the PowerShell line `takt join-command` also prints, and runs Windows jobs natively (see [Windows](#windows)).
+
+## Services
+
+A machine-level install (the default) runs Takt's services as an unprivileged account of their own, `takt`, from the OS's service manager:
+
+- Linux: system units `takt.service` (the coordinator) and `takt-worker.service`, in `takt.slice`. The `takt` account lingers, so its user manager runs from boot and holds the jobs' scopes (`takt-jobs.slice`) and libvirt's session (`qemu:///session`) for Windows VMs. Docker's containers run in `takt-containers.slice`. Logs: `journalctl -u takt-worker`.
+- macOS: LaunchDaemons `now.takt.coordinator` and `now.takt.worker` running as a hidden account `takt` (see [Macs](#macs) for Tart and FileVault).
+- Windows: services `takt-coordinator` and `takt-worker`, started automatically at boot by the service control manager, running as a local account `takt` that isn't an administrator (a local account, not a virtual one, since WSL's distros belong to a user with a profile). Its files are in `%ProgramData%\takt`; you may read its programs and the worker's config, and reach the coordinator's socket, and nothing else there. Installing takes one UAC prompt: the join line asks for it, and `takt setup` prints the line to run in an elevated PowerShell. `takt.exe` itself still registers nothing. A `--here` job is refused on a Windows system install, since a service account can't act as you; `--user` keeps the per-user Scheduled Tasks for that.
+
+The account owns Takt's state, caches and programs, and runs the jobs: container jobs run as its uid, and a `--here` job runs as the person whose checkout it works in. The people the install names (`sudo takt system add-user <name>` adds one) reach the coordinator's socket, read the worker's config, deploy builds and restart the services. A machine removed with `takt remove` keeps its services installed but stopped; `sudo takt uninstall` removes them.
+
+The `takt` account is in the `docker` group, which on Linux is as good as root on that machine; it is what running containers takes.
 
 ## Protecting agent sessions
 
@@ -70,7 +85,7 @@ macOS and Windows have no slices: Takt reserves memory for running agent session
 takt remove gpubox
 ```
 
-This revokes the machine's token and cancels its running jobs. The worker uninstalls itself the next time it connects: its service, Takt's slices, its files and caches, and the containers, images and volumes Takt made in Docker. The base images Takt's builds pulled and Docker's build cache stay, as other projects may use them; `docker image prune -a` and `docker builder prune` remove what nothing uses. On a Mac, Tart and its images in `~/.tart` stay; `takt remove` says so with the command.
+This revokes the machine's token and cancels its running jobs. A per-user worker uninstalls itself the next time it connects: its service, Takt's slices, its files and caches, and the containers, images and volumes Takt made in Docker. The base images Takt's builds pulled and Docker's build cache stay, as other projects may use them; `docker image prune -a` and `docker builder prune` remove what nothing uses. On a Mac, Tart and its images in `~/.tart` stay; `takt remove` says so with the command. A machine-level worker forgets the coordinator and stays stopped until it joins again, since removing services is an administrator's (`sudo takt uninstall`).
 
 ## Networks
 
@@ -90,7 +105,7 @@ Once a machine has joined, `takt run`, `takt status`, `takt wait`, `takt logs`, 
 - **getting ready** or **needs setup**: something is still downloading (a Mac's VM images), or something needs a fix, shown with the command to run. What only some jobs need is a note instead, and the machine stays ready for the rest: a Mac's Xcode image downloading, or a KVM host building its Windows image.
 - **asleep**: Takt put it to sleep, and can wake it for work.
 - **stopped since**: someone stopped using it. It runs nothing until someone uses it again.
-- **offline** or **waiting for login**: its worker isn't connected. A Mac with FileVault that shut down cleanly waits for someone to log in after a reboot.
+- **offline**, **waiting for disk unlock** or **waiting for login**: its worker isn't connected. A Mac with FileVault that shut down cleanly waits after a reboot: for its disk to be unlocked at its screen when Takt runs for the whole machine, or for someone to log in with a per-user install.
 
 A machine that fails two jobs in a row for infrastructure reasons sits out a short cooldown.
 
@@ -232,6 +247,8 @@ Docker's build cache is shared by every build on the machine, Takt's and yours, 
 ## Macs
 
 A Mac runs `takt worker` and Tart, nothing else. Each macOS job runs in a fresh Tart VM that is deleted afterwards: the base image for most jobs, and an image with Xcode for jobs that need `xcode` or `ios-simulator`. A Mac runs at most two macOS VMs at a time, as Apple's licence allows. Linux container jobs run on the Mac too, in one Linux VM that starts on demand and stops after 15 minutes without jobs. Its clock is checked against the Mac's before each job and set when the Mac slept and it fell behind.
+
+On a Mac, Takt runs for the whole machine by default: its coordinator and worker are LaunchDaemons (`/Library/LaunchDaemons/now.takt.*.plist`) that run as a hidden account of their own, `takt`, from boot, with no one logged in. Its files are in `/var/db/takt` and `/Library/Caches/takt`, and Tart, its images and VMs belong to that account. Installing needs `sudo` once, and moves a per-user install (LaunchAgents) in place, its worker key, name, settings and Tart images included. With FileVault on, a Mac boots only once someone unlocks its disk at the screen, and then Takt starts without a login; before a planned restart, `sudo fdesetup authrestart` unlocks it once by itself. `takt setup --user` (or `--user` at the end of the join line) keeps the per-user install, which starts at your login.
 
 A Mac downloads its VM images by itself after joining. It shows as getting ready until the images it needs are in. Either kind of VM can be turned off in its ⋯ menu (see [What a machine runs](#what-a-machine-runs)), and a Mac doesn't download the images of the ones that are off.
 

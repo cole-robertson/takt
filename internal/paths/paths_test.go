@@ -1,6 +1,7 @@
 package paths
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 )
@@ -83,5 +84,44 @@ func TestLegacyStateDirKept(t *testing.T) {
 		if got := stateDir(fakeEnv(tc.goos, tc.vars, legacy, tc.new, tc.new+"/worker.key")); got != tc.new {
 			t.Errorf("%s: with a worker key in the new dir, state %q, want %q", tc.goos, got, tc.new)
 		}
+	}
+}
+
+// A system install moves the state and the cache for everyone on the
+// machine; the environment variables still win.
+func TestSystemInstall(t *testing.T) {
+	sys := SystemLayout("linux")
+	e := fakeEnv("linux", nil, "/home/u/.local/state/takt")
+	e.system = func() (System, bool) { return sys, true }
+	if got := stateDir(e); got != "/var/lib/takt/state" {
+		t.Errorf("state %q", got)
+	}
+	if got := cacheDir(e); got != "/var/cache/takt" {
+		t.Errorf("cache %q", got)
+	}
+	e.getenv = func(k string) string { return map[string]string{"TAKT_STATE_DIR": "/s", "TAKT_CACHE_DIR": "/c"}[k] }
+	if stateDir(e) != "/s" || cacheDir(e) != "/c" || defaultCacheDir(e) != "/var/cache/takt" {
+		t.Errorf("overrides: %q %q %q", stateDir(e), cacheDir(e), defaultCacheDir(e))
+	}
+}
+
+func TestReadSystem(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "system.json")
+	if _, ok := readSystem(p); ok {
+		t.Fatal("no marker reads as a system install")
+	}
+	if err := os.WriteFile(p, []byte(`{"account":"takt","state":"/s","cache":"/c","users":["ann"]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s, ok := readSystem(p)
+	if !ok || s.State != "/s" || s.Users[0] != "ann" {
+		t.Fatalf("%+v %v", s, ok)
+	}
+	if err := os.WriteFile(p, []byte(`{"account":"takt"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := readSystem(p); ok {
+		t.Fatal("a marker without dirs counts")
 	}
 }

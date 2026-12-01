@@ -241,9 +241,13 @@ func oldSupervisors(dir string) []string {
 //
 // `takt worker supervise coordinator`, the coordinator's task on a Windows
 // coordinator, keeps `takt.exe serve` running the same way, for good.
-func runSupervise(args []string) int {
+func runSupervise(args []string) int { return supervise(args, nil) }
+
+// supervise is runSupervise until stop closes (the service is stopped):
+// then the program it runs ends with it.
+func supervise(args []string, stop <-chan struct{}) int {
 	if len(args) == 1 && args[0] == "coordinator" {
-		return superviseCoordinator()
+		return superviseCoordinator(stop)
 	}
 	self, err := os.Executable()
 	if err != nil {
@@ -284,7 +288,10 @@ func runSupervise(args []string) int {
 		}
 		exe := supervisedExe(dir)
 		started := time.Now()
-		code := superviseOnce(exe, []string{"worker", "serve"}, logPath, job)
+		code := superviseOnce(exe, []string{"worker", "serve"}, logPath, job, stop)
+		if stopped(stop) {
+			return 0
+		}
 		if _, err := os.Stat(linkConfigPath()); err != nil {
 			return 0
 		}
@@ -298,13 +305,34 @@ func runSupervise(args []string) int {
 			wait = time.Second // an update: start the new build at once
 		}
 		appendLog(logPath, fmt.Sprintf("takt worker supervise: the worker exited (%d); starting it again in %s\n", code, wait))
-		time.Sleep(wait)
+		if sleepOrStop(wait, stop) {
+			return 0
+		}
+	}
+}
+
+func stopped(stop <-chan struct{}) bool {
+	select {
+	case <-stop:
+		return true
+	default:
+		return false
+	}
+}
+
+// sleepOrStop waits d, and says whether stop closed meanwhile.
+func sleepOrStop(d time.Duration, stop <-chan struct{}) bool {
+	select {
+	case <-stop:
+		return true
+	case <-time.After(d):
+		return false
 	}
 }
 
 // superviseCoordinator keeps `takt.exe serve` running, its output in
 // coordinator.log. Its jobs are its worker's, so it needs no Job Object.
-func superviseCoordinator() int {
+func superviseCoordinator(stop <-chan struct{}) int {
 	name, _ := windows.UTF16PtrFromString(`Local\takt-coordinator-supervisor`)
 	m, err := windows.CreateMutex(nil, false, name)
 	if errors.Is(err, windows.ERROR_ALREADY_EXISTS) {
@@ -322,18 +350,23 @@ func superviseCoordinator() int {
 	backoff := 3 * time.Second
 	for {
 		started := time.Now()
-		code := superviseOnce(exe, []string{"serve"}, logPath, 0)
+		code := superviseOnce(exe, []string{"serve"}, logPath, 0, stop)
+		if stopped(stop) {
+			return 0
+		}
 		if time.Since(started) > time.Minute {
 			backoff = 3 * time.Second
 		} else if backoff < time.Minute {
 			backoff *= 2
 		}
 		appendLog(logPath, fmt.Sprintf("takt worker supervise: the coordinator exited (%d); starting it again in %s\n", code, backoff))
-		time.Sleep(backoff)
+		if sleepOrStop(backoff, stop) {
+			return 0
+		}
 	}
 }
 
-func superviseOnce(exe string, args []string, logPath string, job windows.Handle) int {
+func superviseOnce(exe string, args []string, logPath string, job windows.Handle, stop <-chan struct{}) int {
 	rotateLog(logPath)
 	f, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
@@ -357,7 +390,16 @@ func superviseOnce(exe string, args []string, logPath string, job windows.Handle
 	if err := resumeProcess(cmd.Process.Pid); err != nil {
 		_ = cmd.Process.Kill()
 	}
+	waited := make(chan struct{})
+	go func() {
+		select {
+		case <-stop: // the service stops: its program ends (jobs left its Job Object and run on)
+			_ = cmd.Process.Kill()
+		case <-waited:
+		}
+	}()
 	_ = cmd.Wait()
+	close(waited)
 	return cmd.ProcessState.ExitCode()
 }
 

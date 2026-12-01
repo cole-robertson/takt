@@ -2278,7 +2278,7 @@ function machineState(m) {
   const offAt = !m.online ? fmtHHMM(m.offline_since) : '';
   const waitLogin = !m.online && m.filevault && m.shut_down_at && !m.shut_down_at.startsWith('0001');
   const asleep = m.asleep_since && !m.asleep_since.startsWith('0001');
-  const offLabel = !m.online && !asleep ? (waitLogin ? `waiting for login since ${fmtHHMM(m.shut_down_at)}` : (offAt ? `offline since ${offAt}` : 'offline')) : '';
+  const offLabel = !m.online && !asleep ? (waitLogin ? `waiting for ${m.system_service ? 'disk unlock' : 'login'} since ${fmtHHMM(m.shut_down_at)}` : (offAt ? `offline since ${offAt}` : 'offline')) : '';
   const paused = !!(m.paused_since && !m.paused_since.startsWith('0001'));
   const st = m.state || (m.online ? (paused ? 'stopped' : 'ready') : 'offline');
   const dotClass = st === 'ready' ? '' : (st === 'getting ready' || st === 'needs setup') ? 'warn' : st === 'asleep' ? 'asleep' : st === 'stopped' ? 'paused' : waitLogin ? 'warn' : 'offline';
@@ -2365,7 +2365,7 @@ function besidesRoom(j, room) {
   const inRoom = new Set(room.split(' · ').map(p => p.split(':')[0]));
   // Machines that are away say so on their own card; only the ones up and
   // still unable to take it need saying here.
-  const away = /: (offline|stopped|asleep|not used|waiting for login|getting ready)/;
+  const away = /: (offline|stopped|asleep|not used|waiting for login|waiting for disk unlock|getting ready)/;
   const rest = String(j.wait_reason || '').split(' · ').filter(p => p.includes(':') && !inRoom.has(p.split(':')[0]) && !away.test(p));
   if (!rest.length) return '';
   return rest[0] + (rest.length > 1 ? ` · ${rest.length - 1} more` : '');

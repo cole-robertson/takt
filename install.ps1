@@ -66,7 +66,9 @@ Write-Host "Installed takt $Version to $(Join-Path $InstallDir 'takt.exe')"
 
 # The wizard: join a fleet found on the network (it approves this machine
 # by a code), or start a new fleet here. TAKT_JOIN=<code>, TAKT_COORDINATOR=1,
-# TAKT_YES=1 and TAKT_NAME answer it; TAKT_NO_WIZARD=1 skips it.
+# TAKT_YES=1 and TAKT_NAME answer it; TAKT_NO_WIZARD=1 skips it. It installs
+# Takt for the whole machine (Windows services, one User Account Control
+# prompt); TAKT_USER=1 keeps it for you alone, with no administrator.
 # takt.exe registers no Scheduled Task itself: it writes the PowerShell that
 # does, which runs here, and a new fleet takes a second step once its
 # coordinator runs (the wizard exits with 10 for it).

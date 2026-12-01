@@ -17,6 +17,8 @@ func TestMachineStates(t *testing.T) {
 		{Machine{Online: true, Readiness: []ReadyItem{{What: "macOS image", Blocking: true}, {What: "Docker", Fix: "sudo systemctl enable --now docker", Blocking: true}}}, StateNeedsSetup},
 		{Machine{AsleepSince: now}, StateAsleep},
 		{Machine{FileVault: true, ShutDownAt: now}, StateWaitingLogin},
+		// A system service needs the disk unlocked, not a login.
+		{Machine{FileVault: true, SystemService: true, ShutDownAt: now}, StateWaitingUnlock},
 		{Machine{}, StateOffline},
 		{Machine{Online: true, PausedSince: now}, StateMachineStopped},
 		{Machine{PausedSince: now}, StateOffline}, // offline says more than paused

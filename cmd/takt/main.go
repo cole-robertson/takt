@@ -21,7 +21,9 @@ import (
 	"takt.now/takt/internal/install"
 	mcpserver "takt.now/takt/internal/mcp"
 	"takt.now/takt/internal/model"
+	"takt.now/takt/internal/paths"
 	"takt.now/takt/internal/sched"
+	"takt.now/takt/internal/sysinstall"
 	"takt.now/takt/internal/worker"
 )
 
@@ -46,6 +48,8 @@ func main() {
 		runMachineSetup(args)
 	case "uninstall":
 		runUninstall(args)
+	case "system":
+		runSystem(args)
 	case "install-wizard": // hidden: what the one-line installers run once takt is installed
 		runWizard(args)
 	case "approve", "deny":
@@ -296,18 +300,28 @@ func runProjectInit(args []string) {
 
 func runMachineSetup(args []string) {
 	fs := flag.NewFlagSet("setup", flag.ExitOnError)
+	perUser := fs.Bool("user", false, "Set Takt up for you alone (no administrator; it runs while you are logged in, or lingering)")
 	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: takt setup")
-		fmt.Fprintln(os.Stderr, "Set up this machine as the coordinator: the coordinator service, the takt protect slices (Linux), and the agent skills.")
+		fmt.Fprintln(os.Stderr, "usage: takt setup [--user]")
+		fmt.Fprintln(os.Stderr, "Set up this machine as the coordinator: the coordinator service and this machine's worker, the takt protect slices (Linux), and the agent skills.")
+		fmt.Fprintln(os.Stderr, "By default Takt runs for the whole machine, from boot, as an account of its own (sudo once); --user sets it up for you alone.")
 		fmt.Fprintln(os.Stderr, "Other machines join with the line takt join-command prints.")
 	}
 	_ = fs.Parse(args)
+	if !*perUser && sysinstall.Supported() == nil {
+		systemSetup()
+		return
+	}
 	exe, _ := os.Executable()
 	if err := install.Init(exe); err != nil {
 		fatal(err)
 	}
 	if runtime.GOOS == "windows" {
-		setupWindows(filepath.Dir(exe))
+		if *perUser {
+			setupWindows(filepath.Dir(exe))
+		} else {
+			setupWindowsSystem(exe)
+		}
 		return
 	}
 	if !worker.HasServiceManager() && !coordinatorRuns(coord.DefaultStateDir()) {
@@ -394,10 +408,18 @@ func runConfig(args []string) {
 // runUninstall removes Takt from this machine; on Windows it prints the
 // PowerShell line that does, as takt setup prints the ones that set it up.
 func runUninstall(args []string) {
+	if _, ok := paths.SystemInstall(); ok && runtime.GOOS != "windows" {
+		systemUninstall(args)
+		return
+	}
 	if len(args) > 0 {
 		fatal(fmt.Errorf("usage: takt uninstall (removes Takt's services, files and program from this machine)"))
 	}
 	exe, _ := os.Executable()
+	if _, ok := paths.SystemInstall(); ok && runtime.GOOS == "windows" {
+		uninstallWindowsSystem(exe)
+		return
+	}
 	if runtime.GOOS == "windows" {
 		home, _ := os.UserHomeDir()
 		fmt.Printf("In PowerShell (not as administrator), run this to remove Takt from this machine:\n\n  %s\n\n", install.WindowsUninstallLine(os.Getenv("LOCALAPPDATA"), os.Getenv("APPDATA"), home))
@@ -900,7 +922,11 @@ func runStatus(stateDir string, args []string) {
 	}
 	fmt.Printf("Coordinator: %s  Client: %s\n", st.CoordinatorVersion, model.BuildVersion)
 	if st.CoordinatorVersion != model.BuildVersion {
-		fmt.Fprintf(os.Stderr, "takt: the coordinator runs %s, this is %s; restart it with takt drain && systemctl --user restart takt.service\n", st.CoordinatorVersion, model.BuildVersion)
+		restart := "systemctl --user restart takt.service"
+		if _, ok := paths.SystemInstall(); ok {
+			restart = "systemctl restart takt.service"
+		}
+		fmt.Fprintf(os.Stderr, "takt: the coordinator runs %s, this is %s; restart it with takt drain && %s\n", st.CoordinatorVersion, model.BuildVersion, restart)
 	}
 	fmt.Printf("Machines (%d):\n", len(st.Machines))
 	for _, m := range st.Machines {
@@ -1209,6 +1235,9 @@ func machineStateLine(m model.Machine) string {
 			state = "asleep since " + sched.SinceClock(m.AsleepSince, time.Now())
 		} else if m.WaitingForLogin() {
 			state = "waiting for login since " + sched.SinceClock(m.ShutDownAt, time.Now())
+			if m.SystemService {
+				state = "waiting for disk unlock since " + sched.SinceClock(m.ShutDownAt, time.Now())
+			}
 		} else if !m.OfflineSince.IsZero() {
 			state = "offline since " + sched.SinceClock(m.OfflineSince, time.Now())
 		} else {

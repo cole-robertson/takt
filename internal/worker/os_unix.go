@@ -188,15 +188,19 @@ func scopeArgs(req ExecRequest, unit string) []string {
 	if req.Interactive {
 		args = append(args, "nice", "-n", "19")
 	}
-	return append(args, "sh", "-c", scopeCommand(req.Command))
+	for _, a := range shellArgv(req.Command, req.runAs, req.WorkDir) {
+		args = append(args, scopeCommand(a))
+	}
+	return args
 }
 
-// scopeCommand is a job's command as systemd-run passes it on. From 254
-// systemd-run --scope expands "${VAR}" and "$VAR" in it itself, against its
-// own environment: `${#x}` failed outright and `$HOME` lost to the
-// shell. "$$" is how systemd says "$", so every "$" is doubled. Before 254
-// a scope's command was passed on as it is, and doubling it would turn
-// "$x" into the shell's PID followed by "x".
+// scopeCommand is one word of a job's command as systemd-run passes it on.
+// From 254 systemd-run --scope expands "${VAR}" and "$VAR" in it itself,
+// against its own environment: `${#x}` failed outright and `$HOME` lost to
+// the shell. "$$" is how systemd says "$", so every "$" is doubled (in each
+// word: the inner shell of a --here job run as its person has them too).
+// Before 254 a scope's command was passed on as it is, and doubling it
+// would turn "$x" into the shell's PID followed by "x".
 func scopeCommand(command string) string {
 	if systemdVersion() < 254 {
 		return command
@@ -224,6 +228,14 @@ func Exec(ctx context.Context, req ExecRequest, out io.Writer) (result ExecResul
 		}
 		req.Command = posixPrepared(req.PrepareCmd, req.Command)
 	}
+	runAs, err := hereRunAs(req.WorkDir)
+	if err != nil {
+		if out != nil {
+			fmt.Fprintln(out, "takt worker:", err)
+		}
+		return ExecResult{ExitCode: 1, InfraError: err.Error()}
+	}
+	req.runAs = runAs
 	var cmd *exec.Cmd
 	if scoped {
 		prepareJobSlices(req.Interactive)
@@ -232,7 +244,7 @@ func Exec(ctx context.Context, req ExecRequest, out io.Writer) (result ExecResul
 		if req.MemMB > 0 && out != nil {
 			fmt.Fprintf(out, "takt: running here as a plain process, with no %s memory cap (no systemd user session on this machine)\n", formatMemCap(req.MemMB))
 		}
-		argv := []string{"sh", "-c", req.Command}
+		argv := shellArgv(req.Command, req.runAs, req.WorkDir)
 		if req.Interactive {
 			argv = append([]string{"nice", "-n", "19"}, argv...)
 		}
@@ -240,7 +252,7 @@ func Exec(ctx context.Context, req ExecRequest, out io.Writer) (result ExecResul
 		cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) } // the whole group
 	}
 
-	if req.WorkDir != "" {
+	if req.WorkDir != "" && req.runAs == "" { // a person's folder: their shell enters it (here_unix.go)
 		st, err := os.Stat(req.WorkDir)
 		if err != nil || !st.IsDir() {
 			msg := fmt.Sprintf("working directory does not exist: %s", req.WorkDir)
@@ -291,7 +303,7 @@ func Exec(ctx context.Context, req ExecRequest, out io.Writer) (result ExecResul
 	}
 	cg := ""
 	if scoped {
-		cg = cgroupPath(unit)
+		cg = scopeCgroup(unit)
 	}
 	cg = jobCgroupDir(unit, cg)
 	// A job stuck at its cap with nothing killed is stopped too
@@ -333,7 +345,7 @@ func Exec(ctx context.Context, req ExecRequest, out io.Writer) (result ExecResul
 			}
 		}
 	}()
-	err := cmd.Wait()
+	err = cmd.Wait()
 	close(doneWatch)
 	watchWG.Wait()
 	kills := ooms.stop(readOOMKills(cg))
@@ -428,6 +440,24 @@ func parseSystemdVersion(out string) int {
 // scope's (scoped, "" without one); tests point it at a fake tree.
 var jobCgroupDir = func(unit, scoped string) string { return scoped }
 
+// scopeCgroup is the cgroup of the scope unit, in the user manager the
+// worker starts its scopes in: its own, or, on a system install, the takt
+// account's (the worker runs as that account, with its runtime directory),
+// as the manager itself says once the scope is up; cgroupPath's layout
+// when it can't tell yet.
+func scopeCgroup(unit string) string {
+	for i := 0; i < 10; i++ {
+		out, err := exec.Command("systemctl", "--user", "show", "-p", "ControlGroup", "--value", unit+".scope").Output()
+		if cg := strings.TrimSpace(string(out)); err == nil && strings.HasPrefix(cg, "/") {
+			return filepath.Join("/sys/fs/cgroup", cg)
+		}
+		time.Sleep(50 * time.Millisecond) // systemd-run is still making it
+	}
+	return cgroupPath(unit)
+}
+
+// cgroupPath is where the scope unit's cgroup is in this user's manager,
+// which is the takt account's on a system install (the worker's uid).
 func cgroupPath(unit string) string {
 	uid := os.Getuid()
 	return fmt.Sprintf("/sys/fs/cgroup/user.slice/user-%d.slice/user@%d.service/takt.slice/takt-jobs.slice/%s.scope", uid, uid, unit)

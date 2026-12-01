@@ -95,8 +95,10 @@ func NewClient(stateDir string) *Client {
 // IsCoordinatorMachine says whether stateDir holds a coordinator's state:
 // its database, or its socket while it runs.
 func IsCoordinatorMachine(stateDir string) bool {
-	for _, f := range []string{"takt.db", "coord.sock"} {
-		if _, err := os.Stat(filepath.Join(stateDir, f)); err == nil {
+	// The socket by its own path: on Windows' system install it is in a
+	// folder of its own, the one part of Takt's state its people may open.
+	for _, p := range []string{filepath.Join(stateDir, "takt.db"), SocketPath(stateDir)} {
+		if _, err := os.Stat(p); err == nil {
 			return true
 		}
 	}
@@ -506,7 +508,7 @@ func (c *Client) PushSnapshot(ctx context.Context, repoRoot, repoID, ref, sha st
 	if c.err != nil {
 		return c.err
 	}
-	if !c.Remote() {
+	if !c.Remote() && ownsState(c.stateDir) {
 		return gitship.PushSnapshot(repoRoot, filepath.Join(c.stateDir, "repos", repoID+".git"), ref, sha)
 	}
 	var haves []string
