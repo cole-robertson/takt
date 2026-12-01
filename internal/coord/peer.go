@@ -4,7 +4,6 @@ import (
 	"net"
 	"os"
 	"os/exec"
-	"os/user"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -84,8 +83,11 @@ func ownsState(stateDir string) bool {
 	if !ok || filepath.Clean(stateDir) != filepath.Clean(sys.State) {
 		return true
 	}
-	u, err := user.Current()
-	return err == nil && u.Username == sys.Account // not root either: files it made there would be root's
+	// The account's uid from id(1), which knows a Mac's directory services
+	// (os/user without cgo reads /etc/passwd only). Not root either: files
+	// it made there would be root's.
+	out, err := exec.Command("id", "-u", sys.Account).Output()
+	return err == nil && strings.TrimSpace(string(out)) == strconv.Itoa(os.Getuid())
 }
 
 // peerListener lets in the connections check allows and closes the rest.

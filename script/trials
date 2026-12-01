@@ -360,7 +360,11 @@ case ":$PATH:" in *":$BIN:"*) ;; *) PATH="$BIN:$PATH"; export PATH ;; esac
 step version takt version
 
 # 3. The coordinator.
-step setup takt setup
+# This trial is the per-user install (the darwin-system and linux-system
+# trials cover the whole-machine one): a Mac would otherwise default to it.
+SETUP_FLAGS=""
+[ "$OS" = darwin ] && SETUP_FLAGS=--user
+step setup takt setup $SETUP_FLAGS
 SETUP_OUT=$OUT
 coordinator_up() { takt status >/dev/null 2>&1; }
 case $OS in
@@ -391,7 +395,7 @@ case $OS in
 esac
 if waitfor 30 coordinator_up; then rec coordinator-up ok 0 ""; else rec coordinator-up FAIL 0 "takt status can't reach the coordinator"; fi
 if printf '%s\n' "$SETUP_OUT" | grep -qE 'takt setup again|run takt setup'; then
-  step setup-again takt setup
+  step setup-again takt setup $SETUP_FLAGS
   SETUP_OUT=$OUT
 fi
 
