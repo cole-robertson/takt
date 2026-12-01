@@ -199,8 +199,9 @@ func osRelease() string {
 }
 
 // supportNotes says which parts of the slices' protection this machine
-// doesn't apply, each with its fix. Distributions differ: Fedora and Ubuntu
-// run systemd-oomd out of the box, Arch ships it off, Debian packages it
+// doesn't apply, each with its fix. Distributions differ: Fedora runs
+// systemd-oomd out of the box, Ubuntu only on its desktop (Ubuntu Server
+// and cloud images don't), Arch ships it off, Debian packages it
 // separately; older systemd delegates only some controllers to users.
 func supportNotes(controllers string, known, oomd bool, release string) []string {
 	var notes []string
