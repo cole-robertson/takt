@@ -46,20 +46,35 @@ func StartWindowsVM(ctx context.Context, spec WinVMStart, log io.Writer) (WinVMS
 	}
 	markUsed(filepath.Join(dir, "last-used"))
 	from := "the image built " + img.BuiltAt.Local().Format("2 Jan")
+	// The job's runtime directory names its coordinator, as a runner's
+	// does: the reaper destroys its VMs (the setup VM building the
+	// project's image too) only for that coordinator.
+	rt := JobRuntimeDir(spec.JobID, spec.Attempt)
+	if err := os.MkdirAll(rt, 0o700); err != nil {
+		return started, err
+	}
+	owner, _ := json.Marshal(map[string]any{"job_id": spec.JobID, "attempt": spec.Attempt, "owner": spec.Owner, "windows_vm": true})
+	if err := os.WriteFile(filepath.Join(rt, "req.json"), owner, 0o600); err != nil {
+		return started, err
+	}
 	if spec.Declared() {
 		host := spec.Host
 		if host == "" {
 			host = tidyMachineName()
 		}
-		pimg, sec, err := ensureWinProjectImage(ctx, dir, *img, winProjectSpec{Project: spec.Project, Setup: spec.Setup, Env: spec.Env, Host: host, Cores: spec.Cores, MemMB: spec.MemMB, Fresh: spec.SetupFresh}, log)
+		pimg, sec, err := ensureWinProjectImage(ctx, dir, *img, winProjectSpec{Project: spec.Project, Setup: spec.Setup, Env: spec.Env, Host: host, Cores: spec.Cores, MemMB: spec.MemMB, Fresh: spec.SetupFresh, JobID: spec.JobID, Attempt: spec.Attempt}, log)
 		started.SetupSec = sec
 		if err != nil {
+			_ = os.RemoveAll(rt)
 			return started, err
 		}
 		img = &pimg
 		from = "the Windows image for " + spec.Project
 	}
 	err := startJobVM(ctx, spec, dir, *img, from, log)
+	if err != nil {
+		_ = os.RemoveAll(rt)
+	}
 	return started, err
 }
 
@@ -114,20 +129,9 @@ func startJobVM(ctx context.Context, spec WinVMStart, dir string, img winImage, 
 		return fmt.Errorf("join disc: %w", err)
 	}
 	fmt.Fprintf(log, "takt: starting a Windows VM (%d cores, %s) from %s\n", spec.Cores, formatMemCap(spec.MemMB), from)
-	// The job's runtime directory names its coordinator, as a runner's
-	// does: the reaper destroys the VM only for that coordinator.
-	rt := JobRuntimeDir(spec.JobID, spec.Attempt)
-	if err := os.MkdirAll(rt, 0o700); err != nil {
-		return err
-	}
-	owner, _ := json.Marshal(map[string]any{"job_id": spec.JobID, "attempt": spec.Attempt, "owner": spec.Owner, "windows_vm": true})
-	if err := os.WriteFile(filepath.Join(rt, "req.json"), owner, 0o600); err != nil {
-		return err
-	}
 	prepareJobSlices(spec.Interactive)
 	if _, err := startWinVM(ctx, img, name, vmDir, spec.Cores, spec.MemMB, []string{disc}); err != nil {
 		_ = os.Remove(disc)
-		_ = os.RemoveAll(rt)
 		return err
 	}
 	return nil
@@ -140,6 +144,7 @@ func StopWindowsVM(jobID string, attempt int) {
 	name := winJobDomain(jobID, attempt)
 	vmDir := filepath.Join(windowsImageDir(), "jobs", name)
 	(&winVM{name: name, dir: vmDir}).stop()
+	stopSetupVM(jobID, attempt) // the attempt may have ended while building its project's image
 	_ = os.RemoveAll(JobRuntimeDir(jobID, attempt))
 }
 

@@ -184,7 +184,7 @@ func (c *Coordinator) runWindowsVMJob(ctx context.Context, j model.Job, host mod
 	// counts from when its VM starts.
 	budget := worker.WinSetupBudget(spec)
 	if budget > 0 {
-		j = c.setSetupSec(j, budget.Seconds())
+		j = c.setSetupSec(j, budget.Seconds(), "Windows image")
 	}
 	var started worker.WinVMStarted
 	var setupErr *worker.WinSetupError
@@ -202,7 +202,7 @@ func (c *Coordinator) runWindowsVMJob(ctx context.Context, j model.Job, host mod
 		if err != nil && strings.Contains(err.Error(), "refused") {
 			c.tokens.drop(name)
 			if budget > 0 {
-				c.setSetupSec(j, 0)
+				c.setSetupSec(j, 0, "")
 			}
 			return false // a worker from before ephemeral VMs: its SSH runner takes the job
 		}
@@ -217,7 +217,7 @@ func (c *Coordinator) runWindowsVMJob(ctx context.Context, j model.Job, host mod
 		}
 	}
 	if budget > 0 {
-		j = c.setSetupSec(j, started.SetupSec)
+		j = c.setSetupSec(j, started.SetupSec, "")
 	}
 	if setupErr != nil {
 		cleanup()
@@ -272,14 +272,14 @@ func (c *Coordinator) runWindowsVMJob(ctx context.Context, j model.Job, host mod
 }
 
 // setSetupSec records how long j's project image took to build (or may
-// take, while it builds), which its timeout doesn't count, and returns j
-// with it.
-func (c *Coordinator) setSetupSec(j model.Job, sec float64) model.Job {
-	j.SetupSec = sec
+// take, while it builds), which its timeout doesn't count, and the step
+// the dashboard shows meanwhile, and returns j with them.
+func (c *Coordinator) setSetupSec(j model.Job, sec float64, step string) model.Job {
+	j.SetupSec, j.Step = sec, step
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if cur, ok, _ := c.store.GetJob(j.ID); ok && cur.State == model.StateRunning && cur.Attempt() == j.Attempt() {
-		cur.SetupSec = sec
+		cur.SetupSec, cur.Step = sec, step
 		_ = c.store.SaveJob(cur)
 	}
 	return j

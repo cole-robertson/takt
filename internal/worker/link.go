@@ -394,6 +394,11 @@ func selfUpdate(ctx context.Context, cfg link.WorkerConfig, exe string) bool {
 	if want == "" || want == model.BuildVersion || strings.HasPrefix(model.BuildVersion, "dev") {
 		return false
 	}
+	if windowsSetupBuilding() {
+		// Restarting would end the build with this process and waste it
+		// (they take up to half an hour): update once it is done.
+		return false
+	}
 	// download fetches the coordinator's build name to dst, as that version.
 	download := func(name, dst string) error {
 		resp, err := get("/bin/" + name)

@@ -4,7 +4,6 @@ package worker
 
 import (
 	"archive/tar"
-	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -46,9 +45,6 @@ const (
 	// installers such as Visual Studio's Build Tools write several GB, and
 	// download as much again.
 	winProjectMinFreeGB = 40
-	// winSetupMemMB is the memory a setup VM gets when the host has it to
-	// spare (installers like Build Tools crawl in 4 GB); else the job's.
-	winSetupMemMB = 8192
 )
 
 // winProjectImage is a built project image: dir/projects/<key>/project.json.
@@ -85,6 +81,31 @@ type winProjectSpec struct {
 	MemMB   int
 	// Fresh runs a setup that failed before again (takt run --no-cache).
 	Fresh bool
+	// JobID and Attempt name the job attempt whose start builds the
+	// image: its setup VM is that attempt's, and goes when it ends.
+	JobID   string
+	Attempt int
+}
+
+// winSetupDomain names the setup VM a job attempt boots to build its
+// project's image; the reaper reads the attempt back from it.
+func winSetupDomain(jobID string, attempt int) string {
+	return fmt.Sprintf("%s%s-r%d", winSetupPrefix, sanitizeUnit(jobID), attempt)
+}
+
+// windowsSetupBuilding says whether a project image is being built here:
+// a worker update waits for it, rather than end the build with the worker.
+func windowsSetupBuilding() bool {
+	if !windowsVMsCapable() {
+		return false
+	}
+	entries, _ := os.ReadDir(winProjectsDir(windowsImageDir()))
+	for _, e := range entries {
+		if e.IsDir() && winProjectLocked(filepath.Join(winProjectsDir(windowsImageDir()), e.Name())) {
+			return true
+		}
+	}
+	return false
 }
 
 // winSetupFailureTTL is how long a failed setup is remembered: a failure
@@ -500,22 +521,6 @@ func winProjectLocked(pdir string) bool {
 	return false
 }
 
-// memAvailableMB is the host's MemAvailable, or 0.
-func memAvailableMB() int {
-	raw, err := os.ReadFile("/proc/meminfo")
-	if err != nil {
-		return 0
-	}
-	sc := bufio.NewScanner(bytes.NewReader(raw))
-	for sc.Scan() {
-		if f := strings.Fields(sc.Text()); len(f) >= 2 && f[0] == "MemAvailable:" {
-			kb, _ := strconv.Atoi(f[1])
-			return kb / 1024
-		}
-	}
-	return 0
-}
-
 // ensureWinProjectImage is the image spec's jobs boot from on this host,
 // built (or pulled) on first use: base with the project's disk. It returns
 // how long getting it took when it had to (0 when it was here), and a
@@ -578,15 +583,18 @@ func ensureWinProjectImage(ctx context.Context, root string, base winImage, spec
 	if free := projectFreeGB(root); free >= 0 && free < winProjectMinFreeGB {
 		return winImage{}, 0, fmt.Errorf("%s needs %d GB free in %s to build the Windows image for %s, has %d GB", spec.Host, winProjectMinFreeGB, root, spec.Project, free)
 	}
-	cores, mem := max(spec.Cores, min(4, runtime.NumCPU())), max(spec.MemMB, 4096)
-	if memAvailableMB() >= winSetupMemMB+4096 {
-		mem = max(mem, winSetupMemMB)
-	}
+	// The setup VM is the job's VM while it builds: it runs within what the
+	// job reserved on this host (ask more for installers that need it).
+	cores, mem := max(spec.Cores, 2), max(spec.MemMB, 4096)
 	fmt.Fprintf(log, "takt: %s: a VM from the image built %s (%d cores, %s) runs the project's setup, %d step(s); its jobs start from the result\n",
 		label, base.BuiltAt.Local().Format("2 Jan"), cores, formatMemCap(mem), len(steps))
 	building := filepath.Join(pdir, "disk-building.qcow2")
 	_ = os.Remove(building)
-	vm, err := bootSetupVM(ctx, base, winSetupPrefix+key, filepath.Join(pdir, "vm"), building, cores, mem)
+	name := winSetupPrefix + key // `takt worker windows-run`, which has no job
+	if spec.JobID != "" {
+		name = winSetupDomain(spec.JobID, spec.Attempt)
+	}
+	vm, err := bootSetupVM(ctx, base, name, filepath.Join(pdir, "vm"), building, cores, mem)
 	if err != nil {
 		_ = os.Remove(building)
 		return winImage{}, 0, fmt.Errorf("the setup VM: %w", err)

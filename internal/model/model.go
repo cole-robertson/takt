@@ -605,7 +605,10 @@ type Job struct {
 	// SetupSec is how long building the project's Windows image took (or,
 	// while it builds, the most it may take): the job's timeout doesn't
 	// count it.
-	SetupSec   float64   `json:"setup_sec,omitempty"`
+	SetupSec float64 `json:"setup_sec,omitempty"`
+	// Step is what a running job does before its command, when that takes
+	// a while: "Windows image" while its project's image is got or built.
+	Step       string    `json:"step,omitempty"`
 	RunSec     float64   `json:"run_sec,omitempty"`
 	SizingHint string    `json:"sizing_hint,omitempty"`
 	AttachedTo string    `json:"attached_to,omitempty"`

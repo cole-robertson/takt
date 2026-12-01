@@ -2026,6 +2026,7 @@ function sizeHTML(cores, mem) {
 // (see ownFeatures).
 function featurePills(j, m, here) {
   const tags = j.vm ? [j.vm] : here ? ['here'] : [];
+  if (j.step && j.state === 'running') tags.unshift('building ' + j.step);
   ownFeatures(j, m).forEach(x => { if (!tags.includes(x)) tags.push(x); });
   return tags.map(t => `<span class="pill">${esc(t)}</span>`).join('');
 }
@@ -2048,6 +2049,7 @@ function jobDetails(j, m) {
   add('Features', esc(feats.length ? feats.join(', ') : 'none'));
   const where = j.machine ? shortMachine(m, j.machine) + (j.vm ? ` (${j.vm})` : '') : (j.pin_machine ? `only ${j.pin_machine}` : '');
   add('Machine', esc(where));
+  if (j.step && j.state === 'running') add('Step', esc('building its ' + j.step + ' (its timeout starts after)'));
   const cores = j.reserved_cores || needs.cores || 1;
   const mem = j.reserved_mem_mb || j.mem_clamp_mb || needs.mem_mb || 512;
   const asked = j.asked_cores && j.asked_cores !== cores ? ` (asked ${j.asked_cores} cores)` : '';

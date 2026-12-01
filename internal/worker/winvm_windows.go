@@ -20,6 +20,7 @@ func keepWindowsImage(context.Context)    {}
 func removeWindowsImage() []string        { return nil }
 func kickWindowsImage()                   {}
 func asksForWindows([]string) bool        { return false }
+func windowsSetupBuilding() bool          { return false }
 
 func runWindowsJob(context.Context, ExecRequest, io.Writer) ExecResult {
 	return ExecResult{ExitCode: 1, InfraError: "Windows VMs run only on Linux KVM hosts"}

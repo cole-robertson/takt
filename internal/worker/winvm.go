@@ -599,12 +599,29 @@ func winJobOfDomain(name string) string {
 
 // winAttemptOfDomain is the job attempt a VM name belongs to.
 func winAttemptOfDomain(name string) (job string, attempt int, ok bool) {
-	job = winJobOfDomain(name)
-	if job == "" {
-		return "", 0, false
+	rest, ok := strings.CutPrefix(name, winJobPrefix)
+	setup := false
+	if !ok {
+		// A setup VM building a project's image for a job attempt.
+		if rest, ok = strings.CutPrefix(name, winSetupPrefix); !ok {
+			return "", 0, false
+		}
+		setup = true
 	}
-	n, err := strconv.Atoi(name[len(winJobPrefix)+len(job)+2:])
-	return job, n, err == nil && n >= 0
+	i := strings.LastIndex(rest, "-r")
+	if i <= 0 || setup && !coordinatorJobID.MatchString(rest[:i]) {
+		return "", 0, false // a setup VM without a job (windows-run's) is its build's own
+	}
+	n, err := strconv.Atoi(rest[i+2:])
+	return rest[:i], n, err == nil && n >= 0
+}
+
+// stopSetupVM destroys the setup VM a job attempt started, if any. The
+// half-built disk stays for the next build of that image to replace.
+func stopSetupVM(jobID string, attempt int) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	_, _ = virsh(ctx, "destroy", winSetupDomain(jobID, attempt))
 }
 
 // freeLocalPort picks a free TCP port on 127.0.0.1 for a VM's SSH.
