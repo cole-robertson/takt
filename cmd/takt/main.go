@@ -348,6 +348,11 @@ func deprecatedSubmitArgs(args []string) []string {
 			return append(out, args[i:]...)
 		}
 		switch {
+		case a == "--fail-fast" || a == "-fail-fast" || a == "--fail-fast=true" || a == "--exclusive" || a == "-exclusive":
+			// Gone flags scripts still pass: a --group now fails fast by
+			// itself, and --exclusive did nothing for a while. Dropped
+			// quietly so the scripts keep working.
+			continue
 		case a == "--kind" || a == "-kind":
 			a = "--name"
 		case strings.HasPrefix(a, "--kind=") || strings.HasPrefix(a, "-kind="):
