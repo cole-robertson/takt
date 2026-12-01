@@ -69,33 +69,51 @@ type oomWatch struct {
 	out   io.Writer
 	done  chan struct{}
 	wg    sync.WaitGroup
+	stall *capStall
 }
 
 // watchOOMKills reads the count from the cgroup dir() names, every
 // oomPollInterval until stop. dir may return "" until the cgroup exists.
 func watchOOMKills(dir func() string, memMB int, out io.Writer) *oomWatch {
-	w := &oomWatch{memMB: memMB, out: out, done: make(chan struct{})}
+	return watchMemCap(dir, memMB, out, nil)
+}
+
+// watchMemCap is watchOOMKills that also watches for the job being stuck
+// at its cap (stall; nil for none) and stops it when it is. While it
+// runs, the job's cgroup counts as a job's in the machine's pressure.
+func watchMemCap(dir func() string, memMB int, out io.Writer, stall *capStall) *oomWatch {
+	w := &oomWatch{memMB: memMB, out: out, done: make(chan struct{}), stall: stall}
 	w.wg.Add(1)
 	go func() {
 		defer w.wg.Done()
 		t := time.NewTicker(oomPollInterval)
 		defer t.Stop()
 		cg := ""
+		defer func() { dropRunningJobCgroup(cg) }()
 		for {
 			select {
 			case <-w.done:
 				return
-			case <-t.C:
+			case now := <-t.C:
 				if cg == "" {
 					if cg = dir(); cg == "" {
 						continue
 					}
+					addRunningJobCgroup(cg)
 				}
 				w.observe(readOOMKills(cg))
+				if stall.check(cg, now) {
+					stall.found(w.out)
+				}
 			}
 		}
 	}()
 	return w
+}
+
+// stuck says whether the job was stopped stuck at its cap; read it after stop.
+func (w *oomWatch) stuck() bool {
+	return w.stall != nil && w.stall.stuck
 }
 
 // observe records a count read from memory.events, and says so in the

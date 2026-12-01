@@ -266,6 +266,27 @@ func (c *Coordinator) reattachRunningJobs(machine string) {
 	}
 }
 
+// memCapOrigin says how j came by its memory cap capMem, for the worker to
+// tell a job stuck at it why it had that cap: what it asked with --mem, or
+// that it asked nothing and got the default (or a size learned from its
+// earlier runs). "" when Takt chose it otherwise (a retry after a cap hit,
+// a clamp to what a machine has free).
+func memCapOrigin(j model.Job, capMem int, history map[string]model.HistoryStats) (origin string, askedMB int) {
+	if strings.HasPrefix(j.Reason, "retrying with ") && strings.Contains(j.Reason, "memory cap") {
+		return "", 0 // Takt raised its ask after a cap hit
+	}
+	if j.Needs.MemMB > 0 {
+		return worker.MemAsked, j.Needs.MemMB
+	}
+	if learned, _, _, _ := sched.LearnedNeeds(j, history); learned > 0 {
+		return worker.MemLearned, 0
+	}
+	if capMem == sched.DefaultMemMB {
+		return worker.MemDefault, 0
+	}
+	return "", 0
+}
+
 // jobCapMem is the memory cap a running job was started with.
 func jobCapMem(j model.Job) int {
 	if capMem := max(j.Needs.MemMB, j.ReservedMemMB); capMem > 0 {
@@ -894,6 +915,7 @@ func (c *Coordinator) runJob(j model.Job, m model.Machine) {
 	if j.PlaceNote != "" {
 		_, _ = fmt.Fprintln(logFile, "takt: "+j.PlaceNote)
 	}
+	memOrigin, memAsked := memCapOrigin(j, capMem, history)
 	req := worker.ExecRequest{
 		JobID:         j.ID,
 		SentAt:        time.Now(),
@@ -903,6 +925,8 @@ func (c *Coordinator) runJob(j model.Job, m model.Machine) {
 		WorkSubdir:    j.WorkSubdir,
 		Cores:         capCores,
 		MemMB:         capMem,
+		MemOrigin:     memOrigin,
+		MemAskedMB:    memAsked,
 		Features:      j.Needs.Features,
 		SidecarMemMB:  sched.SidecarCapMB(j, history, eff.SidecarMemMB, capMem),
 		Priority:      j.Priority,

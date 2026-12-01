@@ -12,7 +12,7 @@ import (
 
 const (
 	DefaultMemHeadroomMB = 2048 // Keep 2 GB real MemAvailable floor for OS/desktop/agents.
-	MaxMemPSI            = 10.0 // Linux PSI some avg10 threshold.
+	MaxMemPSI            = 10.0 // Linux PSI some avg10 threshold, outside Takt's job slices.
 )
 
 // Snapshot is the immutable state evaluated by the pure scheduler.
