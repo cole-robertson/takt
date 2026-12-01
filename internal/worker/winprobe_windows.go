@@ -21,10 +21,10 @@ import (
 
 // readiness is what a Windows machine needs before it takes Windows jobs:
 // Git for Windows, which checks them out (a per-user install needs no
-// administrator), and with Windows VMs on, what they still need or how far
-// its Windows image is.
+// administrator), with Windows VMs on, what they still need or how far its
+// Windows image is, and with the Linux VM on, what WSL 2 still needs.
 func readiness(m model.Machine) []model.ReadyItem {
-	vms := windowsReadiness()
+	vms := append(windowsReadiness(), linuxVMReadiness()...)
 	if m.HasFeature("git") {
 		return vms
 	}

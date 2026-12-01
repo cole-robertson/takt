@@ -24,6 +24,7 @@ func jobObjectName(jobID string, attempt int) string {
 
 // Stop terminates every attempt of a job and everything it started.
 func Stop(jobID string) error {
+	defer stopWSLJob(jobID) // a container job's containers, in the WSL distro
 	for _, dir := range jobRuntimeDirs(sanitizeUnit(jobID), -1) {
 		stopAttemptDir(dir)
 	}
@@ -32,6 +33,7 @@ func Stop(jobID string) error {
 
 // StopAttempt terminates one attempt of a job and everything it started.
 func StopAttempt(jobID string, attempt int) error {
+	defer stopWSLJob(jobID)
 	for _, dir := range jobRuntimeDirs(sanitizeUnit(jobID), attempt) {
 		stopAttemptDir(dir)
 	}

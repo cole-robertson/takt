@@ -149,15 +149,37 @@ func InWindowsVM(m model.Machine, j model.Job) bool {
 	return m.HasFeature("windows-vm") && wantsWindowsVM(j)
 }
 
+// wslGPUJob says whether container job j wants a GPU, which a Windows
+// machine's GPU features (Windows' own) don't give its WSL 2 distro.
+func wslGPUJob(j model.Job, n model.Needs) bool {
+	return j.Container != nil && (j.Container.GPU || slices.ContainsFunc(n.Features, model.IsGPUCapability))
+}
+
 // nativeWindowsRefusal is why a Windows machine can't take j, or "". It
-// runs Windows jobs only (a job without --feature windows expects a Unix
-// shell and tools), and checks them out with Git for Windows.
+// runs Windows jobs (a job without --feature windows expects a Unix shell
+// and tools), and container jobs in its Linux VM (WSL 2) when that is on,
+// and receives either's code with Git for Windows.
 func nativeWindowsRefusal(m model.Machine, j model.Job) string {
-	if !NativeWindows(m) || j.Here {
+	if !NativeWindows(m) {
+		return ""
+	}
+	if j.Container == nil && slices.Contains(j.Needs.Features, "linux") {
+		return "a Windows machine; only container jobs run on Linux there, in its Linux VM"
+	}
+	if j.Here {
+		return ""
+	}
+	if j.Container != nil {
+		if wslGPUJob(j, j.Needs) {
+			return "its Linux VM (WSL 2) gives containers no GPU; its GPUs serve Windows jobs"
+		}
+		if !m.HasFeature("git") {
+			return "needs Git for Windows to receive jobs' code (see the note on " + m.Name + ")"
+		}
 		return ""
 	}
 	if !IsWindowsVMJob(j) {
-		return "a Windows machine; it runs Windows jobs (--feature windows) only"
+		return "a Windows machine; it runs Windows jobs (--feature windows), and container jobs once its Linux VM is on"
 	}
 	if !m.HasFeature("git") && !InWindowsVM(m, j) { // a VM's worker gets its checkout from the coordinator
 		return "needs Git for Windows to check jobs out (see the note on " + m.Name + ")"

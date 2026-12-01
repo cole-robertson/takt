@@ -6,6 +6,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"takt.now/takt/internal/power"
 	"time"
@@ -58,8 +60,13 @@ func computeStaticProbe() staticProbe {
 	features := probeFeatures()
 	docker := ProbeDocker()
 	if docker == nil && linuxVMOn() && linuxVMAvailable() {
-		docker = linuxVMDocker() // a Mac runs container jobs in its Linux VM, started on demand
+		// A Mac runs container jobs in its Linux VM, a Windows machine in its
+		// WSL 2 distro, started on demand.
+		docker = linuxVMDocker()
 		features = append(features, "linux-vm")
+		if runtime.GOOS == "windows" {
+			features = append(slices.DeleteFunc(features, func(f string) bool { return f == "docker" }), "linux")
+		}
 	}
 	if docker != nil {
 		features = append(features, "docker")

@@ -3,6 +3,7 @@ package sched
 import (
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"time"
 
@@ -49,9 +50,10 @@ type Action struct {
 	Reason       string
 }
 
-// InDockerVM reports a container job on a machine whose Docker runs in a VM (a Mac's Linux VM).
+// InDockerVM reports a container job on a machine whose Docker runs in a VM:
+// a Mac's Linux VM, or a Windows machine's WSL 2 distro.
 func InDockerVM(m model.Machine, j model.Job) bool {
-	return j.Container != nil && m.OS == "darwin" && m.Docker != nil
+	return j.Container != nil && (m.OS == "darwin" || NativeWindows(m)) && m.Docker != nil
 }
 
 // DefaultMemMB sizes a job that asked for nothing and has no history; MinLearnedMemMB
@@ -307,6 +309,8 @@ func Refuse(m model.Machine, u MachineUsage, j model.Job, n model.Needs, now tim
 	}
 	if !fitsDocker(m, j, n) {
 		switch {
+		case m.Docker == nil && NativeWindows(m):
+			return Refusal{State: "a Windows machine runs container jobs only in its Linux VM (WSL 2), which is off or not ready"}
 		case m.Docker == nil:
 			return Refusal{State: "no Docker daemon"}
 		case j.Container.GPU && !m.HasFeature("cuda"):
@@ -602,8 +606,14 @@ func RunsKind(m model.Machine, j model.Job, n model.Needs) bool {
 	if IsWindowsVMJob(j) && !m.HasFeature("windows-vm") && !NativeWindows(m) {
 		return false // a Windows job's own VM takes no other job
 	}
-	if NativeWindows(m) && !j.Here && !IsWindowsVMJob(j) {
-		return false // a Windows machine runs Windows jobs only
+	if NativeWindows(m) && !j.Here && !IsWindowsVMJob(j) && j.Container == nil {
+		return false // a Windows machine runs Windows jobs, and container jobs in its Linux VM
+	}
+	if NativeWindows(m) && j.Container == nil && slices.Contains(n.Features, "linux") {
+		return false // its Linux is the VM containers run in, never the machine itself
+	}
+	if NativeWindows(m) && wslGPUJob(j, n) {
+		return false // its GPUs are Windows', not its Linux VM's
 	}
 	if windowsPlacementRefusal(m, j) != "" {
 		return false // a declared project's jobs in VMs, windows-native on Windows machines

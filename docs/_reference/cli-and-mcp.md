@@ -102,7 +102,7 @@ takt machine set <machine> --macos on|off
 takt machine set <machine> --linux-vm on|off
 ```
 
-What a machine runs besides containers: Windows VMs (Linux on x86_64 with KVM; off unless turned on), macOS VMs and the Linux VM for container jobs (a Mac; on unless turned off). Turning Windows VMs off stops a Windows image build or download there and deletes that machine's Windows image. A machine that can't have one says why. Agents can turn these on through the MCP `machine_setting` tool. A joined machine can set its own; the coordinator's machine can set any machine's. The dashboard has the same toggles in each machine's ⋯ menu. See [What a machine runs](/machines/#what-a-machine-runs).
+What a machine runs besides containers: Windows VMs (Linux on x86_64 with KVM; off unless turned on), macOS VMs and the Linux VM for container jobs (a Mac, on unless turned off; Windows with WSL 2, off unless turned on). Turning Windows VMs off stops a Windows image build or download there and deletes that machine's Windows image. A machine that can't have one says why. Agents can turn these on through the MCP `machine_setting` tool. A joined machine can set its own; the coordinator's machine can set any machine's. The dashboard has the same toggles in each machine's ⋯ menu. See [What a machine runs](/machines/#what-a-machine-runs).
 
 ```sh
 takt drain

@@ -62,7 +62,7 @@ func TestWindowsJobsPreferAWindowsMachine(t *testing.T) {
 	if MachineFitsStatic(win, linuxJob, linuxJob.Needs, now) {
 		t.Fatal("a Linux job placed on a Windows machine")
 	}
-	if why := ExplainRefusal(win, MachineUsage{}, linuxJob, linuxJob.Needs, now); !strings.Contains(why, "Windows jobs (--feature windows) only") {
+	if why := ExplainRefusal(win, MachineUsage{}, linuxJob, linuxJob.Needs, now); !strings.Contains(why, "it runs Windows jobs (--feature windows)") {
 		t.Fatalf("%q", why)
 	}
 	// A Windows job's own VM isn't a Windows machine of the fleet.

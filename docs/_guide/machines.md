@@ -162,7 +162,7 @@ Every machine runs container jobs. What else it runs is a setting of its own, in
 |---|---|---|---|
 | Windows VMs | `--windows on\|off` | x86_64: Linux with KVM, or Windows with QEMU and the Windows Hypervisor Platform | off |
 | macOS VMs | `--macos on\|off` | a Mac with Apple silicon | on |
-| Linux VM for containers | `--linux-vm on\|off` | a Mac with Apple silicon | on |
+| Linux VM for containers | `--linux-vm on\|off` | a Mac with Apple silicon; Windows with WSL 2 | on for a Mac, off for Windows |
 
 ```sh
 takt machine set gpubox --windows on
@@ -173,7 +173,7 @@ The menu lists only the settings a machine can have. One it can't have yet is gr
 
 - **Windows VMs off:** the machine never downloads, builds or pulls the Windows image, isn't handed the build, and gets no Windows jobs. Turning them off stops a build or download running there and deletes that machine's Windows image and downloads, without asking: a Windows job's VM still running there finishes first. The coordinator's registry keeps its copy, so turning them on again pulls it in about a minute and a half. With no machine that has them on, a Windows job waits with "needs windows: no machine has Windows VMs on".
 - **macOS VMs off:** the Mac takes no macOS jobs and downloads no macOS images. The images it already has stay; delete them with `tart delete` if you need the space.
-- **Linux VM off:** the Mac takes no container jobs, and doesn't download the Linux VM's image. A Mac with both off takes no jobs.
+- **Linux VM off:** the Mac takes no container jobs, and doesn't download the Linux VM's image. A Mac with both off takes no jobs. A Windows machine with it off runs Windows jobs only (see [Linux containers on a Windows machine](#linux-containers-on-a-windows-machine)).
 
 Machines from before these settings keep what they had. Each is decided by its first probe after the update: a machine that has a Windows image gets Windows VMs on, every other machine gets them off (and a download still going there stops, and what it left is deleted). Until then its worker does what it did before and is sent nothing, and a worker deletes its image only when the coordinator tells it Windows VMs are off, never because it hasn't heard yet. Turning Windows VMs on starts the pull from the coordinator's registry (or the build) at once. `TAKT_WINDOWS_VMS=off` in a worker's environment keeps Windows VMs off whatever the setting says; Takt's tests use it.
 
@@ -290,7 +290,7 @@ The line fetches the installer from the coordinator over HTTPS, trusting only th
 The Windows builds are unsigned unless the coordinator's operator configures signing (`script/sign-windows`, which `script/deploy-local` runs). Windows Defender's behavior detection can quarantine an unsigned `takt.exe` (`Behavior:Win32/Persistence.A!ml`); the machine then goes offline and its jobs run elsewhere.
 
 - **Git for Windows** checks the jobs out. Without it the machine says "needs setup" with the fix, `winget install --id Git.Git -e --scope user`, and takes no jobs until it is there; the worker finds it without a restart.
-- **Jobs** run natively as in a VM: a checkout of the job's snapshot, the command under `cmd.exe` in a Job Object capped at the job's memory, cancelled by ending the Job Object, with whatever the machine has installed. A job that reaches its cap is stopped and says so ("the job reached its memory cap 12G"), and runs again with more, as on Linux: past the cap, Windows makes allocations fail rather than stopping the job, and a build then fails in odd places. The machine takes Windows jobs only (a job without `--feature windows` expects a Unix shell), and not those of a project whose `takt.yml` declares [`windows`](/takt-yml/#windows-jobs), which run in VMs from its image, unless a job asks for `--feature windows-native`.
+- **Jobs** run natively as in a VM: a checkout of the job's snapshot, the command under `cmd.exe` in a Job Object capped at the job's memory, cancelled by ending the Job Object, with whatever the machine has installed. A job that reaches its cap is stopped and says so ("the job reached its memory cap 12G"), and runs again with more, as on Linux: past the cap, Windows makes allocations fail rather than stopping the job, and a build then fails in odd places. The machine takes Windows jobs, and container jobs once its [Linux VM](#linux-containers-on-a-windows-machine) is on (a job without `--feature windows` or a container expects a Unix shell), and not those of a project whose `takt.yml` declares [`windows`](/takt-yml/#windows-jobs), which run in VMs from its image, unless a job asks for `--feature windows-native`.
 - **Sleep:** the machine stays awake while a job runs (a power request; the display can still turn off). Takt doesn't put Windows machines to sleep or wake them: it shows whether one could be woken (never over Wi-Fi), and only reads those settings.
 
 Windows-only software that needs real hardware attached stays outside Takt.
@@ -313,3 +313,21 @@ It needs, once:
 The worker checks all three without an administrator (the Hypervisor Platform's own `WHvGetCapability`, and Windows' CIM for the firmware) every few minutes, and the machine's ⋯ menu and `takt capabilities` show what is missing with its fix, in the order to do it. Windows VMs can't be turned on until nothing is; `takt machine check <machine>` reads the machine again after a fix.
 
 Each VM is a QEMU process of the worker's (`qemu-system-x86_64 -accel whpx`), outside its Job Object so it outlives a worker restart, below normal priority (idle in Interactive mode): q35 with UEFI, the disk on virtio, user-mode networking with the VM's SSH forwarded to a port on 127.0.0.1, as on Linux. Its record is in `images\windows\vms` in Takt's cache, by which the worker lists, destroys and reaps its VMs by name, `takt-winvm-<job>-r<attempt>`. A Windows machine never builds the base image (the build presses keys at the install disc's prompt through libvirt): it pulls the one a KVM host built from the coordinator's registry, and says "waiting for the Windows image" while there is none. A fleet whose coordinator has no registry, or whose registry can't hold the image, runs Windows VMs on its KVM hosts only. Project images are built on the Windows machine itself, as on a KVM host.
+
+### Linux containers on a Windows machine
+
+With its Linux VM on (`takt machine set <machine> --linux-vm on`, or its ⋯ menu; off unless turned on), a Windows machine runs container jobs too, as a Mac does: in one Linux VM that starts when a job needs it and stops after 15 minutes without jobs. The VM is a WSL 2 distro of Takt's own, `takt-linux`, Windows 11 Home included. Takt never touches your own distros, your default distro or your `.wslconfig`.
+
+It needs, once, as an administrator, then a restart:
+
+```powershell
+wsl --install --no-distribution
+```
+
+That installs WSL and turns the Virtual Machine Platform on, and needs virtualization on in the firmware. The worker checks all of it without an administrator (`wsl --status`, and Windows' CIM for the Virtual Machine Platform and the firmware) every few minutes; until nothing is missing, the setting is greyed with what is missing and its fix, and `takt capabilities` says the same.
+
+- **The distro** is made by the first container job, with no administrator: Alpine's minimal root filesystem (about 4 MB, checked against its SHA-256) is imported with `wsl --import` into Takt's cache (`linux-vm\wsl`), then Docker Engine, Git and curl are added, and the takt build for Linux comes from the coordinator, as in a Mac's VM. That job takes a minute or two longer; later ones start the distro and Docker in a few seconds. `wsl --terminate takt-linux` stops it, and `wsl --unregister takt-linux` deletes it (the next job makes it again).
+- **Size:** jobs get what WSL gives its VM, which every distro shares: the memory and processors in `.wslconfig`'s `[wsl2]` section, else WSL's defaults (half the memory, every processor). The machine offers container jobs that much, and each job's log says what it got and where from. To give it more or less, edit `%USERPROFILE%\.wslconfig` yourself and run `wsl --shutdown`.
+- **Jobs** run in the project's image as on Linux, with their memory cap and CPU weight, their compose sidecars and warm caches. The job's code arrives on Windows (with Git for Windows, as for Windows jobs), and is checked out on the distro's own disk, since builds on Windows' files through WSL are many times slower; `--artifact` files are copied back to Windows, and the checkout is deleted. Its reservation counts against the machine and against the VM, Interactive mode keeps its cores and memory for you, and status and the dashboard show it with a "Linux VM" tag. Cancelling a job removes its containers in the distro.
+- **GPUs** stay Windows': container jobs that ask for `cuda` or another GPU capability, or a devcontainer that needs a GPU, run elsewhere.
+- **Windows jobs** still run natively, and with [Windows VMs](#windows-vms-on-a-windows-machine) on, in QEMU VMs beside the distro: both run on the same hypervisor.

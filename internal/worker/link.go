@@ -267,8 +267,8 @@ func runServe() int {
 			}
 		}
 	}()
-	if runtime.GOOS == "darwin" {
-		go func() {
+	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
+		go func() { // the Linux VM stops when idle: a Mac's Tart VM, a Windows machine's WSL distro
 			t := time.NewTicker(time.Minute)
 			defer t.Stop()
 			for {

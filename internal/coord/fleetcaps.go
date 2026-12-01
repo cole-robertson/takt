@@ -148,6 +148,9 @@ func withSetting(m model.Machine, key string) model.Machine {
 	case "linux_vm":
 		m.LinuxVM = &on
 		m.Features = append(m.Features, "linux-vm", "docker")
+		if m.OS == "windows" {
+			m.Features = append(m.Features, "linux") // the WSL 2 distro's
+		}
 		if m.Docker == nil {
 			m.Docker = &model.DockerEngine{Platform: "linux/" + m.Arch}
 		}

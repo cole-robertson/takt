@@ -40,6 +40,7 @@ The time from an agent asking to the agent knowing is as short as the machines a
 - **Code.** `takt run` snapshots the working tree, uncommitted changes included, as a commit on the coordinator. The worker gets it over its connection.
 - **Images.** From `takt.yml`'s `image`, else `.devcontainer/`, else a root `Dockerfile`. One machine builds an image and pushes it to the coordinator's built-in registry; others of the same architecture pull it.
 - **macOS.** A Mac runs Tart and the worker only. Each macOS job runs in a fresh VM; Linux container jobs run in one Linux VM that starts on demand.
+- **Windows.** A Windows machine runs Windows jobs natively, and with its Linux VM setting on, Linux container jobs in a WSL 2 distro of Takt's own that starts on demand and stops when idle.
 - **Secrets.** Resolved by the submitter, sealed to the worker that runs the job, masked in its log, never stored in the clear.
 - **Power.** Takt can put idle machines to sleep and wake them with Wake-on-LAN when queued work needs them.
 - **Config.** None needed. An optional `takt.yml` names jobs (`takt run test`), the image, `prepare` and secrets.

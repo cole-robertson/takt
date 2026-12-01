@@ -18,7 +18,8 @@ import (
 // connects and when someone changes one; the worker keeps them in a file,
 // since the probe, the image keepers and the image build run in processes
 // of their own. nil is not decided yet: the machine does what it did before
-// the settings (see windowsVMsOn); a Mac runs its VMs.
+// the settings (see windowsVMsOn); a Mac runs its VMs, and a Windows
+// machine runs no Linux VM (WSL 2) until someone turns it on.
 type Capabilities struct {
 	WindowsVMs *bool `json:"windows_vms,omitempty"`
 	MacOSVMs   *bool `json:"macos_vms,omitempty"`
@@ -100,11 +101,14 @@ func macOSVMsOn() bool {
 	return c.MacOSVMs == nil || *c.MacOSVMs
 }
 
-// linuxVMOn says whether this Mac runs container jobs in its Linux VM: on
-// unless turned off.
+// linuxVMOn says whether this machine runs container jobs in its Linux VM:
+// a Mac unless turned off, a Windows machine (in WSL 2) once turned on.
 func linuxVMOn() bool {
 	c := readCapabilities()
-	return c.LinuxVM == nil || *c.LinuxVM
+	if c.LinuxVM == nil {
+		return runtime.GOOS != "windows"
+	}
+	return *c.LinuxVM
 }
 
 // ApplyCapabilities keeps caps and acts on them, saying what it did. With

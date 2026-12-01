@@ -138,6 +138,7 @@ func ProbeWith(name, sshHost string, freshPower bool) model.Machine {
 	prof.step("power", func() { m.Power = loadPower(freshPower) })
 	m.Laptop = isLaptop()
 	prof.step("windows_vm_host", func() { m.WindowsVMHost = probeWindowsVMHost(freshPower) })
+	prof.step("linux_vm_host", func() { m.LinuxVMHost = probeLinuxVMHost(freshPower) })
 	prof.step("readiness", func() { m.Readiness = readiness(m) })
 	// Offer each GPU capability only where jobs can use it: CUDA on Linux
 	// only through Docker's NVIDIA runtime (a card can move to a machine
@@ -343,6 +344,10 @@ func runMacJob(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 // runContainerJob checks the snapshot out as a repository of its own and
 // runs the job in the project's container, then pushes any code it changed.
 func runContainerJob(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
+	if runtime.GOOS == "windows" {
+		// Windows checks the job out in its WSL distro, on the distro's disk.
+		return runContainerInWSL(ctx, req, out)
+	}
 	repoRoot, objects, err := gitship.WorkerClone("", req.RepoID, req.RemoteGitURL, req.SnapshotRef, req.JobID)
 	if err != nil {
 		return ExecResult{ExitCode: 1, InfraError: "git checkout: " + err.Error()}
