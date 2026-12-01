@@ -181,7 +181,9 @@ Set-Location $proj
 & git init -q 2>$null; Set-Content -Path hello.txt -Value 'hi'; & git add -A 2>$null; & git -c user.name=trial -c user.email=trial@example.invalid commit -qm trial 2>$null
 Step 'system-job' { & $takt run --feature windows --name 'system job' -- echo system-ok }
 Check 'system-job-output' ($Out -match 'system-ok') "the job's output didn't come back"
-Step 'here-refused' { & $takt run --here --name 'here job' -- echo here-ran }
+# It fails (exit 1) on purpose: what counts is that it says why.
+$Out = (& cmd.exe /c "`"$takt`" run --here --name here-job -- echo here-ran 2>&1") -join "`n"
+($Out -split "`n") | ForEach-Object { Write-Host "    | $_" }
 Check 'here-refused-says-why' ($Out -match "--here jobs don't run" -and $Out -notmatch 'here-ran') '--here ran, or said nothing'
 Set-Location $dir
 
