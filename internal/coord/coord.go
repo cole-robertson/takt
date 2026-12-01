@@ -783,6 +783,10 @@ func (c *Coordinator) scheduleTick() {
 			j.State = model.StateRunning
 			j.Machine = act.Machine
 			j.VM = sched.VMKind(machineByName[act.Machine], j)
+			j.PlaceNote = act.Reason
+			if act.Reason != "" {
+				fmt.Fprintf(os.Stderr, "takt: job %s %s\n", j.ID, act.Reason)
+			}
 			j.StartedAt = now
 			_ = c.store.SaveJob(j)
 			toLaunch = append(toLaunch, struct {
@@ -886,6 +890,9 @@ func (c *Coordinator) runJob(j model.Job, m model.Machine) {
 	}
 	if j.ClampNote != "" {
 		_, _ = fmt.Fprintln(logFile, "takt: "+j.ClampNote)
+	}
+	if j.PlaceNote != "" {
+		_, _ = fmt.Fprintln(logFile, "takt: "+j.PlaceNote)
 	}
 	req := worker.ExecRequest{
 		JobID:         j.ID,
@@ -1170,7 +1177,7 @@ func (c *Coordinator) handleMemoryCapOOM(j model.Job, m model.Machine, capMemMB,
 		j.Needs.MemMB = bumped
 		j.MemClampMB, j.ClampNote = 0, "" // judged again against the bigger ask
 		j.State = model.StateQueued
-		j.Machine, j.VM = "", ""
+		j.Machine, j.VM, j.PlaceNote = "", "", ""
 		j.PeakMemMB = observed
 		j.WasteCause = "infra"
 		j.Reason = fmt.Sprintf("retrying with %dM RAM after %s", bumped, reason)
@@ -1213,7 +1220,7 @@ func (c *Coordinator) handleInfraFailure(j model.Job, m model.Machine, reason st
 		if hasAlternative {
 			j.Retries++
 			j.State = model.StateQueued
-			j.Machine, j.VM = "", ""
+			j.Machine, j.VM, j.PlaceNote = "", "", ""
 			j.Reason = "retrying elsewhere after infra failure: " + reason
 			_ = c.store.SaveJob(j)
 			c.triggerTick()
