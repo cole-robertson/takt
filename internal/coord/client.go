@@ -199,6 +199,43 @@ func (e *RefusedError) Error() string {
 	return fmt.Sprintf("coordinator %s %s: %s", e.Method, e.Path, e.Msg)
 }
 
+// SkewError is a call the coordinator turned down because it runs another
+// takt than this one and doesn't understand the call: a field it doesn't
+// know, or an endpoint it doesn't have. It is a refusal (nothing ran),
+// never "unreachable", so no one runs the job in place over it.
+type SkewError struct {
+	Client, Coordinator string // the two versions
+	What                string // what the coordinator doesn't know
+	Refused             *RefusedError
+}
+
+func (e *SkewError) Error() string {
+	coordinator := e.Coordinator
+	if coordinator == "" {
+		coordinator = "an older takt"
+	}
+	return fmt.Sprintf("version skew: this takt is %s and the coordinator runs %s, which doesn't know %s, so nothing ran. "+
+		"The coordinator and its workers update together: tell the user Takt needs updating (or wait for an update in progress to finish), then run this again. "+
+		"Never run the work in your session instead.", e.Client, coordinator, e.What)
+}
+
+func (e *SkewError) Unwrap() error { return e.Refused }
+
+// skewOf is the SkewError a refusal means when the coordinator (running
+// version, from its header) didn't understand the call, nil otherwise.
+func skewOf(r *RefusedError, version string) *SkewError {
+	what := ""
+	switch {
+	case r.Status == http.StatusBadRequest && strings.HasPrefix(r.Msg, "json: unknown field "):
+		what = "the field " + strings.TrimPrefix(r.Msg, "json: unknown field ")
+	case r.Status == http.StatusNotFound && r.Msg == "404 page not found" && version != model.BuildVersion:
+		what = r.Method + " " + r.Path
+	default:
+		return nil
+	}
+	return &SkewError{Client: model.BuildVersion, Coordinator: version, What: what, Refused: r}
+}
+
 func (c *Client) do(req *http.Request) (*http.Response, error) {
 	resp, err := c.http.Do(req)
 	if err != nil {
@@ -244,7 +281,11 @@ func (c *Client) doJSON(ctx context.Context, method, path string, in, out any) e
 	}
 	if resp.StatusCode >= 400 {
 		msg, _ := io.ReadAll(resp.Body)
-		return &RefusedError{Method: method, Path: path, Status: resp.StatusCode, Msg: strings.TrimSpace(string(msg))}
+		refused := &RefusedError{Method: method, Path: path, Status: resp.StatusCode, Msg: strings.TrimSpace(string(msg))}
+		if skew := skewOf(refused, v); skew != nil {
+			return skew
+		}
+		return refused
 	}
 	if out != nil {
 		return json.NewDecoder(resp.Body).Decode(out)

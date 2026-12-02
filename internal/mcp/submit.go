@@ -260,7 +260,7 @@ func versionNote(client *coord.Client) string {
 	if v == "" {
 		v = "an older build"
 	}
-	return fmt.Sprintf("Version mismatch: the coordinator runs takt %s and this takt mcp server runs %s; restart the older one (takt.service, or the agent session that started this server).", v, model.BuildVersion)
+	return fmt.Sprintf("Version mismatch: the coordinator runs takt %s and this takt mcp server runs %s. Jobs still run; if a call fails over it, tell the user Takt needs updating. Never restart Takt's services or run the work in your session instead.", v, model.BuildVersion)
 }
 
 // versionMiddleware adds versionNote to every tool result, where the agent

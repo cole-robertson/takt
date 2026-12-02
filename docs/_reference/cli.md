@@ -24,7 +24,7 @@ takt status [--json]           # machines, and running and queued jobs
 takt capabilities [--json]     # what jobs can ask for, and where it runs
 ```
 
-If the agent that ran `takt run` goes away, its job is cancelled; a `--detach` job keeps running on its own. If the coordinator can't be reached, `takt run` runs the command here under a memory cap and says so.
+If the agent that ran `takt run` goes away, its job is cancelled; a `--detach` job keeps running on its own. If the coordinator can't be reached at all, `takt run` runs the command here under a memory cap and says so. A coordinator that answers never makes it run here: when it refuses the job, or runs another version of Takt that doesn't understand the request (version skew, such as `unknown field`), `takt run` exits with that reason, both versions, and nothing run.
 
 | Flag | Default | Meaning |
 | :--- | :--- | :--- |

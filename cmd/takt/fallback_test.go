@@ -31,6 +31,7 @@ func TestRunHereOnlyWithoutCoordinator(t *testing.T) {
 		{"refused", refused, "", false},
 		{"refused, pinned elsewhere", refused, "win", false},
 		{"refused, wrapped", fmt.Errorf("submit: %w", refused), "", false},
+		{"version skew", &coord.SkewError{Client: "2", Coordinator: "1", What: `the field "submitter_pid"`, Refused: &coord.RefusedError{Method: "POST", Path: "/submit", Status: 400, Msg: `json: unknown field "submitter_pid"`}}, "", false},
 		{"not joined", coord.ErrNotJoined, "", false},
 	} {
 		if got := runHereWithoutCoordinator(c.err, c.pin, here); got != c.want {
