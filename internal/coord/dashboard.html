@@ -1360,7 +1360,10 @@ function machineCtls(m) {
   let sleep = '';
   if (!m.coordinator) {
     const auto = !m.sleep_why_not ? autoBtn(m) : '';
-    if ((asleep || off) && (m.wake_failures || 0) >= 3) {
+    if (asleep && m.lid_closed) {
+      // Its lid is closed: Takt never wakes it, so no Wake button.
+      sleep = auto;
+    } else if ((asleep || off) && (m.wake_failures || 0) >= 3) {
       // Takt gave up waking it: a Wake button that can't work only misleads.
       sleep = auto;
     } else if (asleep) {
@@ -2356,7 +2359,7 @@ function renderCompact(running, machines, nowMs) {
     const name = `<strong>${esc(machineLabel(m))}</strong>`;
     const attrs = `data-machine="${esc(m.name)}" data-group="${machineGroup(m)}" tabindex="0"`;
     if (asleep) {
-      return `<span class="c-away-item" ${attrs}><span class="dot asleep"></span>${name} asleep ${machineCtls(m)}</span>`;
+      return `<span class="c-away-item" ${attrs}><span class="dot asleep"></span>${name} asleep${m.lid_closed ? ' (lid closed)' : ''} ${machineCtls(m)}</span>`;
     }
     return `<span class="c-away-item" ${attrs}><span class="dot ${waitLogin ? 'warn' : dotClass}"></span>${name} ${esc(offLabel)}${machineCtls(m)}</span>`;
   }).join('');
@@ -2763,7 +2766,9 @@ function render(st) {
     const stateTag = (st === 'getting ready' || st === 'needs setup')
       ? `<span class="warn-tag">${esc(st)}</span>`
       : st === 'asleep'
-        ? ((m.wake_failures || 0) >= 3
+        ? (m.lid_closed
+          ? `<span class="asleep-tag" title="Its lid was closed. It takes jobs again once someone opens it.">asleep since ${esc(fmtHHMM(m.asleep_since))} (lid closed)</span>`
+          : (m.wake_failures || 0) >= 3
           ? `<span class="asleep-tag" title="It didn't come back after 3 magic packets. It takes jobs again once it connects: open its lid or press its power button.">asleep since ${esc(fmtHHMM(m.asleep_since))} · won't wake</span>`
           : `<span class="asleep-tag">asleep since ${esc(fmtHHMM(m.asleep_since))}</span>`)
         : '';

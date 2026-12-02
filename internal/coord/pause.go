@@ -60,22 +60,22 @@ func (c *Coordinator) StopUsing(name string, on bool) (PauseResult, error) {
 	}
 	res := PauseResult{Machine: m}
 	if on {
-		res.Requeued = c.requeueFrom(m)
+		res.Requeued = c.requeueFrom(m, machineLabelFor(m)+" was stopped, so this job went back to the queue", RequeueStopWait)
 	}
 	c.triggerTick()
 	return res, nil
 }
 
-// requeueFrom sends every job running on m back to the queue and returns
-// how many it sent.
-func (c *Coordinator) requeueFrom(m model.Machine) int {
+// requeueFrom sends every job running on m back to the queue, with note in
+// each one's log, and returns how many it sent.
+func (c *Coordinator) requeueFrom(m model.Machine, note string, stopWait time.Duration) int {
 	running, err := c.store.ListJobsByStates(model.StateRunning)
 	if err != nil {
 		return 0
 	}
 	n := 0
 	for _, j := range running {
-		if j.Machine == m.Name && j.AttachedTo == "" && c.requeue(j.ID, m) {
+		if j.Machine == m.Name && j.AttachedTo == "" && c.requeue(j.ID, m, note, stopWait) {
 			n++
 		}
 	}
@@ -91,8 +91,9 @@ var RequeueStopWait = 2 * time.Minute
 // failure or retry counted. It starts a new attempt, so the new run never
 // shares a scope, container or worker log with the old one, and it is held
 // until the old run is stopped on m and its goroutine has returned, so the
-// two never write the job's log or state at once.
-func (c *Coordinator) requeue(jobID string, m model.Machine) bool {
+// two never write the job's log or state at once, for up to stopWait (a
+// machine going to sleep may never answer).
+func (c *Coordinator) requeue(jobID string, m model.Machine, note string, stopWait time.Duration) bool {
 	c.mu.Lock()
 	j, ok, _ := c.store.GetJob(jobID)
 	if !ok || j.State != model.StateRunning || j.Machine != m.Name {
@@ -115,18 +116,18 @@ func (c *Coordinator) requeue(jobID string, m model.Machine) bool {
 	c.mu.Unlock()
 
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), RequeueStopWait)
+		ctx, cancel := context.WithTimeout(context.Background(), stopWait)
 		defer cancel()
 		c.stopAttemptOn(ctx, m, old)
 		if done != nil {
 			select {
 			case <-done:
 			case <-ctx.Done():
-				fmt.Fprintf(os.Stderr, "takt: job %s's last run on %s didn't end in %s; starting it again anyway\n", j.ID, m.Name, RequeueStopWait)
+				fmt.Fprintf(os.Stderr, "takt: job %s's last run on %s didn't end in %s; starting it again anyway\n", j.ID, m.Name, stopWait)
 			}
 		}
 		if f, err := os.OpenFile(j.LogPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600); err == nil {
-			_, _ = fmt.Fprintf(f, "\ntakt: %s was stopped, so this job went back to the queue\n", machineLabelFor(m))
+			_, _ = fmt.Fprintf(f, "\ntakt: %s\n", note)
 			_ = f.Close()
 		}
 		_ = os.Remove(attachOffsetPath(j.LogPath))

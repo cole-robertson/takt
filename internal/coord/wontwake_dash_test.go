@@ -13,3 +13,12 @@ func TestDashboardHidesWakeOnAMachineThatWontWake(t *testing.T) {
 		}
 	}
 }
+
+// A machine whose lid is closed shows no Wake button, and says so.
+func TestDashboardShowsALidClosedMachineAsleep(t *testing.T) {
+	for _, want := range []string{"if (asleep && m.lid_closed) {", "(lid closed)</span>", "asleep${m.lid_closed ? ' (lid closed)' : ''}"} {
+		if !bytes.Contains(dashboardHTML, []byte(want)) {
+			t.Fatalf("dashboard lacks %q", want)
+		}
+	}
+}

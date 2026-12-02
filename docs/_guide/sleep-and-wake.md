@@ -19,6 +19,10 @@ With auto-sleep on, a machine sleeps after 30 minutes without jobs, when nothing
 
 Takt reads each machine's power settings and never changes them. When a machine can't be woken or can't suspend, the dashboard says why and shows the exact fix to copy. Takt never sleeps the coordinator's machine or a machine running jobs, and doesn't sleep Windows machines or cloud VMs.
 
+## Closing a laptop's lid
+
+Closing the lid always wins over Takt's jobs. A Windows worker keeps the machine awake while it runs jobs, and lets go the moment the lid closes, so Windows does what its lid action says. The jobs running there go back to the queue at once under the same id, uncounted as failures or retries, and run elsewhere. The machine shows **asleep since 14:05 (lid closed)**, takes no jobs, and Takt doesn't wake it until the lid opens again. A lid action of "Do nothing" (a laptop docked with its lid shut) keeps its jobs running. Linux and macOS workers never hold a closed lid open, so those laptops sleep as they always do.
+
 ## Interactive mode
 
 ```sh

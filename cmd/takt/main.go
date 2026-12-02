@@ -1327,7 +1327,9 @@ func runStopUsing(stateDir, name string, on bool) {
 // machineStateLine is a machine's state in takt status.
 func machineStateLine(m model.Machine) string {
 	state := "online"
-	if !m.Online {
+	if m.LidClosed {
+		state = "asleep since " + sched.SinceClock(m.AsleepSince, time.Now()) + " (lid closed)"
+	} else if !m.Online {
 		if m.Asleep() {
 			state = "asleep since " + sched.SinceClock(m.AsleepSince, time.Now())
 		} else if m.WaitingForLogin() {

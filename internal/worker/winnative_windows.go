@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -246,25 +245,6 @@ func gitBinDir() string {
 		}
 	}
 	return ""
-}
-
-var procSetThreadExecutionState = windows.NewLazySystemDLL("kernel32.dll").NewProc("SetThreadExecutionState")
-
-// keepSystemAwake keeps Windows from sleeping while a job runs, as a
-// power request on a thread of its own (ES_SYSTEM_REQUIRED; never the
-// display), and returns the func that lets it sleep again. It changes no
-// power setting.
-func keepSystemAwake() func() {
-	const esContinuous, esSystemRequired = 0x80000000, 0x00000001
-	done := make(chan struct{})
-	go func() {
-		runtime.LockOSThread() // the request belongs to the thread that made it
-		defer runtime.UnlockOSThread()
-		procSetThreadExecutionState.Call(esContinuous | esSystemRequired)
-		<-done
-		procSetThreadExecutionState.Call(esContinuous)
-	}()
-	return func() { close(done) }
 }
 
 // Job Object CPU rate control (JOBOBJECT_CPU_RATE_CONTROL_INFORMATION).

@@ -136,6 +136,8 @@ func refuseStatic(m model.Machine, j model.Job, n model.Needs, now time.Time) Re
 		return Refusal{State: "stopped since " + SinceClock(m.PausedSince, now) + "; it runs jobs once someone uses it again"}
 	case m.EphemeralJob != "":
 		return Refusal{State: "a Windows job's own VM"} // it runs that job only, never one placed there
+	case m.LidClosed:
+		return Refusal{State: LidClosedState(m, now), Busy: true}
 	case m.WontWake() && (m.Asleep() || !m.Online):
 		return Refusal{State: m.WontWakeWhy() + "; it takes jobs once it connects again"}
 	case m.Asleep():

@@ -2,6 +2,7 @@ package worker
 
 import (
 	"archive/tar"
+	"bytes"
 	"compress/gzip"
 	"context"
 	"encoding/json"
@@ -371,6 +372,7 @@ func runServe() int {
 	}
 	go keepAwake(ctx)
 	go watchForWake(ctx)
+	go watchLid(ctx, cfg)    // a closed lid wins over jobs (a Windows laptop)
 	go keepMacImages(ctx)    // a Mac downloads the VM images it runs jobs in
 	go keepWindowsImage(ctx) // a KVM host builds the Windows image its Windows jobs run in
 	go keepDisksTidy(ctx)    // hourly: what Takt keeps goes when unused for long, or its disk is short
@@ -442,37 +444,55 @@ func systemShuttingDown() bool {
 // gives a service 5 seconds at shutdown, and a .local name may no longer
 // resolve by then.
 func sayGoodbye(cfg link.WorkerConfig) {
+	u, err := postToCoordinator(cfg, "/worker/bye", nil)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "takt worker: the system is shutting down; couldn't tell the coordinator: %v\n", err)
+		return
+	}
+	fmt.Fprintf(os.Stderr, "takt worker: the system is shutting down; told the coordinator (%s)\n", u)
+}
+
+// postToCoordinator POSTs body (JSON, or nothing) to path at every
+// coordinator address at once, with the worker's token, and says which
+// address took it. It gives up after 3 seconds: the machine may be about
+// to shut down or sleep, and a .local name may no longer resolve.
+func postToCoordinator(cfg link.WorkerConfig, path string, body []byte) (string, error) {
 	client := &http.Client{Timeout: 3 * time.Second, Transport: link.PinnedTransport(cfg.Pin)}
 	addrs := cfg.Addresses()
 	said := make(chan string, len(addrs))
 	failed := make(chan error, len(addrs))
 	for _, u := range addrs {
 		go func(u string) {
-			req, _ := http.NewRequest(http.MethodPost, strings.TrimRight(u, "/")+"/worker/bye", nil)
+			req, _ := http.NewRequest(http.MethodPost, strings.TrimRight(u, "/")+path, bytes.NewReader(body))
 			req.Header.Set("Authorization", "Bearer "+cfg.Token)
+			if body != nil {
+				req.Header.Set("Content-Type", "application/json")
+			}
 			resp, err := client.Do(req)
 			if err != nil {
 				failed <- err
 				return
 			}
 			resp.Body.Close()
+			if resp.StatusCode >= 300 {
+				failed <- fmt.Errorf("%s answered %s", u, resp.Status)
+				return
+			}
 			said <- u
 		}(u)
 	}
 	deadline := time.After(3500 * time.Millisecond)
-	var last error
+	last := errors.New("no coordinator address")
 	for range addrs {
 		select {
 		case u := <-said:
-			fmt.Fprintf(os.Stderr, "takt worker: the system is shutting down; told the coordinator (%s)\n", u)
-			return
+			return u, nil
 		case last = <-failed:
 		case <-deadline:
-			fmt.Fprintln(os.Stderr, "takt worker: the system is shutting down; the coordinator didn't answer in time")
-			return
+			return "", errors.New("the coordinator didn't answer in time")
 		}
 	}
-	fmt.Fprintf(os.Stderr, "takt worker: the system is shutting down; couldn't tell the coordinator: %v\n", last)
+	return "", last
 }
 
 // getFromCoordinator GETs path from the first of the coordinator's addresses

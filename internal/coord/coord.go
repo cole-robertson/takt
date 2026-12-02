@@ -97,6 +97,7 @@ type Coordinator struct {
 	linkPort            string
 	registry            *registry.Server
 	wokeAt              map[string]time.Time    // when Takt last sent a machine a wake packet
+	lidReportAt         map[string]time.Time    // when a machine's worker last reported its lid (lid.go)
 	lastBusy            map[string]time.Time    // when a machine last ran a job, for auto-sleep
 	sleepFn             func(name string) error // tests replace Sleep and Wake in the power tick
 	wakeFn              func(ctx context.Context, name string) (time.Duration, error)
@@ -518,6 +519,7 @@ func (c *Coordinator) probeRemote(m model.Machine, fresh bool) error {
 	if c.probeFn != nil {
 		probe = c.probeFn
 	}
+	asked := time.Now()
 	updated, err := probe(ctx, m)
 	cancel()
 	if err == nil {
@@ -530,8 +532,18 @@ func (c *Coordinator) probeRemote(m model.Machine, fresh bool) error {
 			// placeholder address; keep the one a wake packet reaches.
 			updated.Power.MAC, updated.Power.Iface, updated.Power.Broadcast = m.Power.MAC, m.Power.Iface, m.Power.Broadcast
 		}
+		lidChanged := false
 		if cur, ok, _ := c.store.GetMachine(m.Name); ok {
 			keepCoordinatorFields(&updated, cur)
+			// Its lid, as its worker says it now (an older worker never
+			// says closed): this catches a lid report that never arrived.
+			// A probe asked before the last lid report may say the lid
+			// as it was before it: the report wins.
+			closed := updated.LidClosed
+			updated.LidClosed = cur.LidClosed
+			if !c.lidReportedSince(m.Name, asked) {
+				lidChanged = applyLid(&updated, closed, time.Now())
+			}
 		}
 		c.stillAwake(&updated, time.Now())
 		decided := settleCapabilities(&updated)
@@ -539,6 +551,9 @@ func (c *Coordinator) probeRemote(m model.Machine, fresh bool) error {
 		updated.OfflineSince = time.Time{}
 		updated.LastProbeAt = time.Now()
 		_ = c.store.UpsertMachine(updated)
+		if lidChanged {
+			c.lidChanged(updated)
+		}
 		if decided {
 			go c.applyCapabilities(m.Name, false) // decided by this probe: tell it now
 		}

@@ -567,6 +567,7 @@ func (c *Coordinator) ServeLink(ctx context.Context, addr string) error {
 	mux.HandleFunc("GET /bin/{file}", c.serveBinary)
 	mux.HandleFunc("GET /bin/canary/{file}", c.serveCanaryBinary)
 	mux.HandleFunc("POST /worker/bye", c.workerBye)
+	mux.HandleFunc("POST /worker/lid", c.workerLid)       // its lid closed or opened (lid.go)
 	c.addPairRoutes(mux)                                  // the installer's wizard, before the machine has a token
 	mux.Handle("POST /worker/event", c.remoteClientAPI()) // a worker reports for the event log, with its token
 	// The CLI and MCP on other joined machines, with their worker's token.
@@ -732,10 +733,16 @@ func (c *Coordinator) linkConnected(name string, hello link.Hello) {
 	m.EphemeralJob = c.tokens.ephemeralJob(name)
 	m.ShutDownAt = time.Time{}
 	wasAsleep := m.Asleep()
-	if wasAsleep {
-		fmt.Fprintf(os.Stderr, "takt: %s woke up (asleep since %s)\n", name, m.AsleepSince.Local().Format("15:04"))
+	if m.LidClosed {
+		// Asleep with its lid closed: it stays so until its probe says
+		// the lid opened, so no job lands there in between.
+		fmt.Fprintf(os.Stderr, "takt: %s connected with its lid closed; it takes jobs once the lid opens\n", name)
+	} else {
+		if wasAsleep {
+			fmt.Fprintf(os.Stderr, "takt: %s woke up (asleep since %s)\n", name, m.AsleepSince.Local().Format("15:04"))
+		}
+		m.AsleepSince = time.Time{}
 	}
-	m.AsleepSince = time.Time{}
 	if m.WontWake() {
 		fmt.Fprintf(os.Stderr, "takt: %s connected by itself; Takt wakes it for work again\n", name)
 	}

@@ -168,7 +168,7 @@ var NotAsleepAfter = 2 * time.Minute
 // NotAsleepAfter after Takt put it to sleep, so it takes jobs again, and
 // logs why with what its worker saw of the attempt.
 func (c *Coordinator) stillAwake(m *model.Machine, now time.Time) {
-	if !m.Asleep() || now.Sub(m.AsleepSince) < NotAsleepAfter {
+	if !m.Asleep() || m.LidClosed || now.Sub(m.AsleepSince) < NotAsleepAfter {
 		return
 	}
 	attempt := m.LastSleep
@@ -211,6 +211,9 @@ func (c *Coordinator) Wake(ctx context.Context, name string) (time.Duration, err
 	}
 	if c.hub.Connected(name) && !m.Asleep() {
 		return 0, nil // already awake
+	}
+	if m.LidClosed {
+		return 0, fmt.Errorf("%s's lid is closed; it takes jobs again once someone opens it", name)
 	}
 	if m.Power != nil && !m.Power.Wakeable {
 		if m.Power.Fix == "" {
@@ -353,7 +356,7 @@ func (c *Coordinator) powerTickLocked(machines []model.Machine, running, unplace
 	// firmware allows, and after model.MaxWakeTries misses Takt stops trying.
 	for _, m := range machines {
 		dozed := !m.Online && m.AutoSleep && !m.WaitingForLogin()
-		if !(m.Asleep() || dozed) || m.Power == nil || !m.Power.Wakeable || m.Paused() || m.WontWake() {
+		if !(m.Asleep() || dozed) || m.Power == nil || !m.Power.Wakeable || m.Paused() || m.WontWake() || m.LidClosed {
 			continue
 		}
 		if t, ok := c.wokeAt[m.Name]; ok && now.Sub(t) < rewakeAfter {

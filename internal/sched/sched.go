@@ -323,7 +323,13 @@ func isLocal(m model.Machine) bool { return m.Coordinator }
 // model.MaxWakeTries wakes in a row.
 func WakeableForWork(m model.Machine) bool {
 	asleep := m.Asleep() || (!m.Online && !m.WaitingForLogin())
-	return asleep && m.AutoSleep && m.Power.Ready() && !m.Paused() && !m.WontWake()
+	return asleep && m.AutoSleep && m.Power.Ready() && !m.Paused() && !m.WontWake() && !m.LidClosed
+}
+
+// LidClosedState words a machine whose lid was closed: "asleep since
+// 14:05 (lid closed); it takes jobs once its lid opens".
+func LidClosedState(m model.Machine, now time.Time) string {
+	return "asleep since " + SinceClock(m.AsleepSince, now) + " (lid closed); it takes jobs once its lid opens"
 }
 
 // OffState words a machine whose system shut down: "off since 14:05".

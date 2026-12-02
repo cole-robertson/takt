@@ -130,6 +130,10 @@ type Machine struct {
 	SystemService bool        `json:"system_service,omitempty"`
 	Power         *power.Info `json:"power,omitempty"`        // whether it can sleep and be woken over the network
 	AsleepSince   time.Time   `json:"asleep_since,omitempty"` // Takt put it to sleep; a magic packet wakes it
+	// LidClosed: its worker said its lid is closed with a lid action that
+	// sleeps it (a Windows laptop). It is asleep, Takt never wakes it, and
+	// it takes no jobs until the lid opens.
+	LidClosed bool `json:"lid_closed,omitempty"`
 	// WakeFailures counts the wakes in a row it didn't come back from. At
 	// MaxWakeTries Takt stops sending it wake packets (see WontWake) until
 	// it connects again by itself.

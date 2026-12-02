@@ -34,7 +34,7 @@ Takt does not preempt running jobs. A higher priority wins the next free slot, a
 
 A machine is **feasible** for a job only if all of these hold:
 
-- **Constraints.** It is online, not asleep, not stopped by its owner, not in a failure cooldown, and has every feature the job needs (`darwin`, `windows`, `cuda`, `arm64`...). Jobs name needs, never machines.
+- **Constraints.** It is online, not asleep (or its lid closed), not stopped by its owner, not in a failure cooldown, and has every feature the job needs (`darwin`, `windows`, `cuda`, `arm64`...). Jobs name needs, never machines.
 - **Reservations.** Its reserved cores, memory and GPU memory, plus this job's, fit what it may book. Interactive mode takes cores and memory out of the bookable total.
 - **Live memory floor.** Measured `MemAvailable` covers the job plus headroom (5% of RAM, between 512 MB and 2 GB; 4 GB in Interactive mode), and Linux memory pressure (PSI `some avg10`) is under 10%. Reservations alone can't see processes outside Takt; this check can.
 - **Limits per kind.** At most two macOS VMs per Mac and two Windows VMs per host. 
@@ -98,6 +98,7 @@ Cores work the same way, with one more rule: since CPU is a weight, a job that u
 - **Memory cap.** A job killed at its cap is requeued once with 1.5x the memory it reached (bounded by the biggest machine), and placed again.
 - **Infrastructure failure.** A lost machine, a dropped connection or a known crash pattern requeues the job once on another machine. It is never blamed on the commit. Two infrastructure failures in a row put a machine in a short cooldown.
 - **Link failure at start.** A job whose machine's link fails as it starts (its worker restarting to update, say) never ran, so it goes back to the queue under its own id and place, waits for the machine to reconnect, or starts elsewhere first. Only after 3 such trips within 3 minutes is it lost.
+- **Lid closed.** When a Windows laptop's lid closes, its worker lets Windows sleep and tells the coordinator, which puts its running jobs back in the queue under the same id, counted as neither failure nor retry, and places nothing there until the lid opens.
 - **Drain.** Turning **Run jobs here** off on a machine stops its jobs and puts them back in the queue under the same id, counted as neither failure nor retry. `takt drain` stops new placements so the coordinator can restart.
 - **Ownership.** If the agent that ran `takt run` goes away, its job is cancelled. `takt run --detach` jobs keep running on their own.
 

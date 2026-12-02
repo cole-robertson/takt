@@ -155,6 +155,7 @@ func Probe(name string, freshPower bool) model.Machine {
 		m.VMDisks = vmDisks()
 	}
 	m.LastSleep = loadSleepAttempt()
+	m.LidClosed = lidSleeps()
 	m.WindowsVMHost = probeWindowsVMHost(freshPower)
 	m.LinuxVMHost = probeLinuxVMHost(freshPower)
 	m.Readiness = append(readiness(m), vmDiskNotes(m.VMDisks)...)
