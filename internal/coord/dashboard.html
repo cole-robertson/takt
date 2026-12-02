@@ -2746,7 +2746,7 @@ function render(st) {
       ? `<span class="warn-tag">${esc(st)}</span>`
       : st === 'asleep'
         ? ((m.wake_failures || 0) >= 3
-          ? `<span class="asleep-tag" title="It didn't come back after 3 magic packets. It takes jobs again once it connects: open its lid or press its power button.">asleep since ${esc(fmtHHMM(m.asleep_since))} · won't wake over the network</span>`
+          ? `<span class="asleep-tag" title="It didn't come back after 3 magic packets. It takes jobs again once it connects: open its lid or press its power button.">asleep since ${esc(fmtHHMM(m.asleep_since))} · won't wake</span>`
           : `<span class="asleep-tag">asleep since ${esc(fmtHHMM(m.asleep_since))}</span>`)
         : '';
     const usedTag = (machineState(m).paused ? notUsedTag(m) : '') + vmDiskTag(m);
