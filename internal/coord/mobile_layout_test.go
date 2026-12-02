@@ -153,6 +153,26 @@ func TestDashboardMobileNoHorizontalOverflow(t *testing.T) {
 		Docker: &model.DockerEngine{Platform: "linux/amd64", CPUs: 2, MemMB: 3789, Compose: true},
 		Power:  &power.Info{Virtual: "kvm", Reason: power.CloudVMReason},
 	})
+	// The longest header tags a machine gets, which must wrap inside its
+	// card at phone widths: asleep since yesterday after three wakes it
+	// didn't come back from, offline for days and not used, and a 24
+	// character name that needs setup.
+	yesterday := time.Date(now.Year(), now.Month(), now.Day()-1, 23, 14, 0, 0, time.Local)
+	_ = c.store.UpsertMachine(model.Machine{
+		Name: "zenbook-windows", OS: "windows", Arch: "amd64", Cores: 16, MemTotalMB: 32768, MemAvailMB: 24000, Laptop: true,
+		Online: false, AsleepSince: yesterday, WakeFailures: 3, AutoSleep: true,
+		Power: &power.Info{Wakeable: true, CanSuspend: true},
+	})
+	_ = c.store.UpsertMachine(model.Machine{
+		Name: "workstation-old", OS: "linux", Arch: "amd64", Cores: 8, MemTotalMB: 16384, MemAvailMB: 12000,
+		Online: false, OfflineSince: time.Date(now.Year()-1, time.November, 30, 23, 50, 0, 0, time.Local),
+		PausedSince: time.Date(now.Year()-1, time.November, 30, 23, 40, 0, 0, time.Local),
+	})
+	_ = c.store.UpsertMachine(model.Machine{
+		Name: "render-node-basement-gpu", OS: "windows", Arch: "amd64", Cores: 32, MemTotalMB: 65536, MemAvailMB: 60000,
+		Online: true, LastProbeAt: now, Power: &power.Info{Wakeable: true, CanSuspend: true}, AutoSleep: true,
+		Readiness: []model.ReadyItem{{What: "Docker", Detail: "not installed", Fix: "winget install Docker.DockerDesktop", Blocking: true}},
+	})
 
 	_ = c.store.SaveJob(model.Job{
 		ID: "20261129-033000-run1", Project: "webapp", Kind: "Web app: system tests, shard 1/2",
@@ -288,11 +308,37 @@ document.getElementById('f').addEventListener('load', () => {
       const ctls = h && h.querySelector('.ctls');
       return ctls ? [...ctls.children].map(el => el.classList.contains('sleep-box') ? 'box(' + [...el.children].map(b => b.textContent).join('|') + ')' : el.textContent).join(',') : 'missing';
     };
-    // Nothing may reach past the viewport's right edge.
+    // No visible element may reach past the viewport's right edge, nor past
+    // the card it sits in (a machine's lane or row, a card, a job row). What
+    // an ancestor inside the card clips on purpose (a job name cut short) is
+    // left to the clipped check above.
     const outside = [];
+    const cards = '.lane, .c-mrow, .c-away-item, .c-away, .power-card, .m-menu, .ready-item, .jrow, .q-item, .q-line, .q-room, .log-row, .ev-row';
+    const label = (el) => (typeof el.className === 'string' && el.className ? el.className : el.tagName.toLowerCase()) + ': ' + el.textContent.replace(/\s+/g, ' ').trim().slice(0, 50);
+    const clipsBetween = (el, card) => {
+      for (let a = el.parentElement; a && a !== card; a = a.parentElement) if (fw.getComputedStyle(a).overflowX !== 'visible') return true;
+      return false;
+    };
     fd.querySelectorAll('.wrap *').forEach(el => {
       const r = el.getBoundingClientRect();
-      if (shown(el) && r.width && r.right > fw.innerWidth + 1) outside.push(el.className + ': ' + el.textContent.trim().slice(0, 40));
+      if (!shown(el) || !r.width) return;
+      if (r.right > fw.innerWidth + 1) { outside.push('past the viewport: ' + label(el)); return; }
+      const card = el.parentElement && el.parentElement.closest(cards);
+      if (card && r.right > card.getBoundingClientRect().right + 1 && !clipsBetween(el, card)) outside.push('past its ' + card.className.split(' ')[0] + ': ' + label(el));
+    });
+    // A machine's header row (name, OS, its state tags, its controls and its
+    // ⋯ button) wraps onto more lines rather than cut anything short: every
+    // element in it ends inside the row's card, its text whole.
+    fd.querySelectorAll('.lane-head, .c-mrow > .c-id, .c-away-item').forEach(row => {
+      if (!shown(row)) return;
+      const card = row.closest('.lane, .c-mrow, .c-away-item');
+      const right = Math.min(fw.innerWidth, card.getBoundingClientRect().right) + 1;
+      [row, ...row.querySelectorAll('*')].forEach(el => {
+        const r = el.getBoundingClientRect();
+        if (!shown(el) || !r.width) return;
+        if (r.right > right) outside.push('header past its card: ' + label(el));
+        else if (el.clientWidth && el.scrollWidth > el.clientWidth + 1) outside.push('header cut short: ' + label(el));
+      });
     });
     // The open Can't auto-sleep card: under the head, both problems in
     // plain words, each fix in a code block with Copy, and Check again.
@@ -348,21 +394,23 @@ document.getElementById('f').addEventListener('load', () => {
         && !!scope('nuc').querySelector('.dot.asleep')
         && !!scope('mac-builder').querySelector('.dot.offline') && /offline since/.test(scope('mac-builder').textContent)
         && !!scope('macbook-air').querySelector('.dot.warn') && /waiting for login since/.test(scope('macbook-air').textContent),
+      longHeads: ['zenbook-windows', 'workstation-old', 'render-node-basement-gpu'].map(n => text(head(n))),
       gpuRows: scope('gpu-box') ? scope('gpu-box').querySelectorAll('.jrow').length : 0,
       gpuSegs: scope('gpu-box') ? scope('gpu-box').querySelectorAll('.seg').length : 0,
       localRows: scope('tower') ? scope('tower').querySelectorAll('.jrow').length : 0,
       runningLists: [...fd.querySelectorAll('.c-head')].filter(shown).length,
       run1: (() => { const r = runRow('run1'); return r ? { who: text(r.querySelector('.jrow-who')), pills: pills(r), meta: [...r.querySelector('.jrow-meta').children].map(e => e.textContent.trim()).join(' ') } : null; })(),
       gpuBPills: pills(runRow('gpu-b')),
-      // In the compact view, the machines whose controls aren't on the
-      // name's row: its state, controls, bars and count share one line.
+      // In the compact view, the machines whose bars or count aren't on the
+      // name's row, or whose state and controls overlap: those may wrap
+      // under the name when its column is too narrow, never cut short.
       offRow: !isCompact ? [] : [...compact.querySelectorAll('.c-mrow')].filter(r => {
         const mid = (el) => { const b = el.getBoundingClientRect(); return (b.top + b.bottom) / 2; };
         const name = mid(r.querySelector('.c-name'));
         const right = r.getBoundingClientRect().right + 1;
-        return [...r.querySelectorAll(':scope > .c-id > *, :scope > .c-bar, :scope > .c-count')].some(el => shown(el) && Math.abs(mid(el) - name) > 8)
+        return [...r.querySelectorAll(':scope > .c-bar, :scope > .c-count')].some(el => shown(el) && Math.abs(mid(el) - name) > 8)
           || [...r.querySelectorAll(':scope > *')].some(el => shown(el) && el.getBoundingClientRect().right > right)
-          || [...r.querySelectorAll(':scope > .c-id > *')].some((el, i, all) => i > 0 && el.getBoundingClientRect().left < all[i - 1].getBoundingClientRect().right - 1);
+          || [...r.querySelectorAll(':scope > .c-id > *')].some((el, i, all) => i > 0 && Math.abs(mid(el) - mid(all[i - 1])) <= 8 && el.getBoundingClientRect().left < all[i - 1].getBoundingClientRect().right - 1);
       }).map(r => r.getAttribute('data-machine')),
       staleOK:!fd.querySelector('.lane[data-machine="mac-builder"] .lane-stats') || fd.querySelector('.lane[data-machine="mac-builder"] .lane-stats').textContent.trim() === '',
     };
@@ -583,19 +631,20 @@ type layoutResult struct {
 	Ctls         struct {
 		GPU, Laptop, Local, Studio, Nuc, Thinkpad, Builder string
 	} `json:"ctls"`
-	TogglesOK    bool   `json:"togglesOK"`
-	CantOK       bool   `json:"cantOK"`
-	PausedOK     bool   `json:"pausedOK"`
-	KeepOK       bool   `json:"keepOK"`
-	PowerOK      bool   `json:"powerOK"`
-	VMOK         bool   `json:"vmOK"`
-	VMDiskOK     bool   `json:"vmDiskOK"`
-	Stats        string `json:"stats"`
-	StatesOK     bool   `json:"statesOK"`
-	GPURows      int    `json:"gpuRows"`
-	GPUSegs      int    `json:"gpuSegs"`
-	LocalRows    int    `json:"localRows"`
-	RunningLists int    `json:"runningLists"`
+	TogglesOK    bool     `json:"togglesOK"`
+	CantOK       bool     `json:"cantOK"`
+	PausedOK     bool     `json:"pausedOK"`
+	KeepOK       bool     `json:"keepOK"`
+	PowerOK      bool     `json:"powerOK"`
+	VMOK         bool     `json:"vmOK"`
+	VMDiskOK     bool     `json:"vmDiskOK"`
+	Stats        string   `json:"stats"`
+	StatesOK     bool     `json:"statesOK"`
+	LongHeads    []string `json:"longHeads"`
+	GPURows      int      `json:"gpuRows"`
+	GPUSegs      int      `json:"gpuSegs"`
+	LocalRows    int      `json:"localRows"`
+	RunningLists int      `json:"runningLists"`
 	Run1         *struct {
 		Who, Pills, Meta string
 	} `json:"run1"`
@@ -705,7 +754,7 @@ func measure(t *testing.T, chromeBin, base, view string, width int, theme string
 	check(mm.Escape, "Escape didn't close the menu and focus its button")
 	check(mm.Outside, "a click outside didn't close the menu")
 	if view == "compact" && width >= 1024 {
-		check(len(m.OffRow) == 0, "machines whose state, controls, bars or count leave the name's row: %q", m.OffRow)
+		check(len(m.OffRow) == 0, "machines whose bars or count leave the name's row, or whose state and controls overlap: %q", m.OffRow)
 	}
 	check(m.TogglesOK, "Auto isn't pressed and filled on gpu-box and an outline on the laptop, or Interactive isn't on for the laptop and off for gpu-box")
 	check(m.CantOK, "mac-studio's Can't auto-sleep label isn't shown closed")
@@ -716,6 +765,19 @@ func measure(t *testing.T, chromeBin, base, view string, width int, theme string
 	check(m.VMOK, "vps's card doesn't say only that a cloud VM can't be woken by Wake-on-LAN, or offers a fix, Check again or Interactive setup")
 	check(m.StatesOK, "getting ready, needs setup, asleep, offline since or waiting for login isn't shown")
 	check(m.HoverOK, "hovering a segment didn't highlight just its row")
+	// The machines with the longest header tags are there, saying them.
+	if len(m.LongHeads) != 3 {
+		t.Fatalf("%s: long header machines %q", at, m.LongHeads)
+	}
+	zen, old, render := m.LongHeads[0], m.LongHeads[1], m.LongHeads[2]
+	if view == "full" {
+		check(strings.Contains(zen, "asleep since yesterday 23:14 · won't wake"), "zenbook-windows's head %q", zen)
+		check(strings.Contains(old, "offline since 30 Nov 23:50") && strings.Contains(old, "not used"), "workstation-old's head %q", old)
+	} else {
+		check(strings.Contains(zen, "zenbook-windows asleep"), "zenbook-windows's line %q", zen)
+		check(strings.Contains(old, "offline since 30 Nov 23:50"), "workstation-old's line %q", old)
+	}
+	check(strings.Contains(render, "render-node-basement-gpu") && strings.Contains(render, "needs setup"), "render-node-basement-gpu's head %q", render)
 
 	if view == "full" {
 		s := m.Stats
