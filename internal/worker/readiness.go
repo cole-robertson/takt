@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"takt.now/takt/internal/dockernet"
 	"takt.now/takt/internal/model"
 	"takt.now/takt/internal/paths"
 )
@@ -352,9 +353,28 @@ func classifyDocker() (model.ReadyItem, bool) {
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "docker", "info", "--format", "{{.ServerVersion}}").CombinedOutput()
 	if err != nil {
-		return DockerProblem(string(out), inDockerGroup(), os.Getenv("USER"))
+		item, bad := DockerProblem(string(out), inDockerGroup(), os.Getenv("USER"))
+		if item.Detail == "not running" && runtime.GOOS == "linux" {
+			// Docker that can't start for want of netfilter modules says
+			// "not running" too, and starting it again changes nothing.
+			if missing := dockernet.Missing(); len(missing) > 0 {
+				rel, _ := os.ReadFile("/proc/sys/kernel/osrelease")
+				osr, _ := os.ReadFile("/etc/os-release")
+				item = DockerNetfilterMissing(missing, strings.TrimSpace(string(rel)), dockernet.RHELFamily(string(osr)))
+			}
+		}
+		return item, bad
 	}
 	return model.ReadyItem{}, false
+}
+
+// DockerNetfilterMissing is the readiness item for Docker that can't start
+// its bridge network because the running kernel lacks netfilter modules
+// (missing), with the command that brings them for kernel rel.
+func DockerNetfilterMissing(missing []string, rel string, rhel bool) model.ReadyItem {
+	return model.ReadyItem{What: "Docker", Blocking: true,
+		Detail: "can't start: the running kernel (" + rel + ") lacks the netfilter modules its bridge network needs (" + strings.Join(missing, ", ") + ")",
+		Fix:    dockernet.Fix(rel, rhel)}
 }
 
 var (
