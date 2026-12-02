@@ -190,6 +190,9 @@ func submitJob(ctx context.Context, client *coord.Client, in SubmitInput, reques
 	if aliased {
 		notes = append(notes, model.GPUAliasNote)
 	}
+	if hint := coord.HereHint(job); hint != "" {
+		notes = append(notes, hint)
+	}
 	if !job.Here {
 		machines, _ := client.Machines(ctx)
 		shipCtx, shipped := coord.WithNotes(ctx)

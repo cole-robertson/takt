@@ -837,6 +837,9 @@ func runSubmit(stateDir string, args []string, block bool) {
 	// Ship the git repo to any eligible worker, to run in the project's own
 	// container (its Dockerfile, devcontainer or takt.yml image) or a macOS VM.
 	client := coord.NewClient(stateDir)
+	if hint := coord.HereHint(jobReq); hint != "" {
+		fmt.Fprintln(os.Stderr, "takt: "+hint)
+	}
 	if !jobReq.Here {
 		machines, _ := client.Machines(context.Background())
 		sealed, shipErr := coord.ShipProject(context.Background(), client, machines, &jobReq)
