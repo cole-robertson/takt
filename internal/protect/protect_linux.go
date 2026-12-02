@@ -125,7 +125,9 @@ MemorySwapMax=16G
 Description=Takt coding agent sessions (Claude Code, Codex, Antigravity and others)
 
 # Protected first %s via MemoryLow and ManagedOOMPreference=avoid so the kernel
-# and systemd-oomd reclaim from or kill takt-jobs.slice before touching sessions.
+# and systemd-oomd reclaim from or kill jobs before touching sessions. No
+# pressure rule of its own: with one, a machine short of memory because of its
+# jobs had oomd kill the biggest agent session here instead of a job.
 [Slice]
 CPUAccounting=true
 MemoryAccounting=true
@@ -133,9 +135,6 @@ CPUWeight=100
 IOWeight=100
 MemoryLow=%s
 ManagedOOMPreference=avoid
-ManagedOOMMemoryPressure=kill
-ManagedOOMMemoryPressureLimit=90%%
-ManagedOOMMemoryPressureDurationSec=60s
 `, memoryLow, memoryLow),
 		"takt-jobs.slice": `[Unit]
 Description=Takt worker jobs (builds, tests, browsers, renders)

@@ -61,7 +61,7 @@ func jobProcs(t *testing.T, dir, scope, pids string) {
 // only for the Takt user.
 func TestContainersSliceUnitAndPolkitRule(t *testing.T) {
 	unit := ContainersSliceUnit()
-	for _, want := range []string{"[Slice]", "CPUWeight=100\n", "IOWeight=100\n", "CPUAccounting=true"} {
+	for _, want := range []string{"[Slice]", "CPUWeight=100\n", "IOWeight=100\n", "CPUAccounting=true", "MemoryAccounting=true", "ManagedOOMMemoryPressure=kill\n", "ManagedOOMMemoryPressureLimit=60%\n"} {
 		if !strings.Contains(unit, want) {
 			t.Fatalf("slice unit lacks %q:\n%s", want, unit)
 		}
@@ -152,7 +152,7 @@ func TestInteractiveModeAppliesLiveToTheSlicesAndRunningJobs(t *testing.T) {
 	lines := applyInteractiveOS(true)
 	want := []string{
 		"--user set-property --runtime takt-jobs.slice CPUWeight=1 IOWeight=1",
-		"--no-ask-password set-property --runtime takt-containers.slice CPUWeight=1 IOWeight=1",
+		"--no-ask-password set-property --runtime takt-containers.slice CPUWeight=1 IOWeight=1 ManagedOOMMemoryPressure=kill ManagedOOMMemoryPressureLimit=60% ManagedOOMMemoryPressureDurationSec=20s",
 	}
 	if !reflect.DeepEqual(*calls, want) {
 		t.Fatalf("on: systemctl %q", *calls)
@@ -168,7 +168,7 @@ func TestInteractiveModeAppliesLiveToTheSlicesAndRunningJobs(t *testing.T) {
 	applyInteractiveOS(false)
 	want = []string{
 		"--user set-property --runtime takt-jobs.slice CPUWeight=50 IOWeight=50",
-		"--no-ask-password set-property --runtime takt-containers.slice CPUWeight=100 IOWeight=100",
+		"--no-ask-password set-property --runtime takt-containers.slice CPUWeight=100 IOWeight=100 ManagedOOMMemoryPressure=kill ManagedOOMMemoryPressureLimit=60% ManagedOOMMemoryPressureDurationSec=20s",
 	}
 	if !reflect.DeepEqual(*calls, want) {
 		t.Fatalf("off: systemctl %q", *calls)

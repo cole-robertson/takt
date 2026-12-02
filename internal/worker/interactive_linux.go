@@ -58,10 +58,12 @@ func containersSliceInstalled() bool {
 }
 
 // containersSliceArgs set takt-containers.slice's weights for this run of
-// the system. --no-ask-password: without the polkit rule it fails at once
+// the system, and systemd-oomd's rule for it (containersSliceOOM), so that
+// under memory pressure a container job is killed before any agent
+// session. --no-ask-password: without the polkit rule it fails at once
 // instead of waiting for a password nobody types.
 func containersSliceArgs(weight string) []string {
-	return []string{"--no-ask-password", "set-property", "--runtime", ContainersSlice, "CPUWeight=" + weight, "IOWeight=" + weight}
+	return append([]string{"--no-ask-password", "set-property", "--runtime", ContainersSlice, "CPUWeight=" + weight, "IOWeight=" + weight}, containersSliceOOM...)
 }
 
 // applyInteractiveOS lowers, or raises again, the slices every job here runs

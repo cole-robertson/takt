@@ -43,6 +43,13 @@ const (
 	containersSliceInteractiveWeight = "1"
 )
 
+// containersSliceOOM is systemd-oomd's rule for takt-containers.slice, the
+// same as the jobs' slice in a person's user manager (takt protect): under
+// memory pressure the container job stalling most is killed, never an agent
+// session. The unit file carries it, and the worker sets it again at start
+// on machines set up before it existed.
+var containersSliceOOM = []string{"ManagedOOMMemoryPressure=kill", "ManagedOOMMemoryPressureLimit=60%", "ManagedOOMMemoryPressureDurationSec=20s"}
+
 // ContainersSliceUnit is takt-containers.slice's unit file.
 func ContainersSliceUnit() string {
 	return `[Unit]
@@ -57,8 +64,10 @@ Before=slices.target
 [Slice]
 CPUAccounting=true
 IOAccounting=true
+MemoryAccounting=true
 CPUWeight=` + containersSliceWeight + `
 IOWeight=` + containersSliceWeight + `
+` + strings.Join(containersSliceOOM, "\n") + `
 `
 }
 

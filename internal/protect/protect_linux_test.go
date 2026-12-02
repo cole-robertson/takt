@@ -20,7 +20,8 @@ func TestWriteSlicesOnABareMachine(t *testing.T) {
 	parent, _ := os.ReadFile(filepath.Join(dir, "takt.slice"))
 	if !strings.Contains(string(jobs), "ManagedOOMMemoryPressure=kill") ||
 		!strings.Contains(string(agents), "MemoryLow=4G") || !strings.Contains(string(agents), "ManagedOOMPreference=avoid") ||
-		!strings.Contains(string(parent), "MemoryMax=28G") {
+		!strings.Contains(string(parent), "MemoryMax=28G") ||
+		strings.Contains(string(agents), "ManagedOOMMemoryPressure=") {
 		t.Fatalf("slices:\n%s\n%s\n%s", jobs, agents, parent)
 	}
 	if written, _ := writeSlices(dir, "4G", "28G"); len(written) != 0 {
