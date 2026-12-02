@@ -10,6 +10,7 @@ import (
 	"syscall"
 
 	"takt.now/takt/internal/paths"
+	"takt.now/takt/internal/systemdrun"
 )
 
 // background describes a process the worker starts apart from itself, so
@@ -44,7 +45,10 @@ func startBackground(b background, argv ...string) (pid int, err error) {
 		for _, kv := range env {
 			args = append(args, "--setenv="+kv)
 		}
-		args = append(append(args, "--"), argv...)
+		// Its words reach the program as written: the manager expands "$"
+		// in a service's command line unless told not to (systemdrun).
+		flags, words := systemdrun.Service(argv)
+		args = append(append(append(args, flags...), "--"), words...)
 		if out, err := exec.Command("systemd-run", args...).CombinedOutput(); err != nil {
 			return 0, fmt.Errorf("systemd-run %s: %w (%s)", b.unit, err, strings.TrimSpace(string(out)))
 		}

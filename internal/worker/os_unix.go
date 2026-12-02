@@ -18,6 +18,7 @@ import (
 
 	"golang.org/x/sys/unix"
 	"takt.now/takt/internal/model"
+	"takt.now/takt/internal/systemdrun"
 )
 
 func probeMemory() (totalMB, availMB int, psi float64) {
@@ -209,28 +210,15 @@ func scopeArgs(req ExecRequest, unit string) []string {
 			args = append(args, "-p", "OOMPolicy=continue")
 		}
 	}
-	args = append(args, "--")
+	var argv []string
 	if req.Interactive {
-		args = append(args, "nice", "-n", "19")
+		argv = append(argv, "nice", "-n", "19")
 	}
-	for _, a := range shellArgv(req.Command, req.runAs, req.WorkDir, req.session) {
-		args = append(args, scopeCommand(a))
-	}
-	return args
-}
-
-// scopeCommand is one word of a job's command as systemd-run passes it on.
-// From 254 systemd-run --scope expands "${VAR}" and "$VAR" in it itself,
-// against its own environment: `${#x}` failed outright and `$HOME` lost to
-// the shell. "$$" is how systemd says "$", so every "$" is doubled (in each
-// word: the inner shell of a --here job run as its person has them too).
-// Before 254 a scope's command was passed on as it is, and doubling it
-// would turn "$x" into the shell's PID followed by "x".
-func scopeCommand(command string) string {
-	if systemdVersion() < 254 {
-		return command
-	}
-	return strings.ReplaceAll(command, "$", "$$")
+	argv = append(argv, shellArgv(req.Command, req.runAs, req.WorkDir, req.session)...)
+	// The job's words reach its shell as written, "$" and all (systemdrun).
+	flags, argv := systemdrun.Scope(argv)
+	args = append(args, flags...)
+	return append(append(args, "--"), argv...)
 }
 
 // Exec runs a command in place, in one systemd scope capped at req.MemMB:

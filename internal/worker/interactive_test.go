@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"takt.now/takt/internal/model"
+	"takt.now/takt/internal/systemdrun"
 )
 
 // A job in place runs in a scope whose weight follows its cores and
@@ -19,9 +20,11 @@ import (
 // so turning it off reaches the jobs that started in it. A job started in
 // Interactive mode also runs at nice 19.
 func TestScopeArgsLeaveInteractiveModeToTheJobsSlice(t *testing.T) {
-	old := systemdVersion
+	old, oldHelp := systemdVersion, systemdrun.Help
 	systemdVersion = func() int { return 252 }
-	defer func() { systemdVersion = old }()
+	systemdrun.Help = func() string { return "" }
+	systemdrun.Forget()
+	defer func() { systemdVersion, systemdrun.Help = old, oldHelp; systemdrun.Forget() }()
 	req := ExecRequest{JobID: "j", Command: "make test", Cores: 4, MemMB: 2048, Priority: model.PriorityCheck}
 	got := scopeArgs(req, "takt-j-r1")
 	want := []string{"--user", "--scope", "--quiet", "--collect", "--slice=takt-jobs.slice", "--unit=takt-j-r1",
@@ -61,18 +64,28 @@ func TestScopeArgsKeepAJobGoingAfterAnOOMKill(t *testing.T) {
 	}
 }
 
-// systemd-run (254 on) expands "$" in a scope's command itself; the job's
-// shell must get it as written.
-func TestScopeCommandKeepsDollarsForTheShell(t *testing.T) {
-	old := systemdVersion
-	defer func() { systemdVersion = old }()
-	systemdVersion = func() int { return 262 }
-	if got := scopeCommand(`echo ${#x} $1 $$`); got != `echo $${#x} $$1 $$$$` {
-		t.Fatalf("262: %q", got)
-	}
-	systemdVersion = func() int { return 253 }
-	if got := scopeCommand(`echo ${#x} $1 $$`); got != `echo ${#x} $1 $$` {
-		t.Fatalf("253: %q", got)
+// systemd-run passes a scope's words on as written where it is told
+// --expand-environment=no (254 on), and as they are before that: the job's
+// shell gets every "$" of its command, never "$$".
+func TestScopeArgsKeepDollarsForTheShell(t *testing.T) {
+	oldV, oldHelp := systemdVersion, systemdrun.Help
+	defer func() { systemdVersion, systemdrun.Help = oldV, oldHelp; systemdrun.Forget() }()
+	req := ExecRequest{JobID: "j", Command: `echo ${#x} $1 $$ $HOME`, Cores: 1, Priority: model.PriorityCheck}
+	for _, tc := range []struct {
+		version int
+		help    string
+		want    string
+	}{
+		{252, "systemd-run [OPTIONS...]\n", "--unit=takt-j-r1 -p CPUWeight=100 -- sh -c echo ${#x} $1 $$ $HOME"},
+		{257, "     --expand-environment=BOOL    Control expansion\n", "--unit=takt-j-r1 -p CPUWeight=100 --expand-environment=no -- sh -c echo ${#x} $1 $$ $HOME"},
+		{262, "     --expand-environment=BOOL    Control expansion\n", "--unit=takt-j-r1 -p CPUWeight=100 --expand-environment=no -- sh -c echo ${#x} $1 $$ $HOME"},
+	} {
+		systemdVersion = func() int { return tc.version }
+		systemdrun.Help = func() string { return tc.help }
+		systemdrun.Forget()
+		if got := strings.Join(scopeArgs(req, "takt-j-r1"), " "); !strings.HasSuffix(got, tc.want) {
+			t.Fatalf("%d: %q", tc.version, got)
+		}
 	}
 }
 
