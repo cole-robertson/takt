@@ -90,15 +90,13 @@ func checkWith(j *model.Job) error {
 }
 
 // attachReason says, in the attached job's reason and to its submitter,
-// which job it shares and where that one came from.
+// which job it shares and where that one came from. It names no state:
+// the reason stays on the job while the shared one goes from queued to
+// running, and "already queued" read as stale once it had started.
 func attachReason(dup model.Job) string {
-	what := "already running"
-	if dup.State == model.StateQueued {
-		what = "already queued"
-	}
-	s := "identical to job " + dup.ID + " " + what
+	s := "identical to job " + dup.ID
 	if dup.WorkDir != "" {
-		s += " from " + dup.WorkDir
+		s += ", submitted from " + dup.WorkDir
 		if dup.Submitter != "" {
 			s += " on " + dup.Submitter
 		}

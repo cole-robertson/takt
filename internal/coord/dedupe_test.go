@@ -178,7 +178,7 @@ func TestAttachedJobsGetTheArtifactsInTheirOwnCheckout(t *testing.T) {
 	if waiting.AttachedTo != orig.ID {
 		t.Fatalf("an identical job didn't attach: %+v", waiting)
 	}
-	want := "identical to job " + orig.ID + " already running from " + orig.WorkDir + "; sharing its result and artifacts"
+	want := "identical to job " + orig.ID + ", submitted from " + orig.WorkDir + "; sharing its result and artifacts"
 	if waiting.Reason != want {
 		t.Fatalf("reason %q, want %q", waiting.Reason, want)
 	}
