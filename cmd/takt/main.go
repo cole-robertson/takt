@@ -1182,14 +1182,14 @@ func (s *stringListFlag) Set(v string) error {
 
 func runSkill(args []string) {
 	if len(args) == 0 {
-		fatal(fmt.Errorf("usage: takt skill <install [--agents claude,codex,cursor,all] [--no-hook]|print>"))
+		fatal(fmt.Errorf("usage: takt skill <install [--agents claude,codex,cursor,antigravity,all] [--no-hook]|print>"))
 	}
 	switch args[0] {
 	case "print":
 		fmt.Print(install.EmbeddedSkillMarkdown)
 	case "install":
 		fs := flag.NewFlagSet("skill install", flag.ExitOnError)
-		agents := fs.String("agents", "all", "Comma-separated agents: claude, codex, cursor, agents, or all")
+		agents := fs.String("agents", "all", "Comma-separated agents: claude, codex, cursor, antigravity, agents, or all")
 		noHook := fs.Bool("no-hook", false, "Don't add the hook that sends heavy shell commands to Takt (Claude Code, Codex)")
 		_ = fs.Parse(args[1:])
 		written, err := install.InstallSkill("", []string{*agents})

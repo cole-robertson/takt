@@ -47,6 +47,8 @@ var codingAgents = []codingAgent{
 		hooks: ".codex/hooks.json"}, // Codex asks the person to trust a new hook before it runs it
 	{key: "cursor", name: "Cursor", skill: ".cursor/skills/takt", dirs: []string{".cursor"}, bins: []string{"cursor", "cursor-agent"},
 		mcpJSON: ".cursor/mcp.json"},
+	// Antigravity's CLI (agy) reads skills from ~/.gemini/config/skills.
+	{key: "antigravity", name: "Antigravity", skill: ".gemini/config/skills/takt", dirs: []string{".gemini/antigravity-cli"}, bins: []string{"agy", "antigravity"}},
 	// The shared skills folder other agents read (Codex among them).
 	{key: "agents", name: "agents reading ~/.agents", skill: ".agents/skills/takt", dirs: []string{".agents", ".codex"}, bins: []string{"codex"}},
 }

@@ -47,6 +47,10 @@ func agentsHome(t *testing.T, bins ...string) (home, state string) {
 
 func TestSetupAgentsAndRemoveThem(t *testing.T) {
 	home, state := agentsHome(t, "claude", "codex")
+	// Antigravity is here by its folder.
+	if err := os.MkdirAll(filepath.Join(home, ".gemini", "antigravity-cli"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	// Cursor is here by its folder, with a server of the person's own.
 	if err := os.MkdirAll(filepath.Join(home, ".cursor"), 0o755); err != nil {
 		t.Fatal(err)
@@ -60,10 +64,10 @@ func TestSetupAgentsAndRemoveThem(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := res.Summary(); !strings.Contains(got, "Claude Code (skill + MCP + hook)") || !strings.Contains(got, "Codex (skill + MCP + hook)") || !strings.Contains(got, "Cursor (skill + MCP)") {
+	if got := res.Summary(); !strings.Contains(got, "Claude Code (skill + MCP + hook)") || !strings.Contains(got, "Codex (skill + MCP + hook)") || !strings.Contains(got, "Cursor (skill + MCP)") || !strings.Contains(got, "Antigravity (skill)") {
 		t.Fatalf("summary: %s (%v)", got, res.Notes)
 	}
-	for _, rel := range []string{".claude/skills/takt", ".codex/skills/takt", ".cursor/skills/takt", ".agents/skills/takt"} {
+	for _, rel := range []string{".claude/skills/takt", ".codex/skills/takt", ".cursor/skills/takt", ".agents/skills/takt", ".gemini/config/skills/takt"} {
 		if b, err := os.ReadFile(filepath.Join(home, rel, "SKILL.md")); err != nil || string(b) != EmbeddedSkillMarkdown {
 			t.Errorf("%s: %v", rel, err)
 		}

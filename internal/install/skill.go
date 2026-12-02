@@ -11,7 +11,7 @@ import (
 //go:embed SKILL.md
 var EmbeddedSkillMarkdown string
 
-var allSkillAgents = []string{"agents", "claude", "codex", "cursor"}
+var allSkillAgents = []string{"agents", "claude", "codex", "cursor", "antigravity"}
 
 // ChosenAgents is the agent keys an --agents value names ("all" or empty:
 // every one).
@@ -65,7 +65,7 @@ func InstallSkill(homeDir string, agents []string) ([]string, error) {
 					continue
 				}
 				if _, ok := SkillTargets[a]; !ok {
-					return nil, fmt.Errorf("unknown agent %q (use claude, codex, cursor, agents, or all)", a)
+					return nil, fmt.Errorf("unknown agent %q (use claude, codex, cursor, antigravity, agents, or all)", a)
 				}
 				if !seen[a] {
 					seen[a] = true
