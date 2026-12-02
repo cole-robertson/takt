@@ -17,6 +17,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -295,8 +296,26 @@ func runServe() int {
 		return 1
 	}
 	exe, _ := os.Executable()
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
+	var goodbyeSent atomic.Bool
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
+	defer signal.Stop(signals)
+	go func() {
+		select {
+		case <-signals:
+			// Say goodbye while the link and the network are still up: once
+			// the link is torn down, a shutting-down system may already have
+			// taken the network away, or its service manager killed us.
+			if systemShuttingDown() {
+				sayGoodbye(cfg)
+				goodbyeSent.Store(true)
+			}
+			stop()
+		case <-ctx.Done():
+		}
+	}()
 	if selfUpdate(ctx, cfg, exe) {
 		return 0 // the service starts the new build
 	}
@@ -370,7 +389,7 @@ func runServe() int {
 	}
 	logf("takt worker: %s connecting to %s", cfg.Name, strings.Join(cfg.Addresses(), ", "))
 	err = link.Serve(ctx, cfg, hello, Handler(cfg.Name), logf)
-	if ctx.Err() != nil && systemShuttingDown() {
+	if ctx.Err() != nil && !goodbyeSent.Load() && systemShuttingDown() {
 		sayGoodbye(cfg)
 	}
 	if errors.Is(err, link.ErrStuck) {
