@@ -168,6 +168,15 @@ func Install(o Options) (paths.System, Result, error) {
 			return sys, res, err
 		}
 	}
+	// With SELinux on, the programs are labelled as programs before a
+	// service starts (else they run confined to systemd's domain, where
+	// the coordinator can't make its socket), and the rest gets its
+	// place's labels (selinux_linux.go).
+	homes := []string{"/home"}
+	if u, err := user.Lookup(o.person()); err == nil && o.person() != "" {
+		homes = append(homes, u.HomeDir)
+	}
+	res.Notes = append(res.Notes, labelSystem(sys.Bin, relabelPlaces(sys, units), homes...)...)
 	// Its user manager runs from boot, with no one logged in: the jobs'
 	// scopes and libvirt's session live there.
 	if out, err := exec.Command("loginctl", "enable-linger", sys.Account).CombinedOutput(); err != nil {
@@ -333,6 +342,7 @@ func Uninstall(keepAccount bool, out func(string)) error {
 		}
 	}
 	removeTree(sys.Bin)
+	unlabelSystem(sys.Bin)
 	if strings.Contains(filepath.Base(sys.Cache), "takt") {
 		removeTree(sys.Cache)
 	} else {
