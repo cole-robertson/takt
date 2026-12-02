@@ -18,7 +18,7 @@ Installing Takt teaches your coding agents to use it. Every install (the install
 | Cursor | `~/.cursor/skills/takt` | an entry in `~/.cursor/mcp.json` |
 | Others reading `~/.agents` | `~/.agents/skills/takt` | |
 
-The skill tells them never to run heavy work in the session, to ask for what a job needs rather than a machine, to wait for the result instead of polling, and to read the result line to size the next run. The installer's summary says which agents got what. An update rewrites the skill; `takt uninstall` takes back exactly what it added; `--no-agents` skips all of it. For an agent installed later: `takt skill install --agents claude,codex,cursor`.
+The skill tells them never to run heavy work in the session, to ask for what a job needs rather than a machine, to wait for the result instead of polling, and to read the result line to size the next run. The installer's summary says which agents got what. An update rewrites the skill; `takt uninstall` takes back exactly what it added; `--no-agents` skips all of it. For an agent installed later: `takt skill install --agents claude,codex,cursor`. Agents on any joined machine submit to the whole fleet; see [How Takt works](/how-it-works/#agents-on-more-than-one-machine).
 
 The repository also has a Claude Code plugin with both, in `plugins/claude-code`. Every tool tells the agent: *Takt queues work across your machines; it never vetoes a task.* So agents hand Takt their heavy work instead of running it in their session, or skipping it.
 

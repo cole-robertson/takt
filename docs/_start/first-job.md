@@ -1,7 +1,7 @@
 ---
 layout: default
 title: Your first job
-nav_order: 3
+nav_order: 4
 description: Run a build or a test suite through Takt, see where it ran and what it used, and name it in takt.yml.
 ---
 

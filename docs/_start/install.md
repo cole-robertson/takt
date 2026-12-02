@@ -1,7 +1,7 @@
 ---
 layout: default
 title: Install Takt
-nav_order: 2
+nav_order: 3
 redirect_from:
   - /install-and-quickstart/
 description: Install Takt on each machine; the first starts your fleet, the next ones find it and join once you approve them.
@@ -9,7 +9,7 @@ description: Install Takt on each machine; the first starts your fleet, the next
 
 # Install Takt
 
-Takt is one static Go binary. One machine runs the **coordinator**, on Linux, macOS or Windows; every machine, that one included, runs a **worker** that takes jobs.
+Takt is one static Go binary. One machine runs the **coordinator**, on Linux, macOS or Windows; every machine, that one included, runs a **worker** that takes jobs. Start the fleet on the computer your agents run on, or on one that stays on; [How Takt works](/how-it-works/) lists the setups.
 
 ## Before you start
 
@@ -54,7 +54,7 @@ curl -fsSL https://takt.now/install | sh -s -- --fleet <name> --yes    # join th
 curl -fsSL https://takt.now/install | sh -s -- --join <code>           # join with a code from takt join-command
 ```
 
-To add a machine you can reach over SSH, run `takt join <host>` from any machine in the fleet; see [Add machines](/add-machines/). `takt join-command` prints a line to paste there instead. Packages: `brew install crmne/tap/takt`, `yay -S takt-bin`, and `.deb`, `.rpm` and `.apk` files on the [releases page](https://github.com/crmne/takt/releases).
+To add a machine you can reach over SSH, run `takt join <host>` on the coordinator's machine; see [Add machines](/add-machines/). `takt join-command` prints a line to paste there instead. Packages: `brew install crmne/tap/takt`, `yay -S takt-bin`, and `.deb`, `.rpm` and `.apk` files on the [releases page](https://github.com/crmne/takt/releases).
 
 ## Check the fleet
 

@@ -9,11 +9,11 @@ description: Join a Mac mini, a home server or a rented VPS to your fleet, check
 
 # Add machines
 
-Every machine runs a Takt worker. The worker dials out to the coordinator over TLS, pinned to the coordinator's key, and keeps one connection open for jobs, code, logs and images. Takt uses no SSH and workers open no ports. The route can be your LAN, Tailscale, or both.
+Every machine runs a Takt worker. The worker dials out to the coordinator over TLS, pinned to the coordinator's key, and keeps one connection open for jobs, code, logs and images. Takt uses no SSH and workers open no ports. The route can be your LAN, Tailscale, or both. Agents on a joined machine submit to the whole fleet too; see [How Takt works](/how-it-works/#agents-on-more-than-one-machine).
 
 ## Join
 
-From any machine in the fleet, join another one you can `ssh` to:
+From the coordinator's machine, join another one you can `ssh` to:
 
 ```sh
 takt join gpubox.local

@@ -20,6 +20,7 @@ Takt sits between your agents and your machines. Agents type `takt run` where th
 
 | You want to | Read |
 | :--- | :--- |
+| Know how it fits together, and which setups work | [How Takt works](/how-it-works/) |
 | Install it and start a fleet | [Install Takt](/install/) |
 | Run something through it now | [Your first job](/first-job/) |
 | Add your Mac mini, a home server or a VPS | [Add machines](/add-machines/) |

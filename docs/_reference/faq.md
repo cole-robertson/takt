@@ -32,7 +32,7 @@ Yes: turn on its Linux VM (`takt machine set <machine> --linux-vm on`) and it ru
 
 ## Where does the coordinator run?
 
-On Linux, macOS or Windows. Workers run on all three.
+On Linux, macOS or Windows: one machine per fleet, usually the computer your agents run on. Workers run on all three. See [How Takt works](/how-it-works/) for the setups Takt supports.
 
 ## How is it secured?
 

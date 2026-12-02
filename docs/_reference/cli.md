@@ -83,7 +83,7 @@ takt version
 ```
 
 - **`takt setup`** sets up the coordinator, this machine's worker, the protective slices on Linux, and Takt's skill and MCP server for the coding agents installed here (`--no-agents` skips them). It installs for the whole machine; `--user` installs for you alone.
-- **`takt join <host>`** works from any machine in the fleet, over your own SSH. It checks the host reaches the coordinator, installs Takt there with a one-time token already approved, and waits until it's online. `--tunnel` keeps a reverse SSH tunnel open from the coordinator for a host that can't reach it; `--host` names the address the host dials instead (a tailnet name, say); `--not-used` joins it with Run jobs here off, to test it with `takt run --machine <name>` first.
+- **`takt join <host>`** works from the coordinator's machine, over your own SSH. It checks the host reaches the coordinator, installs Takt there with a one-time token already approved, and waits until it's online. `--tunnel` keeps a reverse SSH tunnel open from the coordinator for a host that can't reach it; `--host` names the address the host dials instead (a tailnet name, say); `--not-used` joins it with Run jobs here off, to test it with `takt run --machine <name>` first.
 - **`takt join-command`** prints a one-line installer and a join code to paste on a machine instead.
 
 ## Agents
