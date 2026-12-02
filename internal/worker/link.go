@@ -424,26 +424,55 @@ func systemShuttingDown() bool {
 	case "linux":
 		out, _ := exec.Command("systemctl", "is-system-running").Output()
 		return strings.TrimSpace(string(out)) == "stopping"
+	case "windows":
+		// Windows ends the worker with a console shutdown event (a SIGTERM
+		// to Go), often before the service hears of the shutdown, so the
+		// worker asks Windows itself; the service says goodbye too
+		// (winsvc_windows.go), and a second goodbye does no harm.
+		return windowsShuttingDown()
 	}
-	// Windows: the service's supervisor ends this worker without asking it
-	// to stop, so the supervisor says goodbye itself when the service
-	// control manager tells it Windows is shutting down (winsvc_windows.go).
 	return false
 }
 
 // sayGoodbye tells the coordinator the system is shutting down, so the
 // machine shows as off (a FileVault Mac as waiting for login), not asleep
 // or lost.
+//
+// It tries every address at once and gives up after 3 seconds: Windows
+// gives a service 5 seconds at shutdown, and a .local name may no longer
+// resolve by then.
 func sayGoodbye(cfg link.WorkerConfig) {
-	client := &http.Client{Timeout: 2 * time.Second, Transport: link.PinnedTransport(cfg.Pin)}
-	for _, u := range cfg.Addresses() {
-		req, _ := http.NewRequest(http.MethodPost, strings.TrimRight(u, "/")+"/worker/bye", nil)
-		req.Header.Set("Authorization", "Bearer "+cfg.Token)
-		if resp, err := client.Do(req); err == nil {
+	client := &http.Client{Timeout: 3 * time.Second, Transport: link.PinnedTransport(cfg.Pin)}
+	addrs := cfg.Addresses()
+	said := make(chan string, len(addrs))
+	failed := make(chan error, len(addrs))
+	for _, u := range addrs {
+		go func(u string) {
+			req, _ := http.NewRequest(http.MethodPost, strings.TrimRight(u, "/")+"/worker/bye", nil)
+			req.Header.Set("Authorization", "Bearer "+cfg.Token)
+			resp, err := client.Do(req)
+			if err != nil {
+				failed <- err
+				return
+			}
 			resp.Body.Close()
+			said <- u
+		}(u)
+	}
+	deadline := time.After(3500 * time.Millisecond)
+	var last error
+	for range addrs {
+		select {
+		case u := <-said:
+			fmt.Fprintf(os.Stderr, "takt worker: the system is shutting down; told the coordinator (%s)\n", u)
+			return
+		case last = <-failed:
+		case <-deadline:
+			fmt.Fprintln(os.Stderr, "takt worker: the system is shutting down; the coordinator didn't answer in time")
 			return
 		}
 	}
+	fmt.Fprintf(os.Stderr, "takt worker: the system is shutting down; couldn't tell the coordinator: %v\n", last)
 }
 
 // getFromCoordinator GETs path from the first of the coordinator's addresses
