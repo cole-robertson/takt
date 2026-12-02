@@ -39,7 +39,8 @@ type SubmitInput struct {
 }
 
 type WaitInput struct {
-	JobID string `json:"job_id" jsonschema:"Job ID returned by submit"`
+	JobID          string `json:"job_id" jsonschema:"The job_id run returned"`
+	TimeoutSeconds int    `json:"timeout_seconds,omitempty" jsonschema:"How long to wait before answering that the job still runs (default 540, at most 1500); then call wait again"`
 }
 
 type LogsInput struct {
@@ -103,7 +104,7 @@ func newServer(client *coord.Client, started *build) *mcp.Server {
 
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "run",
-		Description: "Queue a command; Takt places it wherever there is room by what it needs, never on a named machine. Linux jobs run in the project's own container (its devcontainer or Dockerfile); darwin and xcode jobs run in a fresh macOS VM. Give job to run a job named in the project's takt.yml instead of a command. Leave features empty by default. Use here only for this machine's running services or attached devices. For special needs, check the capabilities tool first: a job no machine can ever run is refused with the reason. Returns immediately with the final result if it finishes within 10s, otherwise returns job_id and state. " + queueNeverVetoes,
+		Description: "Queue a command; Takt places it wherever there is room by what it needs, never on a named machine. Linux jobs run in the project's own container (its devcontainer or Dockerfile); darwin and xcode jobs run in a fresh macOS VM. Give job to run a job named in the project's takt.yml instead of a command. Leave features empty by default. Use here only for this machine's running services or attached devices. For special needs, check the capabilities tool first: a job no machine can ever run is refused with the reason. Answers with the result if the job ends within 10s, otherwise with its job_id and state: nothing tells you when it finishes, so call wait with the job_id for the result. " + queueNeverVetoes,
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in SubmitInput) (*mcp.CallToolResult, any, error) {
 		requester := "MCP"
 		if req != nil && req.Session != nil {
@@ -148,21 +149,12 @@ func newServer(client *coord.Client, started *build) *mcp.Server {
 
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "wait",
-		Description: "Block until a submitted job finishes and return its exit code, machine, duration, peak RAM, and log tail. " + queueNeverVetoes,
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, in WaitInput) (*mcp.CallToolResult, any, error) {
-		j, err := client.Wait(ctx, in.JobID)
-		if err != nil {
-			return nil, nil, err
+		Description: "Wait for a job to finish and return its state, exit code, machine, what it used, and the last lines of its log. It waits up to timeout_seconds (default 540) and sends progress notifications meanwhile; a job still running then is answered with state running and its progress: call wait again. " + queueNeverVetoes,
+	}, func(ctx context.Context, req *mcp.CallToolRequest, in WaitInput) (*mcp.CallToolResult, any, error) {
+		if in.JobID == "" {
+			return nil, nil, errors.New("give job_id: the id run returned")
 		}
-		logs, _ := client.Logs(ctx, in.JobID)
-		out := map[string]any{
-			"artifacts":     deliverArtifacts(ctx, client, j),
-			"job":           j,
-			"usage_summary": j.UsageSummary(),
-			"sizing_hint":   j.SizingHint,
-			"log_tail":      tailLines(logs, 60),
-		}
-		return jsonResult(out), nil, nil
+		return waitForJob(ctx, client, req, in)
 	})
 
 	mcp.AddTool(srv, &mcp.Tool{

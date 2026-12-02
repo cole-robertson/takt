@@ -40,6 +40,12 @@ func TestMain(m *testing.M) {
 // test, whatever it has, so the checks name machines.
 func agentSession(t *testing.T) (*mcp.ClientSession, *coord.Coordinator) {
 	t.Helper()
+	return agentSessionWith(t, nil)
+}
+
+// agentSessionWith is agentSession with the MCP client's options.
+func agentSessionWith(t *testing.T, opts *mcp.ClientOptions) (*mcp.ClientSession, *coord.Coordinator) {
+	t.Helper()
 	stateDir, err := os.MkdirTemp("", "takt-mcp-")
 	if err != nil {
 		t.Fatal(err)
@@ -72,7 +78,7 @@ func agentSession(t *testing.T) (*mcp.ClientSession, *coord.Coordinator) {
 	if _, err := newServer(coord.NewClient(stateDir), nil).Connect(ctx, st, nil); err != nil {
 		t.Fatal(err)
 	}
-	cs, err := mcp.NewClient(&mcp.Implementation{Name: "test-agent", Version: "1"}, nil).Connect(ctx, ct, nil)
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "test-agent", Version: "1"}, opts).Connect(ctx, ct, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

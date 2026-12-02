@@ -30,7 +30,7 @@ takt agent -- claude      # or, inside a running session: takt protect --self
 
 ## What an agent gets
 
-- **A blocking run.** `takt run` waits for the job and exits with its code; the MCP `run` tool answers inline when the job ends within 10 seconds. Agents never poll. If the agent goes away, its job is cancelled; `--detach` jobs keep running.
+- **A blocking run.** `takt run` waits for the job and exits with its code; the MCP `run` tool answers inline when the job ends within 10 seconds, and `wait` waits up to 9 minutes a call (it says to call again while the job runs). Agents never poll. If the agent goes away, its job is cancelled; `--detach` jobs keep running.
 - **Its own changes.** Each job ships the agent's working tree as a git snapshot, uncommitted changes included, so it tests exactly what the agent just wrote. `--with ../lib` ships another local repository the same way, beside it, for an app built against a library that isn't pushed yet. Takt never touches your branches.
 - **Shared identical runs.** Two agents asking for the same command on the same snapshot, with the same features, environment and setup, share one run: the second attaches to the first while it's queued or running. Each gets the run's artifacts in its own checkout. `takt status` counts these as dedupe hits. `--no-cache` runs afresh.
 - **Groups that fail fast.** Jobs with the same `--group` are cancelled on every machine as soon as one fails:
