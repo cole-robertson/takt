@@ -138,6 +138,10 @@ func TestSuggestion(t *testing.T) {
 	if r := Reason(f, "spotifast"); !strings.Contains(r, `takt run --name "spotifast: cargo build" -- cargo build --locked`) || !strings.Contains(r, "over ssh") || !strings.Contains(r, "--feature") {
 		t.Errorf("ssh reason: %s", r)
 	}
+	f = Check(`ssh mac "cd app && xcodebuild test -scheme App"`, nil)
+	if got := Suggest(f, "app"); !strings.Contains(got, "--feature darwin -- xcodebuild test -scheme App") {
+		t.Errorf("xcodebuild needs a Mac: %s", got)
+	}
 }
 
 func TestLocalPatterns(t *testing.T) {

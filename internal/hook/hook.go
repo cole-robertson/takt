@@ -137,6 +137,14 @@ func Suggest(f *Finding, project string) string {
 	for _, e := range f.Env {
 		parts = append(parts, "--env "+shellWord(e))
 	}
+	// Apple's tools run only on macOS: without the feature, Takt could
+	// place the job on Linux, where it fails as if the code were wrong.
+	for _, w := range strings.Fields(f.Run) {
+		if w == "xcodebuild" || w == "xcrun" {
+			parts = append(parts, "--feature darwin")
+			break
+		}
+	}
 	parts = append(parts, "--", strings.TrimSuffix(strings.TrimSpace(f.Run), "&"))
 	return strings.TrimSpace(strings.Join(parts, " "))
 }
