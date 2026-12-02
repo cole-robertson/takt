@@ -75,6 +75,8 @@ func Install(o Options) (paths.System, Result, error) {
 	}
 	if !groupExists("docker") {
 		res.Notes = append(res.Notes, fmt.Sprintf("Docker isn't installed: container jobs wait for it. Once it is, run: sudo usermod -aG docker %s && sudo systemctl restart takt-worker", sys.Account))
+	} else {
+		res.Notes = append(res.Notes, ensureDockerNetfilter(o)...)
 	}
 	if p := o.person(); p != "" {
 		if err := addToGroup(p, sys.Account); err != nil {
