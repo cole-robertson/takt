@@ -1,8 +1,8 @@
 #!/bin/sh
 # The Linux system-install trial (script/trials linux-system): Takt for the
 # whole machine, in a fresh Debian VM with systemd, booted here with QEMU
-# (KVM when this container has /dev/kvm, else emulated). In the VM, as a
-# person with sudo:
+# (KVM: it fails when the job has no /dev/kvm, unless TAKT_TRIAL_TCG=1
+# allows emulation). In the VM, as a person with sudo:
 #
 #   1. a per-user install (takt setup --user), with a job
 #   2. takt setup again, for the whole machine: it moves the per-user
@@ -70,8 +70,18 @@ packages: [curl, git, docker.io, polkitd, acl]
 EOF
 printf 'instance-id: takt-trial\nlocal-hostname: trialbox\n' >"$W/meta-data"
 genisoimage -quiet -output "$W/seed.iso" -volid cidata -joliet -rock "$W/user-data" "$W/meta-data"
-accel=tcg
-[ -w /dev/kvm ] && accel=kvm
+accel=kvm
+if [ ! -w /dev/kvm ]; then
+  # The job asked for kvm (--feature kvm): without the device the VM would
+  # run emulated, many times slower, and the trial would mean little about
+  # timing. Say so and stop, unless emulation was asked for.
+  if [ "${TAKT_TRIAL_TCG:-}" != 1 ]; then
+    rec vm-accel FAIL 0 "no usable /dev/kvm in this job ($(ls -l /dev/kvm 2>&1 | tr '\n' ' ')uid $(id -u), groups $(id -G)): the VM would run emulated (TCG); TAKT_TRIAL_TCG=1 allows it"
+    exit 0
+  fi
+  accel=tcg
+fi
+rec vm-accel ok 0 "$accel"
 echo "== booting ($accel)"
 qemu-system-x86_64 -machine q35,accel=$accel -cpu max -smp 4 -m 6144 -display none -serial "file:$W/serial.log" -monitor none \
   -drive "file=$W/disk.qcow2,if=virtio" -drive "file=$W/seed.iso,if=virtio,media=cdrom" \

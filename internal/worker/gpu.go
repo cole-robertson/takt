@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -561,6 +562,27 @@ func gpuRunFor(want []string, cudaSpec bool, gpus []hostGPU, devGIDs func(paths 
 		}
 	}
 	return r
+}
+
+// kvmDevice is the KVM device a job that asks for kvm gets; tests point
+// it elsewhere.
+var kvmDevice = "/dev/kvm"
+
+// kvmRunArgs are the docker create options that hand a job asking for kvm
+// (want, its features) the device and the group that owns it, where the
+// device is there; nothing for a job that didn't ask.
+func kvmRunArgs(want []string, device string, devGIDs func(paths ...string) []int) []string {
+	if !slices.Contains(want, "kvm") {
+		return nil
+	}
+	if _, err := os.Stat(device); err != nil {
+		return nil // placed here without KVM after all: its VM says why
+	}
+	args := []string{"--device", device}
+	for _, gid := range devGIDs(device) {
+		args = append(args, "--group-add", strconv.Itoa(gid))
+	}
+	return args
 }
 
 // asksGPU says whether features name a GPU capability a container can use.
