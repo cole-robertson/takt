@@ -158,7 +158,7 @@ func LearnedNeeds(j model.Job, history map[string]model.HistoryStats) (learnedMe
 	if j.Kind == "" || len(history) == 0 {
 		return 0, 0, 0, 0
 	}
-	var p95Mem int
+	var p95Mem, failedPeak int
 	var p95AvgCores float64
 	for _, h := range history {
 		if h.Kind != j.Kind {
@@ -181,18 +181,23 @@ func LearnedNeeds(j model.Job, history map[string]model.HistoryStats) (learnedMe
 		if h.P95AvgCores > p95AvgCores {
 			p95AvgCores = h.P95AvgCores
 		}
+		if h.FailedPeakMB > failedPeak {
+			failedPeak = h.FailedPeakMB
+		}
 	}
 	baseMem := p95Mem
 	if maxMemMB > baseMem {
 		baseMem = maxMemMB
 	}
+	// A failed run raises the size when it used more than the passing
+	// runs, but may have stopped before the real work (a missing
+	// database): alone it never sizes a job below the default.
+	if failedPeak > baseMem && (baseMem > 0 || withMemMargin(failedPeak) > DefaultMemMB) {
+		baseMem = failedPeak
+		maxMemMB = failedPeak
+	}
 	if baseMem > 0 {
-		// Never shrink below observed peak + 25% margin, rounded up to nearest 512 MB (min 512 MB).
-		withMargin := int(float64(baseMem)*1.25) + 511
-		learnedMemMB = (withMargin / 512) * 512
-		if learnedMemMB < MinLearnedMemMB {
-			learnedMemMB = MinLearnedMemMB
-		}
+		learnedMemMB = withMemMargin(baseMem)
 	}
 	if p95AvgCores > 0 {
 		// Cores are a weight, not a cap: a burst above this slows neighbours
@@ -203,6 +208,12 @@ func LearnedNeeds(j model.Job, history map[string]model.HistoryStats) (learnedMe
 		}
 	}
 	return learnedMemMB, learnedCores, samples, maxMemMB
+}
+
+// withMemMargin is a measured peak as a size: never below the peak plus
+// 25%, rounded up to 512 MB, at least MinLearnedMemMB.
+func withMemMargin(peakMB int) int {
+	return max(((int(float64(peakMB)*1.25)+511)/512)*512, MinLearnedMemMB)
 }
 
 // EffectiveNeeds returns the admission sizing for j:

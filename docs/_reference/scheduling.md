@@ -89,7 +89,7 @@ The effective request then follows these rules:
 | less than its measured peak | the peak | the reservation |
 | about what it uses | what it asked | what it asked |
 
-So an over-ask no longer strands free memory, and the job still keeps its own limit as a safety margin. When a job asks at least twice its peak over at least three runs, Takt tells the agent: *this job peaked at 2.8G over the last 5 runs; ask --mem 4G (or omit --mem to auto-size)*. A memory-cap kill is recorded too, so the next estimate starts above it.
+So an over-ask no longer strands free memory, and the job still keeps its own limit as a safety margin. When a job asks at least twice its peak over at least three runs, Takt tells the agent: *this job peaked at 2.8G over the last 5 runs; ask --mem 4G (or omit --mem to auto-size)*. A memory-cap kill is recorded too, so the next estimate starts above it. Only passing runs and memory-cap kills set the learned size. A failed run may have stopped before its real work (a missing database), so its peak can only raise the size above what passing runs used, and alone it never sizes a job below the 2 GB default; a run that failed within 10 seconds, or for an infrastructure reason, counts for nothing.
 
 Cores work the same way, with one more rule: since CPU is a weight, a job that uses more cores than it asks is reserved at what it really uses, so the machine isn't overcommitted unseen.
 

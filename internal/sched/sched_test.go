@@ -188,6 +188,29 @@ func TestRefusalNamesRealCheck(t *testing.T) {
 	}
 }
 
+// A failed run's peak raises the size above what passing runs used, but
+// alone it never sizes a job below the default: the run that died early
+// at 1.1G must not cap the next one at 1.5G.
+func TestFailedRunsOnlyRaiseTheSize(t *testing.T) {
+	job := model.Job{Project: "app", Kind: "system tests"}
+	hist := func(h model.HistoryStats) map[string]model.HistoryStats {
+		h.Project, h.Kind, h.Machine = "app", "system tests", "box"
+		return map[string]model.HistoryStats{"system tests\x00box": h}
+	}
+	if n := EffectiveNeeds(job, hist(model.HistoryStats{FailedPeakMB: 1100})); n.MemMB != DefaultMemMB {
+		t.Errorf("only a small failed run: %dMB, want the default %d", n.MemMB, DefaultMemMB)
+	}
+	if n := EffectiveNeeds(job, hist(model.HistoryStats{FailedPeakMB: 6000})); n.MemMB != 7680 {
+		t.Errorf("only a big failed run: %dMB, want 7680", n.MemMB)
+	}
+	if n := EffectiveNeeds(job, hist(model.HistoryStats{SizeRuns: 3, PeakMemMB: 1000, P95MemMB: 1000, FailedPeakMB: 3000})); n.MemMB != 4096 {
+		t.Errorf("a failure above the passing runs: %dMB, want 4096", n.MemMB)
+	}
+	if n := EffectiveNeeds(job, hist(model.HistoryStats{SizeRuns: 3, PeakMemMB: 3000, P95MemMB: 3000, FailedPeakMB: 500})); n.MemMB != 4096 {
+		t.Errorf("a failure below the passing runs: %dMB, want 4096", n.MemMB)
+	}
+}
+
 func TestLearnedSizingAndOverAskHint(t *testing.T) {
 	hist := map[string]model.HistoryStats{
 		"unit\x00flow": {

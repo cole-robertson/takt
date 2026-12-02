@@ -440,18 +440,20 @@ func (s *Store) RecordRun(r Run) error {
 	return err
 }
 
-// TeachesSizing says whether a run's peak memory and cores should size later
-// runs of its kind: passing runs, memory-cap kills, and failures that ran at
-// least 10 seconds. A run that failed sooner (a typo, a missing file) or for
-// an infrastructure reason never got to the real work.
-func TeachesSizing(outcome string, durationSec float64) bool {
-	switch outcome {
-	case "done", "oom":
-		return true
-	case "failed":
-		return durationSec >= 10
-	}
-	return false
+// TeachesSizing says whether a run's peak memory and cores size later runs
+// of its kind: passing runs and memory-cap kills. A failed run may have
+// stopped before the real work (a missing database, a typo), so what it
+// used says nothing of what a passing run needs; it can only raise the
+// size (FailedRaisesSize), never set it.
+func TeachesSizing(outcome string) bool {
+	return outcome == "done" || outcome == "oom"
+}
+
+// FailedRaisesSize says whether a failed run's peak memory may raise the
+// size of later runs: one that ran at least 10 seconds. One that failed
+// sooner, or for an infrastructure reason, never got to the real work.
+func FailedRaisesSize(outcome string, durationSec float64) bool {
+	return outcome == "failed" && durationSec >= 10
 }
 
 // MaxSaneCores drops core measurements no machine could produce (a run once
@@ -474,6 +476,7 @@ func (s *Store) LoadHistoryStats() (map[string]model.HistoryStats, error) {
 		cores                  []float64
 		peakMem, sidecarPeak   int
 		pass, infra, sized     int
+		failedPeak             int
 	}
 	buckets := map[string]*bucket{}
 	for rows.Next() {
@@ -498,7 +501,10 @@ func (s *Store) LoadHistoryStats() (map[string]model.HistoryStats, error) {
 		} else if outcome == "infra" || outcome == "oom" {
 			b.infra++
 		}
-		if TeachesSizing(outcome, dur) {
+		if FailedRaisesSize(outcome, dur) && peak > b.failedPeak {
+			b.failedPeak = peak
+		}
+		if TeachesSizing(outcome) {
 			b.sized++
 			if peak > 0 {
 				b.mems = append(b.mems, float64(peak))
@@ -539,6 +545,7 @@ func (s *Store) LoadHistoryStats() (map[string]model.HistoryStats, error) {
 			PeakMemMB:     b.peakMem,
 			P95MemMB:      int(percentile(b.mems, 0.95)),
 			SidecarPeakMB: b.sidecarPeak,
+			FailedPeakMB:  b.failedPeak,
 			P95AvgCores:   percentile(b.cores, 0.95),
 			PassCount:     b.pass,
 			InfraFails:    b.infra,

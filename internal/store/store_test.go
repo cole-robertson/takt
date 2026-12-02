@@ -58,8 +58,31 @@ func TestEarlyFailuresDontTeachSizing(t *testing.T) {
 	_ = s.RecordRun(Run{Project: "spotifast", Kind: "full checks", Machine: "workstation", DurationSec: 600, PeakMemMB: 14336, Outcome: "oom", At: now})
 	_ = s.RecordRun(Run{Project: "spotifast", Kind: "full checks", Machine: "workstation", DurationSec: 300, PeakMemMB: 9000, AvgCores: 6, PeakCores: 8, Outcome: "failed", At: now})
 	stats, _ = s.LoadHistoryStats()
-	if h := stats[HistoryKey("full checks", "workstation")]; h.SizeRuns != 2 || h.PeakMemMB != 14336 {
-		t.Fatalf("real runs not counted: %+v", h)
+	if h := stats[HistoryKey("full checks", "workstation")]; h.SizeRuns != 1 || h.PeakMemMB != 14336 || h.FailedPeakMB != 9000 || h.P95AvgCores != 0 {
+		t.Fatalf("a cap kill sizes, a failed run only offers its peak: %+v", h)
+	}
+}
+
+// A run that failed after a while (a test suite that died at a missing
+// database) may have stopped before the real work: it never sizes the
+// next run by itself, it only keeps the highest peak a failure reached.
+func TestFailedRunsDontSetTheSize(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "takt.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	now := time.Now()
+	_ = s.RecordRun(Run{Project: "app", Kind: "system tests", Machine: "box", DurationSec: 45, PeakMemMB: 1100, AvgCores: 1, Outcome: "failed", At: now})
+	stats, _ := s.LoadHistoryStats()
+	h := stats[HistoryKey("system tests", "box")]
+	if h.SizeRuns != 0 || h.PeakMemMB != 0 || h.P95MemMB != 0 || h.P95AvgCores != 0 || h.FailedPeakMB != 1100 {
+		t.Fatalf("a failed run sized the job: %+v", h)
+	}
+	_ = s.RecordRun(Run{Project: "app", Kind: "system tests", Machine: "box", DurationSec: 300, PeakMemMB: 2600, AvgCores: 3, Outcome: "done", At: now})
+	stats, _ = s.LoadHistoryStats()
+	if h := stats[HistoryKey("system tests", "box")]; h.SizeRuns != 1 || h.PeakMemMB != 2600 || h.P95AvgCores != 3 {
+		t.Fatalf("a passing run sizes it: %+v", h)
 	}
 }
 
