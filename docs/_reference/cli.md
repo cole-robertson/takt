@@ -26,6 +26,8 @@ takt capabilities [--json]     # what jobs can ask for, and where it runs
 
 If the agent that ran `takt run` goes away, its job is cancelled; a `--detach` job keeps running on its own. If the coordinator can't be reached at all, `takt run` runs the command here under a memory cap and says so. A coordinator that answers never makes it run here: when it refuses the job, or runs another version of Takt that doesn't understand the request (version skew, such as `unknown field`), `takt run` exits with that reason, both versions, and nothing run.
 
+Inside a Takt job (the worker sets `TAKT_JOB_ID` in every job), `takt run` runs its command in that job, under its limits, and says so on stderr, instead of queueing a job of its own: a project's `bin/ci` that sends its steps to Takt can itself run as a Takt job. It does so only when the request asks for nothing that job may lack: a `--feature` (`darwin`, `windows`, `cuda`, `browser` and the rest), `--gpu-mem`, `--with`, `--artifact`, `--here`, `--machine` or `--detach` submits a job of its own, as outside a job. Takt puts no `takt` in container or VM jobs, so this applies where `takt` is on the job's path: `--here` jobs and jobs of a project without an image (both run in place on a machine with Takt), and images that install Takt.
+
 | Flag | Default | Meaning |
 | :--- | :--- | :--- |
 | `--name` | the command | The job's name, for history, sizing and the dashboard. |
