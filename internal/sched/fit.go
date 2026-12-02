@@ -142,6 +142,8 @@ func refuseStatic(m model.Machine, j model.Job, n model.Needs, now time.Time) Re
 		return Refusal{State: "asleep since " + m.AsleepSince.Local().Format("15:04") + "; Takt wakes it when work needs it", Busy: true}
 	case WaitsForVMs(m) && !j.Here:
 		return Refusal{State: "a stock Mac; it runs jobs once macOS jobs run in Tart VMs"}
+	case m.Off():
+		return Refusal{State: OffState(m, now)}
 	case !m.Online:
 		return Refusal{State: "offline"}
 	}

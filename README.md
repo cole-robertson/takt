@@ -6,14 +6,22 @@
   </picture>
 </p>
 
-The agent-native job scheduler for your software factory. Your coding agents hand it builds and tests; it runs them on the right machine of yours, at the right time, and tells them when they're done.
+**The job scheduler for coding agents, across every computer you own.**
 
-One static Go binary and SQLite state. Every job runs in the project's own container or a fresh macOS VM, on the machine with the most room. Takt caps its memory, cancels doomed siblings across machines, joins identical runs, and tells the agent when it's done.
+You start an agent. It starts subagents. Each runs a build or a test suite, all at once, and your machine runs out of memory while the Mac mini in the next room sits idle. Takt fixes both: agents hand it their jobs, and it runs each one in a container or VM on whichever of your machines has room, without ever taking down the one you are using.
 
-- Documentation: [takt.now](https://takt.now) (source in `docs/`)
-- Design: [DESIGN.md](DESIGN.md)
-- Prior art: [research/prior-art.md](research/prior-art.md)
-- License: AGPL-3.0 (Copyright Carmine Paolino)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/images/dashboard-dark.webp">
+  <img alt="The Takt dashboard: machines with live stats, reserved cores and memory, running jobs by priority, and the queue (example data)" src="docs/assets/images/dashboard-light.webp">
+</picture>
+
+- **Protects your machine.** Memory caps, cgroup slices that shield agent sessions, admission on measured free memory and pressure.
+- **Uses all your machines.** Linux, macOS and Windows join with one line. Jobs spread to the machine with the most room.
+- **Every OS, nothing installed.** Jobs run in the project's container, a fresh macOS VM or a fresh Windows 11 VM. On a Windows machine, Linux containers run in WSL2.
+- **Sleeps and wakes machines.** Idle machines sleep; Wake-on-LAN brings them back for work.
+- **Interactive mode.** Keep using a machine while it runs jobs at the lowest priority.
+- **Learns job sizes.** Leave out `--mem` and Takt sizes from history; over-ask and it tells the agent what the job really uses. A job that hits its cap runs again with more.
+- **Agent-native.** A CLI that blocks until the job ends, and an MCP server.
 
 ## Install
 
@@ -21,28 +29,21 @@ One static Go binary and SQLite state. Every job runs in the project's own conta
 curl -fsSL https://takt.now/install | sh
 ```
 
-Run it on each machine. The first one starts your fleet (it runs the coordinator); the next ones find it on the network or your tailnet and join once you approve the code they show (`takt approve <code>`, or the dashboard). Headless boxes join with the line or code `takt join-command` prints.
+Run it on each machine. The first starts your fleet; the next ones find it on your network or tailnet and join once you approve the code they show (`takt approve <code>`, or the dashboard).
 
-Workers dial out to the coordinator over TLS; Takt uses no SSH and workers open no ports.
-
-## Run jobs
+## Run
 
 ```sh
-takt run --name "myapp: tests" -- bin/test
+takt run --name "webapp: tests" -- bin/rails test
+takt run --name "ios: tests" --feature xcode -- xcodebuild test
 ```
 
-The job runs in the project's own container (its `.devcontainer/` or `Dockerfile`) on whichever machine fits. Never name a machine: describe what the job needs (`--feature darwin`, `--feature cuda`, `--feature vaapi`) and Takt places it. Add `--here` only when the job needs this machine's running services (a dev server, the local database, a browser against the local app) or an attached device: it runs in your checkout on this machine while the others idle.
+Say what a job needs, never which machine. Name recurring jobs in an optional [`takt.yml`](https://takt.now/takt-yml/).
 
-No config is needed. To name the jobs a project runs again and again, add an optional [`takt.yml`](https://takt.now/takt-yml/):
+## Learn more
 
-```yaml
-jobs:
-  test: { run: bin/rails test, mem: 6G }
-  ios:  { run: xcodebuild test, runs-on: darwin }
-```
+[takt.now](https://takt.now): [install](https://takt.now/install/), [your first job](https://takt.now/first-job/), [add machines](https://takt.now/add-machines/), [run Takt safely](https://takt.now/safety/), [how scheduling works](https://takt.now/scheduling/), [FAQ](https://takt.now/faq/). Design notes: [DESIGN.md](DESIGN.md).
 
-Then `takt run test` runs it; `takt run -- <command>` still runs anything.
+Build from source and release steps: [CONTRIBUTING.md](CONTRIBUTING.md).
 
-## Build from source
-
-See [CONTRIBUTING.md](CONTRIBUTING.md), which also has the release steps.
+AGPL-3.0. Copyright Carmine Paolino.

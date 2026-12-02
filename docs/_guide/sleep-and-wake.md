@@ -1,0 +1,43 @@
+---
+layout: default
+title: Sleep and wake machines
+nav_order: 5
+description: Let idle machines sleep and wake them with Wake-on-LAN for work, keep using a machine while it builds, or take it out of use.
+---
+
+# Sleep and wake machines
+
+## Auto-sleep
+
+```sh
+takt machine set build-box --auto-sleep on
+takt sleep build-box
+takt wake build-box
+```
+
+With auto-sleep on, a machine sleeps after 30 minutes without jobs, when nothing queued could run on it. When queued work has no room on an awake machine without overcommitting it, the coordinator sends a Wake-on-LAN packet and holds the job for that machine for up to 3 minutes. Packets don't cross routers, so another awake machine on the same network sends them. A machine that doesn't come back after 3 tries is marked **won't wake**, and jobs only it can run wait until it connects again. Wake-on-LAN on laptops that use Modern Standby isn't verified yet.
+
+Takt reads each machine's power settings and never changes them. When a machine can't be woken or can't suspend, the dashboard says why and shows the exact fix to copy. Takt never sleeps the coordinator's machine or a machine running jobs, and doesn't sleep Windows machines or cloud VMs.
+
+## Interactive mode
+
+```sh
+takt machine set laptop --interactive on
+```
+
+For a machine someone is using. Takt keeps 2 cores (1 on a machine with 4 or fewer) and 4 GB of memory free for the person, stops overcommitting its CPU sooner, and runs its jobs at the lowest CPU and IO priority. It takes effect at once, for running jobs too. It's on by default on laptops.
+
+On Linux, container jobs yield too after a one-time setup that `takt status` prints:
+
+```sh
+sudo takt machine setup-interactive --user $USER
+```
+
+## Take a machine out of use
+
+```sh
+takt machine set laptop --jobs off
+takt machine set laptop --jobs on
+```
+
+Or turn **Run jobs here** off in its ⋯ menu on the dashboard. Its running jobs go back to the queue under the same id, uncounted as failures, and run elsewhere. Takt runs nothing on a stopped machine and doesn't sleep or wake it until someone uses it again.

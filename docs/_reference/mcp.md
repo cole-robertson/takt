@@ -1,0 +1,29 @@
+---
+layout: default
+title: MCP
+nav_order: 2
+description: The tools Takt's MCP server gives coding agents.
+---
+
+# MCP
+
+`takt mcp` runs Takt's MCP server on stdio. Add it to your agent:
+
+```sh
+claude mcp add takt -- ~/.local/bin/takt mcp
+codex mcp add takt -- ~/.local/bin/takt mcp
+```
+
+Every tool that runs work says: *Takt queues work across your machines; it never vetoes a task.*
+
+| Tool | What it does |
+| :--- | :--- |
+| `run` | Queue a job: `command`, or `job` (a job named in `takt.yml`), with the flags above as fields. Answers inline when the job ends within 10 seconds, else returns its `job_id`. |
+| `wait` | Block until a job ends: exit code, machine, duration, peak memory, the last lines of its log. |
+| `status` | Machines, running and queued jobs with why each waits, latency, and wasted machine-hours. |
+| `logs`, `cancel` | A job's log; cancel a job or a whole group. |
+| `capabilities` | What the fleet can run now, what a setting would allow, and what only a person can change. |
+| `machine_setting` | Turn a machine's Windows VMs, macOS VMs or Linux VM on or off. |
+| `sleep`, `wake` | Sleep or wake a machine. |
+| `protect` | Protect the calling session. |
+

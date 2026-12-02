@@ -317,12 +317,18 @@ func overcommits(m model.Machine, u Usage, cores int) bool {
 func isLocal(m model.Machine) bool { return m.Coordinator }
 
 // WakeableForWork says whether m is asleep (or dozed off after a network
-// wake) and Takt may wake it for work by itself: auto-sleep is on, it can
+// wake, or turned off: Wake-on-LAN may power it on if its firmware allows)
+// and Takt may wake it for work by itself: auto-sleep is on, it can
 // be woken and put back to sleep, nobody paused it, and it hasn't missed
 // model.MaxWakeTries wakes in a row.
 func WakeableForWork(m model.Machine) bool {
 	asleep := m.Asleep() || (!m.Online && !m.WaitingForLogin())
 	return asleep && m.AutoSleep && m.Power.Ready() && !m.Paused() && !m.WontWake()
+}
+
+// OffState words a machine whose system shut down: "off since 14:05".
+func OffState(m model.Machine, now time.Time) string {
+	return "off since " + SinceClock(m.ShutDownAt, now)
 }
 
 // awakeAs is m as it will be once woken: online, idle, with no stale live readings.

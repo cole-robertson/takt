@@ -19,6 +19,10 @@ func TestMachineStates(t *testing.T) {
 		{Machine{FileVault: true, ShutDownAt: now}, StateWaitingLogin},
 		// A system service needs the disk unlocked, not a login.
 		{Machine{FileVault: true, SystemService: true, ShutDownAt: now}, StateWaitingUnlock},
+		// Its worker said the system was shutting down: off, not asleep.
+		{Machine{ShutDownAt: now}, StateOff},
+		{Machine{ShutDownAt: now, AutoSleep: true}, StateOff},
+		{Machine{Online: true, ShutDownAt: now}, StateReady}, // back: never off while online
 		{Machine{}, StateOffline},
 		{Machine{Online: true, PausedSince: now}, StateMachineStopped},
 		{Machine{PausedSince: now}, StateOffline}, // offline says more than paused

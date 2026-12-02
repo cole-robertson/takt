@@ -1,49 +1,56 @@
 ---
 layout: default
 title: FAQ
-nav_order: 3
-description: Common questions about Nomad, Docker, Windows, security, and architecture choices.
+nav_order: 5
+description: Nomad, Docker, Windows, security, licensing and other common questions.
 ---
 
-# Frequently asked questions
+# FAQ
 
-## Why the name?
+## Why not HashiCorp Nomad?
 
-*Takt* is German for beat, measure, or cycle (from Latin *tactus*, touch), and in lean manufacturing **takt time** is the pace a line must run at to meet demand. See the full etymology in [Why it is called Takt]({{ '/why-takt/#why-it-is-called-takt' | relative_url }}).
+Nomad and Takt have a similar shape: a coordinator, a worker on each machine, containers and VMs, placement by constraints. Nomad is the more mature system, with highly available servers, ACLs and years of production use. Takt is built for a different fleet: the computers people and their agents already work on, not servers set aside for jobs.
 
-## Why not just use HashiCorp Nomad?
+- **Placement on real use.** Nomad places by declared asks. Agents over-ask, so a fleet scheduled by asks sits idle. Takt learns each job's real size and books that.
+- **Sessions come first.** Every job runs inside a hard limit, so it can't take the memory your session needs; on Linux, sessions also get a guaranteed floor and jobs are stopped first under pressure. Nomad assumes the machine is its own.
+- **Machines that sleep.** Takt sleeps idle machines and wakes them for work. To Nomad, a sleeping machine is a lost node.
+- **Macs and Windows.** Takt runs macOS jobs in fresh Tart VMs and Windows jobs in fresh Windows 11 VMs that it builds itself.
+- **Agent semantics.** Shipping uncommitted changes, MCP, groups that fail fast, supersede keys and in-flight deduplication are built in.
+- **Licence.** Nomad moved to the Business Source License in 2023. Takt is AGPL-3.0.
 
-Takt and Nomad now have a similar shape: a coordinator, a worker on every machine that dials in, containers and VMs, and placement by what a job needs. Nomad is the more mature system, with highly available servers, ACLs, a web UI and years of production use. Takt is built for a different fleet: the laptops, workstations and Macs your agents already work on, rather than servers set aside for jobs.
+## What does the AGPL mean for me?
 
-1. **Placement on real use.** Nomad places jobs by the resources they ask for. Agents ask for far more than they use, so a fleet scheduled by asks sits mostly idle. Takt learns each kind of job's real CPU and peak memory, places on what machines are actually using, and runs a job that asks for more than any machine has with the most one can give.
-2. **Sessions come first.** On a machine where people and agents work, Takt runs agent sessions in a protected systemd slice and every job in its own capped scope in a slice that is reclaimed first, so memory pressure stops a job, never a session. Nomad caps each task, but it assumes the machine belongs to it.
-3. **Machines that sleep.** Takt puts idle machines to sleep, wakes them with Wake-on-LAN when queued work needs them, and shows them as asleep rather than offline. To Nomad, a sleeping machine is a lost node.
-4. **Macs.** Takt runs every macOS job in a fresh Tart VM and Linux containers in a Linux VM it starts on demand, on a stock Mac with FileVault on. Nomad has no Tart driver.
-5. **Agent semantics.** Nomad does not know about coding agents, MCP, shipping your uncommitted changes, in-flight job deduplication, `supersede_key`, cross-machine `group_id` fail-fast, or per-project devcontainer images.
-6. **Licensing.** In August 2023 HashiCorp moved Nomad from MPL 2.0 to the Business Source License 1.1, which restricts competing offerings. Takt is licensed under the AGPL-3.0.
+Running Takt on your machines, for any work, private or commercial, asks nothing of you. The AGPL-3.0 matters when you pass Takt on, or let others use a modified Takt over a network: then they get its source, your changes included, under the same licence.
 
-## Does Takt use Docker?
+## Does every job run in Docker?
 
-Yes, always: most projects already have a Dockerfile or a devcontainer, so Takt runs each job in that image instead of asking every machine to install the project's tools. A Mac takes Linux jobs in a Linux VM of its own, and Mac builds that need macOS or Xcode in a fresh macOS VM. The one exception is `--here`, for jobs that need this machine's own running services or devices: it runs in the checkout as it is, in a systemd scope capped at the job's memory. See the [`takt.yml` reference](/takt-yml/).
+Linux jobs run in the project's own image (its devcontainer or Dockerfile), so no machine needs the project's tools. macOS and Windows jobs run in VMs. The exception is `--here`, for jobs that need one machine's running services or attached devices: it runs in your checkout under a memory cap.
 
-## What about Windows?
+## Can I run Linux jobs on a Windows machine?
 
-Windows-native jobs (`--feature windows`) run in a fresh Windows 11 VM per job on Linux KVM hosts, the way macOS jobs run in Tart VMs, each on a Takt worker of its own inside the VM. One host builds the Windows 11 Pro image from Microsoft's download servers and the others pull it from the coordinator. A Windows machine can join too and runs them natively, faster than a VM boots; Takt prefers it when it's online. Cross-compiling in a Linux image (for example with `cargo-xwin`) still works and needs no VM. See [Machines](/machines/#windows).
+Yes: turn on its Linux VM (`takt machine set <machine> --linux-vm on`) and it runs container jobs in a WSL2 distro of Takt's own, alongside its Windows jobs. It's tested on real hardware. Takt never touches your own distros or your `.wslconfig`.
 
-The coordinator and workers run on Linux and macOS.
+## Where does the coordinator run?
 
-## How does Takt handle security?
+On Linux, macOS or Windows. Workers run on all three.
 
-- A machine joins with a one-time token from `takt join-command`. Its installer is downloaded from the coordinator over TLS pinned to the coordinator's key.
-- Workers dial out to the coordinator over that pinned TLS connection and open no ports. Takt uses no SSH and no SSH keys.
-- `takt remove` revokes a machine's token; the worker uninstalls itself when it next connects.
-- On the coordinator's machine the CLI and MCP reach it through a `0600` Unix socket (`coord.sock` in Takt's state directory). On other joined machines they use HTTPS on the workers' port, with the worker's token and the pinned key; an unknown or revoked token is refused.
-- Secrets are sealed to the one worker that runs the job. See [Code shipping and secrets](/code-and-secrets/).
+## How is it secured?
+
+- A machine joins with a code you approve, or with a one-time token from `takt join` or `takt join-command`, and pins the coordinator's TLS key.
+- Workers dial out over that pinned connection and open no ports. Takt needs no SSH; `takt join` uses yours if you have it, and a tunnel's key can only forward one port.
+- By default Takt runs as an account of its own, `takt`, so jobs don't run as you.
+- Secrets are sealed to the one worker running the job. The coordinator only sees ciphertext.
+
+Only join machines and run projects you trust. The details: [Run Takt safely](/safety/).
+
+## Does it need anyone logged in?
+
+No, on Linux and Windows: by default Takt runs as a machine-level service that starts at boot. A Mac runs macOS VMs only from a login, so there Takt installs for you and starts at your login; `--whole-machine` starts it at boot, for Linux container jobs only. `--user` installs it for you alone, and then it starts once you log in (on Linux, at boot through lingering).
+
+## Does Takt replace CI or a merge queue?
+
+No. It is the execution layer underneath. A merge queue runs batches at `P0` in a `--group`, so one failure cancels the rest; agents submit their own checks at `P1`. Takt never touches your branches or GitHub.
 
 ## Why Go and SQLite?
 
-Go builds one static binary (`CGO_ENABLED=0`) for every OS and architecture from one machine, and has an official MCP SDK. Pure-Go SQLite (`modernc.org/sqlite`) means no database server to install or run.
-
-## Does Takt replace a merge queue?
-
-No. Takt is the execution layer beneath your landing queue or CI scripts. Your merge queue submits batches to Takt at `P0` priority with `group_id` and `fail_fast: true`, while coding agents submit their own checks at `P1`.
+Go builds one static binary for every OS and architecture. Pure-Go SQLite means no database server to run.

@@ -223,15 +223,25 @@ func machineRoute(m model.Machine, j model.Job) (available *CapabilityMachine, r
 		state = "not used for jobs"
 		r.Command = joinCmd("takt machine set "+label+" --jobs on (or the dashboard's ⋯ menu → Run jobs here)", r.Command)
 		r.AskUser = true
-	case model.StateAsleep, model.StateOffline:
+	case model.StateAsleep, model.StateOffline, model.StateOff:
+		off := m.Off()
 		if sched.WakeableForWork(m) {
 			if r.Reason == "" {
+				if off {
+					return &CapabilityMachine{Machine: label, State: "off, Takt tries Wake-on-LAN (it may turn it on if its firmware allows)"}, nil
+				}
 				return &CapabilityMachine{Machine: label, State: "asleep, Takt wakes it"}, nil
 			}
 			break
 		}
 		if m.WontWake() {
 			state = m.WontWakeWhy() + ": turn it on by hand"
+			r.AskUser = true
+		} else if off {
+			state = "off: turn it on"
+			if m.Power != nil && m.Power.Wakeable {
+				state = "off: turn it on (takt wake may, if its firmware allows Wake-on-LAN from off)"
+			}
 			r.AskUser = true
 		} else if m.Asleep() {
 			state = "asleep"

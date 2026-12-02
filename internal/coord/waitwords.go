@@ -228,7 +228,7 @@ func refusalWords(j model.Job, n model.Needs, machines []model.MachineStatus, us
 }
 
 // shortState is a machine's refusal in a word or two: "full", "asleep",
-// "stopped".
+// "off", "stopped".
 func shortState(r sched.Refusal) string {
 	s := r.State
 	switch {
@@ -240,6 +240,8 @@ func shortState(r sched.Refusal) string {
 		return "stopped"
 	case s == "offline":
 		return "offline"
+	case strings.HasPrefix(s, "off since"):
+		return "off"
 	case strings.HasPrefix(s, "has room"):
 		return "starting"
 	case strings.HasPrefix(s, "already tried"):

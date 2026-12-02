@@ -1,10 +1,15 @@
-- title: Guide
-  url: /why-takt/
+- title: Docs
+  url: /overview/
   collections:
+    - start
     - guide
 - title: Reference
-  url: /cli-and-mcp/
+  url: /cli/
   collections:
     - reference
+- title: Changelog
+  url: /changelog/
+- title: Get involved
+  url: /get-involved/
 - title: Blog
   url: https://paolino.me

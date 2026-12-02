@@ -1356,15 +1356,19 @@ document.addEventListener('click', async (e) => {
 // the box, which opens the card with the fix. The coordinator's own machine
 // never sleeps, so it has neither.
 function machineCtls(m) {
-  const { asleep } = machineState(m);
+  const { asleep, off } = machineState(m);
   let sleep = '';
   if (!m.coordinator) {
     const auto = !m.sleep_why_not ? autoBtn(m) : '';
-    if (asleep && (m.wake_failures || 0) >= 3) {
+    if ((asleep || off) && (m.wake_failures || 0) >= 3) {
       // Takt gave up waking it: a Wake button that can't work only misleads.
       sleep = auto;
     } else if (asleep) {
       sleep = `<button class="wake-btn" type="button" data-wake="${esc(m.name)}" title="Wake it now with a magic packet">Wake</button>${auto}`;
+    } else if (off && m.power && m.power.wakeable && m.power.mac) {
+      // Shut down, not asleep: a magic packet turns it on only if its
+      // firmware wakes from off.
+      sleep = `<button class="wake-btn" type="button" data-wake="${esc(m.name)}" title="It was shut down. Wake-on-LAN may turn it on if its firmware allows">Wake</button>${auto}`;
     } else if (!m.sleep_why_not) {
       sleep = auto;
     } else if (m.online) {
@@ -2294,16 +2298,19 @@ function applyHighlight() {
 });
 
 // A machine's state as the dashboard shows it: the dot's colour and, when it
-// is not online, since when it is offline or waiting for login.
+// is not online, since when it is offline, off (its system shut down) or
+// waiting for login.
 function machineState(m) {
   const offAt = !m.online ? fmtHHMM(m.offline_since) : '';
-  const waitLogin = !m.online && m.filevault && m.shut_down_at && !m.shut_down_at.startsWith('0001');
+  const shutDown = !m.online && !!m.shut_down_at && !m.shut_down_at.startsWith('0001');
+  const waitLogin = shutDown && !!m.filevault;
   const asleep = m.asleep_since && !m.asleep_since.startsWith('0001');
-  const offLabel = !m.online && !asleep ? (waitLogin ? `waiting for ${m.system_service ? 'disk unlock' : 'login'} since ${fmtHHMM(m.shut_down_at)}` : (offAt ? `offline since ${offAt}` : 'offline')) : '';
+  const off = shutDown && !waitLogin && !asleep;
+  const offLabel = !m.online && !asleep ? (waitLogin ? `waiting for ${m.system_service ? 'disk unlock' : 'login'} since ${fmtHHMM(m.shut_down_at)}` : off ? `off since ${fmtHHMM(m.shut_down_at)}` : (offAt ? `offline since ${offAt}` : 'offline')) : '';
   const paused = !!(m.paused_since && !m.paused_since.startsWith('0001'));
   const st = m.state || (m.online ? (paused ? 'stopped' : 'ready') : 'offline');
   const dotClass = st === 'ready' ? '' : (st === 'getting ready' || st === 'needs setup') ? 'warn' : st === 'asleep' ? 'asleep' : st === 'stopped' ? 'paused' : waitLogin ? 'warn' : 'offline';
-  return { offLabel, st, dotClass, waitLogin, asleep, paused };
+  return { offLabel, st, dotClass, waitLogin, asleep, off, paused };
 }
 
 // Compact view: one row per online machine (its controls, reservation bars

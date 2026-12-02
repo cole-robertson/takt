@@ -272,6 +272,9 @@ func (c *Coordinator) Wake(ctx context.Context, name string) (time.Duration, err
 		}
 	}
 	c.noteWakeFailed(name)
+	if m.Off() {
+		return 0, fmt.Errorf("%s didn't come back within %s after the wake packet (it was shut down: its firmware may not wake from off, so turn it on by hand)", name, WakeTimeout)
+	}
 	return 0, fmt.Errorf("%s didn't come back within %s after the wake packet", name, WakeTimeout)
 }
 
@@ -346,6 +349,8 @@ func (c *Coordinator) powerTickLocked(machines []model.Machine, running, unplace
 	// Wake: a queued job no awake machine took this tick, that an asleep one could run.
 	// An auto-sleep machine that dropped off on its own (a Mac that went back
 	// to sleep after a network wake) counts too: it is most likely asleep.
+	// So does one that was shut down: Wake-on-LAN may turn it on if its
+	// firmware allows, and after model.MaxWakeTries misses Takt stops trying.
 	for _, m := range machines {
 		dozed := !m.Online && m.AutoSleep && !m.WaitingForLogin()
 		if !(m.Asleep() || dozed) || m.Power == nil || !m.Power.Wakeable || m.Paused() || m.WontWake() {

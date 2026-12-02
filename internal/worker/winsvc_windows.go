@@ -36,6 +36,11 @@ func runService(args []string) int {
 
 type serviceHandler struct{ args []string }
 
+// worker says whether the service runs the worker, not the coordinator.
+func (h *serviceHandler) worker() bool {
+	return !(len(h.args) == 1 && h.args[0] == "coordinator")
+}
+
 func (h *serviceHandler) Execute(_ []string, req <-chan svc.ChangeRequest, status chan<- svc.Status) (bool, uint32) {
 	status <- svc.Status{State: svc.StartPending}
 	stop := make(chan struct{})
@@ -51,6 +56,16 @@ func (h *serviceHandler) Execute(_ []string, req <-chan svc.ChangeRequest, statu
 				status <- c.CurrentStatus
 			case svc.Stop, svc.Shutdown:
 				status <- svc.Status{State: svc.StopPending, WaitHint: 20000}
+				if c.Cmd == svc.Shutdown && h.worker() {
+					// Windows itself is shutting down (or restarting), not just
+					// this service: say so while the network is still up, so
+					// the coordinator shows the machine off, not asleep. The
+					// worker it supervises is ended, never asked to stop, so
+					// it can't say it itself.
+					if cfg, err := loadLinkConfig(); err == nil {
+						sayGoodbye(cfg)
+					}
+				}
 				close(stop)
 				select {
 				case <-done:

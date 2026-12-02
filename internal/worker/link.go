@@ -406,11 +406,15 @@ func systemShuttingDown() bool {
 		out, _ := exec.Command("systemctl", "is-system-running").Output()
 		return strings.TrimSpace(string(out)) == "stopping"
 	}
+	// Windows: the service's supervisor ends this worker without asking it
+	// to stop, so the supervisor says goodbye itself when the service
+	// control manager tells it Windows is shutting down (winsvc_windows.go).
 	return false
 }
 
-// sayGoodbye tells the coordinator the system is shutting down, so a
-// FileVault Mac shows as waiting for login rather than lost.
+// sayGoodbye tells the coordinator the system is shutting down, so the
+// machine shows as off (a FileVault Mac as waiting for login), not asleep
+// or lost.
 func sayGoodbye(cfg link.WorkerConfig) {
 	client := &http.Client{Timeout: 2 * time.Second, Transport: link.PinnedTransport(cfg.Pin)}
 	for _, u := range cfg.Addresses() {

@@ -698,11 +698,15 @@ func (c *Coordinator) workerBye(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unknown machine", http.StatusUnauthorized)
 		return
 	}
+	// Under c.mu, as markOffline: the goodbye can arrive as the link drops,
+	// and neither write may undo the other's.
+	c.mu.Lock()
 	if m, ok, _ := c.store.GetMachine(name); ok {
 		m.ShutDownAt = time.Now()
 		_ = c.store.UpsertMachine(m)
 		fmt.Fprintf(os.Stderr, "takt: %s is shutting down\n", name)
 	}
+	c.mu.Unlock()
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -770,13 +774,19 @@ func (c *Coordinator) linkDisconnected(name string) {
 	// idle timer put into Modern Standby): show it asleep, not offline.
 	// Queued work it can run wakes it either way.
 	// A worker restarting to update is back within seconds, so wait first.
-	if m.AutoSleep && m.Power.Ready() && !m.Asleep() && !c.hasRunningJobs(name) {
+	// One whose worker said its system was shutting down is off, not
+	// asleep: the goodbye can come just after the link drops, so look again
+	// after the wait.
+	if m.AutoSleep && m.Power.Ready() && !m.Asleep() && m.ShutDownAt.IsZero() && !c.hasRunningJobs(name) {
 		go func() {
 			time.Sleep(DozedAfter)
 			if c.hub.Connected(name) {
 				return
 			}
-			if m, ok, _ := c.store.GetMachine(name); ok && !m.Asleep() && !c.hasRunningJobs(name) {
+			busy := c.hasRunningJobs(name)
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			if m, ok, _ := c.store.GetMachine(name); ok && !m.Asleep() && m.ShutDownAt.IsZero() && !busy {
 				m.AsleepSince = time.Now()
 				m.Online = false
 				_ = c.store.UpsertMachine(m)

@@ -437,12 +437,14 @@ const (
 	StateMachineStopped = "stopped"
 	StateWaitingLogin   = "waiting for login"
 	StateWaitingUnlock  = "waiting for disk unlock"
+	StateOff            = "off"
 	StateOffline        = "offline"
 )
 
 // MachineState is what m is doing: ready for jobs, getting ready (a
 // download), needing setup (someone runs a fix), asleep, waiting for a
-// login (FileVault), offline or stopped (someone stopped using it).
+// login (FileVault), off (its system shut down), offline or stopped
+// (someone stopped using it).
 func (m Machine) MachineState() string {
 	switch {
 	case m.Asleep():
@@ -451,6 +453,8 @@ func (m Machine) MachineState() string {
 		return StateWaitingUnlock
 	case m.WaitingForLogin():
 		return StateWaitingLogin
+	case m.Off():
+		return StateOff
 	case !m.Online:
 		return StateOffline
 	case m.Paused():
@@ -505,6 +509,14 @@ func (m Machine) Paused() bool {
 // hasn't come back: it runs nothing until someone logs in.
 func (m Machine) WaitingForLogin() bool {
 	return !m.Online && m.FileVault && !m.ShutDownAt.IsZero()
+}
+
+// Off says whether m's worker said its system was shutting down and it
+// hasn't come back: someone turned it off (a FileVault Mac waits for a
+// login instead). It isn't asleep: Wake-on-LAN turns it on only if its
+// firmware allows waking from off.
+func (m Machine) Off() bool {
+	return !m.Online && !m.ShutDownAt.IsZero() && !m.WaitingForLogin()
 }
 
 // InteractiveMode says whether someone uses m, so Takt keeps it responsive:

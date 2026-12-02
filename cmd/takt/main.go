@@ -1335,6 +1335,8 @@ func machineStateLine(m model.Machine) string {
 			if m.SystemService {
 				state = "waiting for disk unlock since " + sched.SinceClock(m.ShutDownAt, time.Now())
 			}
+		} else if m.Off() {
+			state = sched.OffState(m, time.Now())
 		} else if !m.OfflineSince.IsZero() {
 			state = "offline since " + sched.SinceClock(m.OfflineSince, time.Now())
 		} else {

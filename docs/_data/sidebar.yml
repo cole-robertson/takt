@@ -1,4 +1,6 @@
-- title: Guide
+- title: Get started
+  collection: start
+- title: Guides
   collection: guide
 - title: Reference
   collection: reference

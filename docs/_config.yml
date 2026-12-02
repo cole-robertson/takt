@@ -1,5 +1,5 @@
 title: Takt
-description: "The agent-native job scheduler for your software factory. Your coding agents hand it builds and tests; it runs them on the right machine of yours, at the right time, and tells them when they're done."
+description: "Takt is the job scheduler for coding agents like Claude Code and Codex. It queues their builds and tests, protects the computer you're using, and runs the work across every machine you own or rent."
 url: https://takt.now
 lang: en-US
 timezone: Europe/Berlin
@@ -15,6 +15,9 @@ permalink: pretty
 theme: jekyll-vitepress-theme
 
 collections:
+  start:
+    output: true
+    permalink: "/:name/"
   guide:
     output: true
     permalink: "/:name/"
@@ -25,6 +28,10 @@ collections:
 defaults:
   - scope:
       path: ""
+    values:
+      layout: default
+  - scope:
+      type: start
     values:
       layout: default
   - scope:
@@ -55,14 +62,15 @@ jekyll_vitepress:
     title: Takt Documentation
     description: >-
       Documentation for Takt, a single-binary Go job scheduler for coding agents
-      across your Linux and macOS machines. Jobs run in the project's container
-      image or a fresh macOS VM, with memory caps, priorities, cross-machine
-      fail-fast, sealed secrets, and MCP integration.
+      across your own Linux, macOS and Windows machines. Jobs run in the
+      project's container image or a fresh macOS or Windows VM, with memory
+      caps, learned sizing, priorities, auto-sleep and wake, and an MCP server.
     full: true
     details: >-
-      Start with why Takt exists, install and quick start, machines, code and
-      secrets, and the design; then use the CLI/MCP reference, takt.yml, prior
-      art, and FAQ.
+      Start with the overview, installing Takt and your first job; then the
+      guides (adding machines, agents, Windows and macOS jobs, secrets, sleep and
+      wake, running Takt safely) and the CLI, MCP, takt.yml, scheduling and FAQ
+      references.
       Source is on [GitHub](https://github.com/crmne/takt).
   branding:
     site_title: false
@@ -73,23 +81,27 @@ jekyll_vitepress:
       alt: Takt
       width: 93
       height: 28
+  typography:
+    google_fonts_url: false
+    body_font_family: "'Inter', -apple-system, BlinkMacSystemFont, sans-serif"
+    code_font_family: "'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace"
   syntax:
     light_theme: github
     dark_theme: github.dark
   tokens:
     light:
-      "--vp-c-brand-1": "#C93B0B"
-      "--vp-c-brand-2": "#FF5A1F"
+      "--vp-c-brand-1": "#C9370D"
+      "--vp-c-brand-2": "#FF4D1A"
       "--vp-c-brand-3": "#E04812"
-      "--vp-c-brand-soft": "rgba(255, 90, 31, 0.14)"
+      "--vp-c-brand-soft": "rgba(255, 77, 26, 0.09)"
       "--vp-home-hero-name-color": transparent
       "--vp-home-hero-name-background": "-webkit-linear-gradient(120deg, #ff4d1a 25%, #ffb23e)"
       "--vp-home-hero-image-background-image": "linear-gradient(-45deg, #ff4d1a 50%, #ffb23e 50%)"
     dark:
-      "--vp-c-brand-1": "#FF7A45"
-      "--vp-c-brand-2": "#FF5A1F"
+      "--vp-c-brand-1": "#FF7A4D"
+      "--vp-c-brand-2": "#FF6233"
       "--vp-c-brand-3": "#E04812"
-      "--vp-c-brand-soft": "rgba(255, 90, 31, 0.18)"
+      "--vp-c-brand-soft": "rgba(255, 98, 51, 0.16)"
       "--vp-home-hero-name-color": transparent
       "--vp-home-hero-name-background": "-webkit-linear-gradient(120deg, #ff4d1a 25%, #ffb23e)"
       "--vp-home-hero-image-background-image": "linear-gradient(-45deg, #ff4d1a 50%, #ffb23e 50%)"
@@ -99,7 +111,7 @@ jekyll_vitepress:
     message: >-
       Brought to you by <a href="https://paolino.me" target="_blank" rel="noreferrer">Carmine Paolino</a>, maker of
     copyright: >-
-      <span class="footer-brand-links"><a href="https://chatwithwork.com" class="footer-chatwithwork-link" target="_blank" rel="noreferrer"><img class="footer-chatwithwork-logo theme-image light" src="https://chatwithwork.com/logotype.svg" alt="Chat with Work"><img class="footer-chatwithwork-logo theme-image dark" src="https://chatwithwork.com/logotype-dark.svg" alt="Chat with Work"></a><a href="https://rubyllm.com" class="footer-rubyllm-link" target="_blank" rel="noreferrer"><img class="footer-rubyllm-logo theme-image light" src="https://rubyllm.com/assets/images/logotype.svg" alt="RubyLLM"><img class="footer-rubyllm-logo theme-image dark" src="https://rubyllm.com/assets/images/logotype_dark.svg" alt="RubyLLM"></a><a href="https://paolino.me/projects" target="_blank" rel="noreferrer" aria-label="More projects by Carmine Paolino">and more</a></span><br><span class="footer-built-with">Docs built with <a href="https://jekyll-vitepress.dev" target="_blank" rel="noreferrer">Jekyll VitePress</a>.</span>
+      <span class="footer-brand-links"><a href="https://chatwithwork.com" class="footer-chatwithwork-link" target="_blank" rel="noreferrer"><img class="footer-chatwithwork-logo theme-image light" src="https://chatwithwork.com/logotype.svg" alt="Chat with Work"><img class="footer-chatwithwork-logo theme-image dark" src="https://chatwithwork.com/logotype-dark.svg" alt="Chat with Work"></a><a href="https://rubyllm.com" class="footer-rubyllm-link" target="_blank" rel="noreferrer"><img class="footer-rubyllm-logo theme-image light" src="https://rubyllm.com/assets/images/logotype.svg" alt="RubyLLM"><img class="footer-rubyllm-logo theme-image dark" src="https://rubyllm.com/assets/images/logotype_dark.svg" alt="RubyLLM"></a><a href="https://paolino.me/projects" target="_blank" rel="noreferrer" aria-label="More projects by Carmine Paolino">and more</a></span><br><span class="footer-links"><a href="/changelog/">Changelog</a> · <a href="/get-involved/">Get involved</a> · <a href="/llms.txt">llms.txt</a></span><br><span class="footer-built-with">Docs built with <a href="https://jekyll-vitepress.dev" target="_blank" rel="noreferrer">Jekyll VitePress</a>.</span>
   doc_footer:
     enabled: true
     previous_label: Previous page

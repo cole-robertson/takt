@@ -1,0 +1,106 @@
+---
+layout: default
+title: CLI
+nav_order: 1
+redirect_from:
+  - /cli-and-mcp/
+description: Takt's commands as takt help lists them, the flags of takt run, and where Takt keeps its files.
+---
+
+# CLI
+
+The CLI and the MCP server work on every joined machine. On the coordinator's machine they use its local socket; elsewhere they reach it over TLS with the machine's worker token. `takt <command> -h` prints a command's flags.
+
+## Jobs
+
+```sh
+takt run [flags] -- <cmd>      # run a command, stream its log, exit with its code
+takt run [flags] <job>         # run a job from takt.yml
+takt run --detach ...          # queue it and print its id at once
+takt wait <id>                 # wait for a job and print how it ended
+takt logs <id>                 # print a job's log
+takt cancel <id>               # cancel a job
+takt status [--json]           # machines, and running and queued jobs
+takt capabilities [--json]     # what jobs can ask for, and where it runs
+```
+
+If the agent that ran `takt run` goes away, its job is cancelled; a `--detach` job keeps running on its own. If the coordinator can't be reached, `takt run` runs the command here under a memory cap and says so.
+
+| Flag | Default | Meaning |
+| :--- | :--- | :--- |
+| `--name` | the command | The job's name, for history, sizing and the dashboard. |
+| `--priority` | `P1` | `P0` landing, `P1` checks, `P2` explore, `P3` idle. A P2 or P3 job that waits 30 minutes queues one class higher. |
+| `--cores` | learned, else 1 | Cores to reserve. A CPU weight, not a cap. |
+| `--mem` | learned, else 2G | Memory to reserve and cap the job at (`512M`, `4G`). |
+| `--gpu-mem` | 0 | GPU memory in MB. |
+| `--feature` | none | What the job needs: `darwin`, `windows`, `xcode`, `ios-simulator`, `arm64`, `amd64`, or a GPU capability (`cuda`, `nvenc`, `vaapi`, `vulkan`, `opengl`, `rocm`, `metal`). Never a machine. |
+| `--here` | off | Run on this machine, in the checkout as it is. Only for its running services or attached devices. It gets the submitting shell's graphical session (`DISPLAY`, `WAYLAND_DISPLAY`, `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS` and the compositor's socket), so it can open windows there; `--env` overrides them. |
+| `--machine` | none | Run on this machine only, to test it. A machine that isn't used takes it only from the coordinator's machine. |
+| `--detach` | off | Queue it and print its id at once; `takt wait <id>` waits for it. |
+| `--env` | none | `NAME` or `NAME=VALUE`, repeatable. Secrets go in `takt.yml`. |
+| `--artifact` | none | A path or glob to copy back after the job, repeatable. |
+| `--with` | none | Another local git repository to build against, uncommitted changes included, checked out where it sits relative to this one. Repeatable. See [takt.yml](/takt-yml/#build-against-another-local-repository). |
+| `--group` | none | A group id shared by related jobs: when one fails, the others are cancelled. |
+| `--supersede` | none | Cancel older queued or running jobs with this key. |
+| `--no-cache` | off | Join no identical running job, and run a project's Windows setup again even if it failed before. |
+| `--cwd` | current directory | The working directory. |
+| `--timeout` | 3600 | Seconds. |
+
+## Machines
+
+```sh
+takt machine set <machine> --jobs on|off            # run jobs there, or nothing (they go back to the queue)
+takt machine set <machine> --auto-sleep on|off      # sleep it when idle, wake it when work needs it
+takt machine set <machine> --interactive on|off     # someone uses it: keep 2 cores and 4 GB free
+takt machine set <machine> --windows|--macos|--linux-vm on|off
+                                                    # run those jobs there in VMs, or not
+takt machine check <machine>                        # read its power settings again
+takt sleep <machine>                                # put a machine to sleep now
+takt wake <machine>                                 # wake a machine now
+takt approve [code]                                 # let a machine join (no code: list those asking)
+takt deny <code>                                    # turn a machine away
+takt remove <machine>                               # remove a machine from the fleet
+```
+
+A joined machine can change its own settings; the coordinator's machine can change any machine's. A machine running the installer asks to join with a short code: check it shows the same code before you approve it. Requests expire after 15 minutes. `takt remove` revokes the machine, cancels its jobs and closes its tunnel.
+
+## Fleet setup
+
+```sh
+takt setup [--no-agents]        # make this machine the coordinator
+takt join <host> [--name <name>] [--not-used] [--host <address>] [--tunnel] [--no-agents]
+                                # join another machine over SSH, in one step
+takt join-command [--windows] [--not-used] [--host <address>]
+                                # print the line that joins another machine
+takt init                       # say how Takt runs this repo; write takt.yml
+takt config migrate             # write takt.yml from this project's takt.toml
+sudo takt machine setup-interactive --user $USER
+                                # once, as root on Linux: containers yield too
+takt drain [--cancel]           # hold new jobs and wait for running ones, for a restart
+takt serve                      # run the coordinator in the foreground
+takt uninstall                  # remove Takt from this machine
+takt version
+```
+
+- **`takt setup`** sets up the coordinator, this machine's worker, the protective slices on Linux, and Takt's skill and MCP server for the coding agents installed here (`--no-agents` skips them). It installs for the whole machine; `--user` installs for you alone.
+- **`takt join <host>`** works from any machine in the fleet, over your own SSH. It checks the host reaches the coordinator, installs Takt there with a one-time token already approved, and waits until it's online. `--tunnel` keeps a reverse SSH tunnel open from the coordinator for a host that can't reach it; `--host` names the address the host dials instead (a tailnet name, say); `--not-used` joins it with Run jobs here off, to test it with `takt run --machine <name>` first.
+- **`takt join-command`** prints a one-line installer and a join code to paste on a machine instead.
+
+## Agents
+
+```sh
+takt protect --self             # shield the calling agent session from jobs
+takt agent [flags] -- <cmd>     # start an agent session in a protected scope
+takt skill install|print        # install or print the agent skill
+takt mcp                        # the MCP server, on stdio
+```
+
+## Files
+
+| | State | Cache (rebuildable) |
+| :--- | :--- | :--- |
+| Linux | `~/.local/state/takt` | `~/.cache/takt` |
+| macOS | `~/Library/Application Support/takt` | `~/Library/Caches/takt` |
+| Windows | `%LOCALAPPDATA%\takt\state` | `%LOCALAPPDATA%\takt\cache` |
+
+The state holds `takt.db` (SQLite), job logs, the socket and the worker's key. The cache holds the image registry, build caches, job checkouts and VM images. `TAKT_STATE_DIR` and `TAKT_CACHE_DIR` move them; on Linux set them in `~/.config/environment.d/takt.conf`.
