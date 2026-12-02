@@ -796,6 +796,10 @@ func runInContainer(ctx context.Context, req ExecRequest, repoRoot string, out i
 			}
 		}
 	}
+	// A job that asked for KVM gets the device, and the group that owns it
+	// (the job runs as a non-root user): without them a VM in the job falls
+	// back to emulation, many times slower.
+	args = append(args, kvmRunArgs(req.Features, kvmDevice, deviceGIDs)...)
 	if network != "" {
 		args = append(args, "--network", network)
 	}
