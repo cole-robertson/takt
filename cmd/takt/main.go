@@ -153,6 +153,8 @@ func main() {
 		fmt.Printf("takt: drained: no job runs, and none starts until the coordinator restarts. Without a restart it starts jobs again in %s by itself; takt drain --cancel does it now\n", coord.DrainHold)
 	case "status":
 		runStatus(stateDir, args)
+	case "hook":
+		runHook(args)
 	case "protect":
 		runProtect(args)
 	case "agent":
@@ -230,7 +232,8 @@ Fleet setup:
 Agents:
   takt protect --self          Shield the calling agent session from jobs
   takt agent [flags] -- <cmd>  Start an agent session in a protected scope
-  takt skill install|print     Install or print the agent skill
+  takt skill install|print     Install or print the agent skill (and the agents' hook)
+  takt hook pre-tool           The agents' hook: send heavy shell commands to Takt
   takt mcp                     Run the MCP server on stdio
 
 Run takt <command> -h for its flags.`)
@@ -1179,7 +1182,7 @@ func (s *stringListFlag) Set(v string) error {
 
 func runSkill(args []string) {
 	if len(args) == 0 {
-		fatal(fmt.Errorf("usage: takt skill <install [--agents claude,codex,cursor,all]|print>"))
+		fatal(fmt.Errorf("usage: takt skill <install [--agents claude,codex,cursor,all] [--no-hook]|print>"))
 	}
 	switch args[0] {
 	case "print":
@@ -1187,6 +1190,7 @@ func runSkill(args []string) {
 	case "install":
 		fs := flag.NewFlagSet("skill install", flag.ExitOnError)
 		agents := fs.String("agents", "all", "Comma-separated agents: claude, codex, cursor, agents, or all")
+		noHook := fs.Bool("no-hook", false, "Don't add the hook that sends heavy shell commands to Takt (Claude Code, Codex)")
 		_ = fs.Parse(args[1:])
 		written, err := install.InstallSkill("", []string{*agents})
 		if err != nil {
@@ -1194,6 +1198,20 @@ func runSkill(args []string) {
 		}
 		for _, p := range written {
 			fmt.Printf("Installed Takt skill: %s\n", p)
+		}
+		if *noHook {
+			return
+		}
+		home, err := os.UserHomeDir()
+		if err != nil {
+			fatal(err)
+		}
+		hooks, notes := install.InstallHooks(home, worker.AgentProgram(), install.ChosenAgents([]string{*agents}))
+		for _, p := range hooks {
+			fmt.Printf("Installed Takt hook: %s\n", p)
+		}
+		for _, n := range notes {
+			fmt.Println("takt: " + n)
 		}
 	default:
 		fatal(fmt.Errorf("unknown skill subcommand %q (use install or print)", args[0]))

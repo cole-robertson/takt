@@ -1,0 +1,668 @@
+package hook
+
+import (
+	"path"
+	"regexp"
+	"strconv"
+	"strings"
+)
+
+// Finding is a command that starts heavy work in the agent's session.
+type Finding struct {
+	Kind string   // what it starts: "a test runner", "a build", ...
+	Run  string   // the command to hand Takt, as typed
+	Env  []string // NAME=VALUE assignments it was typed with
+	What string   // a short name for the job: a test file, "cargo test"
+	Over string   // the host when it ran over ssh
+}
+
+// Check returns the first command in src that starts heavy work, or nil.
+// local are the project's takt.yml local: patterns, which stay allowed.
+func Check(src string, local []string) *Finding {
+	return check(src, local, "", 0)
+}
+
+func check(src string, local []string, over string, depth int) *Finding {
+	if depth > 4 {
+		return nil
+	}
+	for _, c := range parse(src) {
+		if f := checkCommand(c, local, over, depth); f != nil {
+			return f
+		}
+	}
+	return nil
+}
+
+// Shell keywords and wrappers that run the command after them.
+var keywords = map[string]bool{"then": true, "else": true, "elif": true, "do": true, "!": true, "{": true, "}": true, "if": true, "while": true, "until": true}
+
+// wrappers maps a program that runs the rest of its words as a command to
+// its options that take a value.
+var wrappers = map[string]string{
+	"sudo": "-u -g -C -D -h -p -r -t -U", "doas": "-u -C", "env": "-u -C -S --unset --chdir",
+	"time": "-f -o", "nice": "-n", "nohup": "", "exec": "-a", "command": "", "builtin": "",
+	"stdbuf": "-i -o -e", "ionice": "-c -n -p", "taskset": "", "choom": "-n -p", "chrt": "",
+	"caffeinate": "-t -w", "xvfb-run": "-n -s -f -e -p --server-args --server-num", "unbuffer": "",
+	"systemd-run":     "-p -u -E --unit --property --setenv --slice --working-directory -M --machine --description",
+	"systemd-inhibit": "--what --who --why --mode", "xargs": "-a -d -E -I -L -n -P -s --max-args --max-procs",
+	"dbus-run-session": "", "watch": "-n -d",
+}
+
+// runners maps a program whose first word (or words) runs a command.
+var runners = map[string][]string{
+	"bundle": {"exec"}, "bundler": {"exec"}, "pnpm": {"exec", "dlx"}, "yarn": {"dlx", "exec"},
+	"uv": {"run"}, "poetry": {"run"}, "pipenv": {"run"}, "pdm": {"run"}, "hatch": {"run"}, "rbenv": {"exec"},
+	"rye": {"run"}, "conda": {"run"}, "mise": {"exec", "x"}, "asdf": {"exec"}, "direnv": {"exec"},
+	"op": {"run"}, "op-cache": {"run"}, "dotenv": {}, "npx": {}, "bunx": {}, "pnpx": {}, "nix": {"develop", "shell"},
+	"devbox": {"run"}, "foreman": {"run"}, "heroku": {"local:run"},
+}
+
+// detach are wrappers a takt run line leaves out.
+var detach = map[string]bool{"nohup": true, "time": true, "exec": true, "command": true, "builtin": true}
+
+var shells = map[string]bool{"sh": true, "bash": true, "zsh": true, "dash": true, "ksh": true, "fish": true}
+
+var sshOptsWithValue = "-B -b -c -D -E -e -F -I -i -J -L -l -m -O -o -P -p -Q -R -S -W -w"
+
+var assignment = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
+
+func checkCommand(c command, local []string, over string, depth int) *Finding {
+	w := c.texts()
+	i := 0
+	var env []string
+	// The suggestion runs the command as typed, from its first word that
+	// isn't an assignment (those become --env) or a word that only makes
+	// sense in a shell (nohup, time, exec).
+	start, leading := -1, true
+	for i < len(w) {
+		prog := progName(w[i])
+		if start < 0 && !keywords[w[i]] && !(leading && assignment.MatchString(w[i])) && !detach[prog] {
+			start = i
+		}
+		switch {
+		case keywords[w[i]]:
+			i++
+		case leading && assignment.MatchString(w[i]):
+			env = append(env, w[i])
+			i++
+		case prog == "takt":
+			return nil // already through Takt
+		case hasKey(wrappers, prog):
+			leading = false
+			i = skipOptions(w, i+1, wrappers[prog])
+			for prog == "env" && i < len(w) && assignment.MatchString(w[i]) {
+				i++
+			}
+		case prog == "timeout":
+			leading = false
+			i = skipOptions(w, i+1, "-k -s --kill-after --signal") + 1 // and the duration
+		case isRunner(w, i):
+			leading = false
+			i = skipRunner(w, i)
+		case shells[prog]:
+			script, ok := shellScript(w, i+1)
+			if ok {
+				return check(script, local, over, depth+1)
+			}
+			if i+1 >= len(w) || strings.HasPrefix(w[i+1], "-") { // bash -s / bash <<EOF: reads the heredoc
+				for _, h := range c.heredocs {
+					if f := check(h, local, over, depth+1); f != nil {
+						return f
+					}
+				}
+			}
+			return nil // bash script.sh: Takt can't see inside it
+		case prog == "ssh" || prog == "autossh":
+			j := skipOptions(w, i+1, sshOptsWithValue)
+			if j >= len(w) {
+				return nil
+			}
+			host := w[j]
+			if j+1 < len(w) {
+				// ssh joins its words with spaces for the remote shell; read
+				// them as typed too, for quotes meant for the remote side.
+				if f := check(strings.Join(w[j+1:], " "), local, hostOf(host), depth+1); f != nil {
+					return f
+				}
+				return check(c.raw(j+1), local, hostOf(host), depth+1)
+			}
+			for _, h := range c.heredocs {
+				if f := check(h, local, hostOf(host), depth+1); f != nil {
+					return f
+				}
+			}
+			return nil
+		default:
+			kind, what := classify(prog, w[i+1:])
+			if kind == "" {
+				return nil
+			}
+			if over == "" && (allowedLocally(w[i:], local) || allowedLocally(w[start:], local)) {
+				return nil
+			}
+			return &Finding{Kind: kind, Run: c.raw(start), Env: env, What: what, Over: over}
+		}
+	}
+	return nil
+}
+
+func hasKey(m map[string]string, k string) bool { _, ok := m[k]; return ok }
+
+// progName is a program's name as the table knows it: bin/dev for a
+// project's bin/dev, else its base name (bin/rails is rails).
+func progName(p string) string {
+	dir, base := path.Split(p)
+	if (dir == "bin/" || strings.HasSuffix(dir, "/bin/")) && base == "dev" {
+		return "bin/dev"
+	}
+	return base
+}
+
+// skipOptions steps over options from i: those in withValue take the next
+// word. It stops at the first word that isn't an option, or after --.
+func skipOptions(w []string, i int, withValue string) int {
+	takes := strings.Fields(withValue)
+	for i < len(w) {
+		a := w[i]
+		if a == "--" {
+			return i + 1
+		}
+		if !strings.HasPrefix(a, "-") || a == "-" {
+			return i
+		}
+		i++
+		if !strings.Contains(a, "=") {
+			for _, t := range takes {
+				if a == t {
+					i++
+					break
+				}
+			}
+		}
+	}
+	return i
+}
+
+func isRunner(w []string, i int) bool {
+	subs, ok := runners[progName(w[i])]
+	if !ok {
+		return false
+	}
+	if len(subs) == 0 {
+		return true
+	}
+	j := skipOptions(w, i+1, "-C --cwd --dir --directory --env-file --account --project")
+	if j >= len(w) {
+		return false
+	}
+	for _, s := range subs {
+		if w[j] == s {
+			return true
+		}
+	}
+	return false
+}
+
+// skipRunner steps over `bundle exec`, `npx -y`, `mise exec node@22 --` and
+// the like, to the command they run.
+func skipRunner(w []string, i int) int {
+	prog := progName(w[i])
+	i++
+	if len(runners[prog]) > 0 {
+		i = skipOptions(w, i, "-C --cwd --dir --directory --env-file --account --project") + 1
+	}
+	switch prog {
+	case "mise", "asdf", "devbox", "op", "op-cache", "dotenv", "nix":
+		// Everything up to -- is theirs (tools, env files, a flake), when there is one.
+		for j := i; j < len(w); j++ {
+			if w[j] == "--" || (prog == "nix" && (w[j] == "-c" || w[j] == "--command")) {
+				return j + 1
+			}
+		}
+		return skipOptions(w, i, "--env-file -f")
+	case "npx", "bunx", "pnpx":
+		return skipOptions(w, i, "-p --package -c --call")
+	case "direnv":
+		return i + 1 // the directory
+	}
+	return skipOptions(w, i, "--with --python --env-file -p --package")
+}
+
+// shellScript finds the script in `bash -c '...'`, `bash -lc '...'`.
+func shellScript(w []string, i int) (string, bool) {
+	for ; i < len(w); i++ {
+		a := w[i]
+		if a == "-c" || (strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") && strings.HasSuffix(a, "c")) || a == "--command" {
+			if i+1 < len(w) {
+				return w[i+1], true
+			}
+			return "", false
+		}
+		if !strings.HasPrefix(a, "-") {
+			return "", false
+		}
+	}
+	return "", false
+}
+
+func hostOf(h string) string {
+	if at := strings.LastIndexByte(h, '@'); at >= 0 {
+		h = h[at+1:]
+	}
+	return h
+}
+
+// positional are the words that aren't options.
+func positional(args []string) []string {
+	var out []string
+	for _, a := range args {
+		if !strings.HasPrefix(a, "-") && !assignment.MatchString(a) {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+func asksForHelp(args []string) bool {
+	for _, a := range args {
+		switch a {
+		case "--help", "-h", "--version", "-V", "-version":
+			return true
+		}
+	}
+	return false
+}
+
+func first(args []string) string {
+	if p := positional(args); len(p) > 0 {
+		return p[0]
+	}
+	return ""
+}
+
+const (
+	kindTest      = "a test runner"
+	kindBuild     = "a build"
+	kindContainer = "a container"
+	kindBrowser   = "a browser"
+	kindServer    = "a server"
+	kindDatabase  = "a database"
+	kindRender    = "a render"
+	kindEval      = "an eval"
+	kindEmulator  = "an emulator"
+)
+
+// buildTargets are make and just targets that build or test.
+var buildTargets = map[string]bool{"all": true, "build": true, "test": true, "tests": true, "check": true, "ci": true,
+	"e2e": true, "spec": true, "specs": true, "system": true, "bench": true, "release": true, "docker": true, "integration": true}
+
+// scriptKind is what a package.json script with this name starts.
+func scriptKind(s string) string {
+	switch {
+	case s == "test" || s == "t" || s == "tst" || strings.HasPrefix(s, "test:") || strings.HasPrefix(s, "test-") || strings.HasPrefix(s, "e2e") || strings.HasPrefix(s, "cy:") || strings.HasPrefix(s, "playwright"):
+		return kindTest
+	case s == "build" || strings.HasPrefix(s, "build:") || strings.HasPrefix(s, "build-"):
+		return kindBuild
+	case s == "dev" || s == "start" || s == "serve" || s == "preview" || s == "storybook" || strings.HasPrefix(s, "dev:"):
+		return kindServer
+	case s == "eval" || s == "evals" || strings.HasPrefix(s, "eval:"):
+		return kindEval
+	case s == "render" || strings.HasPrefix(s, "render:"):
+		return kindRender
+	}
+	return ""
+}
+
+// classify says what prog with args starts, and a short name for it; ""
+// when it is light.
+func classify(prog string, args []string) (kind, what string) {
+	sub := first(args)
+	if asksForHelp(args) || sub == "help" || sub == "version" {
+		return "", ""
+	}
+	named := func(k string) (string, string) { return k, prog + " " + sub }
+	tests := func() (string, string) { return kindTest, testName(prog, sub, args) }
+	switch prog {
+	case "rails":
+		switch {
+		case sub == "test" || sub == "t" || strings.HasPrefix(sub, "test:") || sub == "spec":
+			return tests()
+		case sub == "server" || sub == "s":
+			return named(kindServer)
+		case strings.HasPrefix(sub, "eval"):
+			return named(kindEval)
+		}
+	case "rake":
+		switch {
+		case sub == "" || sub == "default" || sub == "test" || sub == "spec" || strings.HasPrefix(sub, "test:") || strings.HasPrefix(sub, "spec:"):
+			return tests()
+		case strings.HasPrefix(sub, "eval"):
+			return named(kindEval)
+		}
+	case "rspec", "pytest", "py.test", "tox", "nox", "phpunit", "pest", "jest", "mocha", "ava", "karma",
+		"gotestsum", "ctest", "cucumber", "behave", "minitest", "testrb", "busted", "bats":
+		return tests()
+	case "ruby":
+		for _, a := range positional(args) {
+			if strings.HasSuffix(a, "_test.rb") || strings.HasSuffix(a, "_spec.rb") || strings.HasPrefix(a, "test/") {
+				return kindTest, testName(prog, a, args)
+			}
+		}
+	case "python", "python3":
+		for i, a := range args {
+			if a == "-m" && i+1 < len(args) {
+				switch args[i+1] {
+				case "pytest", "unittest", "tox", "nox":
+					return kindTest, testName(prog, first(args[i+2:]), args[i+2:])
+				}
+				return "", ""
+			}
+		}
+		if p := positional(args); len(p) > 1 && path.Base(p[0]) == "manage.py" {
+			switch p[1] {
+			case "test":
+				return kindTest, "manage.py test"
+			case "runserver":
+				return kindServer, "manage.py runserver"
+			}
+		}
+	case "node", "deno", "bun":
+		for _, a := range args {
+			if a == "--test" {
+				return tests()
+			}
+		}
+		switch sub {
+		case "test":
+			return tests()
+		case "run":
+			if k := scriptKind(first(args[1:])); k != "" {
+				return k, prog + " run " + first(args[1:])
+			}
+		}
+		if prog == "bun" {
+			if k := scriptKind(sub); k != "" {
+				return k, prog + " " + sub
+			}
+		}
+	case "npm":
+		switch sub {
+		case "test", "t", "tst", "start":
+			return scriptKind(sub), "npm " + sub
+		case "run", "run-script":
+			if s := first(args[1:]); scriptKind(s) != "" {
+				return scriptKind(s), "npm run " + s
+			}
+		}
+	case "yarn", "pnpm":
+		s := sub
+		if s == "run" {
+			s = first(args[1:])
+		}
+		if k := scriptKind(s); k != "" {
+			return k, prog + " " + s
+		}
+	case "vitest":
+		if sub == "" || sub == "run" || sub == "watch" || strings.Contains(sub, "/") || strings.Contains(sub, ".") {
+			return tests()
+		}
+	case "playwright":
+		if sub != "" && sub != "install" && sub != "install-deps" && sub != "show-report" && sub != "show-trace" && sub != "merge-reports" {
+			if sub == "test" {
+				return tests()
+			}
+			return named(kindBrowser)
+		}
+	case "cypress":
+		if sub == "run" || sub == "open" {
+			return named(kindBrowser)
+		}
+	case "chromium", "chromium-browser", "google-chrome", "google-chrome-stable", "chrome", "firefox", "headless_shell", "chrome-headless-shell", "microsoft-edge":
+		return kindBrowser, prog
+	case "cargo":
+		switch sub {
+		case "test", "t", "nextest", "bench", "llvm-cov", "tarpaulin", "mutants", "fuzz", "miri":
+			return kindTest, "cargo " + sub
+		case "build", "b", "check", "c", "clippy", "run", "r", "doc", "install", "xwin", "zigbuild", "leptos", "tauri", "ndk", "apk", "bundle":
+			return named(kindBuild)
+		}
+	case "go":
+		if sub == "test" {
+			return tests()
+		}
+	case "swift":
+		switch sub {
+		case "test":
+			return tests()
+		case "build", "run":
+			return named(kindBuild)
+		}
+	case "dotnet":
+		switch sub {
+		case "test":
+			return tests()
+		case "build", "run", "publish":
+			return named(kindBuild)
+		}
+	case "mix":
+		switch sub {
+		case "test":
+			return tests()
+		case "phx.server":
+			return named(kindServer)
+		case "compile", "release":
+			return named(kindBuild)
+		}
+	case "flutter":
+		switch sub {
+		case "test":
+			return tests()
+		case "build", "run", "drive":
+			return named(kindBuild)
+		}
+	case "php":
+		if sub == "artisan" && len(positional(args)) > 1 {
+			switch positional(args)[1] {
+			case "test", "dusk":
+				return kindTest, "artisan " + positional(args)[1]
+			case "serve":
+				return kindServer, "artisan serve"
+			}
+		}
+	case "make", "gmake", "just":
+		target := ""
+		for i := 0; i < len(args); i++ {
+			a := args[i]
+			switch {
+			case a == "-C" || a == "-f" || a == "-I" || a == "-o" || a == "-W" || a == "--justfile" || a == "--working-directory" || a == "-d":
+				i++
+			case a == "-j" && i+1 < len(args) && isNumber(args[i+1]):
+				i++
+			case a == "-n" || a == "--dry-run" || a == "--just-print" || a == "-q" || a == "--question" || a == "-l" || a == "--list" || a == "--summary" || a == "--show" || a == "-s" && prog == "just":
+				return "", "" // only says what it would do
+			case strings.HasPrefix(a, "-") || assignment.MatchString(a):
+			default:
+				if target == "" {
+					target = a
+				}
+			}
+		}
+		if target == "" || buildTargets[target] || strings.HasPrefix(target, "test") || strings.HasPrefix(target, "build") {
+			if target == "" {
+				return kindBuild, prog
+			}
+			return kindBuild, prog + " " + target
+		}
+	case "gradle", "gradlew", "mvn", "mvnw", "sbt", "bazel", "bazelisk", "buck2", "ninja", "xcodebuild", "nix-build", "meson", "scons":
+		if prog == "xcodebuild" {
+			for _, a := range args {
+				if a == "-list" || a == "-showsdks" || a == "-showBuildSettings" || a == "-showdestinations" {
+					return "", ""
+				}
+			}
+		}
+		if prog == "gradle" || prog == "gradlew" {
+			if sub == "tasks" || sub == "--stop" || sub == "projects" || sub == "dependencies" {
+				return "", ""
+			}
+		}
+		if (prog == "bazel" || prog == "bazelisk" || prog == "buck2") && sub != "build" && sub != "test" && sub != "run" && sub != "coverage" {
+			return "", ""
+		}
+		if prog == "meson" && sub != "compile" && sub != "test" {
+			return "", ""
+		}
+		if sub == "test" || strings.Contains(sub, "test") {
+			return tests()
+		}
+		if sub == "" {
+			return kindBuild, prog
+		}
+		return named(kindBuild)
+	case "cmake":
+		for _, a := range args {
+			if a == "--build" {
+				return kindBuild, "cmake --build"
+			}
+		}
+	case "zig":
+		if sub == "build" || sub == "test" {
+			return named(kindBuild)
+		}
+	case "docker", "podman", "nerdctl", "buildah":
+		subs := positional(args)
+		if prog == "buildah" && sub != "" && sub != "bud" && sub != "build" {
+			return "", ""
+		}
+		for _, s := range subs {
+			switch s {
+			case "build", "bud", "bake", "run", "up", "create":
+				return kindContainer, prog + " " + s
+			case "buildx", "compose", "container", "image", "builder":
+				continue
+			}
+			break // docker exec, ps, images...: light
+		}
+	case "docker-compose", "podman-compose":
+		switch sub {
+		case "up", "run", "build", "start", "create":
+			return named(kindContainer)
+		}
+	case "nix":
+		switch sub {
+		case "build", "flake":
+			if sub == "flake" && first(args[1:]) != "check" {
+				return "", ""
+			}
+			return named(kindBuild)
+		}
+	case "bin/dev", "overmind", "hivemind", "puma", "unicorn", "rackup", "sidekiq", "uvicorn", "gunicorn", "hypercorn", "jekyll", "hugo", "wrangler", "next", "nuxt", "astro", "webpack", "webpack-dev-server", "vite", "ng", "expo", "react-native", "storybook":
+		switch prog {
+		case "bin/dev", "puma", "unicorn", "rackup", "sidekiq", "uvicorn", "gunicorn", "hypercorn", "webpack-dev-server", "storybook":
+			return kindServer, prog
+		case "overmind", "hivemind":
+			if sub == "start" || sub == "s" || prog == "hivemind" {
+				return kindServer, prog
+			}
+		case "jekyll", "hugo":
+			switch sub {
+			case "serve", "server", "s":
+				return named(kindServer)
+			}
+		case "wrangler":
+			if sub == "dev" {
+				return named(kindServer)
+			}
+		case "next", "nuxt", "astro", "ng", "vite", "webpack":
+			switch sub {
+			case "", "dev", "serve", "start", "preview":
+				return kindServer, strings.TrimSpace(prog + " " + sub)
+			case "build":
+				return named(kindBuild)
+			case "test", "e2e":
+				return tests()
+			}
+		case "expo", "react-native":
+			if strings.HasPrefix(sub, "run") || sub == "start" {
+				return named(kindBuild)
+			}
+		}
+	case "foreman":
+		if sub == "start" || sub == "s" {
+			return named(kindServer)
+		}
+	case "flask":
+		if sub == "run" {
+			return named(kindServer)
+		}
+	case "postgres", "postmaster", "mysqld", "mariadbd", "redis-server", "mongod", "clickhouse-server":
+		return kindDatabase, prog
+	case "pg_ctl", "pg_ctlcluster":
+		if sub == "start" || (len(positional(args)) > 2 && positional(args)[2] == "start") {
+			return kindDatabase, prog + " start"
+		}
+	case "emulator", "qemu-system-x86_64", "qemu-system-aarch64":
+		return kindEmulator, prog
+	case "xcrun":
+		if p := positional(args); len(p) > 1 && p[0] == "simctl" && p[1] == "boot" {
+			return kindEmulator, "simctl boot"
+		}
+	case "hyperframes", "remotion":
+		if sub == "render" {
+			return named(kindRender)
+		}
+	case "hf-render":
+		return kindRender, prog
+	case "blender":
+		for _, a := range args {
+			if a == "-b" || a == "--background" {
+				return kindRender, "blender"
+			}
+		}
+	case "promptfoo", "inspect", "deepeval", "lm_eval", "lm-eval":
+		if sub == "eval" || sub == "test" || prog == "lm_eval" || prog == "lm-eval" {
+			return kindEval, strings.TrimSpace(prog + " " + sub)
+		}
+	}
+	return "", ""
+}
+
+func isNumber(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, c := range s {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// testName names a test job after the first file it runs, else the runner.
+func testName(prog, sub string, args []string) string {
+	var files []string
+	for _, a := range positional(args) {
+		if strings.ContainsAny(a, "/.") && a != "." && a != "./..." {
+			files = append(files, a)
+		}
+	}
+	if len(files) == 0 {
+		if sub != "" && !strings.ContainsAny(sub, "/.") {
+			return prog + " " + sub
+		}
+		return prog
+	}
+	name := files[0]
+	if i := strings.IndexByte(name, ':'); i > 0 {
+		name = name[:i]
+	}
+	name = strings.TrimSuffix(path.Base(name), path.Ext(name))
+	if len(files) > 1 {
+		name += fmtMore(len(files) - 1)
+	}
+	return name
+}
+
+func fmtMore(n int) string { return " and " + strconv.Itoa(n) + " more" }

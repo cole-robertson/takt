@@ -57,6 +57,7 @@ Over MCP, `run` takes `job` instead of `command`: `{"job": "test", "work_dir": "
 | `secrets` | Secrets every job gets. See [Secrets](#secrets). |
 | `windows` | What the project's Windows jobs need. See [Windows jobs](#windows-jobs). |
 | `with` | Other local git repositories every job builds against, one or a list, relative to `takt.yml`'s folder or absolute. See [Build against another local repository](#build-against-another-local-repository). |
+| `local` | Commands the agents' hook lets run in the agent's session, one or a list. See [Commands that stay local](#commands-that-stay-local). |
 | `jobs` | Named jobs: a command (`lint: bin/rubocop`) or the keys below. |
 
 ## Job keys
@@ -118,6 +119,21 @@ Each secret is an environment variable in the job, read on the submitting machin
 | `NAME: $(pass show api/key)` | expanded like a double-quoted `.env` value |
 
 How they travel and who can read them: [Keep secrets](/secrets/).
+
+## Commands that stay local
+
+[The agents' hook](/agents/#the-hook) stops a coding agent from starting a test runner, a build, a container, a browser, a server, a render or an eval in its own session, and tells it the `takt run` line to use. `local` lists what this project lets run in the session anyway:
+
+```yaml
+local:
+  - go vet
+  - bin/rails test test/models/** test/helpers/**
+  - bundle exec rspec spec/models/**
+```
+
+A pattern is the command's first words, then optionally globs. Without globs it allows the command with any arguments (`go vet` allows `go vet ./...`). With globs, every other argument the command is given must match one of them, and it must name at least one: `bin/rails test test/models/user_test.rb:12` runs in the session, while `bin/rails test`, `bin/rails test test/system/upload_test.rb`, and a run that mixes the two still go to Takt. `*` stays within a folder, `**` doesn't; options (`--verbose`) are skipped, so an option's value has to match too (`-n=/name/` is one word). `local` covers the session only, never the same command over `ssh`.
+
+Keep it to tests that start nothing else: no browser, app server, database or parallel workers.
 
 ## Windows jobs
 

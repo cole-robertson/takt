@@ -93,9 +93,13 @@ takt version
 ```sh
 takt protect --self             # shield the calling agent session from jobs
 takt agent [flags] -- <cmd>     # start an agent session in a protected scope
-takt skill install|print        # install or print the agent skill
+takt skill install|print        # install or print the agent skill, and add the agents' hook
+takt hook pre-tool              # the agents' hook: send heavy shell commands to Takt
 takt mcp                        # the MCP server, on stdio
 ```
+
+- **`takt skill install`** writes the skill for `--agents` (`claude`, `codex`, `cursor`, `agents`, or `all`, the default), and adds [the agents' hook](/agents/#the-hook) to Claude Code's `~/.claude/settings.json` and Codex's `~/.codex/hooks.json` when they are installed. `--no-hook` leaves the hook out.
+- **`takt hook pre-tool`** is what Claude Code and Codex run before each shell command. It reads the hook's JSON on stdin and, when the command starts heavy work in the session, denies it with the `takt run` line to use instead. It always exits 0 and fails open: anything it can't read runs as usual.
 
 ## Files
 

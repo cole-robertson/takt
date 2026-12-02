@@ -9,24 +9,47 @@ description: Give Claude Code, Codex and other coding agents Takt's skill and MC
 
 ## Connect your agents
 
-Installing Takt teaches your coding agents to use it. Every install (the installer, `takt join`, a join line, `takt setup`) finds the agents on that machine, writes Takt's skill for each (the one built into this Takt, so it always matches), and registers Takt's MCP server where it can:
+Installing Takt teaches your coding agents to use it. Every install (the installer, `takt join`, a join line, `takt setup`) finds the agents on that machine, writes Takt's skill for each (the one built into this Takt, so it always matches), registers Takt's MCP server where it can, and adds [the hook](#the-hook) to agents that run one before a shell command:
 
-| Agent | Skill | MCP server |
-| :--- | :--- | :--- |
-| Claude Code | `~/.claude/skills/takt` | `claude mcp add --scope user takt -- <takt> mcp` |
-| Codex | `~/.codex/skills/takt` | `codex mcp add takt -- <takt> mcp` |
-| Cursor | `~/.cursor/skills/takt` | an entry in `~/.cursor/mcp.json` |
-| Others reading `~/.agents` | `~/.agents/skills/takt` | |
+| Agent | Skill | MCP server | Hook |
+| :--- | :--- | :--- | :--- |
+| Claude Code | `~/.claude/skills/takt` | `claude mcp add --scope user takt -- <takt> mcp` | `~/.claude/settings.json` |
+| Codex | `~/.codex/skills/takt` | `codex mcp add takt -- <takt> mcp` | `~/.codex/hooks.json` |
+| Cursor | `~/.cursor/skills/takt` | an entry in `~/.cursor/mcp.json` | |
+| Others reading `~/.agents` | `~/.agents/skills/takt` | | |
 
-The skill tells them never to run heavy work in the session, to ask for what a job needs rather than a machine, to wait for the result instead of polling, and to read the result line to size the next run. The installer's summary says which agents got what. An update rewrites the skill; `takt uninstall` takes back exactly what it added; `--no-agents` skips all of it. For an agent installed later: `takt skill install --agents claude,codex,cursor`. Agents on any joined machine submit to the whole fleet; see [How Takt works](/how-it-works/#agents-on-more-than-one-machine).
+The skill tells them never to run heavy work in the session, to ask for what a job needs rather than a machine, to wait for the result instead of polling, and to read the result line to size the next run. The installer's summary says which agents got what. An update rewrites the skill; `takt uninstall` takes back exactly what it added; `--no-agents` skips all of it. For an agent installed later, or to add the hook to an earlier install: `takt skill install --agents claude,codex,cursor`. Agents on any joined machine submit to the whole fleet; see [How Takt works](/how-it-works/#agents-on-more-than-one-machine).
 
-The repository also has a Claude Code plugin with both, in `plugins/claude-code`. Every tool tells the agent: *Takt queues work across your machines; it never vetoes a task.* So agents hand Takt their heavy work instead of running it in their session, or skipping it.
+The repository also has a Claude Code plugin with all three, in `plugins/claude-code`. Every tool tells the agent: *Takt queues work across your machines; it never vetoes a task.* So agents hand Takt their heavy work instead of running it in their session, or skipping it.
 
 On Linux, start agent sessions protected, so a runaway job is stopped before the session is:
 
 ```sh
 takt agent -- claude      # or, inside a running session: takt protect --self
 ```
+
+## The hook
+
+The skill tells agents what to send to Takt; the hook makes sure. It is a `PreToolUse` hook on the shell tool, `takt hook pre-tool`, and it runs for every session, subagents and headless `claude -p` runs included. When a command would start heavy work in the agent's own session, the hook denies it and tells the agent the exact command to run instead:
+
+```text
+Takt: this starts a test runner in your session. [...] Run it as:
+
+  takt run --name "chatwithwork: upload_test" -- bin/rails test test/system/upload_test.rb
+```
+
+| Blocked, in the session or over `ssh <host> '...'` | Runs as usual |
+| :--- | :--- |
+| Test runners, even for one file: `bin/rails test`, `rspec`, `cargo test`, `go test`, `pytest`, `npm test`, `vitest`, `playwright test`, `xcodebuild` | `git`, `gh`, `grep`, `cat`, `sed`, `ls` and other reading and searching |
+| Builds: `cargo build`/`check`/`clippy`/`run`, `make` (no target, or `test`, `build`, `check`, `all`, `ci`...), Gradle, Maven, Bazel, `swift build`, `npm run build` | `go build`, `go vet`, `go run`, `gofmt`, `cargo fmt` |
+| Containers: `docker`/`podman` `build`, `run`, `compose up` | `docker ps`, `docker exec`, `docker logs` |
+| Browsers (`chromium`, `playwright`, `cypress`), servers (`bin/dev`, `rails server`, `npm run dev`), databases, emulators | Linters and formatters on files: `rubocop`, `eslint`, `ruff` |
+| Renders (`hyperframes render`, `blender -b`) and evals (`promptfoo eval`) | `npm ci`, `ffprobe`, `--help` and `--version` of anything |
+| | Anything already through Takt: `takt run ...`, `takt wait` |
+
+It looks through `&&`, pipes, `bash -c '...'`, heredocs, `bundle exec`, `npx`, `uv run`, `timeout`, `nohup` and the like. A command inside a Takt job (`TAKT_JOB_ID` set) is the job's own work and runs. The hook fails open: if it can't read the event, it lets the command run.
+
+When a project keeps some commands in the session on purpose, say fast unit tests, it lists them in `takt.yml` under [`local`](/takt-yml/#commands-that-stay-local); the hook allows exactly those. Codex runs a new hook only once someone trusts it: it asks at its next start (or see `/hooks` in Codex). `takt uninstall` takes the hook out again and leaves the agents' other hooks alone.
 
 ## What an agent gets
 

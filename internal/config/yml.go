@@ -61,7 +61,7 @@ func LoadYAML(path string) (*Config, error) {
 		return cfg, nil
 	}
 	if root.Kind != yaml.MappingNode {
-		return nil, p.errf(root, "", "expected keys (image, prepare, secrets, windows, with, jobs) at the top")
+		return nil, p.errf(root, "", "expected keys (image, prepare, secrets, windows, with, local, jobs) at the top")
 	}
 	for i := 0; i+1 < len(root.Content); i += 2 {
 		k, v := root.Content[i], root.Content[i+1]
@@ -92,6 +92,10 @@ func LoadYAML(path string) (*Config, error) {
 			}
 		case "with":
 			if cfg.With, err = p.dirs(v, "with"); err != nil {
+				return nil, err
+			}
+		case "local":
+			if cfg.Local, err = p.list(v, "local"); err != nil {
 				return nil, err
 			}
 		default:

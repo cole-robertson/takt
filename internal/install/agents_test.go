@@ -60,7 +60,7 @@ func TestSetupAgentsAndRemoveThem(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := res.Summary(); !strings.Contains(got, "Claude Code (skill + MCP)") || !strings.Contains(got, "Codex (skill + MCP)") || !strings.Contains(got, "Cursor (skill + MCP)") {
+	if got := res.Summary(); !strings.Contains(got, "Claude Code (skill + MCP + hook)") || !strings.Contains(got, "Codex (skill + MCP + hook)") || !strings.Contains(got, "Cursor (skill + MCP)") {
 		t.Fatalf("summary: %s (%v)", got, res.Notes)
 	}
 	for _, rel := range []string{".claude/skills/takt", ".codex/skills/takt", ".cursor/skills/takt", ".agents/skills/takt"} {
@@ -82,9 +82,18 @@ func TestSetupAgentsAndRemoveThem(t *testing.T) {
 		t.Errorf("cursor mcp.json: %s", b)
 	}
 
+	for _, rel := range []string{".claude/settings.json", ".codex/hooks.json"} {
+		if got := preToolCommands(t, filepath.Join(home, rel)); len(got) != 1 || got[0] != "Bash: /opt/takt hook pre-tool" {
+			t.Errorf("%s: %q", rel, got)
+		}
+	}
+
 	// Again: the same, and no second add.
 	if _, err := SetupAgents(home, "/opt/takt"); err != nil {
 		t.Fatal(err)
+	}
+	if got := preToolCommands(t, filepath.Join(home, ".claude", "settings.json")); len(got) != 1 {
+		t.Errorf("hook added twice: %q", got)
 	}
 	if log, _ := os.ReadFile(filepath.Join(state, "claude", "log")); strings.Count(string(log), "mcp add") != 1 {
 		t.Errorf("claude was asked to add twice:\n%s", log)
@@ -112,6 +121,11 @@ func TestSetupAgentsAndRemoveThem(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(home, ".claude", "skills")); err == nil {
 		t.Errorf("the skill stays (removed %v)", removed)
+	}
+	for _, rel := range []string{".claude/settings.json", ".codex/hooks.json"} {
+		if got := preToolCommands(t, filepath.Join(home, rel)); len(got) != 0 {
+			t.Errorf("%s keeps the hook: %q", rel, got)
+		}
 	}
 	if _, err := os.Stat(filepath.Join(home, ".cursor")); err != nil {
 		t.Error("removal took the agent's own folder")

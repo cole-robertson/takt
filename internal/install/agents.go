@@ -14,10 +14,12 @@ import (
 
 // Teaching this machine's coding agents to use Takt: every install path
 // (the installer's wizard, takt join, takt setup, a join line) writes the
-// skill this build carries for each agent it finds here, and registers
+// skill this build carries for each agent it finds here, registers
 // Takt's MCP server with those whose CLI or documented config file can
-// take it. It records what it added, so an update refreshes the skill and
-// uninstalling removes exactly that and nothing the person set up.
+// take it, and adds the hook (takt hook pre-tool) to those that run hooks
+// before a shell command. It records what it added, so an update
+// refreshes the skill and uninstalling removes exactly that and nothing
+// the person set up.
 
 // codingAgent is an agent Takt knows: where it looks for skills, how to
 // tell it is installed here, and how to register an MCP server with it.
@@ -31,15 +33,18 @@ type codingAgent struct {
 	mcpGet    []string
 	mcpRemove []string
 	mcpJSON   string // or its documented mcp.json, relative to home
+	hooks     string // the settings file its PreToolUse hooks live in, relative to home ("" for none)
 }
 
 var codingAgents = []codingAgent{
 	{key: "claude", name: "Claude Code", skill: ".claude/skills/takt", dirs: []string{".claude"}, bins: []string{"claude"},
 		mcpCLI: "claude", mcpAdd: func(t string) []string { return []string{"mcp", "add", "--scope", "user", "takt", "--", t, "mcp"} },
-		mcpGet: []string{"mcp", "get", "takt"}, mcpRemove: []string{"mcp", "remove", "--scope", "user", "takt"}},
+		mcpGet: []string{"mcp", "get", "takt"}, mcpRemove: []string{"mcp", "remove", "--scope", "user", "takt"},
+		hooks: ".claude/settings.json"},
 	{key: "codex", name: "Codex", skill: ".codex/skills/takt", dirs: []string{".codex"}, bins: []string{"codex"},
 		mcpCLI: "codex", mcpAdd: func(t string) []string { return []string{"mcp", "add", "takt", "--", t, "mcp"} },
-		mcpGet: []string{"mcp", "get", "takt"}, mcpRemove: []string{"mcp", "remove", "takt"}},
+		mcpGet: []string{"mcp", "get", "takt"}, mcpRemove: []string{"mcp", "remove", "takt"},
+		hooks: ".codex/hooks.json"}, // Codex asks the person to trust a new hook before it runs it
 	{key: "cursor", name: "Cursor", skill: ".cursor/skills/takt", dirs: []string{".cursor"}, bins: []string{"cursor", "cursor-agent"},
 		mcpJSON: ".cursor/mcp.json"},
 	// The shared skills folder other agents read (Codex among them).
@@ -59,6 +64,7 @@ var SkillTargets = func() map[string]string {
 type agentRecord struct {
 	Skills []string `json:"skills,omitempty"` // skill files written
 	MCP    []string `json:"mcp,omitempty"`    // agents whose MCP server Takt registered
+	Hooks  []string `json:"hooks,omitempty"`  // settings files Takt added its hook to
 	Takt   string   `json:"takt,omitempty"`   // the takt they run
 }
 
@@ -107,6 +113,7 @@ func (a codingAgent) installed(home string) bool {
 type AgentSetup struct {
 	Skill []string // agent names
 	MCP   []string
+	Hook  []string
 	Notes []string // what didn't work, and the command that does it
 }
 
@@ -117,19 +124,23 @@ func (s AgentSetup) Summary() string {
 	}
 	var parts []string
 	for _, n := range s.Skill {
+		got := []string{"skill"}
 		if slices.Contains(s.MCP, n) {
-			parts = append(parts, n+" (skill + MCP)")
-		} else {
-			parts = append(parts, n+" (skill)")
+			got = append(got, "MCP")
 		}
+		if slices.Contains(s.Hook, n) {
+			got = append(got, "hook")
+		}
+		parts = append(parts, n+" ("+strings.Join(got, " + ")+")")
 	}
 	return strings.Join(parts, ", ")
 }
 
-// SetupAgents writes the skill for every coding agent installed under home
-// and registers Takt's MCP server (takt mcp) with those that take one. It
-// can run again: it rewrites the skill, and leaves an MCP server named
-// takt that is there already.
+// SetupAgents writes the skill for every coding agent installed under home,
+// registers Takt's MCP server (takt mcp) with those that take one, and
+// adds Takt's hook to those that run hooks. It can run again: it rewrites
+// the skill, leaves an MCP server named takt that is there already, and
+// adds the hook once.
 func SetupAgents(home, takt string) (AgentSetup, error) {
 	var out AgentSetup
 	rec := loadAgentRecord(home)
@@ -159,8 +170,50 @@ func SetupAgents(home, takt string) (AgentSetup, error) {
 				rec.MCP = append(rec.MCP, a.key)
 			}
 		}
+		if a.hooks != "" {
+			if err := addAgentHook(home, takt, a, &rec); err != nil {
+				out.Notes = append(out.Notes, a.name+": couldn't add Takt's hook ("+err.Error()+")")
+			} else {
+				out.Hook = append(out.Hook, a.name)
+			}
+		}
 	}
 	return out, saveAgentRecord(home, rec)
+}
+
+// addAgentHook adds Takt's hook to a's settings and records the file.
+func addAgentHook(home, takt string, a codingAgent, rec *agentRecord) error {
+	p := filepath.Join(home, a.hooks)
+	if _, err := AddHook(p, takt); err != nil {
+		return err
+	}
+	if !slices.Contains(rec.Hooks, p) {
+		rec.Hooks = append(rec.Hooks, p)
+	}
+	return nil
+}
+
+// InstallHooks adds Takt's hook for the named agents (keys, as InstallSkill
+// takes them) that are installed under home and run hooks, and records it
+// for uninstall. It returns the files it added the hook to.
+func InstallHooks(home, takt string, agents []string) (written, notes []string) {
+	rec := loadAgentRecord(home)
+	for _, a := range codingAgents {
+		if a.hooks == "" || !slices.Contains(agents, a.key) || !a.installed(home) {
+			continue
+		}
+		if err := addAgentHook(home, takt, a, &rec); err != nil {
+			notes = append(notes, a.name+": couldn't add Takt's hook ("+err.Error()+")")
+			continue
+		}
+		written = append(written, filepath.Join(home, a.hooks))
+	}
+	if len(written) > 0 {
+		if err := saveAgentRecord(home, rec); err != nil {
+			notes = append(notes, err.Error())
+		}
+	}
+	return written, notes
 }
 
 // addMCP registers takt mcp with a; added is false when it can't take one,
@@ -236,10 +289,17 @@ func editMCPJSON(path string, change func(servers map[string]any) bool) (bool, e
 	return true, os.WriteFile(path, append(b, '\n'), 0o644)
 }
 
-// RemoveAgents takes back what SetupAgents added: the skills it wrote and
-// the MCP servers it registered, never one the person added.
+// RemoveAgents takes back what SetupAgents added: the skills it wrote, the
+// MCP servers it registered and its hook, never one the person added.
 func RemoveAgents(home string) (removed, notes []string) {
 	rec := loadAgentRecord(home)
+	for _, p := range rec.Hooks {
+		if ok, err := RemoveHook(p); err != nil {
+			notes = append(notes, err.Error())
+		} else if ok {
+			removed = append(removed, p+": Takt's hook")
+		}
+	}
 	for _, a := range codingAgents {
 		if !slices.Contains(rec.MCP, a.key) {
 			continue

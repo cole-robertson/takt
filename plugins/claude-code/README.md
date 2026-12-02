@@ -1,6 +1,6 @@
 # Takt Claude Code Plugin
 
-Bundles the `takt` MCP server (`takt mcp`) and the Takt skill (`SKILL.md`) in one install.
+Bundles the `takt` MCP server (`takt mcp`), the Takt skill (`SKILL.md`), and the hook that sends heavy shell commands to Takt (`takt hook pre-tool`, in `hooks/hooks.json`) in one install.
 
 ## Install
 
@@ -8,7 +8,7 @@ Bundles the `takt` MCP server (`takt mcp`) and the Takt skill (`SKILL.md`) in on
 # From the repository checkout:
 claude --plugin-dir ./plugins/claude-code
 
-# Or install the skill and MCP server directly:
+# Or install the skill, the hook and the MCP server directly:
 takt skill install --agents claude
 claude mcp add takt -- takt mcp
 ```

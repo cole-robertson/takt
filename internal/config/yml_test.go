@@ -153,7 +153,7 @@ func TestLoadYAMLErrorsNameFileLineAndKey(t *testing.T) {
 		"secrets:\n  A: { from_env: X, from_file: y }\n":         "takt.yml:2: secrets.A: set from_env or from_file, not both",
 		"secrets:\n  A: ''\n":                                    "takt.yml:2: secrets.A: is empty",
 		"jobs:\n  test:\n    run: x\n   mem: 1G\n":               "takt.yml: line ",
-		"- just\n- a list\n":                                     "takt.yml:1: expected keys (image, prepare, secrets, windows, with, jobs) at the top",
+		"- just\n- a list\n":                                     "takt.yml:1: expected keys (image, prepare, secrets, windows, with, local, jobs) at the top",
 		"jobs:\n  test:\n    run: x\n    env: [A=1]\n":           "takt.yml:4: jobs.test.env: expected NAME: value pairs",
 		"jobs:\n  test:\n    run: x\n    here: sometimes\n":      "takt.yml:4: jobs.test.here: expected true or false",
 		"secrets:\n  A: { from_vault: x }\n":                     `takt.yml:2: secrets.A: unknown key "from_vault"`,
@@ -286,5 +286,25 @@ windows:
 		if _, _, err := FindAndLoad(dir); err == nil || !strings.Contains(err.Error(), wantErr) {
 			t.Errorf("%q:\n got %v\nwant %q", body, err, wantErr)
 		}
+	}
+}
+
+// local: lists commands the agents' hook lets run in the session, one or
+// a list, kept as written.
+func TestLoadYAMLLocal(t *testing.T) {
+	dir := writeFiles(t, map[string]string{"takt.yml": "local:\n  - go test\n  - bin/rails test test/models/**\n"})
+	cfg, _, err := FindAndLoad(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(cfg.Local, []string{"go test", "bin/rails test test/models/**"}) || len(cfg.Warnings) != 0 {
+		t.Fatalf("local %q, warnings %v", cfg.Local, cfg.Warnings)
+	}
+	cfg, err = LoadYAML(filepath.Join(writeFiles(t, map[string]string{"takt.yml": "local: cargo check\n"}), "takt.yml"))
+	if err != nil || !reflect.DeepEqual(cfg.Local, []string{"cargo check"}) {
+		t.Fatalf("one: %q %v", cfg.Local, err)
+	}
+	if _, err := LoadYAML(filepath.Join(writeFiles(t, map[string]string{"takt.yml": "local: { a: b }\n"}), "takt.yml")); err == nil {
+		t.Fatal("local as a map should fail")
 	}
 }

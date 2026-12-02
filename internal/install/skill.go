@@ -11,6 +11,29 @@ import (
 //go:embed SKILL.md
 var EmbeddedSkillMarkdown string
 
+var allSkillAgents = []string{"agents", "claude", "codex", "cursor"}
+
+// ChosenAgents is the agent keys an --agents value names ("all" or empty:
+// every one).
+func ChosenAgents(agents []string) []string {
+	var out []string
+	for _, raw := range agents {
+		for _, part := range strings.Split(raw, ",") {
+			a := strings.ToLower(strings.TrimSpace(part))
+			if a == "all" {
+				return allSkillAgents
+			}
+			if a != "" {
+				out = append(out, a)
+			}
+		}
+	}
+	if len(out) == 0 {
+		return allSkillAgents
+	}
+	return out
+}
+
 // InstallSkill writes the embedded SKILL.md to each requested agent's skill directory
 // under homeDir (defaults to os.UserHomeDir). Passing empty or ["all"] installs to all targets.
 func InstallSkill(homeDir string, agents []string) ([]string, error) {
@@ -23,7 +46,7 @@ func InstallSkill(homeDir string, agents []string) ([]string, error) {
 	}
 	var chosen []string
 	if len(agents) == 0 {
-		chosen = []string{"agents", "claude", "codex", "cursor"}
+		chosen = allSkillAgents
 	} else {
 		seen := map[string]bool{}
 		for _, raw := range agents {
@@ -33,7 +56,7 @@ func InstallSkill(homeDir string, agents []string) ([]string, error) {
 					continue
 				}
 				if a == "all" {
-					for _, k := range []string{"agents", "claude", "codex", "cursor"} {
+					for _, k := range allSkillAgents {
 						if !seen[k] {
 							seen[k] = true
 							chosen = append(chosen, k)

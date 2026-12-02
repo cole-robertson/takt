@@ -697,13 +697,10 @@ func collectArtifacts(repoID, jobID, workDir string, patterns []string, out io.W
 	return gz.Close()
 }
 
-// TeachAgents installs Takt's skill and MCP server for the coding agents
-// on this machine, and says which got them.
-func TeachAgents(out io.Writer) install.AgentSetup {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return install.AgentSetup{}
-	}
+// AgentProgram is the takt the coding agents run, for their MCP server and
+// hook: this one, or on a system install the command on the PATH, which
+// updates keep in place.
+func AgentProgram() string {
 	exe, _ := os.Executable()
 	if real, err := filepath.EvalSymlinks(exe); err == nil {
 		exe = real
@@ -712,9 +709,19 @@ func TeachAgents(out io.Writer) install.AgentSetup {
 		exe = filepath.Join(dir, "takt.exe") // the windowless build runs the tasks; agents run takt.exe
 	}
 	if sys, ok := paths.SystemInstall(); ok {
-		exe = sys.Program() // the command on the PATH, which updates keep in place
+		exe = sys.Program()
 	}
-	res, err := install.SetupAgents(home, exe)
+	return exe
+}
+
+// TeachAgents installs Takt's skill, MCP server and hook for the coding
+// agents on this machine, and says which got them.
+func TeachAgents(out io.Writer) install.AgentSetup {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return install.AgentSetup{}
+	}
+	res, err := install.SetupAgents(home, AgentProgram())
 	if err != nil {
 		fmt.Fprintf(out, "takt: couldn't teach the coding agents here: %v\n", err)
 		return res

@@ -44,3 +44,10 @@ func TestClaudePluginSkillMatchesEmbedded(t *testing.T) {
 		t.Fatalf("plugins/claude-code/skills/takt/SKILL.md drifted from internal/install/SKILL.md")
 	}
 }
+
+func TestClaudePluginRegistersTheHook(t *testing.T) {
+	p := filepath.Join("..", "..", "plugins", "claude-code", "hooks", "hooks.json")
+	if got := preToolCommands(t, p); len(got) != 1 || got[0] != "Bash: takt hook pre-tool" {
+		t.Fatalf("plugin hooks: %q", got)
+	}
+}
