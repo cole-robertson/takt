@@ -29,7 +29,7 @@ func TestWindowsSystemScript(t *testing.T) {
 	for _, want := range []string{
 		"function Install-TaktSystem", "function Uninstall-TaktSystem",
 		"'takt-worker', 'worker service'", "'takt-coordinator', 'worker service coordinator'",
-		"SeServiceLogonRight", "start= delayed-auto", "sc.exe failure",
+		"SeServiceLogonRight", "start= auto", "sc.exe failure",
 		"`\"users`\": [", "-PasswordNeverExpires", "SpecialAccounts\\UserList",
 	} {
 		if !strings.Contains(s, want) {

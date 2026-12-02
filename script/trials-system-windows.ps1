@@ -248,5 +248,5 @@ Check 'wizard-nothing-left' (-not (Get-Service -Name takt-worker -ErrorAction Si
 
 Stop-Process -Id $serve.Id -Force -ErrorAction SilentlyContinue
 Remove-LocalUser -Name $person -ErrorAction SilentlyContinue
-Write-Host 'trial: a reboot test is not possible in a job VM (the job ends with it); the services are automatic (delayed) and ran in session 0 with no one logged on'
+Write-Host 'trial: a reboot test is not possible in a job VM (the job ends with it); the services are automatic and ran in session 0 with no one logged on'
 exit 0

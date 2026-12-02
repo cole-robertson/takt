@@ -324,7 +324,9 @@ function Install-TaktSystem {
   [Environment]::SetEnvironmentVariable('TAKT_PATH_CHANGED', $null, 'Machine') # tells Windows the environment changed
   if (-not (($env:Path -split ';') -contains $L.Bin)) { $env:Path = "$($L.Bin);$env:Path" }
 
-  # 8. The services: at boot (delayed), as takt, started again when they fail.
+  # 8. The services: at boot, as takt, started again when they fail. Not
+  # delayed: the worker retries until the network is up, and a delayed start
+  # keeps the machine out of the fleet for about 2 minutes after each boot.
   $svcExe = Join-Path $L.Bin 'takt-worker.exe'
   $runCoordinator = $Coordinator -or (-not $WorkerOnly -and ($hadCoordinator -or (Test-Path (Join-Path $L.State 'takt.db'))))
   $want = @(, @('takt-worker', 'worker service', 'Takt worker', 'Runs the jobs the Takt coordinator sends this machine.'))
@@ -339,7 +341,7 @@ function Install-TaktSystem {
       $cred = New-Object Management.Automation.PSCredential(".\$($L.Account)", $secure)
       New-Service -Name $name -BinaryPathName $binPath -DisplayName $w[2] -Description $w[3] -StartupType Automatic -Credential $cred | Out-Null
     }
-    Invoke-TaktNative { & sc.exe config $name start= delayed-auto } | Out-Null
+    Invoke-TaktNative { & sc.exe config $name start= auto } | Out-Null
     Invoke-TaktNative { & sc.exe failure $name reset= 86400 actions= restart/5000/restart/10000/restart/60000 } | Out-Null
     Invoke-TaktNative { & sc.exe failureflag $name 1 } | Out-Null
     # The person starts, stops and restarts it (a deploy does) without an
