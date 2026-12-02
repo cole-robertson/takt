@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+
+	"takt.now/takt/internal/systemdrun"
 )
 
 // HasSystemdUser says whether this machine runs systemd, whose user
@@ -378,8 +380,9 @@ func RunAgent(name, memHigh, memMax string, cmdArgs []string) error {
 			if memMax != "" {
 				srArgs = append(srArgs, "-p", "MemoryMax="+memMax)
 			}
-			srArgs = append(srArgs, "--", binPath)
-			srArgs = append(srArgs, cmdArgs[1:]...)
+			// The agent gets its arguments as written, "$" and all.
+			flags, words := systemdrun.Scope(append([]string{binPath}, cmdArgs[1:]...))
+			srArgs = append(append(append(srArgs, flags...), "--"), words...)
 			return syscall.Exec(srPath, srArgs, os.Environ())
 		}
 	}

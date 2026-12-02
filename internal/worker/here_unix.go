@@ -65,10 +65,10 @@ func hereRunAs(dir string) (string, error) {
 // (which the worker may not enter itself). As someone else it goes through
 // sudo to this program's `worker here-shell`, which sets up their
 // environment and runs the command: its words carry no "$", so nothing on
-// the way (systemd-run expands "$" in a scope's command line from 254, and
-// unescapes "$$" differently across versions) can change them. session
-// (the job's model.HereSessionEnv pairs) goes as a word of its own too, so
-// the job reaches the person's display and bus whatever sudo resets.
+// the way (sudo, or a systemd-run that expands them, see systemdrun) can
+// change them. session (the job's model.HereSessionEnv pairs) goes as a
+// word of its own too, so the job reaches the person's display and bus
+// whatever sudo resets.
 func shellArgv(command, runAs, dir string, session []string) []string {
 	if runAs == "" {
 		return []string{"sh", "-c", command}
