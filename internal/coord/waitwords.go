@@ -252,6 +252,10 @@ func shortState(r sched.Refusal) string {
 		return "Linux VM growing its disk"
 	case r.Busy && (strings.HasPrefix(s, "Linux VM ") || strings.HasPrefix(s, "its Linux VM ")):
 		return "Linux VM full"
+	case r.Busy && strings.HasSuffix(s, "memory free right now"):
+		// Its reservations may be low: what's short is memory in use
+		// outside Takt's jobs, so "full" would read as a contradiction.
+		return "low on memory"
 	case r.Busy:
 		return "full"
 	case r.Need != "":

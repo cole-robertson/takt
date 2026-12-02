@@ -40,6 +40,10 @@ func TestWaitShortSaysWhyInAFewWords(t *testing.T) {
 	if got := shortState(vmFull); got != "Linux VM full" {
 		t.Errorf("Linux VM full: %q", got)
 	}
+	lowMem := sched.Refusal{State: "34 GB memory free right now", Need: "32 GB plus 2 GB", Busy: true}
+	if got := shortState(lowMem); got != "low on memory" {
+		t.Errorf("live memory short: %q", got)
+	}
 	pinned := plain
 	pinned.Needs.Features = []string{"on:builder"}
 	ms[2].Features = append(ms[2].Features, "on:builder")
