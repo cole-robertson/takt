@@ -1,9 +1,9 @@
 ---
 name: takt
-description: Run heavy builds, tests, browsers, renders, and evals through Takt across your machines instead of locally in the agent session.
+description: Use before running any test (even one file), build, browser, server, render or eval. Takt runs them across your machines instead of in the agent session.
 license: AGPL-3.0-only
 metadata:
-  version: "0.4.1"
+  version: "0.5.0"
 ---
 
 # Work with Takt
@@ -14,22 +14,24 @@ At the start of a session run `takt protect --self` (or the MCP `protect` tool),
 
 ## Send heavy work to Takt, never run it in your session
 
-Test suites, compilers, game builds, browsers, renders and evals go through `takt run` (or MCP `run`), with a clear `--name` and a realistic size:
+Tests, builds, browsers, renders and evals go through `takt run` (or MCP `run`), with a clear `--name`:
 
 ```sh
-takt run --name "Chat with Work: full CI" --cores 8 --mem 14G -- bin/ci
-takt run --name "ZapFast: clippy" --cores 8 --mem 8G -- cargo clippy --workspace --locked
+takt run --name "Chat with Work: upload test" -- bin/rails test test/system/upload_test.rb
+takt run --name "ZapFast: clippy" -- cargo clippy --workspace --locked
 ```
 
-Quick commands stay in your session: `ls`, `git status`, a search, reading a file, a script that finishes in a second or two. Takt is for heavy work, not every command.
+In your session: reading, searching, git, and a command that starts nothing else and ends in seconds. Everything else goes through Takt, however few files it names: any test runner (one file of `bin/rails test`, `rspec`, `cargo test`, `pytest`, `go test` included), a compiler or bundler, a container build, and anything that starts a browser, an app server, a database, an emulator or parallel workers. A project or a brief that says some tests may run in your session means unit tests that start none of these; system, browser and integration tests always go through Takt. If you are unsure, it is heavy.
 
-Repeated jobs with the same `--name` can drop `--mem` and `--cores`: Takt sizes them from history. Every result says what the job used next to what it asked.
+Takt's hook enforces this: when a command would start heavy work in your session, it doesn't run, and the hook tells you the `takt run` line to use. Run that. A project lists what may stay in the session in `takt.yml` under `local:`.
+
+Leave out `--mem` and `--cores`: Takt sizes jobs from history, and every result says what the job used next to what it asked. Give a size only when a job was killed at its cap.
 
 When the project has a `takt.yml` with `jobs:`, run them by name: `takt run test` (MCP `run` with `job: "test"`) runs that job's command with its needs, size, env and secrets; flags you add win. Use them before retyping their commands. `takt run -- <command>` still runs anything, and a word `takt.yml` doesn't name is a command as always.
 
 ## Where it runs
 
-**Never pick a machine.** Takt places every job wherever there's room, by what it needs. Leave `--feature` out by default; every machine then helps. `takt run --machine <name>` exists only to test one machine when the user asks for that.
+**Never pick a machine.** Takt places every job wherever there's room, by what it needs. Leave `--feature` out by default; every machine then helps. `takt run --machine <name>` exists only to test one machine when the user asks for that. Never ssh into a machine of the fleet to build, test or run containers: ask for what it has instead (`--feature darwin`, `cuda`, `nvenc`).
 
 - **Linux jobs run in the project's own container.** Takt finds the image itself: a `.devcontainer/`, else a root `Dockerfile`. It builds the image once and the other machines pull it; it rebuilds when the Dockerfile or a lockfile changes. Sidecars (Postgres, Redis) come from the devcontainer's compose file and count toward the job's memory. Package and build caches (cargo, Gradle, npm, ccache, Go) and the image's own VOLUMEs persist per project.
 - **Describe needs, not machines:** `--feature darwin` for macOS (a fresh macOS VM per job), `--feature xcode` or `ios-simulator` when it needs Xcode, `--feature windows` for Windows (a Windows machine of the fleet, or a fresh Windows 11 VM per job; the command goes to `cmd.exe` as it is, so quote one with `&&` as a single string; for Windows jobs, declare what they need in takt.yml `windows.setup`, a PowerShell script such as `winget install ...`, and `windows.env`: such a project's jobs run only in VMs from its own image, built on its first job, and `--feature windows-native` runs one on a Windows machine as it is instead), for a GPU the capability the job uses: `--feature cuda`, `nvenc`, `vaapi`, `vulkan`, `opengl`, `rocm` or `metal` (macOS VM jobs), never plain `gpu` (it means `cuda`), plus `--gpu-mem 8000` for its memory, `arm64`/`amd64` for an architecture. Takt refuses a machine name.
@@ -55,4 +57,10 @@ Secrets go in `takt.yml`'s `secrets:` (`RAILS_MASTER_KEY: { from_file: config/ma
 
 ## Never poll
 
-`takt run` and `takt wait <id>` block until the job ends; MCP `run` answers inline within 10 seconds or tells you when it finishes. Don't loop on `takt status`.
+`takt run` and `takt wait <id>` block until the job ends; MCP `run` answers inline when the job ends within 10 seconds, else returns its id for `takt wait`. A job that may outlast your shell tool's timeout: start `takt run ...` (or `takt run --detach ...`, then `takt wait <id>`) as a background command, such as Claude Code's `run_in_background`, and you are told when it exits. Don't read its output, `takt status` or `takt logs` until then, and never wait with `sleep` or a loop. If Takt says it is restarting, updating or unreachable, wait for it or tell the user; never run the work in your session instead.
+
+## When you brief a subagent
+
+When you start a subagent that may build, test, browse or render, paste this into its brief as it is, with no sizes and no exceptions:
+
+> Every test run (one file included), build, browser, server, container build and render goes through Takt: `takt run --name "<project>: <what>" -- <command>`. Load the takt skill. Don't pass --here, --machine, --mem or --cores unless the skill says to. Never run them in your shell or over ssh. Wait for a long job with your harness's background command and its notification, never a sleep loop.
