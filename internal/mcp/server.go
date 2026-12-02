@@ -178,13 +178,25 @@ func newServer(client *coord.Client, started *build) *mcp.Server {
 
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "status",
-		Description: "Show Takt fleet status: machines (their state, OS, features, reserved vs real free RAM, and what each still needs), running and queued jobs, submit-to-result p50/p90, and wasted machine-hours by cause. A machine whose state is \"stopped\" was taken out of use by a person: it runs nothing, and jobs only it can run wait; never use it again yourself unless asked. " + queueNeverVetoes,
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ EmptyInput) (*mcp.CallToolResult, any, error) {
+		Description: "Show a short summary of the Takt fleet: one line per machine (state, free cores and memory, running jobs), the running and queued counts, this session's jobs (those from its directory) with why each waits, and the first other jobs (limit sets how many). Give machine or job_id for the full details of one. To wait for a job, use wait, never status in a loop. A machine whose state is \"stopped\" was taken out of use by a person: it runs nothing, and jobs only it can run wait; never use it again yourself unless asked. " + queueNeverVetoes,
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in StatusInput) (*mcp.CallToolResult, any, error) {
 		st, err := client.Status(ctx)
 		if err != nil {
 			return nil, nil, err
 		}
-		return jsonResult(st), nil, nil
+		text := ""
+		switch {
+		case in.Machine != "":
+			text, err = machineDetails(st, in.Machine, time.Now())
+		case in.JobID != "":
+			text, err = jobDetails(st, in.JobID)
+		default:
+			text = statusSummary(st, sessionDir(), in.Limit, time.Now())
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}}, nil, nil
 	})
 
 	mcp.AddTool(srv, &mcp.Tool{
