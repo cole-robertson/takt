@@ -92,8 +92,29 @@ unpack() {
   fi
 }
 
+# verify refuses an archive whose SHA-256 isn't the one its checksums
+# file names for it.
+verify() {
+  EXPECTED=$(awk -v f="$ARCHIVE" '$2 == f || $2 == "*" f {print $1; exit}' "$2")
+  if [ -z "$EXPECTED" ]; then
+    echo "takt install: the release's checksums.txt has no line for ${ARCHIVE}, so it can't be verified; nothing was installed." >&2
+    exit 1
+  fi
+  if command -v sha256sum >/dev/null 2>&1; then
+    ACTUAL=$(sha256sum "$1" | awk '{print $1}')
+  else
+    ACTUAL=$(shasum -a 256 "$1" | awk '{print $1}')
+  fi
+  if [ "$ACTUAL" != "$EXPECTED" ]; then
+    echo "takt install: ${ARCHIVE} doesn't match the release's checksum (expected ${EXPECTED}, got ${ACTUAL}); nothing was installed. Download it again, and report it at https://github.com/crmne/takt/issues if it keeps happening." >&2
+    exit 1
+  fi
+}
+
 if [ -n "${TAKT_FROM_DIR:-}" ]; then
   if [ -f "${TAKT_FROM_DIR}/${ARCHIVE}" ]; then
+    # Local files are yours; a checksums.txt beside them is checked too.
+    [ -f "${TAKT_FROM_DIR}/checksums.txt" ] && verify "${TAKT_FROM_DIR}/${ARCHIVE}" "${TAKT_FROM_DIR}/checksums.txt"
     unpack "${TAKT_FROM_DIR}/${ARCHIVE}"
   elif [ -f "${TAKT_FROM_DIR}/${RAW_BIN}" ]; then
     cp "${TAKT_FROM_DIR}/${RAW_BIN}" "$TMPDIR/x/$EXE"
@@ -105,17 +126,13 @@ else
   BASE_URL="${TAKT_RELEASE_URL:-https://github.com/crmne/takt/releases/download/v${VERSION}}"
   echo "Downloading ${BASE_URL}/${ARCHIVE}..."
   curl -fsSL "${BASE_URL}/${ARCHIVE}" -o "${TMPDIR}/${ARCHIVE}"
-  if curl -fsSL "${BASE_URL}/checksums.txt" -o "${TMPDIR}/checksums.txt" 2>/dev/null; then
-    EXPECTED=$(awk -v f="$ARCHIVE" '$2 == f {print $1}' "${TMPDIR}/checksums.txt")
-    if [ -n "$EXPECTED" ]; then
-      if command -v sha256sum >/dev/null 2>&1; then
-        ACTUAL=$(sha256sum "${TMPDIR}/${ARCHIVE}" | awk '{print $1}')
-      else
-        ACTUAL=$(shasum -a 256 "${TMPDIR}/${ARCHIVE}" | awk '{print $1}')
-      fi
-      [ "$ACTUAL" = "$EXPECTED" ] || { echo "takt install: checksum mismatch for ${ARCHIVE}" >&2; exit 1; }
-    fi
+  # The release's checksums.txt vouches for the download: without it, or
+  # without a matching line in it, nothing is installed.
+  if ! curl -fsSL "${BASE_URL}/checksums.txt" -o "${TMPDIR}/checksums.txt"; then
+    echo "takt install: couldn't download ${BASE_URL}/checksums.txt, so ${ARCHIVE} can't be verified; nothing was installed. Try again in a moment." >&2
+    exit 1
   fi
+  verify "${TMPDIR}/${ARCHIVE}" "${TMPDIR}/checksums.txt"
   unpack "${TMPDIR}/${ARCHIVE}"
 fi
 

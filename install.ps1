@@ -24,14 +24,32 @@ New-Item -ItemType Directory -Force -Path $TmpDir | Out-Null
 
 try {
   $ZipPath = Join-Path $TmpDir $Archive
+  $SumsPath = Join-Path $TmpDir "checksums.txt"
   if ($env:TAKT_FROM_DIR) {
     $LocalZip = Join-Path $env:TAKT_FROM_DIR $Archive
     if (-not (Test-Path $LocalZip)) { throw "Missing $LocalZip" }
     Copy-Item $LocalZip $ZipPath
+    # Local files are yours; a checksums.txt beside them is checked too.
+    $LocalSums = Join-Path $env:TAKT_FROM_DIR "checksums.txt"
+    if (Test-Path $LocalSums) { Copy-Item $LocalSums $SumsPath }
   } else {
     $BaseUrl = if ($env:TAKT_RELEASE_URL) { $env:TAKT_RELEASE_URL } else { "https://github.com/crmne/takt/releases/download/v${Version}" }
     Write-Host "Downloading ${BaseUrl}/${Archive}..."
     Invoke-WebRequest -Uri "${BaseUrl}/${Archive}" -OutFile $ZipPath
+    # The release's checksums.txt vouches for the download: without it, or
+    # without a matching line in it, nothing is installed.
+    try { Invoke-WebRequest -Uri "${BaseUrl}/checksums.txt" -OutFile $SumsPath }
+    catch { throw "takt install: couldn't download ${BaseUrl}/checksums.txt, so $Archive can't be verified; nothing was installed. Try again in a moment." }
+  }
+  if (Test-Path $SumsPath) {
+    $Expected = $null
+    foreach ($line in Get-Content $SumsPath) {
+      $f = -split $line
+      if ($f.Count -ge 2 -and ($f[1] -eq $Archive -or $f[1] -eq "*$Archive")) { $Expected = $f[0].ToLower(); break }
+    }
+    if (-not $Expected) { throw "takt install: the release's checksums.txt has no line for $Archive, so it can't be verified; nothing was installed." }
+    $Actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $ZipPath).Hash.ToLower()
+    if ($Actual -ne $Expected) { throw "takt install: $Archive doesn't match the release's checksum (expected $Expected, got $Actual); nothing was installed. Download it again, and report it at https://github.com/crmne/takt/issues if it keeps happening." }
   }
   $Unpacked = Join-Path $TmpDir "x"
   Expand-Archive -Path $ZipPath -DestinationPath $Unpacked -Force
