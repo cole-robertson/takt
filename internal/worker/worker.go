@@ -99,6 +99,10 @@ type ExecResult struct {
 	// OOMKills is how many of the job's processes the kernel killed at its
 	// memory cap while the job went on (memory.events' oom_kill).
 	OOMKills int `json:"oom_kills,omitempty"`
+	// RanContainers says a container client (docker, podman) ran among the
+	// job's processes: its containers' memory and CPU are the engine's, so
+	// PeakMemMB and the cores leave them out.
+	RanContainers bool `json:"ran_containers,omitempty"`
 }
 
 // homeDiskGB is the free and total gigabytes of the disk the home

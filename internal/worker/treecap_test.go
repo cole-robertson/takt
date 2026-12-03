@@ -59,7 +59,10 @@ func fakeProcs(t *testing.T, procs []procEntry, memKB func() map[int]int64) {
 		}
 		return out
 	}
-	t.Cleanup(func() { capProcs, capProcsMemKB = oldList, oldMem })
+	// Its made-up pids are no real processes' (containerclients.go).
+	oldNames := procNames
+	procNames = func([]int) []string { return nil }
+	t.Cleanup(func() { capProcs, capProcsMemKB, procNames = oldList, oldMem, oldNames })
 }
 
 func TestTreeCapStopsTheJobAtItsCap(t *testing.T) {

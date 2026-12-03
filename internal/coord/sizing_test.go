@@ -1,6 +1,7 @@
 package coord
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -48,5 +49,43 @@ func TestUnsizedJobsStayUnsizedAndReserveWhatHistoryShows(t *testing.T) {
 	// Nothing known: the defaults, not 512M.
 	if eff := sched.EffectiveNeeds(model.Job{Kind: "new thing"}, hist); eff.MemMB != sched.DefaultMemMB || eff.Cores != 1 {
 		t.Fatalf("unknown job got %dc/%dMB", eff.Cores, eff.MemMB)
+	}
+}
+
+// A --here job that ran docker build measured only the docker client
+// ("used 12M"): its run teaches sizing nothing, asks for no smaller --mem,
+// and its result says its containers weren't counted.
+func TestARunThatStartedContainersSizesNothing(t *testing.T) {
+	c, err := New(Config{StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	now := time.Now()
+	for i, containers := range []bool{true, true, true, true, false} {
+		kind := "image build"
+		if !containers {
+			kind = "plain build"
+		}
+		j := model.Job{ID: "20261203-12000" + string(rune('0'+i)) + "-abcdef01", Kind: kind, Project: "app", State: model.StateRunning,
+			Needs: model.Needs{MemMB: 4096}, RanContainers: containers, StartedAt: now.Add(-time.Minute)}
+		if err := c.store.SaveJob(j); err != nil {
+			t.Fatal(err)
+		}
+		c.finishJob(j.ID, model.StateDone, 0, 12, 0.1, 0.3, "", "", model.Machine{Name: "box"})
+		done, _, _ := c.store.GetJob(j.ID)
+		if containers && done.SizingHint != "" {
+			t.Fatalf("a hint from the docker client's 12M: %q", done.SizingHint)
+		}
+		if got := done.UsageSummary(); containers != strings.Contains(got, "not counting the containers it started") {
+			t.Fatalf("usage %q", got)
+		}
+	}
+	hist, _ := c.store.LoadHistoryStats()
+	if learned, cores, _, _ := sched.LearnedNeeds(model.Job{Kind: "image build", Project: "app"}, hist); learned != 0 || cores != 0 {
+		t.Fatalf("learned %dMB, %d cores from the docker client", learned, cores)
+	}
+	if learned, _, _, _ := sched.LearnedNeeds(model.Job{Kind: "plain build", Project: "app"}, hist); learned == 0 {
+		t.Fatal("a plain run taught nothing")
 	}
 }

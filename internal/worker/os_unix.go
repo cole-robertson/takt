@@ -317,6 +317,7 @@ func Exec(ctx context.Context, req ExecRequest, out io.Writer) (result ExecResul
 	startTime := time.Now()
 	var peakWatchMB int
 	var peakWatchCores float64
+	var ranContainers bool // a container client ran in its scope
 	if err := cmd.Start(); err != nil {
 		return ExecResult{ExitCode: 1, InfraError: err.Error()}
 	}
@@ -356,6 +357,9 @@ func Exec(ctx context.Context, req ExecRequest, out io.Writer) (result ExecResul
 				if ws := cgroupWorkingSetMB(cg); ws > peakWatchMB {
 					peakWatchMB = ws
 				}
+				if !ranContainers && cg != "" {
+					ranContainers = runsContainerClient(cgroupPIDs(cg))
+				}
 				if usec := readCgroupCPUUsec(unit); usec > 0 {
 					if prevUsec > 0 && usec > prevUsec {
 						if dt := now.Sub(prevAt).Seconds(); dt > 0.1 {
@@ -382,7 +386,7 @@ func Exec(ctx context.Context, req ExecRequest, out io.Writer) (result ExecResul
 	if wallSec < 0.05 {
 		wallSec = 0.05
 	}
-	res := ExecResult{PeakMemMB: peakWatchMB}
+	res := ExecResult{PeakMemMB: peakWatchMB, RanContainers: ranContainers || tree.ranContainers()}
 	// memory.peak counts page cache a build fills its cap with; the sampled
 	// working set is what the job needs. Fall back to it for short jobs.
 	if peak := readCgroupPeakMB(unit); peakWatchMB == 0 && peak > res.PeakMemMB {

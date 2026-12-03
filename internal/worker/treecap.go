@@ -131,9 +131,10 @@ type treeCap struct {
 	done  chan struct{}
 	wg    sync.WaitGroup
 
-	mu     sync.Mutex
-	peakMB int
-	killed int
+	mu         sync.Mutex
+	peakMB     int
+	killed     int
+	containers bool // a container client ran among its processes (containerclients.go)
 }
 
 // watchTreeCap watches the job whose first process is root, capped at
@@ -177,7 +178,13 @@ func (t *treeCap) sample() bool {
 	mb := int(kb >> 10)
 	t.mu.Lock()
 	t.peakMB = max(t.peakMB, mb)
+	seen := t.containers
 	t.mu.Unlock()
+	if !seen && runsContainerClient(pids) {
+		t.mu.Lock()
+		t.containers = true
+		t.mu.Unlock()
+	}
 	if t.memMB <= 0 || mb < t.memMB {
 		return false
 	}
@@ -203,6 +210,17 @@ func (t *treeCap) stop() (peakMB, killed int) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.peakMB, t.killed
+}
+
+// ranContainers says whether a container client ran among the job's
+// processes while it was watched.
+func (t *treeCap) ranContainers() bool {
+	if t == nil {
+		return false
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.containers
 }
 
 // killTree stops a job's processes: frozen first, so none starts another
