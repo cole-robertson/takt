@@ -51,6 +51,6 @@ takt run test
 
 ## No image yet?
 
-A project with neither a devcontainer nor a Dockerfile runs `--here`: only on the submitting machine, in the checkout as it is, while your other machines sit idle. `takt run`, the agent hook and the dashboard say so. Create `.devcontainer/devcontainer.json` and `.devcontainer/Dockerfile` with the project's build and test tools (for amd64 and arm64), and its jobs run on every machine. Tools only tests need, such as a browser, belong there rather than in a production image. Your agents do this when the project has none: the Takt skill tells them how.
+A project with neither a devcontainer nor a Dockerfile runs `--here`: on the machine that sent the job, in the checkout as it is, and Takt says so. See [Project images](/images/).
 
 Next: [Run jobs from agents](/agents/).
