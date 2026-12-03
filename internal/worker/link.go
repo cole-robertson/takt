@@ -374,6 +374,7 @@ func runServe() int {
 	go keepAwake(ctx)
 	go watchForWake(ctx)
 	go watchLid(ctx, cfg)    // a closed lid wins over jobs (a Windows laptop)
+	go watchSleep(ctx, cfg)  // its jobs move before the machine sleeps (Linux)
 	go keepMacImages(ctx)    // a Mac downloads the VM images it runs jobs in
 	go keepWindowsImage(ctx) // a KVM host builds the Windows image its Windows jobs run in
 	go keepDisksTidy(ctx)    // hourly: what Takt keeps goes when unused for long, or its disk is short

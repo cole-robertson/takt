@@ -568,6 +568,7 @@ func (c *Coordinator) ServeLink(ctx context.Context, addr string) error {
 	mux.HandleFunc("GET /bin/canary/{file}", c.serveCanaryBinary)
 	mux.HandleFunc("POST /worker/bye", c.workerBye)
 	mux.HandleFunc("POST /worker/lid", c.workerLid)       // its lid closed or opened (lid.go)
+	mux.HandleFunc("POST /worker/sleep", c.workerSleep)   // it is about to sleep, or woke (lid.go)
 	c.addPairRoutes(mux)                                  // the installer's wizard, before the machine has a token
 	mux.Handle("POST /worker/event", c.remoteClientAPI()) // a worker reports for the event log, with its token
 	// The CLI and MCP on other joined machines, with their worker's token.

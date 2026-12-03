@@ -105,3 +105,59 @@ func (c *Coordinator) lidChanged(m model.Machine) {
 	}
 	c.triggerTick()
 }
+
+// A worker that hears its machine is about to sleep (a Linux worker, from
+// logind) says so first (POST /worker/sleep): the machine shows asleep, and
+// the jobs running there go back to the queue at once, as for a closed
+// lid, to run elsewhere. Once it wakes it says so, and takes jobs again.
+
+// workerSleep records what a worker said of its sleep.
+func (c *Coordinator) workerSleep(w http.ResponseWriter, r *http.Request) {
+	name := c.tokens.machineFor(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
+	if name == "" {
+		http.Error(w, "unknown machine", http.StatusUnauthorized)
+		return
+	}
+	var rep worker.SleepReport
+	if err := json.NewDecoder(r.Body).Decode(&rep); err != nil {
+		http.Error(w, "a sleep report needs {\"asleep\": true|false}", http.StatusBadRequest)
+		return
+	}
+	c.setAsleep(name, rep.Asleep, time.Now())
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// setAsleep records that name is about to sleep (its running jobs go back
+// to the queue) or woke.
+func (c *Coordinator) setAsleep(name string, asleep bool, now time.Time) {
+	c.mu.Lock()
+	m, ok, _ := c.store.GetMachine(name)
+	if !ok {
+		c.mu.Unlock()
+		return
+	}
+	switch {
+	case asleep && !m.Asleep():
+		m.AsleepSince = now
+		_ = c.store.UpsertMachine(m)
+	case !asleep && m.Asleep() && !m.LidClosed:
+		m.AsleepSince = time.Time{}
+		_ = c.store.UpsertMachine(m)
+	}
+	c.mu.Unlock()
+	if !asleep {
+		fmt.Fprintf(os.Stderr, "takt: %s woke up\n", name)
+		c.triggerTick()
+		return
+	}
+	n := c.requeueFrom(m, m.Name+" went to sleep; back to the queue to run elsewhere", LidStopWait)
+	fmt.Fprintf(os.Stderr, "takt: %s is going to sleep (%d running job(s) went back to the queue)\n", name, n)
+	if n > 0 {
+		jobs := "its running job went"
+		if n > 1 {
+			jobs = fmt.Sprintf("its %d running jobs went", n)
+		}
+		_, _ = c.addEvent(m.Name, WorkerEvent{Kind: "sleep", Text: fmt.Sprintf("%s went to sleep, so %s back to the queue to run elsewhere", m.Name, jobs)})
+	}
+	c.triggerTick()
+}
