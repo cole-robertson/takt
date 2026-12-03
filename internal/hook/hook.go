@@ -123,6 +123,9 @@ func Reason(f *Finding, project string) string {
 		b.WriteString("since one test file can start a browser or a database per parallel worker. Run it as:\n\n")
 	}
 	b.WriteString("  " + Suggest(f, project) + "\n\n")
+	if len(f.Exported) > 0 {
+		b.WriteString("Keep setting " + strings.Join(f.Exported, ", ") + " before takt run, as your command did: --env NAME passes the value from your shell, so it never shows in the line. ")
+	}
 	if f.Over != "" {
 		b.WriteString("If it needs something that machine has, ask for it (--feature darwin, cuda, nvenc...); never ssh to build or test. ")
 	}
@@ -134,6 +137,12 @@ func Reason(f *Finding, project string) string {
 // Suggest is the takt run line for f.
 func Suggest(f *Finding, project string) string {
 	parts := []string{"takt run --name " + dquote(project+": "+f.What)}
+	if f.Dir != "" {
+		parts = append(parts, "--cwd "+f.Dir)
+	}
+	for _, name := range f.Exported {
+		parts = append(parts, "--env "+name)
+	}
 	for _, e := range f.Env {
 		parts = append(parts, "--env "+shellWord(e))
 	}

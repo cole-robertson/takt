@@ -14,6 +14,12 @@ type Finding struct {
 	Env  []string // NAME=VALUE assignments it was typed with
 	What string   // a short name for the job: a test file, "cargo test"
 	Over string   // the host when it ran over ssh
+	// Exported are the variables the line set before it (export A=x;
+	// A=x;), by name: the suggestion passes them with --env NAME, so their
+	// values (a token) never show in it.
+	Exported []string
+	// Dir is where the line cd'd before it, as typed: the job's --cwd.
+	Dir string
 }
 
 // Check returns the first command in src that starts heavy work, or nil.
@@ -33,10 +39,12 @@ func CheckIn(src string, local []string, dir string) *Finding {
 // variables it set, and the files it wrote from heredocs, so a script it
 // runs later is read as the script it will be.
 type checker struct {
-	local   []string
-	dir     string            // where relative paths are, "" when unknown
-	vars    map[string]string // NAME=value set earlier in the line
-	written map[string]string // files written from a heredoc earlier in the line
+	local    []string
+	dir      string            // where relative paths are, "" when unknown
+	vars     map[string]string // NAME=value set earlier in the line
+	written  map[string]string // files written from a heredoc earlier in the line
+	cdTyped  string            // the last cd's directory as typed
+	exported []string          // the names the line set, in order
 }
 
 func (k *checker) check(src string, over string, depth int) *Finding {
@@ -48,6 +56,10 @@ func (k *checker) check(src string, over string, depth int) *Finding {
 			k.note(c)
 		}
 		if f := k.checkCommand(c, over, depth); f != nil {
+			if f.Over == "" && f.Dir == "" && f.Exported == nil {
+				f.Dir = k.cdTyped
+				f.Exported = append([]string(nil), k.exported...)
+			}
 			return f
 		}
 	}

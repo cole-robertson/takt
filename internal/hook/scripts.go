@@ -5,6 +5,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -34,6 +35,11 @@ func (k *checker) note(c command) {
 		if d := k.resolve(target); filepath.IsAbs(d) {
 			k.dir = d
 		}
+		if len(c.words) > 1 {
+			k.cdTyped = c.src[c.words[1].start:c.words[1].end]
+		} else {
+			k.cdTyped = "~"
+		}
 	case w[0] == "export" || assignment.MatchString(w[0]):
 		args := w
 		if w[0] == "export" {
@@ -48,6 +54,9 @@ func (k *checker) note(c command) {
 			name, val, _ := strings.Cut(a, "=")
 			if v, ok := k.expand(val); ok {
 				k.vars[name] = v
+			}
+			if !slices.Contains(k.exported, name) {
+				k.exported = append(k.exported, name)
 			}
 		}
 	}
@@ -193,6 +202,7 @@ func (k *checker) scriptKind(file, lang string, depth int) (kind, what string) {
 // clone is a checker for a script: its cd and variables stay its own.
 func (k *checker) clone() *checker {
 	c := *k
+	c.exported = slices.Clone(k.exported)
 	c.vars = make(map[string]string, len(k.vars))
 	for n, v := range k.vars {
 		c.vars[n] = v
