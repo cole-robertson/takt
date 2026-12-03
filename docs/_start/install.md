@@ -24,6 +24,8 @@ sudo systemctl enable --now docker && sudo usermod -aG docker $USER   # then log
 
 A Mac needs nothing: Takt installs [Tart](https://tart.run) and downloads its VM images by itself. Windows 10 or 11 needs no administrator to start; Takt explains the one administrator step its VMs need when it gets there.
 
+Each project needs an image too: a `.devcontainer/` or a `Dockerfile` with its build and test tools. Without one, Takt runs the project's jobs only on the machine that submitted them, and the machines you add sit idle. Your agents create one when a project has none (the Takt skill tells them how), and `takt run` and the dashboard say when one is missing.
+
 ## Install
 
 On each machine, on Linux, macOS, or Windows in Git Bash:

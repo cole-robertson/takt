@@ -10,6 +10,17 @@ metadata:
 
 Takt runs heavy work on whichever of your machines fits, and tells you when it is done. It queues work and never vetoes it: a busy fleet means wait for the result, never skip verification.
 
+## First: make sure the project has an image
+
+Before you run any work, check that the project has an image: a `.devcontainer/`, a root `Dockerfile`, or `image:` in `takt.yml`. **Without one, Takt can run the project's jobs only on the machine you are on, and the person's other machines sit idle.** `takt run` and the hook say so when it happens. If the project has none, create one before anything else:
+
+- `.devcontainer/devcontainer.json` with `{ "build": { "dockerfile": "Dockerfile" } }`, and `.devcontainer/Dockerfile` with the project's build and test tools: its toolchain, system libraries, and the browsers and linters its tests use. Tools only: the checkout is mounted at run time.
+- Make it build on both amd64 and arm64: multi-arch base images, and downloads picked by architecture (`ARG TARGETARCH`, or `uname -m`), never a hardcoded `x86_64` or `amd64` URL.
+- Never put test-only tools (browsers, linters) in a production root `Dockerfile`: the devcontainer is where they go.
+- Check it with one job (`takt run --name "<project>: image" -- true`) and tell the person it is there to commit.
+
+Keep `--here` only for jobs that truly need this machine: its display, its GPU, its running services or the devices plugged into it.
+
 At the start of a session run `takt protect --self` (or the MCP `protect` tool), so a runaway job is stopped before your session is.
 
 ## Send heavy work to Takt, never run it in your session
@@ -45,7 +56,7 @@ When the project has a `takt.yml` with `jobs:`, run them by name: `takt run test
   - **Possible through a setting** (Windows VMs, macOS VMs, the Linux VM for containers on a Mac or Windows; the route names `setting`): turn it on with MCP `machine_setting`, or without MCP tell the user the command (`takt machine set <m> --windows on`). The machine then gets ready by itself (a Windows image takes about an hour) and the job waits for it. Turn a setting off only when the user asks (Windows off deletes that machine's Windows image).
   - **Possible, ask the user** (`ask_user`: a machine not used for jobs, offline, waiting for login, or needing setup): only they can change it. Ask, e.g. "laptop could run this but isn't used for jobs; can you turn it on?" (`takt machine set laptop --jobs on`, or the dashboard's ⋯ menu → Run jobs here). Never use a machine again yourself.
 
-When the project has no Dockerfile or devcontainer, its jobs run `--here` and `takt run` says so: add a `.devcontainer/` (the tools only, the checkout is mounted at run time) rather than install things on machines. When detection is ambiguous, `takt.yml` takes one line: `image: ci/Dockerfile` or `image: ruby:3.4`.
+When the project has no image, its jobs run `--here`, on this machine only, and `takt run` says so: create a `.devcontainer/` as above rather than install things on machines. When detection is ambiguous, `takt.yml` takes one line: `image: ci/Dockerfile` or `image: ruby:3.4`.
 
 ## Code in, results out
 

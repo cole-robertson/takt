@@ -34,6 +34,15 @@ func TestInstallSkillTargets(t *testing.T) {
 	}
 }
 
+// Takt's notices about a project with no image send the agent to the
+// skill, so it says how to create one, first.
+func TestSkillOpensWithCreatingAnImage(t *testing.T) {
+	image := strings.Index(EmbeddedSkillMarkdown, ".devcontainer/devcontainer.json")
+	if image < 0 || image > strings.Index(EmbeddedSkillMarkdown, "## Send heavy work") {
+		t.Fatal("the skill doesn't open with creating a .devcontainer")
+	}
+}
+
 func TestClaudePluginSkillMatchesEmbedded(t *testing.T) {
 	pluginSkill := filepath.Join("..", "..", "plugins", "claude-code", "skills", "takt", "SKILL.md")
 	b, err := os.ReadFile(pluginSkill)

@@ -7,7 +7,7 @@ description: Run a build or a test suite through Takt, see where it ran and what
 
 # Your first job
 
-From a project with a `.devcontainer/` or a `Dockerfile`:
+From a project with a `.devcontainer/` or a `Dockerfile` (without one, its jobs run only on your machine: see [No image yet?](#no-image-yet)):
 
 ```sh
 takt run --name "webapp: tests" -- bin/rails test
@@ -51,6 +51,6 @@ takt run test
 
 ## No image yet?
 
-A project with neither a devcontainer nor a Dockerfile runs `--here`: on the submitting machine, in the checkout as it is, and Takt says so. Add a `.devcontainer/` with the project's tools to run it on any machine. Takt uses a devcontainer before a root `Dockerfile`, so tools only tests need, such as a browser, belong there rather than in a production image.
+A project with neither a devcontainer nor a Dockerfile runs `--here`: only on the submitting machine, in the checkout as it is, while your other machines sit idle. `takt run`, the agent hook and the dashboard say so. Create `.devcontainer/devcontainer.json` and `.devcontainer/Dockerfile` with the project's build and test tools (for amd64 and arm64), and its jobs run on every machine. Tools only tests need, such as a browser, belong there rather than in a production image. Your agents do this when the project has none: the Takt skill tells them how.
 
 Next: [Run jobs from agents](/agents/).

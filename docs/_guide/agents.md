@@ -7,6 +7,8 @@ description: Give Claude Code, Codex and other coding agents Takt's skill and MC
 
 # Run jobs from agents
 
+**Give every project an image.** A project's jobs run on any of your machines only when it has one: a `.devcontainer/`, a root `Dockerfile`, or `image:` in `takt.yml`. Without it, Takt runs them only on the machine that submitted them, and your other machines sit idle. The skill tells agents to check first and, when a project has none, to create `.devcontainer/devcontainer.json` and `.devcontainer/Dockerfile` with its build and test tools; `takt run`, the hook and the dashboard say so too.
+
 ## Connect your agents
 
 Installing Takt teaches your coding agents to use it. Every install (the installer, `takt join`, a join line, `takt setup`) finds the agents on that machine, writes Takt's skill for each (the one built into this Takt, so it always matches), registers Takt's MCP server where it can, and adds [the hook](#the-hook) to agents that run one before a shell command:
