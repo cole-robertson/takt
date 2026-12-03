@@ -148,6 +148,7 @@ func Probe(name string, freshPower bool) model.Machine {
 	m.MemTotalMB, m.MemAvailMB, m.MemPSI = probeMemory()
 	m.MemPSI, m.MemPSIJobs, m.SessionsAtCap, m.JobsMemPSI = machineMemPressure(m.MemPSI)
 	m.FreeDiskGB, _ = homeDiskGB()
+	m.WorkDisk = workDisk(context.Background())
 	gpus := probeHostGPUs()
 	m.GPUs = publicGPUs(gpus)
 	m.Telemetry = probeTelemetry(m.MemTotalMB, m.MemAvailMB, m.GPUs)

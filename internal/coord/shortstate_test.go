@@ -16,6 +16,9 @@ func TestShortStateNamesTheWindowsVMLimit(t *testing.T) {
 	if got := shortState(sched.Refusal{State: "0 of 24 cores free", Busy: true}); got != "full" {
 		t.Fatalf("%q", got)
 	}
+	if got := shortState(sched.Refusal{State: sched.DiskFullState, Busy: true}); got != "disk full" {
+		t.Fatalf("%q", got)
+	}
 }
 
 // A Mac growing its Linux VM's disk says that, not "Linux VM full".

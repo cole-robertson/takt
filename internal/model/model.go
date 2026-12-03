@@ -146,6 +146,7 @@ type Machine struct {
 	Laptop       bool        `json:"laptop,omitempty"`         // it has a battery: Interactive mode is on unless someone turned it off
 	Headless     bool        `json:"headless,omitempty"`       // nobody sits at it (a cloud VM, a server with no display and nobody logged in at it): no desktop advice
 	VMDisks      []VMDisk    `json:"vm_disks,omitempty"`       // the disks of the VMs Takt runs jobs in here, as last read
+	WorkDisk     *VMDisk     `json:"work_disk,omitempty"`      // the disk jobs write to here (its cache dir's or Docker's, whichever has less free), as last probed
 	WindowsVMs   *bool       `json:"windows_vms,omitempty"`    // it runs Windows jobs in VMs (nil: never set, off)
 	VMsByDefault bool        `json:"vms_by_default,omitempty"` // a Windows machine whose setup installed what its VMs need: they turn on once it can run them
 	// WindowsVMHost is what a Windows machine lacks to run Windows VMs
@@ -451,6 +452,12 @@ func (m Machine) VMDiskGrowing() bool {
 		}
 	}
 	return false
+}
+
+// DiskFull says whether m's disk that jobs write to has less than pct
+// percent free.
+func (m Machine) DiskFull(pct int) bool {
+	return m.WorkDisk != nil && m.WorkDisk.SizeBytes > 0 && m.WorkDisk.FreePercent() < pct
 }
 
 // FreePercent is how much of the disk is free, rounded down.

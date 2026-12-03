@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"takt.now/takt/internal/model"
+	"takt.now/takt/internal/paths"
 )
 
 // Whether a job fits a machine is decided in one place: refuseStatic for
@@ -258,9 +259,17 @@ func FeaturesFit(m model.Machine, n model.Needs) bool {
 // Linux VM stopped to grow the VM's disk, a minute or two.
 const VMDiskGrowingState = "Linux VM is growing its disk"
 
+// DiskFullState is why a job waits while the disk its machine's jobs write
+// to is nearly full: one more could fill it and take the machine down. Its
+// worker frees what is Takt's meanwhile.
+var DiskFullState = fmt.Sprintf("has less than %d%% of its disk free", paths.MinFreePercent)
+
 func refuseNow(m model.Machine, u Usage, j model.Job, n model.Needs) Refusal {
 	if InDockerVM(m, j) && m.VMDiskGrowing() {
 		return Refusal{State: VMDiskGrowingState, Busy: true}
+	}
+	if !j.Here && m.DiskFull(paths.MinFreePercent) {
+		return Refusal{State: DiskFullState, Busy: true}
 	}
 	if takesOnlyMacJobs(m) && isMacVMJob(j) && u.MacJobs >= MaxMacVMs {
 		return Refusal{State: "runs two macOS VMs already, the most Apple allows", Busy: true}

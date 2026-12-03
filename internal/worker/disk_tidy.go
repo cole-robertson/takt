@@ -16,6 +16,7 @@ import (
 
 	"takt.now/takt/internal/filelock"
 	"takt.now/takt/internal/gitship"
+	"takt.now/takt/internal/model"
 	"takt.now/takt/internal/paths"
 )
 
@@ -518,6 +519,19 @@ func disksShort(ctx context.Context, pct uint64) bool {
 	}
 	free, size, ok := dockerDiskSpace(ctx)
 	return ok && free*100 < size*pct
+}
+
+// workDisk is the disk jobs write to here that has the least free share
+// (the cache dir's, Docker's), for the scheduler; nil when unknown.
+func workDisk(ctx context.Context) *model.VMDisk {
+	free, size, _, ok := statDisk(cacheRoot())
+	if dfree, dsize, dok := dockerDiskSpace(ctx); dok && dsize > 0 && (!ok || size == 0 || float64(dfree)/float64(dsize) < float64(free)/float64(size)) {
+		free, size, ok = dfree, dsize, true
+	}
+	if !ok || size == 0 {
+		return nil
+	}
+	return &model.VMDisk{Name: "disk", FreeBytes: free, SizeBytes: size, At: time.Now()}
 }
 
 // tidyBeforeJob runs a pass before a job builds or starts when a disk it
