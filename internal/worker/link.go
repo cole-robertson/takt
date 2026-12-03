@@ -38,6 +38,21 @@ const launchdLabel = "now.takt.worker"
 // LinkConfigPath is where a joined machine keeps its worker config.
 func LinkConfigPath() string { return linkConfigPath() }
 
+// localNetworkMarker is there while macOS keeps this machine's worker off
+// the local network (link.LocalNetworkBlocked), beside its config.
+func localNetworkMarker() string {
+	return filepath.Join(filepath.Dir(linkConfigPath()), "local-network-blocked")
+}
+
+// LocalNetworkNote says what to do when macOS keeps this machine's worker
+// off the local network, and "" when it doesn't.
+func LocalNetworkNote() string {
+	if _, err := os.Stat(localNetworkMarker()); err != nil {
+		return ""
+	}
+	return "macOS keeps takt off the local network: " + link.LocalNetworkFix + ". takt status lists this machine once it connects."
+}
+
 func linkConfigPath() string {
 	if sys, ok := paths.SystemInstall(); ok {
 		// A system install's worker config is beside its key: the account's,
@@ -390,6 +405,19 @@ func runServe() int {
 	go keepDisksTidy(ctx)    // hourly: what Takt keeps goes when unused for long, or its disk is short
 	hello := link.Hello{Machine: cfg.Name, Version: model.BuildVersion, OS: runtime.GOOS, Arch: runtime.GOARCH, VMsByDefault: cfg.VMsByDefault}
 	logf := func(f string, a ...any) { fmt.Fprintf(os.Stderr, f+"\n", a...) }
+	// A Mac's Local Network privacy: the log says so, and a file beside the
+	// worker's config tells the installer (LocalNetworkNote). This process
+	// finds out afresh.
+	_ = os.Remove(localNetworkMarker())
+	cfg.OnLocalNetwork = func(blocked bool) {
+		if !blocked {
+			logf("takt worker: takt reaches the local network again")
+			_ = os.Remove(localNetworkMarker())
+			return
+		}
+		logf("takt worker: macOS keeps takt off the local network, so it can't reach the coordinator there: %s", link.LocalNetworkFix)
+		_ = os.WriteFile(localNetworkMarker(), []byte(link.LocalNetworkFix+"\n"), 0o644)
+	}
 	cfg.OnLink = func(url string) {
 		// Remember the address that worked, so the next start tries it first.
 		if url == cfg.URL {

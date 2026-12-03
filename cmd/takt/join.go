@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"takt.now/takt/internal/coord"
+	"takt.now/takt/internal/link"
 	"takt.now/takt/internal/model"
 )
 
@@ -281,7 +282,10 @@ func joinHost(ctx context.Context, client joinClient, r sshRunner, name string, 
 		return fmt.Errorf("the install on %s failed (%v); its output is above", r.host, err)
 	}
 	deadline := time.Now().Add(wait)
-	for {
+	for tick := 1; ; tick++ {
+		if kind == "unix" && (tick%15 == 0 || time.Now().After(deadline)) && remoteLocalNetworkBlocked(ctx, r) {
+			return fmt.Errorf("%s installed Takt, but macOS keeps takt off its local network, so its worker can't reach the coordinator: on %s, %s", name, r.host, link.LocalNetworkFix)
+		}
 		ms, _ := client.Machines(ctx)
 		for _, m := range ms {
 			if m.Name == name && m.Online {
@@ -301,6 +305,18 @@ func joinHost(ctx context.Context, client joinClient, r sshRunner, name string, 
 		}
 		time.Sleep(time.Second)
 	}
+}
+
+// localNetworkMarkers are where a Mac's worker says macOS keeps it off the
+// local network (worker.LocalNetworkNote): beside its config, per person
+// or for the whole machine.
+const localNetworkMarkers = `"$HOME/Library/Application Support/takt/local-network-blocked" /var/db/takt/state/local-network-blocked`
+
+// remoteLocalNetworkBlocked says whether the host's worker reports that
+// macOS's Local Network privacy keeps it off the LAN.
+func remoteLocalNetworkBlocked(ctx context.Context, r sshRunner) bool {
+	out, _ := r.output(ctx, "cat "+localNetworkMarkers+" 2>/dev/null; true")
+	return strings.TrimSpace(out) != ""
 }
 
 // askYes asks a yes/no question on the terminal, yes by default.

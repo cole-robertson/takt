@@ -15,8 +15,9 @@ import (
 )
 
 // fakeSSH is an ssh that logs each call and answers as a host would:
-// FAKE_OS=linux or windows, and FAKE_UNREACHABLE=1 for a host that can't
-// reach the coordinator.
+// FAKE_OS=linux or windows, FAKE_UNREACHABLE=1 for a host that can't
+// reach the coordinator, and FAKE_LOCALNET=1 for a Mac whose worker macOS
+// keeps off the local network.
 const fakeSSH = `#!/bin/sh
 for a in "$@"; do printf '%s\n' "$a" >>"$FAKE_LOG"; done
 echo --- >>"$FAKE_LOG"
@@ -26,6 +27,7 @@ case $cmd in
   *"https://127.0.0.1:17743/version") echo 0.1.0 ;;
   "uname -s") [ "$FAKE_OS" = windows ] && { echo "'uname' is not recognized" >&2; exit 1; }; echo Linux ;;
   powershell*PSVersion*) [ "$FAKE_OS" = windows ] && echo 5 || exit 127 ;;
+  cat*local-network-blocked*) [ -n "$FAKE_LOCALNET" ] && echo "allow takt in System Settings"; true ;;
   *"/version") [ -n "$FAKE_UNREACHABLE" ] && { echo "curl: (7) Failed to connect" >&2; exit 7; }; echo 0.1.0 ;;
   *) echo "Installed takt 0.1.0"; echo "takt worker: joined" ;;
 esac
@@ -179,5 +181,28 @@ func TestJoinThroughTunnel(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "vps-1 joined; it runs jobs now") {
 		t.Errorf("output: %s", out.String())
+	}
+}
+
+// offlineJoinClient's new machine never comes online.
+type offlineJoinClient struct{ fakeJoinClient }
+
+func (f *offlineJoinClient) Machines(context.Context) ([]model.Machine, error) {
+	return []model.Machine{{Name: "coord", Online: true}}, nil
+}
+
+// A Mac whose worker macOS keeps off the local network: takt join says
+// what to allow there, instead of only that it never came online.
+func TestJoinOverSSHLocalNetworkBlocked(t *testing.T) {
+	r, _ := fakeRunner(t, "linux", false)
+	f := &offlineJoinClient{}
+	err := joinHost(context.Background(), f, r, "mac-1", coord.JoinOptions{}, &bytes.Buffer{}, time.Second)
+	if err == nil || strings.Contains(err.Error(), "Local Network") || !strings.Contains(err.Error(), "hasn't come online") {
+		t.Fatalf("a host that never connects: %v", err)
+	}
+	t.Setenv("FAKE_LOCALNET", "1")
+	err = joinHost(context.Background(), f, r, "mac-1", coord.JoinOptions{}, &bytes.Buffer{}, time.Second)
+	if err == nil || !strings.Contains(err.Error(), "System Settings > Privacy & Security > Local Network") {
+		t.Fatalf("blocked: %v", err)
 	}
 }

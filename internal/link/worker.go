@@ -35,6 +35,9 @@ type WorkerConfig struct {
 
 	// OnLink is told the address a link came up on, to remember it.
 	OnLink func(url string) `json:"-"`
+	// OnLocalNetwork is told when macOS's Local Network privacy starts or
+	// stops keeping this worker off the LAN (localnet.go).
+	OnLocalNetwork func(blocked bool) `json:"-"`
 }
 
 // RestartAfter is how long a worker keeps failing to reach the coordinator
@@ -122,6 +125,12 @@ func serveOnce(ctx context.Context, cfg WorkerConfig, hello Hello, handler http.
 	}
 	d := &tls.Dialer{NetDialer: &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 15 * time.Second}, Config: TLSConfigPinned(cfg.Pin)}
 	raw, err := d.DialContext(ctx, Network(host), ResolveLocal(ctx, host))
+	err = asLocalNetworkError(dialGOOS, err)
+	var remote net.Addr
+	if err == nil {
+		remote = raw.RemoteAddr()
+	}
+	noteDial(err, remote, cfg.OnLocalNetwork)
 	if err != nil {
 		return err
 	}

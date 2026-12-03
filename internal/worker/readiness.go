@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"takt.now/takt/internal/dockernet"
+	"takt.now/takt/internal/link"
 	"takt.now/takt/internal/model"
 	"takt.now/takt/internal/paths"
 )
@@ -113,6 +114,9 @@ func gpuRuntimeReadiness(m model.Machine) (model.ReadyItem, bool) {
 func macReadiness() []model.ReadyItem {
 	var note []model.ReadyItem
 	if item, ok := macOSVMsBlockedItem(); ok {
+		note = append(note, item)
+	}
+	if item, ok := localNetworkItem(link.LocalNetworkBlocked()); ok {
 		note = append(note, item)
 	}
 	items := macImageReadiness()

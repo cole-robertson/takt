@@ -342,7 +342,7 @@ func (w *wizard) firstJob(client *coord.Client, name string) firstJobResult {
 		online:   time.Minute,
 		timeout:  2 * time.Minute,
 		logHint:  workerLogHint(w.system),
-		blocked:  func() string { return "" },
+		blocked:  worker.LocalNetworkNote,
 	}
 	env.run = func(ctx context.Context) (string, error) {
 		return runFirstJob(ctx, prog, asPerson)
