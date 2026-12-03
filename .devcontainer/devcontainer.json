@@ -1,0 +1,4 @@
+{
+  "name": "takt",
+  "build": { "dockerfile": "Dockerfile" }
+}
