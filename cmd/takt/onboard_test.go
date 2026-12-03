@@ -80,7 +80,7 @@ func TestNextSteps(t *testing.T) {
 	want := []string{
 		"Start a new Claude Code or Codex session. Open ones don't know about Takt yet.",
 		`In Codex, open /hooks and trust "takt hook pre-tool".`,
-		"Add a machine: run this installer there, or takt join <host> from here.",
+		"Add a machine: run this installer there, or from here: takt join <host>.",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("got %q", got)

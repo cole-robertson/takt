@@ -138,7 +138,7 @@ func report(sys paths.System, res sysinstall.Result) {
 	}
 	fmt.Printf("takt: Takt runs for the whole machine as %s, from boot: state in %s, caches in %s, programs in %s\n", sys.Account, sys.State, sys.Cache, sys.Bin)
 	if len(sys.Users) > 0 {
-		fmt.Printf("takt: %s may use it (group %s): your agents reach it as before, and --here jobs run as you\n", strings.Join(sys.Users, ", "), sys.Account)
+		fmt.Printf("takt: %s may use it (group %s): your agents reach it, and --here jobs run as you\n", strings.Join(sys.Users, ", "), sys.Account)
 	}
 	for _, n := range res.Notes {
 		fmt.Println("takt: note: " + n)

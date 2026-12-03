@@ -175,7 +175,7 @@ func nextSteps(agents []string, codexTrust, newFleet, tryJob bool) []string {
 		steps = append(steps, `In Codex, open /hooks and trust "takt hook pre-tool".`)
 	}
 	if newFleet {
-		steps = append(steps, "Add a machine: run this installer there, or takt join <host> from here.")
+		steps = append(steps, "Add a machine: run this installer there, or from here: takt join <host>.")
 	}
 	return steps
 }
