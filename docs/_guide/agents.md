@@ -31,7 +31,23 @@ takt agent -- claude      # or, inside a running session: takt protect --self
 
 ## The hook
 
-The skill tells agents what to send to Takt; the hook makes sure. It is a `PreToolUse` hook on the shell tool, `takt hook pre-tool`, and it runs for every session, subagents and headless `claude -p` runs included. When a command would start heavy work in the agent's own session, the hook denies it and tells the agent the exact command to run instead:
+The skill tells agents what to send to Takt; the hook makes sure. It is a `PreToolUse` hook on the shell tool, `takt hook pre-tool`, and it runs for every session, subagents and headless `claude -p` runs included. When a command would start heavy work in the agent's own session, the hook moves that command into a Takt job: it rewrites the command line so the heavy command runs through `takt run`, in place, and leaves the rest of the line as it was:
+
+```text
+bundle exec rspec spec/upload_spec.rb | tail -20 > out.txt
+```
+
+runs as
+
+```text
+takt run --name "webapp: upload_spec" --from-hook command -- bundle exec rspec spec/upload_spec.rb | tail -20 > out.txt
+```
+
+The pipes and redirections still act on this machine, the line exits with the job's exit code, and the job's first line says what happened: `takt: ran this as Takt job <id> (the Takt hook moved it out of your session; takt logs <id> has the full log)`. A `cd` earlier on the line, variables set before the command (passed on with `--env NAME`, so their values never show) and Xcode's need for a Mac (`--feature darwin`) carry over. A test run that writes back into the checkout (snapshot or golden-file updates: `jest -u`, `--update-snapshots`, `-update`, `cargo insta`, a variable such as `UPDATE_SNAPSHOTS=1`) runs `--here`, in the checkout itself. Agents can still run `takt run` themselves for more control: a name, a size, `--detach`, artifacts.
+
+In Claude Code the rewritten line goes through the session's usual permission rules and prompts, as the typed one would have. Codex takes a rewritten command only together with an allow, so there the hook allows the rewritten line.
+
+Where a line can't be rewritten in place, the hook denies it instead and gives the exact command to run: heavy work inside `bash -c '...'` or a heredoc, over `ssh`, and sleep loops that wait on a Takt job. With `TAKT_HOOK=deny` in the environment (for every project) or `hook: deny` in a project's [`takt.yml`](/takt-yml/), the hook denies all heavy commands, as it did before:
 
 ```text
 Takt: this starts a test runner in your session. [...] Run it as:
@@ -39,7 +55,7 @@ Takt: this starts a test runner in your session. [...] Run it as:
   takt run --name "chatwithwork: upload_test" -- bin/rails test test/system/upload_test.rb
 ```
 
-| Blocked, in the session or over `ssh <host> '...'` | Runs as usual |
+| Moved into a Takt job (or denied over `ssh <host> '...'`) | Runs as usual |
 | :--- | :--- |
 | Test runners, even for one file: `bin/rails test`, `rspec`, `cargo test`, `go test`, `pytest`, `npm test`, `vitest`, `playwright test`, `xcodebuild` | `git`, `gh`, `grep`, `cat`, `sed`, `ls` and other reading and searching |
 | Builds: `cargo build`/`check`/`clippy`/`run`, `make` (no target, or `test`, `build`, `check`, `all`, `ci`...), Gradle, Maven, Bazel, `swift build`, `npm run build` | `go build`, `go vet`, `go run`, `gofmt`, `cargo fmt` |
@@ -48,21 +64,15 @@ Takt: this starts a test runner in your session. [...] Run it as:
 | Renders (`hyperframes render`, `blender -b`) and evals (`promptfoo eval`) | `npm ci`, `ffprobe`, `--help` and `--version` of anything, and listings that run nothing (`rake -T`, `bin/rails -T`, `playwright test --list`) |
 | | Anything already through Takt: `takt run ...`, `takt wait` |
 
-It looks through `&&`, pipes, `bash -c '...'`, heredocs, `bundle exec`, `npx`, `uv run`, `timeout`, `nohup`, `setsid` and the like. It reads the scripts a command runs (`bash shots.sh`, `./watch.sh`, and ones written from a heredoc earlier in the same command) when they are local and under 64 KB: a shell script by the same rules, a `node` or `python3` script as a browser when it launches one through Playwright, Puppeteer or Selenium. A script that sends its work to Takt itself (`takt run` inside) runs. A sleep loop that waits on a Takt job (`takt logs <id>`, `takt status` with a job id, or a grep for its `takt:` result line) is denied too, with `takt wait <id>` to run instead; one that greps `takt logs <id>` for a line, such as a dev server's ready line, gets `takt logs <id> --until '<regex>'` with its pattern filled in. A command inside a Takt job (`TAKT_JOB_ID` set) is the job's own work and runs. The hook fails open: if it can't read the event, it lets the command run.
+It looks through `&&`, pipes, `bash -c '...'`, heredocs, `bundle exec`, `npx`, `uv run`, `timeout`, `nohup`, `setsid` and the like. It reads the scripts a command runs (`bash shots.sh`, `./watch.sh`, and ones written from a heredoc earlier in the same command) when they are local and under 64 KB: a shell script by the same rules, a `node` or `python3` script as a browser when it launches one through Playwright, Puppeteer or Selenium. A script that sends its work to Takt itself (`takt run` inside) runs. A sleep loop that waits on a Takt job (`takt logs <id>`, `takt status` with a job id, or a grep for its `takt:` result line) is denied, with `takt wait <id>` to run instead; one that greps `takt logs <id>` for a line, such as a dev server's ready line, gets `takt logs <id> --until '<regex>'` with its pattern filled in. A command inside a Takt job (`TAKT_JOB_ID` set) is the job's own work and runs. The hook fails open: if it can't read the event, it lets the command run.
 
-A git command that runs a repository hook (`git commit`, `git merge`, `git rebase --continue`, `git am`, `git push`) is checked for what the hook runs: the hook file in `core.hooksPath` or the repository's `.git/hooks` (a worktree's included), and the commands of the hook manager it hands over to (Lefthook, Overcommit, Husky, and the local hooks of the pre-commit framework). When the hook would start a test suite or a build in the session, the hook denies the git command and gives two lines: the same checks as a Takt job, then the git command with the hook skipped:
+A git command that runs a repository hook (`git commit`, `git merge`, `git rebase --continue`, `git am`, `git push`) is checked for what the hook runs: the hook file in `core.hooksPath` or the repository's `.git/hooks` (a worktree's included), and the commands of the hook manager it hands over to (Lefthook, Overcommit, Husky, and the local hooks of the pre-commit framework). When the hook would start a test suite or a build in the session, the hook rewrites the git command into the hook's checks as a Takt job, then the git command as typed with the hook skipped (`--no-verify`, or `-c core.hooksPath=/dev/null` for `git rebase --continue`, which has none):
 
 ```text
-Takt: this git command runs the repository's pre-commit hook, which starts a test runner in your session (bin/rails test). [...]
-
-  takt run --name "chatwithwork: pre-commit checks" -- bin/rails test
-
-When it passes, run the git command with the hook skipped:
-
-  git commit --no-verify -m "Fix upload limit"
+{ takt run --name "chatwithwork: pre-commit checks" --from-hook pre-commit/commit -- bundle exec rubocop && bin/rails test && git commit --no-verify -m "Fix upload limit"; }
 ```
 
-A git command with `--no-verify` (or `-n` for `git commit`), or a hook that isn't there, isn't executable, or does only quick checks, runs as usual.
+The checks are the hook manager's commands joined with `&&`, a hook script the repository holds (`sh .husky/pre-commit`), or a short shell script from `.git/hooks` inline (`sh -c '...'`). Only the checks become a job, so they run wherever the fleet has room, and the commit happens only when they pass. When the hook changes files (a formatter or linter that fixes them, `lint-staged`, a `git add`), the checks run `--here`, in the checkout, since a job on a snapshot can't write back. When Takt can't make the checks one command (a long script in `.git/hooks`, one that reads where it is), it denies the git command and gives the two lines to run instead. A git command with `--no-verify` (or `-n` for `git commit`), or a hook that isn't there, isn't executable, or does only quick checks, runs as usual.
 
 On Linux, the hook also tells an agent when its own session is stalled at its memory cap: when the session's scope in `takt-agents.slice` is within 5% of its `MemoryHigh` (else `MemoryMax`) and its processes all waited for memory at least 20% of the last 10 seconds (memory PSI `full avg10`). The command still runs; the agent reads, beside it (and first in the MCP `status` answer):
 
@@ -72,7 +82,7 @@ Takt: this session is at its memory cap (12.5G of 12G, 98% stalled), so everythi
 
 The list leaves out the agent and the hook's own shell. Below the cap, or outside a Takt scope, the hook says nothing.
 
-When a project keeps some commands in the session on purpose, say fast unit tests, it lists them in `takt.yml` under [`local`](/takt-yml/#commands-that-stay-local); the hook allows exactly those. Codex runs a new hook only once someone trusts it: it asks at its next start (or see `/hooks` in Codex). `takt uninstall` takes the hook out again and leaves the agents' other hooks alone.
+When a project keeps some commands in the session on purpose, say fast unit tests, it lists them in `takt.yml` under [`local`](/takt-yml/#commands-that-stay-local); the hook leaves exactly those alone. Codex runs a new hook only once someone trusts it: it asks at its next start (or see `/hooks` in Codex). `takt uninstall` takes the hook out again and leaves the agents' other hooks alone.
 
 ## What an agent gets
 

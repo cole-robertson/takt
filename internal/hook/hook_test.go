@@ -190,6 +190,15 @@ func TestLocalPatterns(t *testing.T) {
 
 func runHook(t *testing.T, in string, env map[string]string) string {
 	t.Helper()
+	// The tests of what the hook finds read its deny's reason; those of
+	// the rewrite set TAKT_HOOK themselves.
+	if _, set := env["TAKT_HOOK"]; !set {
+		e := map[string]string{"TAKT_HOOK": "deny"}
+		for k, v := range env {
+			e[k] = v
+		}
+		env = e
+	}
 	var out bytes.Buffer
 	PreTool(strings.NewReader(in), &out, func(k string) string { return env[k] })
 	return out.String()
@@ -273,7 +282,7 @@ func TestProjectNameInAWorktree(t *testing.T) {
 	wt := filepath.Join(t.TempDir(), "agent-a1")
 	_ = os.MkdirAll(wt, 0o755)
 	_ = os.WriteFile(filepath.Join(wt, ".git"), []byte("gitdir: /src/chatwithwork/.git/worktrees/agent-a1\n"), 0o644)
-	if name, _ := projectAt(wt); name != "chatwithwork" {
+	if name, _, _ := projectAt(wt); name != "chatwithwork" {
 		t.Errorf("name %q", name)
 	}
 }

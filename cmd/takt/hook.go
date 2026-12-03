@@ -3,14 +3,28 @@ package main
 import (
 	"fmt"
 	"os"
+	"strings"
 
 	"takt.now/takt/internal/hook"
 )
 
+// fromHookLine is the first line of a job Takt's agent hook moved out of
+// the agent's session, so the agent knows what happened to the command it
+// typed: what is "command", or the git hook and the git subcommand that
+// follows the checks ("pre-commit/commit").
+func fromHookLine(what, id string) string {
+	hook, verb, isGit := strings.Cut(what, "/")
+	if !isGit {
+		return fmt.Sprintf("takt: ran this as Takt job %s (the Takt hook moved it out of your session; `takt logs %s` has the full log)", id, id)
+	}
+	return fmt.Sprintf("takt: running the %s checks as Takt job %s (the Takt hook moved them out of your session); git %s follows if they pass, without running them again here", hook, id, verb)
+}
+
 // takt hook pre-tool: the coding agents' PreToolUse hook on their shell
-// tool. It reads the event on stdin and denies a command that starts
-// heavy work in the session, with the takt run line to use instead. It
-// always exits 0, so a hook that goes wrong never stops the agent.
+// tool. It reads the event on stdin and moves a command that starts heavy
+// work in the session into a Takt job (or denies it, with the takt run
+// line to use instead). It always exits 0, so a hook that goes wrong
+// never stops the agent.
 func runHook(args []string) {
 	if len(args) == 1 && args[0] == "pre-tool" {
 		hook.PreTool(os.Stdin, os.Stdout, os.Getenv)

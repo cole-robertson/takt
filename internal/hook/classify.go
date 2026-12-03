@@ -37,6 +37,25 @@ type Finding struct {
 	// GitRetry is the same git command with the hook skipped.
 	GitHook  string
 	GitRetry string
+	// GitVerb is the git subcommand that runs the hook: commit, push...
+	GitVerb string
+	// Checks is what the git hook runs, as one command for a Takt job; ""
+	// when Takt couldn't make one, and then the hook can only deny.
+	Checks string
+	// Writes says the work writes into the working tree (a formatter
+	// that fixes files, a snapshot update), which a job on a snapshot
+	// can't bring back: it runs --here, in the checkout.
+	Writes bool
+	// Start and End are where the command sits in the line the agent
+	// typed: from its first word after any shell keyword (if, do) to its
+	// last. End is 0 when it sits where Takt can't rewrite it in place
+	// (bash -c '...', a heredoc, ssh). RunAt is where Run starts: what
+	// comes between Start and it (NAME=value, nohup, time) stays in front
+	// of the takt run that replaces it.
+	Start, End, RunAt int
+	// DirFromCd says Dir is a cd earlier on the line, which a rewritten
+	// line has already made.
+	DirFromCd bool
 }
 
 // Check returns the first command in src that starts heavy work, or nil.
@@ -80,6 +99,7 @@ func (k *checker) check(src string, over string, depth int) *Finding {
 		if f := k.checkCommand(c, over, depth); f != nil {
 			if f.Over == "" && f.Dir == "" && f.Exported == nil {
 				f.Dir, f.At = k.cdTyped, k.cdAt
+				f.DirFromCd = f.Dir != ""
 				f.Exported = append([]string(nil), k.exported...)
 			}
 			return f
@@ -177,7 +197,7 @@ func (k *checker) checkCommand(c command, over string, depth int) *Finding {
 			// bash script.sh: what the script runs.
 			if file := first(w[skipOptions(w, i+1, "-o -O --rcfile --init-file"):]); file != "" && over == "" {
 				if kind, what := k.scriptKind(file, "sh", depth); kind != "" {
-					return &Finding{Kind: kind, Run: c.raw(start), Env: env, What: what}
+					return k.placed(&Finding{Kind: kind, Run: c.raw(start), Env: env, What: what}, c, start, depth)
 				}
 			}
 			return nil
@@ -219,10 +239,58 @@ func (k *checker) checkCommand(c command, over string, depth int) *Finding {
 			if over == "" && (allowedLocally(w[i:], k.local) || allowedLocally(w[start:], k.local)) {
 				return nil
 			}
-			return &Finding{Kind: kind, Run: c.raw(start), Env: env, What: what, Over: over}
+			f := &Finding{Kind: kind, Run: c.raw(start), Env: env, What: what, Over: over, Writes: writesBack(prog, w[i+1:], env)}
+			if over == "" {
+				k.placed(f, c, start, depth)
+			}
+			return f
 		}
 	}
 	return nil
+}
+
+// placed notes where f's command c sits in the line the agent typed, when
+// it sits there itself (depth 0), so the hook can rewrite it in place.
+func (k *checker) placed(f *Finding, c command, start, depth int) *Finding {
+	if depth != 0 || start < 0 || start >= len(c.words) {
+		return f
+	}
+	first := 0
+	for first < len(c.words) && keywords[c.words[first].text] {
+		first++
+	}
+	if first > start {
+		return f
+	}
+	f.Start, f.RunAt, f.End = c.words[first].start, c.words[start].start, c.words[len(c.words)-1].end
+	return f
+}
+
+// writesBack says whether a heavy command writes what it produces into
+// the working tree for the agent to keep: a test run that updates its
+// snapshots, golden files or recorded fixtures. Such a run goes --here.
+func writesBack(prog string, args, env []string) bool {
+	for _, a := range args {
+		switch a {
+		case "--updateSnapshot", "--update-snapshots", "--update-snapshot", "--snapshot-update", "--update-golden", "-update", "--update", "-update-golden", "--record":
+			return true
+		case "-u":
+			if prog == "jest" || prog == "vitest" || prog == "bun" {
+				return true
+			}
+		}
+	}
+	if prog == "cargo" && first(args) == "insta" {
+		return true
+	}
+	for _, e := range env {
+		name, _, _ := strings.Cut(e, "=")
+		up := strings.ToUpper(name)
+		if strings.Contains(up, "UPDATE") || strings.Contains(up, "RECORD") || strings.Contains(up, "SNAPSHOT") || strings.Contains(up, "GOLDEN") {
+			return true
+		}
+	}
+	return false
 }
 
 func hasKey(m map[string]string, k string) bool { _, ok := m[k]; return ok }

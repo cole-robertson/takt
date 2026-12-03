@@ -2,7 +2,9 @@
 // (Claude Code, Codex) that stops a shell command from starting heavy work
 // in the agent's own session (a test runner, even for one file, a build, a
 // container, a browser, a server, a render, an eval, or any of these over
-// ssh on another machine), and answers with the takt run line to use
+// ssh on another machine): it rewrites the command line to run that
+// command as a Takt job in place, or, where it can't (or a project or
+// TAKT_HOOK=deny says so), denies it with the takt run line to use
 // instead. It fails open: whatever goes wrong in the hook, the command runs.
 package hook
 
@@ -19,14 +21,14 @@ import (
 )
 
 // input is the part of the hook's JSON Takt reads. Claude Code and Codex
-// both send tool_name, tool_input.command and cwd.
+// both send tool_name, tool_input.command and cwd; only Codex sends
+// turn_id.
 type input struct {
-	HookEventName string `json:"hook_event_name"`
-	ToolName      string `json:"tool_name"`
-	ToolInput     struct {
-		Command json.RawMessage `json:"command"`
-	} `json:"tool_input"`
-	Cwd string `json:"cwd"`
+	HookEventName string                     `json:"hook_event_name"`
+	ToolName      string                     `json:"tool_name"`
+	ToolInput     map[string]json.RawMessage `json:"tool_input"`
+	Cwd           string                     `json:"cwd"`
+	TurnID        string                     `json:"turn_id"`
 }
 
 type output struct {
@@ -41,7 +43,17 @@ type hookOutput struct {
 	PermissionDecision       string `json:"permissionDecision,omitempty"`
 	PermissionDecisionReason string `json:"permissionDecisionReason,omitempty"`
 	AdditionalContext        string `json:"additionalContext,omitempty"`
+	// UpdatedInput is the tool's whole input with the command rewritten.
+	UpdatedInput map[string]json.RawMessage `json:"updatedInput,omitempty"`
 }
+
+// What the hook does with heavy work: rewrite it into a Takt job (the
+// default), or deny it with the line to run. TAKT_HOOK=deny (for every
+// project) or hook: deny in a project's takt.yml chooses denying.
+const (
+	modeRewrite = "rewrite"
+	modeDeny    = "deny"
+)
 
 // sessionWarning is what the agent reads when its own session is stalled
 // at its memory cap (Linux, in a takt-agents.slice scope); "" otherwise.
@@ -74,8 +86,30 @@ func PreTool(r io.Reader, w io.Writer, getenv func(string) string) {
 		return
 	}
 	warning := sessionWarning()
-	f, project := deniedCommand(commandText(in.ToolInput.Command), in.Cwd)
+	command := commandText(in.ToolInput["command"])
+	f, project, mode := deniedCommand(command, in.Cwd)
+	if getenv("TAKT_HOOK") == modeDeny {
+		mode = modeDeny
+	}
 	var out output
+	if f != nil && mode != modeDeny {
+		if line, ok := Rewrite(command, f, project); ok {
+			updated := make(map[string]json.RawMessage, len(in.ToolInput))
+			for k, v := range in.ToolInput {
+				updated[k] = v
+			}
+			updated["command"], _ = json.Marshal(line)
+			out = output{hookOutput{HookEventName: "PreToolUse", UpdatedInput: updated, AdditionalContext: warning}}
+			// Codex takes a rewritten command only with allow; Claude Code
+			// gets none, so the rewritten line goes through its usual
+			// permission rules and prompts, as the typed one would have.
+			if in.TurnID != "" {
+				out.HookSpecificOutput.PermissionDecision = "allow"
+			}
+			_ = json.NewEncoder(w).Encode(out)
+			return
+		}
+	}
 	switch {
 	case f != nil:
 		reason := Reason(f, project)
@@ -91,25 +125,26 @@ func PreTool(r io.Reader, w io.Writer, getenv func(string) string) {
 	_ = json.NewEncoder(w).Encode(out)
 }
 
-// deniedCommand is what in command starts heavy work in the session, and
-// the project it is a job of; nil when it may run.
-func deniedCommand(command, cwd string) (*Finding, string) {
+// deniedCommand is what in command starts heavy work in the session, the
+// project it is a job of, and what that project's takt.yml says the hook
+// does with it; nil when it may run.
+func deniedCommand(command, cwd string) (*Finding, string, string) {
 	if command == "" {
-		return nil, ""
+		return nil, "", ""
 	}
 	// Heavy at all? Then whose: cd ~/Code/other && go test is the other
 	// project's job, named after it, and its takt.yml local: decides what
 	// stays here.
 	heavy := CheckIn(command, nil, cwd)
 	if heavy == nil {
-		return nil, ""
+		return nil, "", ""
 	}
 	dir := cwd
 	if heavy.At != "" && inRepository(heavy.At) {
 		dir = heavy.At
 	}
-	project, local := projectAt(dir)
-	return CheckIn(command, local, cwd), project
+	project, local, mode := projectAt(dir)
+	return CheckIn(command, local, cwd), project, mode
 }
 
 // commandText takes the command as a string, or as Codex's argv list.
@@ -129,17 +164,17 @@ func commandText(raw json.RawMessage) string {
 }
 
 // projectAt names the project at dir (its repository's folder) and reads
-// its takt.yml local: patterns. A takt.yml Takt can't read allows nothing
-// extra; the check itself goes on.
-func projectAt(dir string) (string, []string) {
+// its takt.yml local: patterns and hook: mode. A takt.yml Takt can't read
+// allows nothing extra; the check itself goes on.
+func projectAt(dir string) (name string, local []string, mode string) {
 	if dir == "" {
-		return "project", nil
+		return "project", nil, ""
 	}
 	cfg, root, err := config.FindAndLoad(dir)
 	if root == "" {
 		root = dir
 	}
-	name := filepath.Base(root)
+	name = filepath.Base(root)
 	// A git worktree is named after its repository, not its folder.
 	if b, rerr := os.ReadFile(filepath.Join(root, ".git")); rerr == nil {
 		if gitdir, ok := strings.CutPrefix(strings.TrimSpace(string(b)), "gitdir: "); ok {
@@ -149,9 +184,9 @@ func projectAt(dir string) (string, []string) {
 		}
 	}
 	if err != nil || cfg == nil {
-		return name, nil
+		return name, nil, ""
 	}
-	return name, cfg.Local
+	return name, cfg.Local, cfg.Hook
 }
 
 // inRepository says whether dir is in a git repository.
@@ -203,17 +238,61 @@ func gitHookReason(f *Finding, project string) string {
 	return b.String()
 }
 
+// Rewrite is the agent's command line with its heavy command run as a
+// Takt job in place, the rest of the line as it was: its pipes and
+// redirections still act here, and its exit code is the job's. A git
+// command whose hook runs heavy checks becomes those checks as a job,
+// then the git command with the hook skipped. ok is false when the line
+// can't be rewritten (a polling loop, a command over ssh, one inside
+// bash -c, a hook whose checks Takt couldn't make one command of): then
+// the hook denies it with the line to run.
+func Rewrite(command string, f *Finding, project string) (string, bool) {
+	if f.Poll || f.Over != "" || f.End <= f.Start || f.End > len(command) || f.RunAt < f.Start || f.RunAt > f.End {
+		return "", false
+	}
+	if f.GitHook != "" {
+		if f.Checks == "" || f.GitRetry == "" {
+			return "", false
+		}
+		g := *f
+		g.Run, g.Env = f.Checks, nil
+		line := "{ " + takeLine(&g, project, true, f.GitHook+"/"+f.GitVerb) + " && " + f.GitRetry + "; }"
+		return command[:f.Start] + line + command[f.End:], true
+	}
+	return command[:f.RunAt] + takeLine(f, project, true, "command") + command[f.End:], true
+}
+
 // Suggest is the takt run line for f.
 func Suggest(f *Finding, project string) string {
+	return takeLine(f, project, false, "")
+}
+
+// takeLine is the takt run line for f: for the agent to run (Suggest), or
+// in place of its command (rewrite), where a cd and the NAME=value in
+// front of it on the line have already happened, and fromHook says what
+// the job's first line tells.
+func takeLine(f *Finding, project string, rewrite bool, fromHook string) string {
 	parts := []string{"takt run --name " + dquote(project+": "+f.What)}
-	if f.Dir != "" {
-		parts = append(parts, "--cwd "+f.Dir)
+	switch {
+	case f.Dir == "" || (rewrite && f.DirFromCd):
+	case f.DirFromCd:
+		parts = append(parts, "--cwd "+f.Dir) // as typed after cd: ~ and all
+	default:
+		parts = append(parts, "--cwd "+shellWord(f.Dir))
+	}
+	if rewrite && f.Writes {
+		parts = append(parts, "--here")
 	}
 	for _, name := range f.Exported {
 		parts = append(parts, "--env "+name)
 	}
 	for _, e := range f.Env {
-		parts = append(parts, "--env "+shellWord(e))
+		if rewrite {
+			name, _, _ := strings.Cut(e, "=")
+			parts = append(parts, "--env "+name)
+		} else {
+			parts = append(parts, "--env "+shellWord(e))
+		}
 	}
 	// Apple's tools run only on macOS: without the feature, Takt could
 	// place the job on Linux, where it fails as if the code were wrong.
@@ -222,6 +301,9 @@ func Suggest(f *Finding, project string) string {
 			parts = append(parts, "--feature darwin")
 			break
 		}
+	}
+	if fromHook != "" {
+		parts = append(parts, "--from-hook "+fromHook)
 	}
 	parts = append(parts, "--", strings.TrimSuffix(strings.TrimSpace(f.Run), "&"))
 	return strings.TrimSpace(strings.Join(parts, " "))

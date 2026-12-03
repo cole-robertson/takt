@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -30,6 +31,8 @@ const gitHookTimeout = 2 * time.Second
 // with that hook skipped.
 type gitHookCall struct {
 	hook  string
+	verb  string // the subcommand: commit, merge, rebase, am, push
+	first int    // the command's first word after any shell keyword
 	retry string
 	dir   string // where git was run, "" when unknown
 	hooks string // core.hooksPath from the command line, "" for the repository's
@@ -52,20 +55,132 @@ func (k *checker) gitHooks(c command, i, start int, env []string, depth int) *Fi
 			hooksDir = filepath.Join(top, hooksDir)
 		}
 	}
-	for _, run := range hookCommands(top, hooksDir, call.hook, append(append([]string(nil), env...), k.envList()...)) {
+	runs := hookCommands(top, hooksDir, call.hook, append(append([]string(nil), env...), k.envList()...))
+	for _, run := range runs {
 		sub := k.clone()
 		sub.dir, sub.cdTyped, sub.cdAt, sub.exported = run.dir, "", "", nil
 		f := sub.check(run.src, "", depth+1)
 		if f == nil || f.Poll {
 			continue
 		}
-		g := &Finding{Kind: f.Kind, Run: f.Run, Env: f.Env, What: call.hook + " checks", GitHook: call.hook, GitRetry: call.retry, At: top}
-		if !sameDir(run.dir, k.dir) {
-			g.Dir = run.dir
+		g := &Finding{Kind: f.Kind, Run: f.Run, Env: f.Env, What: call.hook + " checks", GitHook: call.hook, GitRetry: call.retry, GitVerb: call.verb, At: top}
+		g.Checks, g.Writes = hookChecks(top, runs)
+		if !sameDir(top, k.dir) {
+			g.Dir = top
+		}
+		if depth == 0 {
+			g.Start, g.End = c.words[call.first].start, c.words[len(c.words)-1].end
+			g.RunAt = g.Start
 		}
 		return g
 	}
 	return nil
+}
+
+// maxInlineHook is the longest hook script Takt hands a job inline.
+const maxInlineHook = 2048
+
+// hookChecks makes what the hook runs into one command a Takt job runs
+// from the top of a snapshot of the repository: the hook manager's
+// commands joined with &&, a hook script the repository holds by its
+// path, or a short shell script in .git/hooks inline. "" when it can't
+// (a long script, one in another language, one that reads where it is).
+// writes says one of them changes the working tree (a formatter that
+// fixes files, lint-staged): then the job runs --here, in the checkout.
+func hookChecks(top string, runs []hookRun) (checks string, writes bool) {
+	var managed, husky []hookRun
+	for _, r := range runs {
+		switch r.kind {
+		case "manager":
+			managed = append(managed, r)
+		case "husky":
+			husky = append(husky, r)
+		}
+	}
+	for _, r := range runs {
+		if writesTree(r.src) {
+			writes = true
+		}
+	}
+	switch {
+	case len(managed) > 0:
+		var parts []string
+		for _, r := range managed {
+			if strings.ContainsAny(r.src, "\n") {
+				return "", writes
+			}
+			cmd := strings.TrimSpace(r.src)
+			if !sameDir(r.dir, top) {
+				rel, err := filepath.Rel(top, r.dir)
+				if err != nil || strings.HasPrefix(rel, "..") {
+					return "", writes
+				}
+				cmd = "(cd " + shellWord(filepath.ToSlash(rel)) + " && " + cmd + ")"
+			} else if strings.ContainsAny(cmd, ";|&") {
+				cmd = "(" + cmd + ")"
+			}
+			parts = append(parts, cmd)
+		}
+		return strings.Join(parts, " && "), writes
+	case len(husky) > 0:
+		return inRepo(top, husky[0].path), writes
+	case len(runs) > 0 && runs[0].kind == "file":
+		if p := inRepo(top, runs[0].path); p != "" {
+			return p, writes
+		}
+		return inlineHook(runs[0].src), writes
+	}
+	return "", writes
+}
+
+// inRepo is path from top, run as a script, when the repository holds it
+// (not in .git, which a job's snapshot leaves out); "" otherwise.
+func inRepo(top, path string) string {
+	rel, err := filepath.Rel(top, path)
+	if err != nil || rel == "." || strings.HasPrefix(rel, "..") || strings.HasPrefix(filepath.ToSlash(rel), ".git/") {
+		return ""
+	}
+	return "sh " + shellWord(filepath.ToSlash(rel))
+}
+
+// inlineHook is a short shell hook script as sh -c '...', or "".
+func inlineHook(body string) string {
+	shell := "sh"
+	if line, rest, found := strings.Cut(body, "\n"); strings.HasPrefix(line, "#!") {
+		switch lang := scriptLang("", line+"\n"); {
+		case lang != "sh":
+			return ""
+		case strings.Contains(line, "bash"):
+			shell = "bash"
+		}
+		if found {
+			body = rest
+		} else {
+			body = ""
+		}
+	}
+	body = strings.TrimSpace(body)
+	if body == "" || len(body) > maxInlineHook || strings.Contains(body, "$0") || strings.Contains(body, "${0") || strings.Contains(body, "GIT_") || strings.Contains(body, "BASH_SOURCE") {
+		return ""
+	}
+	return shell + " -c " + shellQuote(body)
+}
+
+// fixes matches a command that changes the files it checks.
+var fixes = regexp.MustCompile(`(^|\s)(--fix|--write|--autocorrect|--autocorrect-all|-a|-A|-w|--in-place|-i|--apply)(\s|$)|\blint-staged\b|\bgit\s+(add|commit|stash)\b|\b(cargo|dart|mix|terraform|go|deno|swift)\s+fmt\b|\bruff\s+format\b|\bgofumpt\b|\bgoimports\b|\brustfmt\b|\bblack\b|\bisort\b|\bautopep8\b|\bswiftformat\b|\bmix\s+format\b`)
+
+// checkOnly matches the flag that makes a formatter only check.
+var checkOnly = regexp.MustCompile(`(^|\s)(--check|--check-formatted|--lint|--diff|-l|--list-different|--dry-run)(\s|$)`)
+
+// writesTree says whether a hook's command changes the working tree.
+func writesTree(src string) bool {
+	for _, c := range parse(src) {
+		line := strings.Join(c.texts(), " ")
+		if fixes.MatchString(line) && !checkOnly.MatchString(line) {
+			return true
+		}
+	}
+	return false
 }
 
 // gitCall reads a git command line: where it runs (-C), a hooks path set
@@ -76,6 +191,9 @@ func (k *checker) gitCall(c command, i, start int, env []string) (call gitHookCa
 	call.dir = k.dir
 	j := i + 1
 	gitWord := i
+	for call.first < start && keywords[w[call.first]] {
+		call.first++
+	}
 	for j < len(w) && strings.HasPrefix(w[j], "-") {
 		a := w[j]
 		switch {
@@ -128,7 +246,7 @@ func (k *checker) gitCall(c command, i, start int, env []string) (call gitHookCa
 		return call, false
 	}
 	noVerify := func(at int) string { // the line with --no-verify after word at
-		return strings.TrimSpace(c.src[c.words[start].start:c.words[at].end] + " --no-verify" + c.src[c.words[at].end:c.words[len(c.words)-1].end])
+		return strings.TrimSpace(c.src[c.words[call.first].start:c.words[at].end] + " --no-verify" + c.src[c.words[at].end:c.words[len(c.words)-1].end])
 	}
 	switch sub {
 	case "commit":
@@ -152,7 +270,7 @@ func (k *checker) gitCall(c command, i, start int, env []string) (call gitHookCa
 		}
 		// rebase has no --no-verify for the commits it makes.
 		call.hook = "pre-commit"
-		call.retry = strings.TrimSpace(c.src[c.words[start].start:c.words[gitWord].end] + " -c core.hooksPath=/dev/null" + c.src[c.words[gitWord].end:c.words[len(c.words)-1].end])
+		call.retry = strings.TrimSpace(c.src[c.words[call.first].start:c.words[gitWord].end] + " -c core.hooksPath=/dev/null" + c.src[c.words[gitWord].end:c.words[len(c.words)-1].end])
 	case "am":
 		if has("--abort", "--skip", "--quit", "--show-current-patch") {
 			return call, false
@@ -166,6 +284,7 @@ func (k *checker) gitCall(c command, i, start int, env []string) (call gitHookCa
 	default:
 		return call, false
 	}
+	call.verb = sub
 	return call, true
 }
 
@@ -260,8 +379,12 @@ func repositoryHooks(dir string) (top, hooks string, ok bool) {
 }
 
 // hookRun is one command line a hook runs, and the folder it runs in.
+// kind is where it came from: "file" (the hook script, at path),
+// "husky" (Husky's script the hook runs, at path) or "manager" (one
+// command of a hook manager's configuration).
 type hookRun struct {
-	src, dir string
+	src, dir   string
+	kind, path string
 }
 
 // hookCommands lists what the hook named hook runs in the repository at
@@ -272,22 +395,27 @@ func hookCommands(top, hooksDir, hook string, env []string) []hookRun {
 	if !ok {
 		return nil
 	}
-	runs := []hookRun{{body, top}}
+	runs := []hookRun{{src: body, dir: top, kind: "file", path: filepath.Join(hooksDir, hook)}}
 	// Husky 9: core.hooksPath is .husky/_, whose hooks run .husky/<hook>.
 	if filepath.Base(hooksDir) == "_" && filepath.Base(filepath.Dir(hooksDir)) == ".husky" {
-		if b, ok := readHookFile(filepath.Join(filepath.Dir(hooksDir), hook), false); ok {
-			runs = append(runs, hookRun{b, top})
+		p := filepath.Join(filepath.Dir(hooksDir), hook)
+		if b, ok := readHookFile(p, false); ok {
+			runs = append(runs, hookRun{src: b, dir: top, kind: "husky", path: p})
 		}
 	}
+	var managed []hookRun
 	switch {
 	case strings.Contains(body, "lefthook"):
-		runs = append(runs, lefthookRuns(top, hook)...)
+		managed = lefthookRuns(top, hook)
 	case strings.Contains(body, "overcommit"):
-		runs = append(runs, overcommitRuns(top, hook)...)
+		managed = overcommitRuns(top, hook)
 	case strings.Contains(body, "pre_commit") || strings.Contains(body, "pre-commit hook-impl"):
-		runs = append(runs, preCommitRuns(top, hook, env)...)
+		managed = preCommitRuns(top, hook, env)
 	}
-	return runs
+	for i := range managed {
+		managed[i].kind = "manager"
+	}
+	return append(runs, managed...)
 }
 
 // readHookFile reads a small regular file; executable says git runs it
@@ -348,7 +476,7 @@ func lefthookRuns(top, hook string) []hookRun {
 				dir = filepath.Join(top, root)
 			}
 			if run, _ := entry["run"].(string); strings.TrimSpace(run) != "" {
-				runs = append(runs, hookRun{strings.TrimSpace(lefthookTemplate.Replace(run)), dir})
+				runs = append(runs, hookRun{src: strings.TrimSpace(lefthookTemplate.Replace(run)), dir: dir})
 			}
 			if script, _ := entry["script"].(string); script != "" {
 				runner, _ := entry["runner"].(string)
@@ -356,7 +484,7 @@ func lefthookRuns(top, hook string) []hookRun {
 				if runner == "" {
 					runner = "sh"
 				}
-				runs = append(runs, hookRun{runner + " " + p, top})
+				runs = append(runs, hookRun{src: runner + " " + p, dir: top})
 			}
 		}
 		if cmds, ok := section["commands"].(map[string]any); ok {
@@ -465,7 +593,7 @@ func overcommitRuns(top, hook string) []hookRun {
 			}
 		}
 		if cmd != "" {
-			runs = append(runs, hookRun{cmd, top})
+			runs = append(runs, hookRun{src: cmd, dir: top})
 		}
 	}
 	return runs
@@ -529,7 +657,7 @@ func preCommitRuns(top, hook string, env []string) []hookRun {
 				}
 			}
 			if strings.TrimSpace(cmd) != "" {
-				runs = append(runs, hookRun{cmd, top})
+				runs = append(runs, hookRun{src: cmd, dir: top})
 			}
 		}
 	}

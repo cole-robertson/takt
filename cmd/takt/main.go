@@ -723,6 +723,7 @@ func runSubmit(stateDir string, args []string, block bool) {
 	canary := fs.String("canary", "", "Run with this staged takt build (deploy canary; never attaches to an identical job)")
 	timeoutSec := fs.Int("timeout", 3600, "Timeout in seconds")
 	detach := fs.Bool("detach", false, "Queue it and print its id at once; takt wait <id> waits for it")
+	fromHook := fs.String("from-hook", "", "Set by Takt's agent hook when it moved the command into this job (command, or a git hook and verb such as pre-commit/commit): the job's first line says so")
 	// Testing one machine (a new one, before it takes fleet jobs; Takt's
 	// own canary) needs a job sent there by name. Everything else asks for
 	// what it needs, so the whole fleet shares the work.
@@ -844,7 +845,7 @@ func runSubmit(stateDir string, args []string, block bool) {
 	// Ship the git repo to any eligible worker, to run in the project's own
 	// container (its Dockerfile, devcontainer or takt.yml image) or a macOS VM.
 	client := coord.NewClient(stateDir)
-	if hint := coord.HereHint(jobReq); hint != "" {
+	if hint := coord.HereHint(jobReq); hint != "" && *fromHook == "" {
 		fmt.Fprintln(os.Stderr, "takt: "+hint)
 	}
 	if !jobReq.Here {
@@ -884,6 +885,9 @@ func runSubmit(stateDir string, args []string, block bool) {
 			return
 		}
 		fatal(err)
+	}
+	if *fromHook != "" {
+		fmt.Fprintln(os.Stderr, fromHookLine(*fromHook, j.ID))
 	}
 	if j.AttachedTo != "" {
 		// It runs nothing of its own: say whose run it shares, so its

@@ -153,7 +153,7 @@ func TestLoadYAMLErrorsNameFileLineAndKey(t *testing.T) {
 		"secrets:\n  A: { from_env: X, from_file: y }\n":         "takt.yml:2: secrets.A: set from_env or from_file, not both",
 		"secrets:\n  A: ''\n":                                    "takt.yml:2: secrets.A: is empty",
 		"jobs:\n  test:\n    run: x\n   mem: 1G\n":               "takt.yml: line ",
-		"- just\n- a list\n":                                     "takt.yml:1: expected keys (image, prepare, secrets, windows, with, local, jobs) at the top",
+		"- just\n- a list\n":                                     "takt.yml:1: expected keys (image, prepare, secrets, windows, with, local, hook, jobs) at the top",
 		"jobs:\n  test:\n    run: x\n    env: [A=1]\n":           "takt.yml:4: jobs.test.env: expected NAME: value pairs",
 		"jobs:\n  test:\n    run: x\n    here: sometimes\n":      "takt.yml:4: jobs.test.here: expected true or false",
 		"secrets:\n  A: { from_vault: x }\n":                     `takt.yml:2: secrets.A: unknown key "from_vault"`,
@@ -306,5 +306,19 @@ func TestLoadYAMLLocal(t *testing.T) {
 	}
 	if _, err := LoadYAML(filepath.Join(writeFiles(t, map[string]string{"takt.yml": "local: { a: b }\n"}), "takt.yml")); err == nil {
 		t.Fatal("local as a map should fail")
+	}
+}
+
+// hook: deny makes the agents' hook refuse heavy work again instead of
+// moving it into a Takt job.
+func TestLoadYAMLHook(t *testing.T) {
+	for body, want := range map[string]string{"hook: deny\n": "deny", "hook: rewrite\n": "rewrite", "local: go vet\n": ""} {
+		cfg, err := LoadYAML(filepath.Join(writeFiles(t, map[string]string{"takt.yml": body}), "takt.yml"))
+		if err != nil || cfg.Hook != want || len(cfg.Warnings) != 0 {
+			t.Errorf("%q: hook %q, warnings %v, err %v", body, cfg.Hook, cfg.Warnings, err)
+		}
+	}
+	if _, err := LoadYAML(filepath.Join(writeFiles(t, map[string]string{"takt.yml": "hook: block\n"}), "takt.yml")); err == nil {
+		t.Error("hook: block should fail")
 	}
 }

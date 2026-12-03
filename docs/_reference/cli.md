@@ -43,6 +43,7 @@ Inside a Takt job (the worker sets `TAKT_JOB_ID` in every job), `takt run` runs 
 | `--here` | off | Run on this machine, in the checkout as it is. Only for its running services or attached devices. It gets the submitting shell's graphical session (`DISPLAY`, `WAYLAND_DISPLAY`, `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS` and the compositor's socket), so it can open windows there; `--env` overrides them. On Linux its Docker containers run under its memory cap and are removed when it ends ([how](/safety/#containers-a---here-job-starts)). A command that looks like a test or build, in a project with an image, naming no path outside the checkout and no local service, gets a one-line hint to leave `--here` out. |
 | `--machine` | none | Run on this machine only, to test it. A machine that isn't used takes it only from the coordinator's machine. |
 | `--detach` | off | Queue it and print its id at once; `takt wait <id>` waits for it. |
+| `--from-hook <what>` | | Set by [the agents' hook](/agents/#the-hook) on a command it moved into a job (`command`, or a git hook and the git command that follows its checks, such as `pre-commit/commit`): the job's first line says so. |
 | `--env` | none | `NAME` or `NAME=VALUE`, repeatable. Secrets go in `takt.yml`. |
 | `--artifact` | none | A path, glob or folder to copy back after the job, passed or failed, repeatable. A failed job also brings back the screenshots its log names under `tmp/screenshots/` or `tmp/capybara/`, up to 10. |
 | `--with` | none | Another local git repository to build against, uncommitted changes included, checked out where it sits relative to this one. Repeatable. See [takt.yml](/takt-yml/#build-against-another-local-repository). |
@@ -103,7 +104,7 @@ takt mcp                        # the MCP server, on stdio
 ```
 
 - **`takt skill install`** writes the skill for `--agents` (`claude`, `codex`, `cursor`, `antigravity`, `agents`, or `all`, the default), and adds [the agents' hook](/agents/#the-hook) to Claude Code's `~/.claude/settings.json` and Codex's `~/.codex/hooks.json` when they are installed. `--no-hook` leaves the hook out.
-- **`takt hook pre-tool`** is what Claude Code and Codex run before each shell command. It reads the hook's JSON on stdin and, when the command starts heavy work in the session, denies it with the `takt run` line to use instead. It always exits 0 and fails open: anything it can't read runs as usual.
+- **`takt hook pre-tool`** is what Claude Code and Codex run before each shell command. It reads the hook's JSON on stdin and, when the command starts heavy work in the session, rewrites the command line to run that work as a Takt job in place (`takt run --from-hook ...`), or denies it with the `takt run` line to use where it can't rewrite it. `TAKT_HOOK=deny` in the environment, or `hook: deny` in a project's `takt.yml`, makes it deny instead of rewriting. It always exits 0 and fails open: anything it can't read runs as usual.
 
 ## Files
 
