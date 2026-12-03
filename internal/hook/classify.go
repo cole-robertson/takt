@@ -24,9 +24,14 @@ type Finding struct {
 	// the job's project is the repository there.
 	At string
 	// Poll is set for a sleep loop that waits on a Takt job (Kind is
-	// kindPoll); JobID is the job it waits on, when it names one.
-	Poll  bool
-	JobID string
+	// kindPoll); JobID is the job it waits on, when it names one. ForLine
+	// is set when the loop greps the job's log for a line partway through
+	// (a ready line); Line is that line's regular expression, "" when the
+	// hook couldn't read it.
+	Poll    bool
+	JobID   string
+	ForLine bool
+	Line    string
 }
 
 // Check returns the first command in src that starts heavy work, or nil.
