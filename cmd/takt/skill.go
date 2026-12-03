@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"takt.now/takt/internal/gitship"
 	"takt.now/takt/internal/install"
 	"takt.now/takt/internal/worker"
 )
@@ -46,6 +47,19 @@ func userHome() string {
 		fatal(err)
 	}
 	return home
+}
+
+// repoRootHere is the git repository the working directory is in, or "".
+func repoRootHere() string {
+	wd, err := os.Getwd()
+	if err != nil {
+		return ""
+	}
+	root, err := gitship.RepoRoot(wd)
+	if err != nil {
+		return ""
+	}
+	return root
 }
 
 // tilde writes a path under home from ~.
@@ -112,7 +126,7 @@ func runSkillStatus(args []string) {
 	asJSON := fs.Bool("json", false, "Print the report as JSON")
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage: takt skill status [--json]")
-		fmt.Fprintln(os.Stderr, "Say, for each coding agent, whether it is found here and the state of Takt's skill, MCP server and hooks for it, then the command that fixes what isn't set up. It reads files only and changes nothing. It exits 1 when something needs fixing.")
+		fmt.Fprintln(os.Stderr, "Say, for each coding agent, whether it is found here and the state of Takt's skill, MCP server and hooks for it, then the command that fixes what isn't set up. In a repository, it reports the repository's own Takt files too (takt init --agents). It reads files only and changes nothing. It exits 1 when something needs fixing.")
 		fs.PrintDefaults()
 	}
 	_ = fs.Parse(args)
@@ -121,7 +135,7 @@ func runSkillStatus(args []string) {
 		os.Exit(2)
 	}
 	home := userHome()
-	r := install.CheckAgents(home)
+	r := install.CheckAgents(home, repoRootHere())
 	if *asJSON {
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")

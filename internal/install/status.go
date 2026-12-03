@@ -65,15 +65,27 @@ type AgentStatus struct {
 type AgentReport struct {
 	Version string        `json:"version"` // this Takt's version, which a current skill carries
 	Agents  []AgentStatus `json:"agents"`
-	OK      bool          `json:"ok"`              // nothing needs fixing
-	Fixes   []string      `json:"fixes,omitempty"` // what to run or do, in order
+	// Project is the repository's own Takt setup (takt init --agents): nil
+	// when CheckAgents had no repository, or it carries none of it.
+	Project *ProjectStatus `json:"project,omitempty"`
+	OK      bool           `json:"ok"`              // nothing needs fixing
+	Fixes   []string       `json:"fixes,omitempty"` // what to run or do, in order
+}
+
+// ProjectStatus is the Takt setup a repository carries for its agents
+// (takt init --agents): a pointer to Takt's skill, and an AGENTS.md
+// section.
+type ProjectStatus struct {
+	Root  string       `json:"root"`
+	Items []StatusItem `json:"items"`
 }
 
 // CheckAgents reports, for each coding agent Takt knows, whether it is
 // installed under home and the state of Takt's skill, MCP server and hooks
-// for it. It reads files only, runs no agent, and is quick enough for
-// takt doctor to call every time.
-func CheckAgents(home string) AgentReport {
+// for it. project is a repository root whose own Takt setup to report too
+// ("" for none). It reads files only, runs no agent, and is quick enough
+// for takt doctor to call every time.
+func CheckAgents(home, project string) AgentReport {
 	r := AgentReport{Version: model.BuildVersion}
 	for _, a := range codingAgents {
 		st := AgentStatus{Key: a.key, Name: a.statusName(), Found: a.installed(home)}
@@ -85,6 +97,9 @@ func CheckAgents(home string) AgentReport {
 			}
 		}
 		r.Agents = append(r.Agents, st)
+	}
+	if project != "" {
+		r.Project = projectStatus(project)
 	}
 	r.OK, r.Fixes = fixes(r)
 	return r
@@ -296,6 +311,15 @@ func fixes(r AgentReport) (ok bool, out []string) {
 	if codexOn {
 		out = append(out, "Takt's hooks are turned off in Codex: turn them on again in /hooks.")
 	}
+	if r.Project != nil {
+		for _, it := range r.Project.Items {
+			if it.NeedsFix() {
+				ok = false
+				out = append(out, "Run takt init --agents in this repository to set up or update its Takt files.")
+				break
+			}
+		}
+	}
 	if !foundAny {
 		out = append(out, "No coding agent found here. takt skill install --agents claude (or codex, cursor, antigravity) installs for one.")
 	}
@@ -332,6 +356,16 @@ func (r AgentReport) Format(home string) string {
 		fmt.Fprintf(&b, "%s (%s)\n", a.Name, found)
 		for _, it := range a.Items {
 			item(it, short(it.Path))
+		}
+	}
+	if r.Project != nil {
+		fmt.Fprintf(&b, "This repository (%s)\n", short(r.Project.Root))
+		for _, it := range r.Project.Items {
+			rel, err := filepath.Rel(r.Project.Root, it.Path)
+			if err != nil {
+				rel = it.Path
+			}
+			item(it, filepath.ToSlash(rel))
 		}
 	}
 	if len(r.Fixes) == 0 {

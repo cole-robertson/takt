@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"takt.now/takt/internal/config"
-	"takt.now/takt/internal/container"
 	"takt.now/takt/internal/coord"
 	"takt.now/takt/internal/gitship"
 	"takt.now/takt/internal/install"
@@ -312,44 +311,6 @@ func runServe(stateDir string, args []string) {
 	fmt.Printf("takt coordinator listening on %s\n", coord.SocketPath(stateDir))
 	if err := c.ServeUnix(ctx); err != nil {
 		fatal(err)
-	}
-}
-
-func runProjectInit(args []string) {
-	fs := flag.NewFlagSet("init", flag.ExitOnError)
-	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: takt init")
-		fmt.Fprintln(os.Stderr, "Say how Takt runs this repository (its devcontainer or Dockerfile), and write a commented takt.yml if there is none.")
-	}
-	_ = fs.Parse(args)
-	target, _ := os.Getwd()
-	root, err := gitship.RepoRoot(target)
-	if err != nil || root == "" {
-		// Nothing to set up outside a project, which isn't a failure:
-		// say where takt init helps and what sets up the machine.
-		fmt.Printf("takt init: %s isn't in a git repository; run it in a project, or run takt setup to set up this machine\n", target)
-		return
-	}
-	image, dockerfile := "", ""
-	cfg, _, _ := config.FindAndLoad(root)
-	if cfg != nil {
-		image, dockerfile = cfg.Image, cfg.Dockerfile
-	}
-	spec, err := container.Detect(root, image, dockerfile)
-	if err != nil {
-		fatal(err)
-	}
-	detected := ""
-	if spec != nil {
-		detected = spec.Source
-	}
-	fmt.Println(config.InitProject(root, detected))
-	wrote, err := config.WriteStub(root)
-	if err != nil {
-		fatal(err)
-	}
-	if wrote {
-		fmt.Println("Wrote takt.yml (all commented out): name jobs there, then takt run <job>.")
 	}
 }
 

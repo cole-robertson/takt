@@ -61,7 +61,7 @@ func statusHome(t *testing.T) (home, takt string) {
 
 func TestSkillStatus(t *testing.T) {
 	home, _ := statusHome(t)
-	r := CheckAgents(home)
+	r := CheckAgents(home, "")
 	want := `Claude Code (found)
   skill   current      ~/.claude/skills/takt/SKILL.md
   mcp     registered   ~/.claude.json
@@ -116,7 +116,7 @@ func TestSkillStatusAllSet(t *testing.T) {
 		t.Fatal(err)
 	}
 	write(t, filepath.Join(home, ".claude.json"), `{"mcpServers":{"takt":{"command":"/usr/bin/takt","args":["mcp"]}}}`)
-	r := CheckAgents(home)
+	r := CheckAgents(home, "")
 	if !r.OK || len(r.Fixes) != 0 || !strings.HasSuffix(r.Format(home), "Takt is set up for every agent found here.\n") {
 		t.Fatalf("%+v\n%s", r, r.Format(home))
 	}
@@ -125,19 +125,19 @@ func TestSkillStatusAllSet(t *testing.T) {
 	if err := os.Remove(takt); err != nil {
 		t.Fatal(err)
 	}
-	if it := CheckAgents(home).Agents[0].Items[2]; it.State != StateOutdated || !strings.Contains(it.Detail, "isn't there") {
+	if it := CheckAgents(home, "").Agents[0].Items[2]; it.State != StateOutdated || !strings.Contains(it.Detail, "isn't there") {
 		t.Fatalf("hook %+v", it)
 	}
 	// A server named takt that runs something else is the person's.
 	write(t, filepath.Join(home, ".claude.json"), `{"mcpServers":{"takt":{"command":"node","args":["takt.js"]}}}`)
-	if it := CheckAgents(home).Agents[0].Items[1]; it.State != StateForeign || !strings.Contains(it.Detail, "node takt.js") {
+	if it := CheckAgents(home, "").Agents[0].Items[1]; it.State != StateForeign || !strings.Contains(it.Detail, "node takt.js") {
 		t.Fatalf("mcp %+v", it)
 	}
 }
 
 func TestSkillStatusFindsNoAgent(t *testing.T) {
 	home, _ := agentsHome(t)
-	r := CheckAgents(home)
+	r := CheckAgents(home, "")
 	if !r.OK || !strings.Contains(r.Format(home), "No coding agent found here.") {
 		t.Fatalf("%s", r.Format(home))
 	}
@@ -166,7 +166,7 @@ func TestSkillRemove(t *testing.T) {
 	if len(notes) != 1 || !strings.Contains(notes[0], "Claude Code's MCP server takt stays") || !strings.Contains(notes[0], "claude mcp remove --scope user takt") {
 		t.Errorf("notes %q", notes)
 	}
-	r := CheckAgents(home)
+	r := CheckAgents(home, "")
 	if got := r.Agents[0].Items[0].State; got != StateMissing {
 		t.Errorf("after remove, Claude Code's skill is %s", got)
 	}
