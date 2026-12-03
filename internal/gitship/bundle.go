@@ -51,39 +51,66 @@ func Haves(bareRepo string, n int) []string {
 // BundleSnapshot writes a bundle of commit sha, named ref, to w, leaving out
 // what haves already reach. It returns empty, writing nothing, when the
 // coordinator has every object already (a base branch it got before): then
-// only the ref needs setting. The bundle needs a ref, so ref is set in the
-// caller's repository for as long as the bundle takes, then removed.
+// only the ref needs setting.
 func BundleSnapshot(repoRoot, ref, sha string, haves []string, w io.Writer) (empty bool, err error) {
-	if !ValidSnapRef.MatchString(ref) || !validSHA.MatchString(sha) {
+	if !ValidSnapRef.MatchString(ref) {
 		return false, fmt.Errorf("bad snapshot %s %s", ref, sha)
 	}
-	known := knownCommits(repoRoot, haves)
+	known, empty, err := BundleBase(repoRoot, sha, haves)
+	if err != nil || empty {
+		return empty, err
+	}
+	return false, WriteBundle(repoRoot, ref, sha, known, w)
+}
+
+// BundleBase is what a bundle of commit sha leaves out: the haves that
+// exist in repoRoot too. empty says the coordinator has every object of sha
+// already, so it needs no bundle, only the ref.
+func BundleBase(repoRoot, sha string, haves []string) (known []string, empty bool, err error) {
+	if !validSHA.MatchString(sha) {
+		return nil, false, fmt.Errorf("bad snapshot commit %s", sha)
+	}
+	known = knownCommits(repoRoot, haves)
 	if slices.Contains(known, sha) {
-		return true, nil
+		return known, true, nil
 	}
-	not := make([]string, 0, len(known))
-	for _, h := range known {
-		not = append(not, "^"+h)
-	}
-	count, err := outputGitEnv(repoRoot, os.Environ(), append([]string{"rev-list", "--count", sha}, not...)...)
+	count, err := outputGitEnv(repoRoot, os.Environ(), append([]string{"rev-list", "--count", sha}, negate(known)...)...)
 	if err != nil {
-		return false, err
+		return nil, false, err
 	}
-	if strings.TrimSpace(count) == "0" {
-		return true, nil
+	return known, strings.TrimSpace(count) == "0", nil
+}
+
+// WriteBundle streams a bundle of commit sha, named ref, to w as git writes
+// it, leaving out what the known commits reach (BundleBase). The bundle
+// needs a ref, so ref is set in the caller's repository for as long as the
+// bundle takes, then removed. An error can come after part of the bundle
+// was written: whoever reads w must then discard what it got.
+func WriteBundle(repoRoot, ref, sha string, known []string, w io.Writer) error {
+	if !ValidSnapRef.MatchString(ref) || !validSHA.MatchString(sha) {
+		return fmt.Errorf("bad snapshot %s %s", ref, sha)
 	}
 	if err := runGitEnv(repoRoot, os.Environ(), "update-ref", ref, sha); err != nil {
-		return false, err
+		return err
 	}
 	defer func() { _ = runGitEnv(repoRoot, os.Environ(), "update-ref", "-d", ref) }()
-	cmd := exec.Command("git", append(append(ownRepoArgs(repoRoot), "bundle", "create", "-q", "-", ref), not...)...)
+	args := append(append(ownRepoArgs(repoRoot), "bundle", "create", "-q", "-", ref), negate(known)...)
+	cmd := exec.Command("git", args...)
 	cmd.Stdout = w
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		return false, fmt.Errorf("git bundle create: %w (%s)", err, strings.TrimSpace(stderr.String()))
+		return fmt.Errorf("git bundle create: %w (%s)", err, strings.TrimSpace(stderr.String()))
 	}
-	return false, nil
+	return nil
+}
+
+func negate(commits []string) []string {
+	not := make([]string, 0, len(commits))
+	for _, c := range commits {
+		not = append(not, "^"+c)
+	}
+	return not
 }
 
 // knownCommits keeps the haves that exist in repoRoot too: git refuses to

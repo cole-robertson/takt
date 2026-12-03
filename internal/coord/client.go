@@ -592,6 +592,9 @@ func (c *Client) StreamLogs(ctx context.Context, jobID string, w io.Writer) erro
 	return err
 }
 
+// writeBundle is gitship.WriteBundle; tests make git fail part way.
+var writeBundle = gitship.WriteBundle
+
 // PushSnapshot puts commit sha of the repository at repoRoot into the
 // coordinator's copy of repoID at ref, for workers to fetch. On the
 // coordinator's machine that is a git push into its bare repository; from
@@ -607,24 +610,50 @@ func (c *Client) PushSnapshot(ctx context.Context, repoRoot, repoID, ref, sha st
 	if err := c.doJSON(ctx, "GET", "/repos/"+url.PathEscape(repoID)+"/haves", nil, &haves); err != nil {
 		return err
 	}
-	var bundle bytes.Buffer
-	empty, err := gitship.BundleSnapshot(repoRoot, ref, sha, haves, &bundle)
+	if !gitship.ValidSnapRef.MatchString(ref) {
+		return fmt.Errorf("bad snapshot %s %s", ref, sha)
+	}
+	known, empty, err := gitship.BundleBase(repoRoot, sha, haves)
 	if err != nil {
 		return err
 	}
 	if empty {
 		return c.doJSON(ctx, "POST", "/repos/"+url.PathEscape(repoID)+"/refs", map[string]string{"ref": ref, "sha": sha}, nil)
 	}
-	req, err := c.newRequest(ctx, "POST", "/repos/"+url.PathEscape(repoID)+"/bundle", &bundle)
+	// The bundle goes into the request as git writes it, never whole in
+	// memory: a big repository's bundle is gigabytes, and this runs in the
+	// agent's session. If git fails part way, the pipe breaks the request,
+	// so the coordinator reads a truncated body and discards it.
+	pr, pw := io.Pipe()
+	written := make(chan error, 1)
+	go func() {
+		err := writeBundle(repoRoot, ref, sha, known, pw)
+		_ = pw.CloseWithError(err)
+		written <- err
+	}()
+	req, err := c.newRequest(ctx, "POST", "/repos/"+url.PathEscape(repoID)+"/bundle", pr)
 	if err != nil {
+		_ = pr.CloseWithError(err)
+		<-written
 		return err
 	}
 	req.Header.Set("Content-Type", "application/x-git-bundle")
 	resp, err := c.do(req)
+	// Whatever the coordinator answered, git stops writing (a broken pipe
+	// when the coordinator stopped reading early), and its ref is cleaned up
+	// before this returns.
+	_ = pr.CloseWithError(errors.New("the coordinator stopped reading the snapshot"))
+	gitErr := <-written
 	if err != nil {
+		if gitErr != nil {
+			return gitErr // git failing is what broke the request
+		}
 		return err
 	}
 	defer resp.Body.Close()
+	if gitErr != nil && resp.StatusCode < 400 {
+		return gitErr
+	}
 	if resp.StatusCode >= 400 {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		return fmt.Errorf("the coordinator took no snapshot: %s", strings.TrimSpace(string(msg)))

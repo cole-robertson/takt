@@ -3,6 +3,7 @@ package coord
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -253,6 +254,62 @@ func TestSnapshotsShipFromAnotherMachineAsBundles(t *testing.T) {
 	}
 	if err := cl.PushSnapshot(ctx, repo, id, "refs/heads/main", first); err == nil {
 		t.Fatal("a snapshot ref left refs/takt")
+	}
+}
+
+// A snapshot bundle goes to the coordinator as git writes it, never held
+// whole in the submitter's memory (an agent's session, where a big
+// repository's bundle filled it), and one git breaks off part way leaves
+// nothing behind at the coordinator.
+func TestASnapshotBundleStreamsAndABrokenOneIsDiscarded(t *testing.T) {
+	t.Setenv("GIT_CONFIG_PARAMETERS", "'gc.auto=0' 'maintenance.auto=false'")
+	c, cfg := remoteFleet(t)
+	cl := NewRemoteClient(cfg)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	repo := t.TempDir()
+	for _, args := range [][]string{{"init", "-q"}, {"commit", "-q", "--allow-empty", "-m", "one"}} {
+		if out, err := exec.Command("git", append([]string{"-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	out, _ := exec.Command("git", "-C", repo, "rev-parse", "HEAD").Output()
+	sha := strings.TrimSpace(string(out))
+	id := gitship.RepoID(repo)
+	uploads := func() []string {
+		m, _ := filepath.Glob(filepath.Join(c.stateDir, "repos", "upload-*.bundle"))
+		return m
+	}
+	orig := writeBundle
+	t.Cleanup(func() { writeBundle = orig })
+	writeBundle = func(_, _, _ string, _ []string, w io.Writer) error {
+		if _, err := w.Write([]byte("# v2 git bundle\n")); err != nil {
+			return err
+		}
+		// The coordinator is writing the start to disk while git still runs.
+		for range 500 {
+			if u := uploads(); len(u) > 0 {
+				if st, err := os.Stat(u[0]); err == nil && st.Size() > 0 {
+					return errors.New("git died part way")
+				}
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		return errors.New("the coordinator never saw the bundle's start: it isn't streamed")
+	}
+	err := cl.PushSnapshot(ctx, repo, id, "refs/takt/snap-1", sha)
+	if err == nil || !strings.Contains(err.Error(), "git died part way") {
+		t.Fatalf("got %v, want git's error", err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for len(uploads()) > 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if u := uploads(); len(u) > 0 {
+		t.Fatalf("the coordinator kept a partial bundle: %v", u)
+	}
+	if out, err := exec.Command("git", "-C", filepath.Join(c.stateDir, "repos", id+".git"), "rev-parse", "--verify", "--quiet", "refs/takt/snap-1").Output(); err == nil {
+		t.Fatalf("the coordinator took a partial bundle: %s", out)
 	}
 }
 
