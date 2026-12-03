@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"takt.now/takt/internal/container"
+	"takt.now/takt/internal/filelock"
 	"takt.now/takt/internal/model"
 	"takt.now/takt/internal/paths"
 	"takt.now/takt/internal/registry"
@@ -419,8 +420,11 @@ func pruneImages(tag string) {
 
 // cacheMounts gives every project warm package and build caches that live
 // beside the image, never inside the checkout: directories in Takt's cache
-// directory, which the disk policy (disk.go) tidies.
-func cacheMounts(ctx context.Context, repoRoot, repoID, image, home string, env map[string]string) []string {
+// directory, which the disk policy (disk.go) tidies. The job calls release
+// once its container is gone: until then the policy leaves its cargo
+// target dir alone.
+func cacheMounts(ctx context.Context, repoRoot, repoID, image, home string, env map[string]string) (mounts []string, release func()) {
+	release = func() {}
 	cacheDir := buildCacheDir(lowerName(repoID))
 	mount := func(name, dst string) string {
 		src := filepath.Join(cacheDir, name)
@@ -428,7 +432,7 @@ func cacheMounts(ctx context.Context, repoRoot, repoID, image, home string, env 
 		touchCache(src)
 		return "type=bind,src=" + src + ",dst=" + dst
 	}
-	mounts := []string{mount("cache", "/takt-cache")}
+	mounts = []string{mount("cache", "/takt-cache")}
 	set := func(k, v string) {
 		if _, ok := env[k]; !ok {
 			env[k] = v
@@ -451,7 +455,7 @@ func cacheMounts(ctx context.Context, repoRoot, repoID, image, home string, env 
 	set("XDG_CACHE_HOME", "/takt-cache/xdg")
 	if _, err := os.Stat(filepath.Join(repoRoot, "Cargo.toml")); err == nil {
 		if _, ok := env["CARGO_TARGET_DIR"]; !ok {
-			prepareCargoTarget(ctx, cacheDir, imageID(ctx, image))
+			release = prepareCargoTarget(ctx, cacheDir, imageID(ctx, image))
 			mounts = append(mounts, mount(cargoTarget, "/takt-target"))
 			env["CARGO_TARGET_DIR"] = "/takt-target"
 		}
@@ -467,7 +471,7 @@ func cacheMounts(ctx context.Context, repoRoot, repoID, image, home string, env 
 		}
 		mounts = append(mounts, mount("cargo-registry", cargoHome+"/registry"), mount("cargo-git", cargoHome+"/git"))
 	}
-	return mounts
+	return mounts, release
 }
 
 // cargoTarget is a project's one cargo target dir. It was one per image,
@@ -481,7 +485,16 @@ const cargoTarget = "cargo-target"
 // build script runs again: build-script results such as a CMake configure
 // depend on the image's system libraries, which cargo can't see (a failed
 // configure survived an image change).
-func prepareCargoTarget(ctx context.Context, cacheDir, image string) {
+//
+// The job holds the target's lock shared until it calls the returned
+// release, after its container is gone: the disk policy trims a target
+// only while nobody holds it (cargotrim.go), and a job that starts during a
+// trim waits for it here.
+func prepareCargoTarget(ctx context.Context, cacheDir, image string) (release func()) {
+	release, err := filelock.LockShared(cargoTargetLock(cacheDir))
+	if err != nil {
+		release = func() {}
+	}
 	dir := filepath.Join(cacheDir, cargoTarget)
 	if _, err := os.Stat(dir); os.IsNotExist(err) {
 		var newest string
@@ -511,6 +524,7 @@ func prepareCargoTarget(ctx context.Context, cacheDir, image string) {
 		}
 	}
 	_ = os.WriteFile(marker, []byte(image), 0o644)
+	return
 }
 
 // rerunBuildScripts drops the fingerprints of build-script runs in a cargo
@@ -823,7 +837,8 @@ func runInContainer(ctx context.Context, req ExecRequest, repoRoot string, out i
 		k, v, _ := strings.Cut(kv, "=")
 		env[k] = v
 	}
-	mounts := cacheMounts(ctx, repoRoot, project, image, user.Home, env)
+	mounts, releaseCaches := cacheMounts(ctx, repoRoot, project, image, user.Home, env)
+	defer releaseCaches() // runs after the container's removal, deferred below
 	volumeMounts := imageVolumeMounts(lowerName(project), imageVolumes(ctx, image), mounts, jobRoot, req.WorkDir)
 	labelVolumes(ctx, lowerName(project), volumeMounts)
 	mounts = append(mounts, volumeMounts...)

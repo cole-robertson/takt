@@ -35,3 +35,42 @@ func TestLockIsExclusive(t *testing.T) {
 		t.Fatalf("lock held by %d at once, want 1", maxHolders.Load())
 	}
 }
+
+func TestTryLockOnlyWhenNobodyHoldsIt(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "x.lock")
+	a, err := LockShared(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := LockShared(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if unlock, ok := TryLock(path); ok {
+		unlock()
+		t.Fatal("took an exclusive lock while it was held shared")
+	}
+	a()
+	if unlock, ok := TryLock(path); ok {
+		unlock()
+		t.Fatal("took an exclusive lock while one holder was left")
+	}
+	b()
+	unlock, ok := TryLock(path)
+	if !ok {
+		t.Fatal("could not take a lock nobody held")
+	}
+	got := make(chan struct{})
+	go func() {
+		release, _ := LockShared(path)
+		close(got)
+		release()
+	}()
+	select {
+	case <-got:
+		t.Fatal("a shared lock was taken while it was held exclusively")
+	case <-time.After(50 * time.Millisecond):
+	}
+	unlock()
+	<-got
+}

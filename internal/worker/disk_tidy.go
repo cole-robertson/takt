@@ -298,6 +298,14 @@ func (e *tidyEnv) cacheItems(ctx context.Context) []tidyItem {
 			_ = os.Remove(dir)
 			continue
 		}
+		if len(entries) == 1 && entries[0].Name() == cargoTargetLockName {
+			// All its caches went: the lock of its cargo target dir is left.
+			if unlock, ok := filelock.TryLock(filepath.Join(dir, cargoTargetLockName)); ok {
+				_ = os.RemoveAll(dir)
+				unlock()
+			}
+			continue
+		}
 		hasTarget := false
 		for _, en := range entries {
 			if en.Name() == "cargo-target" {

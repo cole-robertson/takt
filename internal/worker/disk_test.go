@@ -446,7 +446,7 @@ func TestLegacyTargetsGoOnceTheProjectHasItsOne(t *testing.T) {
 	for _, en := range entries {
 		left = append(left, en.Name())
 	}
-	if !slices.Equal(left, []string{cargoTarget}) {
+	if !slices.Equal(left, []string{cargoTargetLockName, cargoTarget}) {
 		t.Fatalf("left %v", left)
 	}
 }

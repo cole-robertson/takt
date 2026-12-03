@@ -372,7 +372,8 @@ func (e *tidyEnv) steps() []tidyStep {
 	if e.docker != nil && e.ownedVM {
 		steps = append(steps, tidyStep{"other images", e.vmOtherImageItems}, tidyStep{"other volumes", e.vmOtherVolumeItems})
 	}
-	steps = append(steps, tidyStep{"checkouts", e.checkoutItems}, tidyStep{"mirrors", e.mirrorItems}, tidyStep{"caches", e.cacheItems})
+	steps = append(steps, tidyStep{"checkouts", e.checkoutItems}, tidyStep{"mirrors", e.mirrorItems},
+		tidyStep{"cargo targets", e.cargoTrimItems}, tidyStep{"caches", e.cacheItems})
 	if e.vmImages != nil {
 		steps = append(steps, tidyStep{"VM images", func(ctx context.Context) []tidyItem { return e.vmImages(e, ctx) }})
 	}
@@ -663,14 +664,36 @@ func (e *tidyEnv) orphanVolumeItems(ctx context.Context) []tidyItem {
 // removeCache deletes a cache, through a root container when a job that ran
 // as root left files the worker's user can't remove.
 func removeCache(ctx context.Context, path string) error {
-	if err := os.RemoveAll(path); err == nil {
-		return nil
+	return removeUnder(ctx, filepath.Dir(path), []string{filepath.Base(path)})
+}
+
+// removeUnder deletes paths (relative to dir) like removeCache, with one
+// root container for many of them rather than one each.
+func removeUnder(ctx context.Context, dir string, rels []string) error {
+	var left []string
+	for _, rel := range rels {
+		if err := os.RemoveAll(filepath.Join(dir, rel)); err != nil {
+			left = append(left, rel)
+		}
 	}
-	parent, name := filepath.Dir(path), filepath.Base(path)
-	if _, err := docker(ctx, "run", "--rm", "--user", "0", "--entrypoint", "rm", "-v", parent+":/p", "busybox:stable", "-rf", "/p/"+name); err != nil {
-		return err
+	var failed error
+	for len(left) > 0 {
+		n := min(len(left), 500)
+		args := []string{"run", "--rm", "--user", "0", "--entrypoint", "rm", "-v", dir + ":/p", "busybox:stable", "-rf"}
+		for _, rel := range left[:n] {
+			args = append(args, "/p/"+filepath.ToSlash(rel))
+		}
+		if _, err := docker(ctx, args...); err != nil {
+			return err
+		}
+		for _, rel := range left[:n] {
+			if err := os.RemoveAll(filepath.Join(dir, rel)); err != nil && failed == nil {
+				failed = err
+			}
+		}
+		left = left[n:]
 	}
-	return os.RemoveAll(path)
+	return failed
 }
 
 // --- VM images --------------------------------------------------------------

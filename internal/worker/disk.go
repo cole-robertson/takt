@@ -55,6 +55,15 @@ const (
 	// projectCacheMaxAge: a project's build and package caches (directories
 	// in the cache dir, and the volumes its image declares) unused this long go.
 	projectCacheMaxAge = 14 * 24 * time.Hour
+	// cargoTargetMax: a project's cargo target dir may take this much, or
+	// cargoTargetMaxPercent of its disk when that is less. Past it, every
+	// pass removes its least recently used build artifacts, never any a
+	// build used in the last recentlyUsed.
+	cargoTargetMax        = 30 << 30
+	cargoTargetMaxPercent = 10
+	// cargoTargetLockName is the lock file beside a project's cargo target
+	// dir: jobs hold it shared, a trim exclusively.
+	cargoTargetLockName = ".cargo-target.lock"
 	// vmImageMaxAge: a VM image this machine's settings no longer need
 	// (an old Tart image, the Windows image once Windows VMs are off) goes
 	// after this long unused. Images the settings need always stay.
@@ -94,12 +103,13 @@ const (
 	tidyImages       = "images"
 	tidyOrphans      = "leftover containers and volumes"
 	tidyCaches       = "project caches"
+	tidyCargo        = "cargo build artifacts"
 	tidyVMImages     = "VM images"
 	tidyCheckouts    = "job checkouts"
 	tidyMirrors      = "repository mirrors"
 )
 
-var tidyKinds = []string{tidyBuildCache, tidyVMBuildCache, tidyCheckouts, tidyMirrors, tidyImages, tidyOrphans, tidyCaches, tidyVMImages}
+var tidyKinds = []string{tidyBuildCache, tidyVMBuildCache, tidyCheckouts, tidyMirrors, tidyImages, tidyOrphans, tidyCargo, tidyCaches, tidyVMImages}
 
 // tidyDisk is one disk Takt writes to: its free space and size, and how
 // much of it Takt's own files take (0 when not measured).
@@ -144,6 +154,10 @@ type tidyItem struct {
 	lastResort bool
 	bytes      uint64 // its size when known, else 0
 	remove     func(context.Context) error
+	// trim, when set, takes the place of remove: it removes part of the
+	// item on every pass, and says what it freed and the line for the log
+	// ("" when it had nothing to do).
+	trim func(context.Context) (freed uint64, line string, err error)
 }
 
 // tidyStep lists a step's items when the pass reaches it, so it sees what
@@ -231,6 +245,23 @@ func runTidy(ctx context.Context, steps []tidyStep, log io.Writer) tidyReport {
 		for _, it := range items {
 			if ctx.Err() != nil {
 				return rep
+			}
+			if it.trim != nil {
+				freed, line, err := it.trim(ctx)
+				if err != nil {
+					fmt.Fprintf(log, "takt: could not trim %s: %s\n", it.what, lastLines(err.Error(), 1))
+				}
+				if line != "" {
+					fmt.Fprintf(log, "takt: %s\n", line)
+				}
+				if it.disk != nil {
+					it.disk.refresh()
+					it.disk.takt -= min(freed, it.disk.takt)
+				}
+				if freed > 0 {
+					rep.add(it.kind, freed)
+				}
+				continue
 			}
 			if it.lastResort {
 				if it.disk.refresh(); !it.disk.below(lastResortFreePercent) {
