@@ -30,6 +30,8 @@ Four priority classes: `P0` (landing a change), `P1` (checks, the default), `P2`
 
 Takt does not preempt running jobs. A higher priority wins the next free slot, and gets a larger CPU weight while it runs.
 
+Filling every gap with whatever fits could starve a large job: each time memory frees up on the one machine big enough for it, smaller jobs queued behind it take that memory first. So a job that fits a machine's size but no machine's room, and has waited 2 minutes, keeps one machine: of those it fits, the one where the least is missing (and where Takt's own jobs ending would make room, not memory used outside Takt). Until it starts there, a job queued behind it (a lower class, or the same class and submitted later) starts on that machine only if it leaves the large job's memory, cores and GPU memory free; elsewhere it runs as usual, and higher classes are unaffected. Each machine is kept for at most one job, the first in queue order. The large job's wait reason says it is *next on mac-x*, and the jobs kept off say so: *mac-x is kept free for app: system tests (P0, needs 28 GB and 4 cores)*. A job that an asleep machine could take waits for that machine's wake instead, and a request no machine could ever satisfy is clamped (below), never kept for.
+
 ## Feasibility filtering
 
 A machine is **feasible** for a job only if all of these hold:

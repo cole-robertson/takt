@@ -35,7 +35,8 @@ type ActionKind string
 const (
 	ActionStart ActionKind = "start"
 	// ActionWait holds a job for a machine Takt wakes, because the only
-	// awake machine it fits on would have to overcommit its cores.
+	// awake machine it fits on would have to overcommit its cores; or it
+	// says why a job waits for a machine kept for a large job (Reason).
 	ActionWait   ActionKind = "wait"
 	ActionCancel ActionKind = "cancel"
 )
@@ -480,6 +481,8 @@ func Plan(snap Snapshot) []Action {
 	used := UsageOf(snap.Machines, snap.Running, snap.History)
 	// What jobs held this round for a machine being woken will take on it.
 	waking := map[string]Usage{}
+	// Machines kept for a job that has waited, by machine (see holdFor).
+	holds := map[string]hold{}
 
 	// Queue order: priority, aged (see queuePriority), then age.
 	queued := append([]model.Job(nil), snap.Queued...)
@@ -505,8 +508,29 @@ func Plan(snap Snapshot) []Action {
 			grantedCores int
 		}
 		var candidates []cand
+		// keptBy is a machine that had room for j but is kept for a job
+		// queued ahead of it (see holdFor), and that job.
+		keptBy, keptOn := hold{}, ""
+		fits := func(m model.Machine, n model.Needs) bool {
+			if !MachineFitsNow(m, used[m.Name], j, n, now) {
+				return false
+			}
+			h, kept := holds[m.Name]
+			if !kept {
+				return true
+			}
+			// Every kept machine is kept for a job ahead of j in the queue:
+			// j starts there only beside what that job needs.
+			if hm, hu := h.reserve(m, used[m.Name]); MachineFitsNow(hm, hu, j, n, now) {
+				return true
+			}
+			if keptOn == "" {
+				keptBy, keptOn = h, m.Name
+			}
+			return false
+		}
 		for _, m := range snap.Machines {
-			if MachineFitsNow(m, used[m.Name], j, n, now) {
+			if fits(m, n) {
 				candidates = append(candidates, cand{m: m, grantedCores: n.Cores})
 			}
 		}
@@ -519,7 +543,7 @@ func Plan(snap Snapshot) []Action {
 				}
 				elastic := n
 				elastic.Cores = min(freeCores, n.Cores)
-				if MachineFitsNow(m, used[m.Name], j, elastic, now) {
+				if fits(m, elastic) {
 					candidates = append(candidates, cand{m: m, grantedCores: elastic.Cores})
 				}
 			}
@@ -529,6 +553,17 @@ func Plan(snap Snapshot) []Action {
 			if w := wakeFor(snap, j, n, waking, now); w != "" && !j.Here {
 				waking[w] = waking[w].add(machines[w], j, n, n.Cores)
 				actions = append(actions, Action{Kind: ActionWait, JobID: j.ID, Machine: w, Reason: "waking " + w + " (no awake machine has room)"})
+				continue
+			}
+			// Waited a while: keep a machine for it, so the jobs behind it
+			// stop taking the room it waits for there.
+			if on := holdFor(snap, used, holds, j, n, now); on != "" {
+				holds[on] = hold{job: j, n: n}
+				actions = append(actions, Action{Kind: ActionWait, JobID: j.ID, Machine: on, Reason: heldWhy(on, n)})
+				continue
+			}
+			if keptOn != "" {
+				actions = append(actions, Action{Kind: ActionWait, JobID: j.ID, Machine: keptOn, Reason: keptBy.keptWhy(keptOn)})
 			}
 			continue
 		}
