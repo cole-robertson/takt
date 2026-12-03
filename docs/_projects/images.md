@@ -9,7 +9,7 @@ description: Each project needs an image, a devcontainer or a Dockerfile, so its
 
 Each project needs an image: a `.devcontainer/` or a `Dockerfile` with its build and test tools. Takt runs the project's Linux jobs in it, on any of your machines.
 
-You don't have to write it. Your agent adds one the first time it needs it: Takt's skill tells it how.
+You don't have to write it. Each agent session starts knowing whether the project has one, and the agent adds one when it's missing: Takt's skill tells it how.
 
 ## Without one
 

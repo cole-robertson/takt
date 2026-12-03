@@ -19,11 +19,11 @@ The project has no image, so its jobs run only on the machine that sent them. As
 
 ## Agents don't use Takt
 
-Start a new agent session: sessions that were open during the install don't have Takt's skill. If a new session still doesn't, run `takt skill install` and start another.
+Start a new agent session: sessions that were open during the install don't have Takt's skill. If a new session still doesn't, `takt skill status` says what's missing or outdated, and `takt skill install` fixes it.
 
 ## Codex ignores the hook
 
-Codex runs a hook only once you trust it. Open `/hooks` in Codex and trust `takt hook pre-tool`, then check with `takt hook check`. See [Trusting the hook in Codex](/agents/#trusting-the-hook-in-codex).
+Codex runs a hook only once you trust it. Open `/hooks` in Codex and trust `takt hook pre-tool` and `takt hook session-start`, then check with `takt skill status`. See [Trusting the hook in Codex](/agents/#trusting-the-hook-in-codex).
 
 ## A machine says "needs setup"
 

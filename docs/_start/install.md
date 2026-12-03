@@ -31,7 +31,7 @@ description: Install Takt on each machine; the first starts your fleet, the next
 
    You should see it listed, marked `(coordinator)`.
 
-5. Start a new Claude Code or Codex session. Open ones don't know about Takt yet. In Codex, open `/hooks` and trust `takt hook pre-tool`; the installer reminds you while it isn't trusted.
+5. Start a new Claude Code or Codex session. Open ones don't know about Takt yet. In Codex, open `/hooks` and trust Takt's hooks; the installer reminds you while they aren't trusted.
 
 To add another machine, run the same installer there, or `takt join <host>` from here. See [Add machines](/add-machines/). Your own first job: [Your first job](/first-job/).
 

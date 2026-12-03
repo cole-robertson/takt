@@ -22,7 +22,7 @@ Agents start more work than one computer can take. Takt queues it, caps it, and 
 
 **Every computer you own helps.** A Mac mini, a gaming PC, a home server or a rented VPS joins with one command. Jobs say what they need, such as macOS or a GPU, and run where it is.
 
-**Agents learn it on install.** The installer gives Claude Code, Codex and the other agents it finds a skill, Takt's MCP server and a hook. From their next session, they send heavy work to Takt without being asked.
+**Agents learn it on install.** The installer gives Claude Code, Codex and the other agents it finds a skill, Takt's MCP server and hooks. From their next session, they send heavy work to Takt without being asked.
 
 **Each job gets a clean box.** Linux jobs run in the project's container. macOS and Windows jobs run in fresh VMs, deleted afterwards. Nothing gets installed on your machines.
 

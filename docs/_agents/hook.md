@@ -1,13 +1,26 @@
 ---
 layout: default
-title: The hook
+title: The hooks
 nav_order: 2
-description: How Takt's agent hook moves heavy commands out of an agent's session into Takt jobs, what it moves, git hooks, and how to turn it off.
+description: How Takt's agent hooks protect each session as it starts and move heavy commands out of an agent's session into Takt jobs, what they move, git hooks, and how to turn them off.
 ---
 
-# The hook
+# The hooks
 
-## What the hook does
+Takt adds two hooks to Claude Code and Codex. The session-start hook protects each session and tells the agent about the fleet. The command hook moves heavy work out of the session into Takt jobs. The skill tells agents what to send to Takt; the hooks make sure, even when an agent forgets.
+
+## When a session starts
+
+`takt hook session-start` protects the new session, so that when memory runs short, Takt's jobs stop before it (on Linux). Then it tells the agent two things:
+
+```text
+Takt: this session is protected: when memory runs short, Takt's jobs stop before it. 4 of the fleet's 9 machines are ready for jobs.
+Takt: webapp has an image (.devcontainer/devcontainer.json), so its jobs run on any machine that fits.
+```
+
+When the project has no image, the second line says to create `.devcontainer/` before running jobs, since Takt would run them only on this machine. See [Project images](/images/).
+
+## What the command hook does
 
 When an agent starts heavy work in its own session, such as a test suite or a build, the hook moves that command into a Takt job. Pipes and redirections still act on this machine, and the line exits with the job's exit code. It runs for every session, subagents and headless `claude -p` runs included.
 
@@ -101,6 +114,6 @@ It speaks when the session's scope is within 5% of its memory limit and its proc
 | :--- | :--- |
 | Keep some commands in the session, such as fast unit tests | List them under [`local`](/takt-yml/#commands-that-stay-local) in the project's `takt.yml` |
 | Refuse heavy commands instead of moving them | `TAKT_HOOK=deny`, or `hook: deny` in `takt.yml` |
-| Remove the hook | Delete Takt's entry from the agent's hook file (see [Set up](/agents/#set-up)). `takt skill install` adds it back. |
+| Remove the hooks, the skill and the MCP server | `takt skill remove`. `takt skill install` adds them back. |
 
-`takt uninstall` takes the hook out and leaves the agents' other hooks alone.
+`takt skill remove` and `takt uninstall` leave the agents' other hooks alone.

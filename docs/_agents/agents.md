@@ -7,7 +7,7 @@ description: What Claude Code, Codex and other coding agents do with Takt, how t
 
 # Use Takt with agents
 
-Installing Takt teaches the coding agents it finds on that machine. Each gets three things: a skill that tells it when and how to use Takt, Takt's MCP server, and a hook that moves heavy commands into Takt jobs. The skill comes with Takt, so updating Takt updates it.
+Installing Takt teaches the coding agents it finds on that machine. Each gets a skill that tells it when and how to use Takt, Takt's MCP server, and [two hooks](/hook/): one that protects each session as it starts and tells the agent about the fleet, and one that moves heavy commands into Takt jobs. The skill comes with Takt and carries its version, so updating Takt updates it.
 
 **Give every project an image.** Without one, its jobs run only on the machine that sent them, and your other machines sit idle. The skill tells the agent to check first and add a `.devcontainer/` when there is none. See [Project images](/images/).
 
@@ -33,9 +33,15 @@ The installer does it, and so do `takt join` and a join line. The summary says w
 
 Start a new agent session afterwards. Sessions that were already open don't have the skill yet.
 
-For an agent you install later: `takt skill install --agents claude,codex,cursor,antigravity`. `takt uninstall` takes back exactly what Takt added. The repository also has a Claude Code plugin with all three, in `plugins/claude-code`.
+| To | Run |
+| :--- | :--- |
+| Teach an agent you installed later, or update what's there | `takt skill install` (`--no-mcp` skips the MCP server) |
+| Take Takt's skill, hooks and MCP server back out, leaving your own | `takt skill remove` |
+| Teach the agents of everyone who works on a repository | `takt init --agents`: it adds `.claude/skills/takt/SKILL.md` and a `## Takt` section in `AGENTS.md` |
 
-On Linux, start agent sessions protected, so a runaway job is stopped before the session is:
+`takt uninstall` also takes back exactly what Takt added. The repository has a Claude Code plugin with all of it too, in `plugins/claude-code`.
+
+On Linux, the session-start hook protects each new session, so a runaway job is stopped before the session is. Outside a hooked agent, start a session protected yourself:
 
 ```sh
 takt agent -- claude      # or, inside a running session: takt protect --self
@@ -47,21 +53,39 @@ Agents on any joined machine submit to the whole fleet. See [How Takt works](/ho
 
 Codex runs a hook from `~/.codex/hooks.json` only once you trust it, and skips it until then. Takt can't record that trust for you.
 
-So after Takt adds or changes its hook, start `codex` and choose **Trust all and continue** when it says hooks need review. Or open `/hooks` and trust `takt hook pre-tool`. A one-off `codex exec --dangerously-bypass-hook-trust` runs hooks without trust, for that run only.
+So after Takt adds or changes its hooks, start `codex` and choose **Trust all and continue** when it says hooks need review. Or open `/hooks` and trust `takt hook pre-tool` and `takt hook session-start`. A one-off `codex exec --dangerously-bypass-hook-trust` runs hooks without trust, for that run only.
 
 ## Check it's working
 
 ```sh
-takt hook check
+takt skill status
 ```
 
-It says, for each agent here that runs hooks, whether Takt's hook is in place and runs. It exits 1 when one won't, and says why: for Codex, usually that the hook isn't trusted yet.
+```text
+Claude Code (found)
+  skill   current      ~/.claude/skills/takt/SKILL.md
+  mcp     registered   ~/.claude.json
+  hook    current      ~/.claude/settings.json
+Codex (found)
+  hook    untrusted    ~/.codex/hooks.json: Codex runs them once you trust them in /hooks
+```
+
+| State | Means |
+| :--- | :--- |
+| `current`, `registered` | In place, and matches this Takt |
+| `outdated` | From another version of Takt: `takt skill install` updates it |
+| `missing` | Not there: `takt skill install` adds it |
+| `untrusted` | Codex won't run the hook until you trust it in `/hooks` |
+| `foreign` | Something else is at that path, and Takt leaves it alone |
+| `unsupported` | This agent has no such thing |
+
+It ends with the command that fixes what it found, and exits 1 when something needs fixing. `--json` gives the same for scripts. `takt hook check` checks the hooks alone.
 
 Then ask your agent to run the project's tests. It should run them with `takt run`, and the job shows up in `takt status` and on the dashboard.
 
 ## The hook
 
-The skill tells agents what to send to Takt. The hook makes sure, even when an agent forgets. See [The hook](/hook/) for what it moves, how it handles git hooks, and how to turn it off.
+The skill tells agents what to send to Takt. The hooks make sure, even when an agent forgets: one protects each session as it starts and tells the agent about the fleet, the other moves heavy commands into Takt jobs. See [The hooks](/hook/) for what they do, how git hooks are handled, and how to turn them off.
 
 ## Projects need an image
 
