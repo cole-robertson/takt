@@ -2102,7 +2102,10 @@ function jobDetails(j, m) {
   const add = (k, v, cls) => { if (v) rows.push(`<dt>${esc(k)}</dt><dd${cls ? ` class="${cls}"` : ''}>${v}</dd>`); };
   add('Command', `<code>${esc(j.command)}</code>`, 'jd-cmd');
   if (j.attached_to) add('Shares', esc(j.reason || `job ${j.attached_to}`), 'jd-why');
-  else if (j.state === 'queued') add('Waits', esc(j.wait_reason || 'waiting'), 'jd-why');
+  else if (j.state === 'queued') {
+    add('Waits', esc(j.wait_reason || 'waiting'), 'jd-why');
+    if (j.requeues && j.reason) add('Requeued', esc(j.reason), 'jd-why');
+  }
   add('Asked by', esc([rq.name, rq.session ? `session ${rq.session}` : ''].filter(Boolean).join(', ')));
   const proj = projectOf(j);
   add('Project', esc(proj) + (j.work_dir ? ` <span class="jd-dim">${esc(j.work_dir)}</span>` : ''));
@@ -2165,7 +2168,11 @@ function renderJobRow(f) {
   const stallHTML = stall >= 1 ? `<span class="jrow-stall${stall >= 20 ? ' warn' : ''}" title="${esc(`its processes waited for memory ${stall.toFixed(1)}% of the last 10 seconds: at its own cap, it slows this job, not the machine`)}">waiting for memory ${stall.toFixed(0)}%</span>` : '';
   return jobRow(f.j, {
     m: f.m, here: f.here,
-    meta: (f.j.attached_to ? `<span class="jrow-why" title="${esc(f.j.reason || '')}">${esc(f.j.reason || 'shares job ' + f.j.attached_to)}</span>` : sizeHTML(f.cores, f.mem)) + stallHTML + `<span>${fmtDur(f.elapsed)}</span>`,
+    meta: (f.j.attached_to ? `<span class="jrow-why" title="${esc(f.j.reason || '')}">${esc(f.j.reason || 'shares job ' + f.j.attached_to)}</span>`
+      // Its machine went offline: it holds nothing there, and says when it
+      // goes back to the queue.
+      : f.j.wait_reason ? `<span class="jrow-why" title="${esc(f.j.wait_reason)}">${esc(f.j.wait_reason)}</span>`
+      : sizeHTML(f.cores, f.mem)) + stallHTML + `<span>${fmtDur(f.elapsed)}</span>`,
   });
 }
 
@@ -2872,8 +2879,9 @@ function render(st) {
 
     const rows = mRun.map(j => jobFacts(j, m, nowMs));
     const allocEl = laneEl.querySelector('.alloc');
-    allocEl.style.display = (m.online || rows.length) ? '' : 'none';
-    setHTML(allocEl, (m.online || rows.length) ? renderAlloc(m, rows) : '');
+    // An offline machine holds no room: its jobs' rows say what they wait for.
+    allocEl.style.display = m.online ? '' : 'none';
+    setHTML(allocEl, m.online ? renderAlloc(m, rows) : '');
     const sessHTML = m.online ? sessionRows(m) : '';
     setHTML(laneEl.querySelector('.jobrows'), rows.length || sessHTML
       ? rows.map(renderJobRow).join('') + sessHTML

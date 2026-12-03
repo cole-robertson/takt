@@ -88,7 +88,8 @@ var RequeueStopWait = 2 * time.Minute
 
 // requeue puts a job running on stopped machine m back in the queue as if
 // just submitted: same id, priority, sizing, group and dedupe key, and no
-// failure or retry counted. It starts a new attempt, so the new run never
+// failure or retry counted, with note (also written to its log) as its
+// reason. It starts a new attempt, so the new run never
 // shares a scope, container or worker log with the old one, and it is held
 // until the old run is stopped on m and its goroutine has returned, so the
 // two never write the job's log or state at once, for up to stopWait (a
@@ -102,6 +103,7 @@ func (c *Coordinator) requeue(jobID string, m model.Machine, note string, stopWa
 	}
 	old := j
 	backToQueue(&j)
+	j.Reason = note
 	c.requeueing[j.ID] = "going back to the queue: Takt is stopping it on " + m.Name
 	if err := c.store.SaveJob(j); err != nil {
 		delete(c.requeueing, j.ID)

@@ -48,8 +48,10 @@ func linkWorker(t *testing.T, c *Coordinator, name string, own bool) {
 	linkWorkerCalls(t, c, name, own, testWorkerCalls(name))
 }
 
-// linkWorkerCalls is linkWorker with the worker answering calls.
-func linkWorkerCalls(t *testing.T, c *Coordinator, name string, own bool, calls map[string]link.Command) {
+// linkWorkerCalls is linkWorker with the worker answering calls. It
+// returns what drops the worker's link for good, as a machine that went
+// away does.
+func linkWorkerCalls(t *testing.T, c *Coordinator, name string, own bool, calls map[string]link.Command) context.CancelFunc {
 	t.Helper()
 	port := serveLink(t, c)
 	mint := c.tokens.mint
@@ -67,11 +69,12 @@ func linkWorkerCalls(t *testing.T, c *Coordinator, name string, own bool, calls 
 	go func() { _ = link.Serve(ctx, cfg, hello, link.Handler(calls), func(string, ...any) {}) }()
 	for i := 0; i < 2000; i++ {
 		if m, ok, _ := c.store.GetMachine(name); ok && m.Online && c.hub.Connected(name) {
-			return
+			return cancel
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
 	t.Fatalf("%s never came online", name)
+	return cancel
 }
 
 // socketDir is a state directory for a test that serves the coordinator's

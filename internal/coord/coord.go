@@ -1063,8 +1063,10 @@ func (c *Coordinator) runJob(j model.Job, m model.Machine) {
 }
 
 // LinkReattachWait is how long a running job waits for its worker's link to
-// come back before Takt treats the machine as failed.
-var LinkReattachWait = 3 * time.Minute
+// come back (a network blip, a worker restarting to update) before it goes
+// back to the queue to run elsewhere: a machine that went to sleep without
+// saying so, or lost its network, may be away for hours.
+var LinkReattachWait = 2 * time.Minute
 
 // LinkStartRequeues caps how often, within LinkReattachWait, a job goes back
 // to the queue because its machine's link failed as the job was starting.
@@ -1109,6 +1111,21 @@ func (c *Coordinator) requeueForLink(j model.Job, m model.Machine, logFile io.Wr
 	cur.Reason = fmt.Sprintf("waits for %s to reconnect (its link failed as the job was starting: %v)", host.Name, err)
 	_ = c.store.SaveJob(cur)
 	c.triggerTick()
+}
+
+// offlineRunWords says what a job still running on m, whose link dropped,
+// waits for: "laptop went offline at 21:36; back to the queue at 21:38
+// unless it reconnects" (attachAndFinish).
+func offlineRunWords(m model.Machine, now time.Time) string {
+	since := m.OfflineSince
+	if since.IsZero() {
+		since = now
+	}
+	back := since.Add(LinkReattachWait)
+	if !back.After(now) {
+		return fmt.Sprintf("%s went offline at %s; going back to the queue", m.Name, since.Local().Format("15:04"))
+	}
+	return fmt.Sprintf("%s went offline at %s; back to the queue at %s unless it reconnects", m.Name, since.Local().Format("15:04"), back.Local().Format("15:04"))
 }
 
 // waitLinked waits until a machine's link is up again, up to max.
@@ -1209,6 +1226,16 @@ func (c *Coordinator) attachAndFinish(j model.Job, m model.Machine, offset int64
 		}
 		fmt.Fprintf(logFile, "\ntakt: the link to %s dropped (its worker may be restarting to update); the job keeps running there, and its output follows once it reconnects\n", c.hostOf(m).Name)
 		if !c.waitLinked(ctx, m.Name, LinkReattachWait) {
+			if ctx.Err() == nil && !c.isStopping() && !j.Here {
+				// Its machine is gone: the job goes back to the queue, with
+				// no failure or retry counted (nothing it did failed), and
+				// the reaper stops its run there if the machine comes back.
+				// A --here job is never run again by itself
+				// (handleInfraFailure says why).
+				host := c.hostOf(m)
+				c.requeue(j.ID, host, host.Name+" went offline and didn't reconnect; back to the queue to run elsewhere", LidStopWait)
+				return
+			}
 			break
 		}
 	}
@@ -1699,6 +1726,11 @@ func (c *Coordinator) Status() (model.StatusSummary, error) {
 				if m.Name == r.Machine {
 					running[i].VM = sched.VMKind(m, r)
 				}
+			}
+		}
+		for _, m := range machines {
+			if m.Name == r.Machine && !m.Online && r.AttachedTo == "" {
+				running[i].WaitReason = offlineRunWords(m, now)
 			}
 		}
 	}
