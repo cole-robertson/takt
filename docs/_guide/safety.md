@@ -47,6 +47,17 @@ On every OS, jobs run inside hard limits, so they can't take the memory your ses
 
 On Linux a job that reaches its cap is stopped whole, not a process at a time: a `--here` job's scope has `OOMPolicy=kill` (its `memory.oom.group` on systemd older than 253), and the worker kills a container job's container at the first process the kernel kills in it. The job ends as a cap hit and runs again once with more memory.
 
+### Containers a `--here` job starts
+
+A `--here` job that runs `docker run` or `docker compose` (a benchmark harness, a script that starts a database) does its work in containers the Docker daemon starts, outside the job's own scope. On Linux, Takt gives such a job a Docker socket of its own (`DOCKER_HOST`), which passes everything on to the machine's Docker and changes only how containers are created:
+
+- They start in a slice of the job's own inside `takt-containers.slice` (once `takt machine setup-interactive` has made it), so systemd-oomd stops them before any agent session and `takt.slice`'s cap holds them.
+- Each is capped at the job's memory, with no swap beyond it, however much it asks for, and `docker update` can't raise that.
+- They carry the labels `takt.job` and `takt.attempt`, and the worker removes them, and the networks the job made, when the job ends, is cancelled, or is reaped after the worker restarts.
+- What they use counts toward the job's use, and the job and its containers together are held to its cap: over it, both are stopped as a cap hit. A container killed at its cap stops the job too.
+
+Not contained: a client given another host or context (`DOCKER_HOST` or `DOCKER_CONTEXT` in the job's `--env`, a person's own Docker context, `docker -H`), a program that opens `/var/run/docker.sock` itself, Podman, nerdctl and Buildah, and the build steps of `docker build`, which the daemon runs in its own processes. Without `takt-containers.slice` (Docker's `cgroupfs` driver, rootless Docker, or the setup not run) the containers stay in Docker's own cgroup: still capped, labelled and removed, but not counted toward the job. On a Mac a `--here` job's containers run in Docker's VM, as before. Access to Docker is access to the machine: this keeps honest work within its limits, and is no sandbox.
+
 On Linux, agent sessions get more: `takt agent` and `takt protect --self` put them in `takt-agents.slice` with a `MemoryLow` guarantee, jobs run in slices that systemd-oomd stops first, and the parent `takt.slice` is capped at about 90% of memory. macOS and Windows have no equivalent mechanism, so there the protection is the jobs' hard limits. [Interactive mode](/sleep-and-wake/#interactive-mode) keeps cores and memory free for whoever is at the keyboard.
 
 ## How machines join and talk

@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -315,6 +316,13 @@ func Exec(ctx context.Context, req ExecRequest, out io.Writer) (result ExecResul
 		env = append(env, fmt.Sprintf("TAKT_MEM_MB=%d", req.MemMB))
 	}
 	cmd.Env = append(env, jobEnv...)
+	// The job's Docker containers start in a slice of its own under its
+	// cap, and go when it ends (heredocker_linux.go).
+	hd := startHereDocker(req, runAs, out)
+	defer hd.close()
+	if hd != nil {
+		cmd.Env = append(cmd.Env, hd.env())
+	}
 	cmd.Stdout = out
 	cmd.Stderr = out
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -344,6 +352,21 @@ func Exec(ctx context.Context, req ExecRequest, out io.Writer) (result ExecResul
 	}
 	stall := newCapStall(req, killJob)
 	ooms := watchMemCap(func() string { return cg }, req.MemMB, out, stall, killJob)
+	// Its containers' kills at their cap stop it all the same.
+	killAll := func() {
+		hd.stopContainers()
+		killJob()
+	}
+	var containerOOMs *oomWatch
+	if hd.cgroupDir() != "" {
+		containerOOMs = watchMemCap(func() string {
+			if d := hd.cgroupDir(); isDirPath(d) {
+				return d
+			}
+			return ""
+		}, req.MemMB, out, nil, killAll)
+	}
+	var overCapMB atomic.Int64 // what the job and its containers used when stopped over its cap
 	// Without a scope, nothing else caps it: the worker watches its
 	// processes' memory itself (treecap.go).
 	var tree *treeCap
@@ -364,7 +387,20 @@ func Exec(ctx context.Context, req ExecRequest, out io.Writer) (result ExecResul
 			case <-doneWatch:
 				return
 			case now := <-t.C:
-				if ws := cgroupWorkingSetMB(cg); ws > peakWatchMB {
+				ws := cgroupWorkingSetMB(cg)
+				// The job's containers count toward its use and its cap.
+				if d := hd.cgroupDir(); d != "" {
+					cws := cgroupWorkingSetMB(d)
+					ws += cws
+					if req.MemMB > 0 && cws > 0 && ws > req.MemMB && overCapMB.Load() == 0 {
+						overCapMB.Store(int64(ws))
+						if out != nil {
+							fmt.Fprintf(out, "\ntakt: this job and its containers use %s, more than its %s memory cap: stopping them\n", formatMemCap(ws), formatMemCap(req.MemMB))
+						}
+						killAll()
+					}
+				}
+				if ws > peakWatchMB {
 					peakWatchMB = ws
 				}
 				if !ranContainers && cg != "" {
@@ -388,6 +424,9 @@ func Exec(ctx context.Context, req ExecRequest, out io.Writer) (result ExecResul
 	close(doneWatch)
 	watchWG.Wait()
 	kills := ooms.stop(readOOMKills(cg))
+	if containerOOMs != nil {
+		kills += containerOOMs.stop(readOOMKills(hd.cgroupDir()))
+	}
 	treePeakMB, treeKills := tree.stop()
 	kills += treeKills
 	peakWatchMB = max(peakWatchMB, treePeakMB)
@@ -416,6 +455,16 @@ func Exec(ctx context.Context, req ExecRequest, out io.Writer) (result ExecResul
 			settleOOMKills(&result, kills, req.MemMB, out)
 			settleCapStall(&result, stall)
 		}()
+	}
+	if used := int(overCapMB.Load()); used > 0 && ctx.Err() == nil {
+		res.ExitCode = 137
+		res.InfraError = ""
+		res.PeakMemMB = max(res.PeakMemMB, used)
+		res.FailReason = fmt.Sprintf("killed: memory cap %s reached (the job and its containers used %s)", formatMemCap(req.MemMB), formatMemCap(used))
+		if out != nil {
+			_, _ = fmt.Fprintf(out, "\ntakt: %s\n", res.FailReason)
+		}
+		return res
 	}
 	if err == nil {
 		return res

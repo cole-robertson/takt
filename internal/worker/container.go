@@ -1184,6 +1184,8 @@ func StopContainers(jobID string, attempt int) {
 	if ids, err := docker(ctx, filter...); err == nil && ids != "" {
 		_, _ = docker(ctx, append([]string{"rm", "-f", "-v"}, strings.Fields(ids)...)...)
 	}
+	// Networks a --here job made through its Docker endpoint carry its labels too.
+	_, _ = docker(ctx, append([]string{"network", "prune", "-f"}, filter[2:]...)...)
 	if out, err := docker(ctx, "compose", "ls", "-a", "-q"); err == nil {
 		for _, p := range strings.Fields(out) {
 			if strings.HasPrefix(p, prefix) {
