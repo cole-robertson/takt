@@ -1,0 +1,57 @@
+---
+layout: default
+title: Network and privacy
+nav_order: 6
+description: Takt sends nothing to us. Every connection Takt makes, when it happens, where it goes, and how to turn it off.
+---
+
+# Network and privacy
+
+Takt sends nothing to us. It has no telemetry, no analytics, no crash reporting, no accounts and no licence checks, and it never checks for new versions on its own.
+
+Everything else it sends goes between your own machines, or fetches something a feature you turned on needs.
+
+## Between your machines
+
+| Connection | When | Where | Turn off or change |
+| :--- | :--- | :--- | :--- |
+| Workers to the coordinator | Always, one connection kept open | TCP 7743 on the coordinator, TLS pinned to the coordinator's key at join time | |
+| The coordinator listens | While it runs | TCP 7743 on every interface: workers, joining, its image registry | `takt serve --link <addr>` |
+| The dashboard | While the coordinator runs | `http://127.0.0.1:7742`, this machine only | `TAKT_WEB_ADDR`, or `--web` |
+| The CLI and MCP server | Each command | A local socket on the coordinator's machine, pinned TLS on port 7743 from other machines | |
+| Fleet discovery | The coordinator advertises; the installer listens for about 3 seconds | mDNS (`_takt._tcp.local`, UDP 5353) on your LAN | `TAKT_NO_ADVERTISE=1` on the coordinator |
+| Tailnet discovery | When the installer looks for a fleet | Runs `tailscale status` locally, then TCP 7743 on each online peer | `--fleet <name>` or `--join <code>` |
+| Wake-on-LAN | When work needs a sleeping machine, or you wake one | UDP port 9, broadcast on the sleeping machine's network | Auto-sleep off |
+| `takt join <host>` | When you run it | Your own `ssh`, with your config and keys | |
+| `takt join --tunnel` | While the machine is in the fleet | `ssh -R` from the coordinator to the host, with a key that may only listen on the host's `127.0.0.1:7743` | `takt remove <machine>` |
+| Worker updates | Each minute, the worker asks the coordinator's version | The coordinator, over the pinned connection. A worker never installs a build its coordinator didn't serve. | |
+| Project images | When a machine needs an image another one built | The coordinator's registry, over the pinned connection | |
+
+Workers open no ports. A worker's only listeners are local to its own machine.
+
+## To the internet
+
+| Connection | When | Where | Turn off or change |
+| :--- | :--- | :--- | :--- |
+| The installer | When you run it | Takt's release archive and checksums from `github.com/crmne/takt/releases` | `TAKT_RELEASE_URL`, or `TAKT_FROM_DIR` for local files |
+| A build for another platform | When a worker on a platform the coordinator has no build for asks for one | The coordinator downloads that platform's archive from GitHub releases once, and checks its checksum | `TAKT_RELEASE_URL` |
+| Tart, on a Mac | When the worker starts and Tart isn't installed | `github.com/cirruslabs/tart` releases | Install Tart yourself first |
+| macOS VM images | On a Mac with macOS VMs on | `ghcr.io/cirruslabs`: the macOS base image (27 GB) and the Xcode image (71 GB) | `takt machine set <machine> --macos off` |
+| The Linux VM, on a Mac | With the Linux VM on | `ghcr.io/cirruslabs/ubuntu`, then Ubuntu's package mirrors for Docker inside it | `--linux-vm off` |
+| The Linux VM, on Windows | With the Linux VM on (off by default) | Alpine Linux's mirrors (`dl-cdn.alpinelinux.org`), checked against a pinned checksum | `--linux-vm off` |
+| The Windows image | On one Linux machine with KVM, when Windows VMs are on | Microsoft's download servers, `fedorapeople.org` for the virtio drivers, and GitHub for Git for Windows and OpenSSH | `--windows off`, or `TAKT_WINDOWS_VMS=off` |
+| A project's Windows image | The first Windows job after its `setup` changes | `cdn.winget.microsoft.com`, then whatever its `setup` installs | |
+| Windows machine setup | When a Windows machine joins | winget for Git for Windows and QEMU, and Microsoft for WSL | |
+| Container images | When a job's image is built or pulled | Whatever registry its Dockerfile or devcontainer names | |
+| Your jobs | While they run | Whatever the job's own command reaches | |
+
+## What leaves your machine, and what doesn't
+
+- **Your code** goes to the coordinator as a git snapshot, and from there to the worker that runs the job. It never leaves your fleet.
+- **Secrets** go to the coordinator sealed to the one worker that runs the job. The coordinator can't read them. See [Keep secrets](/secrets/).
+- **Machine statistics** (CPU, memory, disk, network) go from each worker to its own coordinator, for the dashboard and the scheduler. Nowhere else.
+- **Agents.** Teaching your agents runs their own CLIs (`claude mcp add`, `codex mcp add`) and writes files in their folders. Takt itself sends nothing. `--no-agents` skips it.
+
+## The dashboard and the website
+
+The dashboard page loads its fonts from Google Fonts in the browser that opens it. This site, takt.now, serves its own fonts and has no analytics.
