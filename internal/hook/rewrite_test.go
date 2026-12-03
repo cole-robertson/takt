@@ -6,7 +6,28 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"takt.now/takt/internal/container"
 )
+
+// A command moved into a job of a project with no image tells the agent its
+// jobs run only on this machine, and to create a .devcontainer.
+func TestRewriteInAProjectWithNoImageSaysToCreateOne(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "webapp")
+	_ = os.MkdirAll(filepath.Join(dir, ".git"), 0o755)
+	context := func() string {
+		h := rewriteHook(t, event("go test ./...", dir), nil)
+		s, _ := h["additionalContext"].(string)
+		return s
+	}
+	if got := context(); !strings.Contains(got, "webapp has no image") || !strings.Contains(got, container.AddImage) {
+		t.Errorf("no image: %q", got)
+	}
+	_ = os.WriteFile(filepath.Join(dir, "Dockerfile"), []byte("FROM alpine\n"), 0o644)
+	if got := context(); got == "" || strings.Contains(got, "no image") {
+		t.Errorf("with an image: %q", got)
+	}
+}
 
 // The hook moves heavy work into a Takt job in place, rather than refuse
 // it: only the heavy command becomes takt run, and the rest of the line

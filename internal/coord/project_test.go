@@ -79,6 +79,29 @@ func TestShipProjectOutsideGitRunsHere(t *testing.T) {
 	if !j.Here || j.SnapshotRef != "" {
 		t.Fatalf("here=%v snapshot=%q", j.Here, j.SnapshotRef)
 	}
+	if j.NoImage {
+		t.Error("a checkout outside git isn't one without an image")
+	}
+}
+
+// A job Takt makes --here because its project has no image tells the agent
+// what that costs and to create a .devcontainer, and the dashboard learns why.
+func TestShipProjectNoImageTellsAgentToCreateOne(t *testing.T) {
+	dir := gitRepo(t, map[string]string{"README": "x"})
+	ctx, notes := WithNotes(context.Background())
+	j := model.Job{Command: "go test ./...", WorkDir: dir}
+	if _, err := ShipProject(ctx, NewClient(t.TempDir()), nil, &j); err != nil {
+		t.Fatal(err)
+	}
+	if !j.Here || !j.NoImage {
+		t.Fatalf("here=%v no_image=%v", j.Here, j.NoImage)
+	}
+	text := strings.Join(notes.Lines(), "\n")
+	for _, want := range []string{filepath.Base(dir) + " has no image", "only on " + thisMachine(), "your other machines can't help", container.AddImage} {
+		if !strings.Contains(text, want) {
+			t.Errorf("note lacks %q: %q", want, text)
+		}
+	}
 }
 
 // A Windows job ships its checkout for a Windows VM: never into the

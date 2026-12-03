@@ -13,6 +13,10 @@ import (
 	"takt.now/takt/internal/model"
 )
 
+// AddImage tells an agent how to give a project an image, so its jobs run
+// on every machine instead of only the one they were submitted from.
+const AddImage = "Create .devcontainer/devcontainer.json and .devcontainer/Dockerfile with the project's build and test tools (see the takt skill), and Takt runs its jobs on every machine."
+
 // Detect returns the container a job in repoRoot runs in, or nil when the
 // project has no image of its own (the job then runs --here).
 // image and dockerfile come from takt.yml and win over detection.

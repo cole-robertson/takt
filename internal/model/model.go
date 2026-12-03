@@ -773,6 +773,7 @@ type Job struct {
 	WaitRoom      string            `json:"wait_room,omitempty"`    // with WaitReason: what the machines it could use lack, when only room holds it (no job-specific needs)
 	WaitShort     string            `json:"wait_short,omitempty"`   // with WaitReason: it in a few words for the dashboard ("workstation full · server full", "needs cuda")
 	Here          bool              `json:"here,omitempty"`         // --here: runs on the submitting machine, in its working directory as it is
+	NoImage       bool              `json:"no_image,omitempty"`     // its project has no image, so Takt made it --here (the dashboard says so)
 	PinMachine    string            `json:"pin_machine,omitempty"`  // operator-only: Takt's own tools (the canary) run a job on one machine
 	Submitter     string            `json:"submitter,omitempty"`    // the joined machine a job came from over HTTPS (empty over the coordinator's socket); set from the caller's token, never from the request
 	Project       string            `json:"project,omitempty"`      // Repo or folder basename (e.g. "myapp")

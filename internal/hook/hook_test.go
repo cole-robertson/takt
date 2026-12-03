@@ -282,7 +282,7 @@ func TestProjectNameInAWorktree(t *testing.T) {
 	wt := filepath.Join(t.TempDir(), "agent-a1")
 	_ = os.MkdirAll(wt, 0o755)
 	_ = os.WriteFile(filepath.Join(wt, ".git"), []byte("gitdir: /src/chatwithwork/.git/worktrees/agent-a1\n"), 0o644)
-	if name, _, _ := projectAt(wt); name != "chatwithwork" {
+	if name, _, _, _ := projectAt(wt); name != "chatwithwork" {
 		t.Errorf("name %q", name)
 	}
 }

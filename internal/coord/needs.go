@@ -42,7 +42,7 @@ func placeByNeeds(j *model.Job, self string) error {
 		// A job that runs here (--here, or a checkout Takt can't ship: no
 		// git, no image) can go nowhere else; naming this machine is fine.
 		if j.PinMachine != "" && j.PinMachine != on {
-			return fmt.Errorf("this job runs here on %s, in this checkout as it is (--here, or it has no image to run in elsewhere), so it can't go to %s: leave --machine out, or give the project a Dockerfile", on, j.PinMachine)
+			return fmt.Errorf("this job runs here on %s, in this checkout as it is (--here, or it has no image to run in elsewhere), so it can't go to %s: leave --machine out, or give the project a .devcontainer", on, j.PinMachine)
 		}
 		j.PinMachine = ""
 		feats = append(feats, "on:"+on)

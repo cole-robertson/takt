@@ -18,6 +18,7 @@ import (
 
 	"takt.now/takt/internal/agentscope"
 	"takt.now/takt/internal/config"
+	"takt.now/takt/internal/container"
 )
 
 // input is the part of the hook's JSON Takt reads. Claude Code and Codex
@@ -87,7 +88,7 @@ func PreTool(r io.Reader, w io.Writer, getenv func(string) string) {
 	}
 	warning := sessionWarning()
 	command := commandText(in.ToolInput["command"])
-	f, project, mode := deniedCommand(command, in.Cwd)
+	f, project, mode, noImage := deniedCommand(command, in.Cwd)
 	if getenv("TAKT_HOOK") == modeDeny {
 		mode = modeDeny
 	}
@@ -100,6 +101,9 @@ func PreTool(r io.Reader, w io.Writer, getenv func(string) string) {
 			}
 			updated["command"], _ = json.Marshal(MovedNotice(f) + line)
 			context := movedContext(f)
+			if noImage {
+				context += "\n\n" + noImageContext(project)
+			}
 			if warning != "" {
 				context += "\n\n" + warning
 			}
@@ -130,25 +134,25 @@ func PreTool(r io.Reader, w io.Writer, getenv func(string) string) {
 }
 
 // deniedCommand is what in command starts heavy work in the session, the
-// project it is a job of, and what that project's takt.yml says the hook
-// does with it; nil when it may run.
-func deniedCommand(command, cwd string) (*Finding, string, string) {
+// project it is a job of, what that project's takt.yml says the hook
+// does with it, and whether the project has no image; nil when it may run.
+func deniedCommand(command, cwd string) (*Finding, string, string, bool) {
 	if command == "" {
-		return nil, "", ""
+		return nil, "", "", false
 	}
 	// Heavy at all? Then whose: cd ~/Code/other && go test is the other
 	// project's job, named after it, and its takt.yml local: decides what
 	// stays here.
 	heavy := CheckIn(command, nil, cwd)
 	if heavy == nil {
-		return nil, "", ""
+		return nil, "", "", false
 	}
 	dir := cwd
 	if heavy.At != "" && inRepository(heavy.At) {
 		dir = heavy.At
 	}
-	project, local, mode := projectAt(dir)
-	return CheckIn(command, local, cwd), project, mode
+	project, local, mode, noImage := projectAt(dir)
+	return CheckIn(command, local, cwd), project, mode, noImage
 }
 
 // commandText takes the command as a string, or as Codex's argv list.
@@ -167,16 +171,24 @@ func commandText(raw json.RawMessage) string {
 	return ""
 }
 
-// projectAt names the project at dir (its repository's folder) and reads
-// its takt.yml local: patterns and hook: mode. A takt.yml Takt can't read
-// allows nothing extra; the check itself goes on.
-func projectAt(dir string) (name string, local []string, mode string) {
+// projectAt names the project at dir (its repository's folder), reads
+// its takt.yml local: patterns and hook: mode, and says whether it is a
+// repository with no image, whose jobs Takt runs only on this machine. A
+// takt.yml Takt can't read allows nothing extra; the check itself goes on.
+func projectAt(dir string) (name string, local []string, mode string, noImage bool) {
 	if dir == "" {
-		return "project", nil, ""
+		return "project", nil, "", false
 	}
 	cfg, root, err := config.FindAndLoad(dir)
 	if root == "" {
 		root = dir
+	} else if err == nil {
+		image, dockerfile := "", ""
+		if cfg != nil {
+			image, dockerfile = cfg.Image, cfg.Dockerfile
+		}
+		spec, derr := container.Detect(root, image, dockerfile)
+		noImage = spec == nil && derr == nil
 	}
 	name = filepath.Base(root)
 	// A git worktree is named after its repository, not its folder.
@@ -188,9 +200,15 @@ func projectAt(dir string) (name string, local []string, mode string) {
 		}
 	}
 	if err != nil || cfg == nil {
-		return name, nil, ""
+		return name, nil, "", noImage
 	}
-	return name, cfg.Local, cfg.Hook
+	return name, cfg.Local, cfg.Hook, noImage
+}
+
+// noImageContext tells the agent that project has no image, what that
+// costs, and to create one.
+func noImageContext(project string) string {
+	return "Takt: " + project + " has no image, so Takt runs its jobs only on this machine, in this checkout as it is, and your other machines can't help. " + container.AddImage
 }
 
 // inRepository says whether dir is in a git repository.

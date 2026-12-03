@@ -138,7 +138,7 @@ func TestSubmitNotesInToolResult(t *testing.T) {
 	if n := strings.Count(text, "takt.yml: ignoring colour (not a key Takt reads)"); n != 1 {
 		t.Errorf("the ignored key, once (%d): %q", n, text)
 	}
-	if !strings.Contains(text, "so this job runs here") {
+	if !strings.Contains(text, "has no image") || !strings.Contains(text, ".devcontainer/devcontainer.json") {
 		t.Errorf("ShipProject's note: %q", text)
 	}
 }
