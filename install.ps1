@@ -6,7 +6,9 @@
 # Usage:
 #   irm https://takt.now/install.ps1 | iex
 #   $env:TAKT_FROM_DIR = "C:\path\to\dist"; .\install.ps1
+#   $env:TAKT_DRY_RUN = "1"; irm https://takt.now/install.ps1 | iex   # say what it would set up; change nothing
 $ErrorActionPreference = "Stop"
+$DryRun = $env:TAKT_DRY_RUN -eq "1"
 
 $Version = if ($env:TAKT_VERSION) { $env:TAKT_VERSION } else { "0.1.0" }
 $Arch = switch ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture) {
@@ -15,7 +17,7 @@ $Arch = switch ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitect
 }
 $Archive = "takt_${Version}_windows_${Arch}.zip"
 $InstallDir = if ($env:TAKT_INSTALL_DIR) { $env:TAKT_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA "takt\bin" }
-New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
+if (-not $DryRun) { New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null }
 
 $TmpDir = Join-Path ([System.IO.Path]::GetTempPath()) ("takt-install-" + [System.Guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Force -Path $TmpDir | Out-Null
@@ -33,6 +35,15 @@ try {
   }
   $Unpacked = Join-Path $TmpDir "x"
   Expand-Archive -Path $ZipPath -DestinationPath $Unpacked -Force
+  if ($DryRun) {
+    # Nothing installed: the wizard, run from the download, says what it
+    # would set up.
+    Write-Host "Would install takt $Version to $(Join-Path $InstallDir 'takt.exe')"
+    if (-not (($env:Path -split ";") -contains $InstallDir)) { Write-Host "Would add $InstallDir to your PATH" }
+    Write-Host ""
+    & (Join-Path $Unpacked "takt.exe") install-wizard --dry-run
+    return
+  }
   # takt.exe, and takt-worker.exe, the windowless build Takt's Scheduled
   # Tasks run. Windows won't overwrite a program that runs (an upgrade
   # while the coordinator runs), but lets it be renamed aside first.

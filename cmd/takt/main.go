@@ -302,6 +302,10 @@ func runMachineSetup(args []string) {
 	parseFlags("setup", fs, args)
 	noArgs("setup", fs.Args())
 	perUser, noAgents, cache, move, asCoordinator, whole := o.perUser, o.noAgents, o.cache, o.move, o.asCoordinator, o.whole
+	if *o.dryRun {
+		setupDryRun(*perUser, *whole, *asCoordinator, *noAgents)
+		return
+	}
 	_, systemInstalled := paths.SystemInstall()
 	if *perUser && systemInstalled && runtime.GOOS == "darwin" {
 		moveToUser(*noAgents, args) // back from the system install, keeping the worker

@@ -96,7 +96,7 @@ func defineJoinCommandFlags(fs *flag.FlagSet) *joinCommandOptions {
 }
 
 type setupOptions struct {
-	perUser, noAgents, asCoordinator, whole *bool
+	perUser, noAgents, asCoordinator, whole, dryRun *bool
 	cache                                   *string
 	move                                    moveFlags
 }
@@ -109,6 +109,7 @@ func defineSetupFlags(fs *flag.FlagSet) *setupOptions {
 	o.cache = fs.String("cache", "", "For the whole machine: keep Takt's cache (images, build caches, VM images) in this folder")
 	o.noAgents = fs.Bool("no-agents", false, "Don't install Takt's skill and MCP server for this machine's coding agents")
 	o.move = addMoveFlags(fs)
+	o.dryRun = fs.Bool("dry-run", false, "Say what takt setup would set up here, and change nothing")
 	return o
 }
 
@@ -423,6 +424,7 @@ var commands = []*command{
 		flags: func(fs *flag.FlagSet) { defineSetupFlags(fs) },
 		options: []optionGroup{
 			{"Who it runs for", []string{"user", "whole-machine", "coordinator", "no-agents"}},
+			{"Before changing anything", []string{"dry-run"}},
 			{"Where it keeps things", []string{"cache DIR"}},
 			{"Moving from a per-user install", []string{"wait DURATION", "running WHAT", "copy-cache"}},
 		},

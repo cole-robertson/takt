@@ -96,7 +96,7 @@ func elevation(terminal bool, want string, look func(string) string, ask func(st
 // the coordinator and this machine's worker as Takt's account, from boot.
 func systemSetup(noAgents, asCoordinator bool, cache string, move moveFlags, args []string) {
 	if os.Geteuid() != 0 {
-		fmt.Println("takt: setting Takt up for the whole machine, so it runs from boot with no one logged in; this needs an administrator once (sudo or pkexec). takt setup --user sets it up for you alone instead.")
+		systemSetupPlan(asCoordinator, noAgents)
 		asAdmin(append([]string{"setup"}, args...))
 		fatal(fmt.Errorf("neither sudo nor pkexec is here: run takt setup as root, or takt setup --user to set Takt up for you alone"))
 	}

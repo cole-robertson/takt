@@ -15,6 +15,7 @@
 #   curl -fsSL https://takt.now/install | sh -s -- --user ...           # for you alone, no administrator
 #   curl -fsSL https://takt.now/install | sh -s -- --whole-machine ...  # a Mac for the whole machine (Linux jobs only)
 #   curl -fsSL https://takt.now/install | sh -s -- --no-wizard          # just install
+#   curl -fsSL https://takt.now/install | sh -s -- --dry-run            # say what it would set up; change nothing
 #   --no-agents: don't install Takt's skill and MCP server for this machine's coding agents
 #   TAKT_VERSION, TAKT_RELEASE_URL, TAKT_FROM_DIR choose what to install.
 set -eu
@@ -23,6 +24,7 @@ set -eu
 sq() { printf "'%s'" "$(printf %s "$1" | sed "s/'/'\\\\''/g")"; }
 WIZARD_ARGS=""
 NO_WIZARD=${TAKT_NO_WIZARD:-}
+DRY_RUN=""
 ANSWERED=""
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -36,8 +38,9 @@ while [ $# -gt 0 ]; do
     --coordinator | --yes | --no-agents)
       WIZARD_ARGS="$WIZARD_ARGS $1"; ANSWERED=1; shift ;;
     --no-wizard) NO_WIZARD=1; shift ;;
+    --dry-run) DRY_RUN=1; shift ;;
     coordinator) WIZARD_ARGS="$WIZARD_ARGS --coordinator"; ANSWERED=1; shift ;; # an older spelling
-    *) echo "takt install: unknown argument $1 (--join <code>, --coordinator, --yes, --name <name>, --user, --whole-machine, --no-wizard)" >&2; exit 2 ;;
+    *) echo "takt install: unknown argument $1 (--join <code>, --coordinator, --yes, --name <name>, --user, --whole-machine, --no-wizard, --dry-run)" >&2; exit 2 ;;
   esac
 done
 [ -n "${TAKT_JOIN:-}${TAKT_FLEET:-}${TAKT_COORDINATOR:-}${TAKT_YES:-}" ] && ANSWERED=1
@@ -73,7 +76,8 @@ else
 fi
 TMPDIR=$(mktemp -d)
 trap 'rm -rf "$TMPDIR"' EXIT
-mkdir -p "$INSTALL_DIR" "$TMPDIR/x"
+mkdir -p "$TMPDIR/x"
+[ -n "$DRY_RUN" ] || mkdir -p "$INSTALL_DIR"
 
 # winpath is a path as PowerShell reads it in single quotes.
 winpath() { cygpath -w "$1" | sed "s/'/''/g"; }
@@ -113,6 +117,24 @@ else
     fi
   fi
   unpack "${TMPDIR}/${ARCHIVE}"
+fi
+
+# A dry run installs nothing: it says where takt would go, and the wizard,
+# run from the download, says what it would set up.
+if [ -n "$DRY_RUN" ]; then
+  echo "Would install takt ${VERSION} to ${INSTALL_DIR}/${EXE}"
+  case ":${PATH}:" in
+    *":${INSTALL_DIR}:"*) ;;
+    *) echo "Would add ${INSTALL_DIR} to your PATH" ;;
+  esac
+  if [ -n "$NO_WIZARD" ]; then
+    echo "Nothing changed."
+    exit 0
+  fi
+  chmod 755 "$TMPDIR/x/$EXE"
+  echo ""
+  eval "\"\$TMPDIR/x/\$EXE\" install-wizard --dry-run $WIZARD_ARGS" </dev/null
+  exit $?
 fi
 
 # place puts a program in the install dir. Windows won't overwrite one

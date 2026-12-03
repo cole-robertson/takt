@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -68,6 +69,8 @@ type wizard struct {
 	}
 	teach  bool   // teach this machine's coding agents (skill + MCP)
 	agents string // what they got, for the summary
+
+	firstRan bool // the first job ran here and ended well
 }
 
 func runWizard(args []string) {
@@ -85,6 +88,7 @@ func runWizard(args []string) {
 	cont := fs.Bool("continue", false, "Windows: the second step of a new fleet, once its coordinator runs")
 	perUser := fs.Bool("user", os.Getenv("TAKT_USER") == "1", "Install for you alone (no administrator; it runs from your login, or lingering on Linux)")
 	whole := fs.Bool("whole-machine", os.Getenv("TAKT_WHOLE_MACHINE") == "1", "On a Mac: install for the whole machine, from boot, for Linux container jobs only (a Mac installs for you by default: macOS VMs run only from a login)")
+	dryRun := fs.Bool("dry-run", false, "Say what the installer would set up here, and change nothing")
 	elevated := fs.Bool("system", false, "") // the wizard again, under sudo, for the whole machine
 	_ = fs.Parse(args)
 	w := &wizard{in: bufio.NewReader(os.Stdin), out: os.Stdout, yes: *yes, name: *name, script: *script, fleet: *fleet}
@@ -92,11 +96,22 @@ func runWizard(args []string) {
 	if *noAgents {
 		w.answers.agents = "off"
 	}
+	role := roleUnknown
+	switch {
+	case *newFleet:
+		role = roleNew
+	case *join != "" || *fleet != "":
+		role = roleJoin
+	}
+	if *dryRun {
+		w.dryRun(role, *perUser, *whole)
+		return
+	}
 	if *script != "" {
 		_ = os.Remove(*script)
 	}
 	if !*cont {
-		w.system = w.wholeMachine(*perUser, *elevated, *whole, args)
+		w.system = w.wholeMachine(*perUser, *elevated, *whole, args, role)
 	} else {
 		_, w.system = paths.SystemInstall()
 	}
@@ -121,7 +136,7 @@ func (w *wizard) say(format string, a ...any) { fmt.Fprintf(w.out, format+"\n", 
 // only when sudo isn't there), on Windows the installer's PowerShell asks
 // for it later. perUser is --user; elevated says this is the wizard again,
 // under sudo.
-func (w *wizard) wholeMachine(perUser, elevated, whole bool, args []string) bool {
+func (w *wizard) wholeMachine(perUser, elevated, whole bool, args []string, role string) bool {
 	if elevated {
 		w.person = sysinstall.InvokingUser()
 		return true
@@ -153,13 +168,12 @@ func (w *wizard) wholeMachine(perUser, elevated, whole bool, args []string) bool
 			return false
 		}
 	}
-	admin := "an administrator once (sudo asks for your password)"
-	if runtime.GOOS == "windows" {
-		admin = "an administrator once (Windows asks, in one User Account Control prompt)"
-	}
+	// Exactly what it sets up, before anyone types a password.
+	w.say("")
+	w.plan(true, role).print(w.say, false)
 	if runtime.GOOS != "darwin" || whole {
-		w.say("\nTakt runs for the whole machine: its services start when the machine does, with no one logged in, as an account of their own (takt), and jobs never run as you. That needs %s. --user installs it for you alone instead, with no administrator, running from your login.", admin)
-		if !w.yesNo("Install Takt for the whole machine?", true, "") {
+		w.say("--user installs Takt for you alone instead, with no administrator, running from your login.")
+		if !w.yesNo("Continue?", true, "") {
 			return false
 		}
 	}
@@ -554,6 +568,7 @@ func (w *wizard) joinByApproval(o offer) {
 		case "approved":
 			urls := append([]string{"https://" + o.addr}, a.URLs...)
 			w.join(link.WorkerConfig{URL: urls[0], URLs: urls, Token: a.Token, Pin: o.pin, Name: name}, o.name)
+			w.proveIt(coord.NewClient(""), name)
 			w.summary(name, o.name, jobs, autoSleep, interactive)
 			return
 		case "denied":
@@ -575,7 +590,9 @@ func (w *wizard) joinWithCode(code string) {
 	cfg.Name = w.machineName()
 	w.teach = w.yesNo("Teach your coding agents to use Takt? (skill + MCP)", true, w.answers.agents)
 	w.join(cfg, "the coordinator")
+	w.proveIt(coord.NewClient(""), cfg.Name)
 	w.say("\ntakt: %s is in the fleet; coding agents: %s. Its settings are on the coordinator: takt machine set %s ... there, or the dashboard's ⋯ menu.", cfg.Name, w.agents, cfg.Name)
+	w.sayNext(false)
 	w.windowsWorkerTask()
 }
 
@@ -678,8 +695,8 @@ func (w *wizard) finishNewFleet(stateDir string) {
 	} else if hint := worker.ContainersSetupHint(); hint != "" && !w.system {
 		w.say("%s", hint)
 	}
+	w.proveIt(client, name)
 	w.summary(name, "", jobs, false, interactive)
-	w.say("Other machines join by running the same installer there; it finds this fleet and asks you to approve them here (takt approve, or the dashboard). Headless ones: takt join-command.")
 }
 
 // systemAccountArg names the services' account for Install-TaktSystem when
@@ -798,6 +815,26 @@ func (w *wizard) summary(name, coordinator string, jobs, autoSleep bool, interac
 	if w.agents != "" {
 		w.say("  Agents:       %s", w.agents)
 	}
-	w.say("  Try it:       takt run -- echo hello")
+	w.sayNext(coordinator == "")
 	w.say("────────────────────────────────────────")
+}
+
+// sayNext ends the summary with what to do next, numbered.
+func (w *wizard) sayNext(newFleet bool) {
+	var agents []string
+	if w.teach {
+		agents = agentNames(w.agents)
+	}
+	trust := slices.Contains(agents, "Codex") && install.CodexHookNeedsTrust(personHome(w.person))
+	w.say("")
+	w.say("  Next:")
+	for i, step := range nextSteps(agents, trust, newFleet, !w.firstRan) {
+		for j, line := range wrap(step, 56) {
+			if j == 0 {
+				w.say("  %d. %s", i+1, line)
+			} else {
+				w.say("     %s", line)
+			}
+		}
+	}
 }
