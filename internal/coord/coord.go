@@ -126,6 +126,7 @@ type Coordinator struct {
 	reapInterval        time.Duration
 	reapFn              func(ctx context.Context, m model.Machine, keep []string, grace time.Duration) ([]string, error)
 	probing             map[string]bool                                                   // machines with a probe under way
+	linkDroppedAt       map[string]time.Time                                              // when markOffline last saw each machine's link drop
 	probeFn             func(ctx context.Context, m model.Machine) (model.Machine, error) // tests replace probing a worker
 	telemetryLatest     map[string]*model.MachineTelemetry
 	telemetryHist       map[string][]model.TelemetryPoint
@@ -482,6 +483,7 @@ func (c *Coordinator) probeAllMachines() {
 	}
 	var wg sync.WaitGroup
 	for _, m := range machines {
+		linkUp := time.Now() // before the check: a drop after it wins over the probe
 		switch {
 		case c.hub.Connected(m.Name):
 			c.mu.Lock()
@@ -494,7 +496,7 @@ func (c *Coordinator) probeAllMachines() {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				_ = c.probeRemote(m, false)
+				_ = c.probeRemoteSince(m, false, linkUp)
 				c.mu.Lock()
 				delete(c.probing, m.Name)
 				c.mu.Unlock()
@@ -516,6 +518,12 @@ const ProbeTimeout = 15 * time.Second
 // it detect its power settings again. A machine that doesn't answer keeps
 // its last numbers: while its link is up it is online, only busy.
 func (c *Coordinator) probeRemote(m model.Machine, fresh bool) error {
+	return c.probeRemoteSince(m, fresh, time.Now())
+}
+
+// probeRemoteSince is probeRemote for a caller that saw m's link up at
+// linkUp: a drop after that wins over the probe's answer.
+func (c *Coordinator) probeRemoteSince(m model.Machine, fresh bool, linkUp time.Time) error {
 	ctx, cancel := context.WithTimeout(context.Background(), ProbeTimeout)
 	probe := func(ctx context.Context, m model.Machine) (model.Machine, error) {
 		return c.remoteFor(m).Probe(ctx, fresh)
@@ -551,10 +559,23 @@ func (c *Coordinator) probeRemote(m model.Machine, fresh bool) error {
 		}
 		c.stillAwake(&updated, time.Now())
 		decided := settleCapabilities(&updated)
-		updated.Online = true
-		updated.OfflineSince = time.Time{}
 		updated.LastProbeAt = time.Now()
+		// Under c.mu, as markOffline: a link that dropped since the caller
+		// saw it up wins over the answer. Written after the drop, that
+		// answer would show a machine with no link online, and the jobs
+		// sent there would fail to start.
+		c.mu.Lock()
+		if c.linkDroppedAt[m.Name].After(linkUp) {
+			updated.Online, updated.OfflineSince = false, c.linkDroppedAt[m.Name]
+			if cur, ok, _ := c.store.GetMachine(m.Name); ok && !cur.Online && !cur.OfflineSince.IsZero() {
+				updated.OfflineSince = cur.OfflineSince
+			}
+		} else {
+			updated.Online = true
+			updated.OfflineSince = time.Time{}
+		}
 		_ = c.store.UpsertMachine(updated)
+		c.mu.Unlock()
 		if lidChanged {
 			c.lidChanged(updated)
 		}
@@ -571,6 +592,13 @@ func (c *Coordinator) probeRemote(m model.Machine, fresh bool) error {
 func (c *Coordinator) markOffline(name string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	// Even when it already shows offline: a probe asked over a link that
+	// came back and dropped again before it answered must not bring it
+	// back online (probeRemote).
+	if c.linkDroppedAt == nil {
+		c.linkDroppedAt = map[string]time.Time{}
+	}
+	c.linkDroppedAt[name] = time.Now()
 	m, ok, _ := c.store.GetMachine(name)
 	if !ok || !m.Online {
 		return

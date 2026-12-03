@@ -41,14 +41,19 @@ func restartingWorker(t *testing.T, c *Coordinator, name string, own bool, drops
 	var starts atomic.Int32
 	var mu sync.Mutex
 	var breakLink context.CancelFunc
+	var linkGone chan struct{} // closed once the current link's connection is
 	calls := testWorkerCalls(name)
 	start := calls["start"]
 	calls["start"] = func(ctx context.Context, args []string, in io.Reader, out io.Writer) (any, error) {
 		if n := int(starts.Add(1)); drops < 0 || n <= drops {
 			mu.Lock()
 			breakLink()
+			gone := linkGone
 			mu.Unlock()
-			<-ctx.Done()
+			// Answer only once the connection is closed. The cancelled
+			// context alone races the close, and the answer could still
+			// reach the coordinator as a start that failed of its own accord.
+			<-gone
 			return nil, errors.New("this answer never reaches the coordinator")
 		}
 		return start(ctx, args, in, out)
@@ -60,11 +65,13 @@ func restartingWorker(t *testing.T, c *Coordinator, name string, own bool, drops
 	go func() {
 		for outer.Err() == nil {
 			ctx, cancel := context.WithCancel(outer)
+			gone := make(chan struct{})
 			mu.Lock()
-			breakLink = cancel
+			breakLink, linkGone = cancel, gone
 			mu.Unlock()
 			_ = link.Serve(ctx, cfg, hello, link.Handler(calls), func(string, ...any) {})
 			cancel()
+			close(gone)
 		}
 	}()
 	waitFor(t, name+" to come online", 10*time.Second, func() bool {
@@ -216,6 +223,7 @@ func TestAJobWhoseLinkBreaksAtEveryStartIsLostAfterTheCap(t *testing.T) {
 		t.Fatalf("got %+v", done)
 	}
 	if n := starts.Load(); int(n) != LinkStartRequeues+1 {
-		t.Fatalf("started %d times, want %d", n, LinkStartRequeues+1)
+		log, _ := os.ReadFile(done.LogPath)
+		t.Fatalf("started %d times, want %d\nlog:\n%s", n, LinkStartRequeues+1, log)
 	}
 }

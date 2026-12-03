@@ -713,6 +713,7 @@ func (c *Coordinator) workerBye(w http.ResponseWriter, r *http.Request) {
 
 // linkConnected registers a worker that dialed in and probes it at once.
 func (c *Coordinator) linkConnected(name string, hello link.Hello) {
+	linkUp := time.Now() // the hub holds the link by now; a drop after this wins over its probe
 	self := c.tokens.coordinatorMachine(name)
 	if self {
 		c.adoptLegacyLocal(name)
@@ -749,7 +750,7 @@ func (c *Coordinator) linkConnected(name string, hello link.Hello) {
 	m.WakeFailures = 0 // it reconnected: wake packets get their chance again
 	_ = c.store.UpsertMachine(m)
 	fmt.Fprintf(os.Stderr, "takt: %s connected (takt %s, %s/%s)\n", name, hello.Version, hello.OS, hello.Arch)
-	go c.probeRemote(m, false) // it is online once it answers
+	go c.probeRemoteSince(m, false, linkUp) // it is online once it answers
 	// Its worker may have restarted or rebooted: send its Interactive mode again.
 	go c.applyInteractive(name)
 	go c.applyCapabilities(name, false)
