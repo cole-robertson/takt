@@ -98,7 +98,7 @@ func TestTreeCapStopsTheJobAtItsCap(t *testing.T) {
 	if peak != 1100 || n != 3 {
 		t.Fatalf("peak %d MB, %d killed", peak, n)
 	}
-	if !strings.Contains(out.String(), "takt: 3 processes in this job were killed at its memory cap (1G)") {
+	if out.String() != "\ntakt: this job's processes used 1.1 GB, its whole 1G memory cap: Takt stopped them\n" {
 		t.Fatalf("log: %q", out.String())
 	}
 }
@@ -131,10 +131,10 @@ func TestExecStopsAPlainJobAtItsCap(t *testing.T) {
 	var out bytes.Buffer
 	res := Exec(context.Background(), ExecRequest{JobID: "tree-cap-test", Command: `sleep 30 & sleep 30; echo survived`,
 		WorkDir: t.TempDir(), MemMB: 1024, TimeoutSec: 20}, &out)
-	if res.ExitCode != 137 || !strings.HasPrefix(res.FailReason, "killed: memory cap 1G reached (") || res.OOMKills < 2 || res.PeakMemMB < 1024 {
+	if res.ExitCode != 137 || res.FailReason != "killed: memory cap 1G reached" || res.OOMKills < 2 || res.PeakMemMB < 1024 {
 		t.Fatalf("got %+v: %s", res, out.String())
 	}
-	if strings.Contains(out.String(), "survived") || !strings.Contains(out.String(), "processes in this job were killed at its memory cap (1G)") {
+	if strings.Contains(out.String(), "survived") || !strings.Contains(out.String(), "its whole 1G memory cap: Takt stopped them") {
 		t.Fatalf("log: %q", out.String())
 	}
 }
@@ -154,7 +154,7 @@ func TestExecStopsARealPlainJobAtItsCap(t *testing.T) {
 		Command: `perl -e '$x = "a" x 400_000_000; sleep 30'; echo survived`,
 		WorkDir: t.TempDir(), MemMB: 128, TimeoutSec: 60}, &out)
 	t.Logf("result %+v\n%s", res, out.String())
-	if res.ExitCode != 137 || !strings.HasPrefix(res.FailReason, "killed: memory cap 128M reached (") || strings.Contains(out.String(), "survived") {
+	if res.ExitCode != 137 || !strings.HasPrefix(res.FailReason, "killed: memory cap 128M reached") || strings.Contains(out.String(), "survived") {
 		t.Fatalf("got %+v: %s", res, out.String())
 	}
 }

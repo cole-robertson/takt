@@ -47,7 +47,7 @@ func TestHandleMemoryCapOOMAutoRetryAndRaiseLearnedSize(t *testing.T) {
 	}
 
 	// First memory-cap OOM: automatically re-queued with 1.5x cap (9216 MB) and counted as infra.
-	c.handleMemoryCapOOM(j, m, 6144, 6144, "killed: memory cap 6G reached")
+	c.handleMemoryCapOOM(j, m, 6144, 6144, "killed: memory cap 6G reached", nil)
 
 	got, ok, err := c.store.GetJob(j.ID)
 	if err != nil || !ok {
@@ -79,7 +79,7 @@ func TestHandleMemoryCapOOMAutoRetryAndRaiseLearnedSize(t *testing.T) {
 	// Second memory-cap OOM on the same job: stops retrying and marks lost/infra (never fails the change).
 	got.State = model.StateRunning
 	_ = c.store.SaveJob(got)
-	c.handleMemoryCapOOM(got, m, 9216, 9216, "killed: memory cap 9G reached")
+	c.handleMemoryCapOOM(got, m, 9216, 9216, "killed: memory cap 9G reached", nil)
 	got2, _, _ := c.store.GetJob(j.ID)
 	if got2.State != model.StateLost || got2.WasteCause != "infra" {
 		t.Fatalf("expected StateLost+infra after second OOM, got state=%s waste=%q", got2.State, got2.WasteCause)

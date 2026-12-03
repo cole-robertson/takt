@@ -875,6 +875,9 @@ func runSubmit(stateDir string, args []string, block bool) {
 				Priority:   prio,
 				TimeoutSec: jobReq.TimeoutSec,
 			}, os.Stdout)
+			if res.FailReason != "" {
+				fmt.Fprintln(os.Stderr, "takt: "+worker.CapStopped(res.FailReason))
+			}
 			if res.ExitCode != 0 {
 				os.Exit(res.ExitCode)
 			}

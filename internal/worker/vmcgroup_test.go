@@ -63,11 +63,11 @@ func TestVMContainerCgroupsAreWatchedForKillsAndStalls(t *testing.T) {
 			res := ExecResult{ExitCode: 137}
 			settleOOMKills(&res, kills, 2048, log)
 			settleCapStall(&res, stall)
-			if !strings.Contains(out.String(), "takt: 1 process in this job was killed at its memory cap (2G)") ||
+			if strings.Contains(out.String(), "process in this job") ||
 				!strings.Contains(out.String(), "takt: this job is stuck at its 2G memory cap") {
 				t.Fatalf("log %q", out.String())
 			}
-			if !strings.HasPrefix(res.FailReason, "killed: memory cap 2G reached (") || res.OOMKills != 1 {
+			if !strings.HasPrefix(res.FailReason, "killed: memory cap 2G reached") || res.OOMKills != 1 {
 				t.Fatalf("result %+v", res)
 			}
 		})

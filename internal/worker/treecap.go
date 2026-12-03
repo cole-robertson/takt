@@ -193,8 +193,7 @@ func (t *treeCap) sample() bool {
 	t.killed = len(pids)
 	t.mu.Unlock()
 	if t.out != nil {
-		fmt.Fprintf(t.out, "\ntakt: this job's processes reached its memory cap (%s of %s); Takt stopped them\ntakt: %s\n",
-			gbText(mb), formatMemCap(t.memMB), oomKillsSentence(len(pids), t.memMB))
+		fmt.Fprintf(t.out, "\ntakt: this job's processes used %s, its whole %s memory cap: Takt stopped them\n", gbText(mb), formatMemCap(t.memMB))
 	}
 	return true
 }

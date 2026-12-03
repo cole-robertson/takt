@@ -327,6 +327,9 @@ func runContainerJob(ctx context.Context, req ExecRequest, out io.Writer) ExecRe
 	return res
 }
 
+// FormatMemCap writes a memory cap as --mem takes it: "3G", "4.5G", "512M".
+func FormatMemCap(mb int) string { return formatMemCap(mb) }
+
 func formatMemCap(mb int) string {
 	if mb >= 1024 && mb%1024 == 0 {
 		return fmt.Sprintf("%dG", mb/1024)

@@ -130,8 +130,11 @@ func (w *oomWatch) stuck() bool {
 	return w.stall != nil && w.stall.stuck
 }
 
-// observe records a count read from memory.events, and says so in the
-// job's log when it grew.
+// observe records a count read from memory.events, and stops the job at
+// the first kill. It writes nothing to the job's log: a count that grew
+// line by line ("1 process", "3 processes", "4 processes") read as several
+// failures, so the job's result says it in one line once it has ended
+// (the coordinator's "stopped at its 3G memory cap; retrying with 4.5G").
 func (w *oomWatch) observe(kills int) {
 	w.mu.Lock()
 	if kills <= w.kills {
@@ -139,16 +142,10 @@ func (w *oomWatch) observe(kills int) {
 		return
 	}
 	w.kills = kills
-	if w.out != nil {
-		fmt.Fprintf(w.out, "\ntakt: %s\n", oomKillsSentence(kills, w.memMB))
-	}
 	var kill func()
 	if w.kill != nil && !w.fired {
 		w.fired = true
 		kill = w.kill
-		if w.out != nil {
-			fmt.Fprintln(w.out, "takt: stopping the whole job at its memory cap")
-		}
 	}
 	w.mu.Unlock()
 	if kill != nil {
@@ -196,14 +193,33 @@ func settleOOMKills(res *ExecResult, kills, memMB int, out io.Writer) {
 	if res.PeakMemMB < memMB {
 		res.PeakMemMB = memMB // the kernel only kills at the cap
 	}
-	killed := fmt.Sprintf("%d processes killed", kills)
-	if kills == 1 {
-		killed = "1 process killed"
+	res.FailReason = capReason(memMB, "")
+}
+
+// capReason is the FailReason of a job stopped at its memory cap of memMB,
+// with what else there is to say of it (none when ""). The coordinator
+// knows a cap hit by it, and says it as CapStopped words it.
+func capReason(memMB int, detail string) string {
+	r := fmt.Sprintf("killed: memory cap %s reached", formatMemCap(memMB))
+	if detail != "" {
+		r += " (" + detail + ")"
 	}
-	res.FailReason = fmt.Sprintf("killed: memory cap %s reached (%s)", formatMemCap(memMB), killed)
-	if out != nil {
-		fmt.Fprintf(out, "\ntakt: %s\n", res.FailReason)
+	return r
+}
+
+// IsCapHit says whether a job's FailReason is a cap hit (capReason).
+func IsCapHit(reason string) bool { return strings.HasPrefix(reason, "killed: memory cap ") }
+
+// CapStopped words a cap hit's FailReason for people: "killed: memory cap
+// 3G reached (stuck at it)" is "stopped at its 3G memory cap (stuck at
+// it)". Anything else comes back as it is.
+func CapStopped(reason string) string {
+	rest, ok := strings.CutPrefix(reason, "killed: memory cap ")
+	if !ok {
+		return reason
 	}
+	size, detail, _ := strings.Cut(rest, " reached")
+	return "stopped at its " + size + " memory cap" + detail
 }
 
 // shareWriter makes out safe for the OOM watch to write to beside the

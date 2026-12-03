@@ -136,7 +136,6 @@ func runCapped(ctx context.Context, name, cmdline, dir string, env []string, mem
 	case waitErr = <-done:
 	case <-capHit:
 		hit = true
-		fmt.Fprintf(w, "\ntakt: a process in this job hit its memory cap (%s); stopping the job\n", formatMemCap(memMB))
 		_ = windows.TerminateJobObject(job, 1)
 		waitErr = <-done
 	case <-ctx.Done():

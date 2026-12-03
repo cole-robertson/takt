@@ -463,10 +463,7 @@ func Exec(ctx context.Context, req ExecRequest, out io.Writer) (result ExecResul
 		res.ExitCode = 137
 		res.InfraError = ""
 		res.PeakMemMB = max(res.PeakMemMB, used)
-		res.FailReason = fmt.Sprintf("killed: memory cap %s reached (the job and its containers used %s)", formatMemCap(req.MemMB), formatMemCap(used))
-		if out != nil {
-			_, _ = fmt.Fprintf(out, "\ntakt: %s\n", res.FailReason)
-		}
+		res.FailReason = capReason(req.MemMB, "the job and its containers used "+formatMemCap(used))
 		return res
 	}
 	if err == nil {
@@ -487,12 +484,8 @@ func Exec(ctx context.Context, req ExecRequest, out io.Writer) (result ExecResul
 		// Killed near its cap with no kill counted (the cgroup went before
 		// its count was read): the cap all the same.
 		if req.MemMB > 0 && ctx.Err() == nil && sigKill && (res.PeakMemMB == 0 || res.PeakMemMB >= req.MemMB*85/100) {
-			msg := fmt.Sprintf("killed: memory cap %s reached", formatMemCap(req.MemMB))
 			res.ExitCode = 137
-			res.FailReason = msg
-			if out != nil {
-				_, _ = fmt.Fprintf(out, "\ntakt: %s\n", msg)
-			}
+			res.FailReason = capReason(req.MemMB, "")
 			return res
 		}
 		if res.ExitCode == 137 || res.ExitCode == 143 {

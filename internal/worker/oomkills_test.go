@@ -51,32 +51,37 @@ func TestReadOOMKills(t *testing.T) {
 	}
 }
 
-func TestOOMWatchSaysSoAsItHappens(t *testing.T) {
+// The watch counts kills as they happen and writes no line for each: a
+// count growing line by line read as several failures. The job's result
+// says it once.
+func TestOOMWatchCountsWithoutALineEach(t *testing.T) {
 	fastOOMPoll(t)
 	dir := fakeCgroup(t, t.TempDir(), 0)
 	var out bytes.Buffer
 	log := &lockedWriter{w: &out}
 	w := watchOOMKills(func() string { return dir }, 4096, log)
-	writeOOMEvents(t, dir, 2)
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		log.mu.Lock()
-		said := out.String()
-		log.mu.Unlock()
-		if strings.Contains(said, "takt: 2 processes in this job were killed at its memory cap (4G)") {
-			break
+	for _, n := range []int{1, 3, 4} {
+		writeOOMEvents(t, dir, n)
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			w.mu.Lock()
+			seen := w.kills
+			w.mu.Unlock()
+			if seen == n {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("saw %d kills, want %d", seen, n)
+			}
+			time.Sleep(10 * time.Millisecond)
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("not said while the job runs: %q", said)
-		}
-		time.Sleep(10 * time.Millisecond)
 	}
 	// The cgroup is gone by the end: the count stands as last read.
-	if got := w.stop(0); got != 2 {
-		t.Fatalf("stop says %d kills, want 2", got)
+	if got := w.stop(0); got != 4 {
+		t.Fatalf("stop says %d kills, want 4", got)
 	}
-	if n := strings.Count(out.String(), "killed at its memory cap"); n != 1 {
-		t.Fatalf("said %d times: %q", n, out.String())
+	if out.Len() != 0 {
+		t.Fatalf("wrote to the job's log: %q", out.String())
 	}
 }
 
@@ -91,11 +96,11 @@ func TestSettleOOMKills(t *testing.T) {
 	res := ExecResult{ExitCode: 1, PeakMemMB: 3000}
 	var out bytes.Buffer
 	settleOOMKills(&res, 2, 4096, &out)
-	if res.ExitCode != 137 || res.FailReason != "killed: memory cap 4G reached (2 processes killed)" || res.OOMKills != 2 || res.PeakMemMB != 4096 {
+	if res.ExitCode != 137 || res.FailReason != "killed: memory cap 4G reached" || res.OOMKills != 2 || res.PeakMemMB != 4096 {
 		t.Fatalf("failed job: %+v", res)
 	}
-	if !strings.Contains(out.String(), "takt: killed: memory cap 4G reached (2 processes killed)") {
-		t.Fatalf("log: %q", out.String())
+	if out.Len() != 0 {
+		t.Fatalf("log: %q (the coordinator says it, once)", out.String())
 	}
 
 	// Passed all the same: it stays passed, and says so.
@@ -146,16 +151,14 @@ func TestExecStopsTheWholeJobAtItsFirstOOMKill(t *testing.T) {
 	cmd := fmt.Sprintf(`echo "oom_kill 2" > %s/memory.events; sleep 5; echo "2 failures"; exit 1`, dir)
 	start := time.Now()
 	res, out := execWithFakeCgroup(t, dir, cmd)
-	if res.ExitCode != 137 || res.FailReason != "killed: memory cap 4G reached (2 processes killed)" || res.OOMKills != 2 || res.InfraError != "" {
+	if res.ExitCode != 137 || res.FailReason != "killed: memory cap 4G reached" || res.OOMKills != 2 || res.InfraError != "" {
 		t.Fatalf("got %+v: %s", res, out)
 	}
 	if time.Since(start) > 4*time.Second || strings.Contains(out, "2 failures") {
 		t.Fatalf("the job went on after the kill: %q", out)
 	}
-	said := strings.Index(out, "takt: 2 processes in this job were killed at its memory cap (4G)")
-	stopping := strings.Index(out, "takt: stopping the whole job at its memory cap")
-	if said < 0 || stopping < said {
-		t.Fatalf("the kills weren't said as they happened: %q", out)
+	if strings.Contains(out, "processes in this job") {
+		t.Fatalf("the log counts the kills: %q", out)
 	}
 }
 
@@ -262,7 +265,7 @@ func TestCgroupDirForFindsAContainerInTaktSlice(t *testing.T) {
 	log := &lockedWriter{w: &out}
 	w := watchOOMKills(func() string { return cgroupDirFor(id) }, 2048, log)
 	time.Sleep(100 * time.Millisecond)
-	if got := w.stop(readOOMKills(cgroupDirFor(id))); got != 2 || !strings.Contains(out.String(), "2 processes in this job were killed at its memory cap (2G)") {
+	if got := w.stop(readOOMKills(cgroupDirFor(id))); got != 2 || out.Len() != 0 {
 		t.Fatalf("got %d kills: %q", got, out.String())
 	}
 }

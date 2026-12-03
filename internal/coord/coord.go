@@ -1213,6 +1213,12 @@ func (c *Coordinator) completeJobExecution(ctx context.Context, j model.Job, m m
 		return
 	}
 
+	if res.InfraError != "" && res.OOMKills > 0 && capMem > 0 {
+		// The kernel killed its processes at its cap before whatever else
+		// went wrong (its runner lost too): a cap hit, never an infra failure.
+		res.InfraError, res.ExitCode = "", 137
+		res.FailReason = fmt.Sprintf("killed: memory cap %s reached", worker.FormatMemCap(capMem))
+	}
 	if res.InfraError != "" {
 		c.handleInfraFailure(cur, m, res.InfraError, res.PeakMemMB)
 		return
@@ -1241,8 +1247,8 @@ func (c *Coordinator) completeJobExecution(ctx context.Context, j model.Job, m m
 		c.finishJobSharing(j.ID, model.StateDone, 0, peak, res.AvgCPUCores, res.PeakCPUCores, "", "", m, artifacts)
 		return
 	}
-	if strings.HasPrefix(res.FailReason, "killed: memory cap ") {
-		c.handleMemoryCapOOM(cur, m, capMem, res.PeakMemMB, res.FailReason)
+	if worker.IsCapHit(res.FailReason) {
+		c.handleMemoryCapOOM(cur, m, capMem, res.PeakMemMB, res.FailReason, logFile)
 		return
 	}
 	failReason := res.FailReason
@@ -1265,7 +1271,10 @@ func (c *Coordinator) completeJobExecution(ctx context.Context, j model.Job, m m
 	c.finishJobSharing(j.ID, model.StateFailed, res.ExitCode, res.PeakMemMB, res.AvgCPUCores, res.PeakCPUCores, failReason, "", m, artifacts)
 }
 
-func (c *Coordinator) handleMemoryCapOOM(j model.Job, m model.Machine, capMemMB, peakMemMB int, reason string) {
+// handleMemoryCapOOM ends a run stopped at its memory cap: it goes back to
+// the queue once with 1.5x the memory, else it is lost. Either way its log
+// gets one line that says so, and nothing calls it an infra failure.
+func (c *Coordinator) handleMemoryCapOOM(j model.Job, m model.Machine, capMemMB, peakMemMB int, reason string, logFile io.Writer) {
 	m = c.hostOf(m) // history, sizing and failures count against the physical machine
 	now := time.Now()
 	dur := now.Sub(j.StartedAt).Seconds()
@@ -1293,6 +1302,12 @@ func (c *Coordinator) handleMemoryCapOOM(j model.Job, m model.Machine, capMemMB,
 		bumped = (maxFit / 512) * 512
 	}
 
+	stopped := worker.CapStopped(reason)
+	say := func(line string) {
+		if logFile != nil {
+			_, _ = fmt.Fprintf(logFile, "\ntakt: %s\n", line)
+		}
+	}
 	if j.Retries == 0 && bumped > capMemMB {
 		j.Retries++
 		j.Needs.MemMB = bumped
@@ -1301,12 +1316,20 @@ func (c *Coordinator) handleMemoryCapOOM(j model.Job, m model.Machine, capMemMB,
 		j.Machine, j.VM, j.PlaceNote = "", "", ""
 		j.PeakMemMB = observed
 		j.WasteCause = "infra"
-		j.Reason = fmt.Sprintf("retrying with %dM RAM after %s", bumped, reason)
+		j.Reason = fmt.Sprintf("retrying with %s after it was %s", worker.FormatMemCap(bumped), stopped)
+		say(fmt.Sprintf("%s; retrying with %s", stopped, worker.FormatMemCap(bumped)))
 		_ = c.store.SaveJob(j)
 		c.triggerTick()
 		return
 	}
-	c.finishJob(j.ID, model.StateLost, 137, observed, 0, 0, reason, "infra", m)
+	switch {
+	case j.Retries > 0:
+		stopped += "; it was retried once already, so ask for more with --mem"
+	default:
+		stopped += "; no machine has more memory to retry it with"
+	}
+	say(stopped)
+	c.finishJob(j.ID, model.StateLost, 137, observed, 0, 0, stopped, "infra", m)
 }
 
 func (c *Coordinator) handleInfraFailure(j model.Job, m model.Machine, reason string, peakMemMB int) {
