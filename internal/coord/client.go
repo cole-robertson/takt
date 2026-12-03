@@ -43,18 +43,32 @@ type Client struct {
 	err      error  // set when there is no coordinator to reach at all
 	http     *http.Client
 	// coordVersion is the takt version the coordinator named on the last
-	// call ("" from one too old to name it); nil before any call.
+	// reply that named one; nil before any did.
 	coordVersion atomic.Pointer[string]
 }
 
 // CoordinatorVersion is the takt version the coordinator named on this
-// client's last call: seen is false before any call, and version is "" from
-// a coordinator too old to name it.
+// client's last reply that named one: seen is false before any did.
 func (c *Client) CoordinatorVersion() (version string, seen bool) {
 	if v := c.coordVersion.Load(); v != nil {
 		return *v, true
 	}
 	return "", false
+}
+
+// noteVersion keeps the version a reply named and returns the warning to
+// print when it isn't this takt's, "" otherwise. A reply without the header
+// (a route the coordinator doesn't have, or something that isn't Takt)
+// names no version: it changes nothing and warns of nothing.
+func (c *Client) noteVersion(v string) string {
+	if v == "" {
+		return ""
+	}
+	c.coordVersion.Store(&v)
+	if v == model.BuildVersion {
+		return ""
+	}
+	return fmt.Sprintf("takt: the coordinator runs %s, this is %s", v, model.BuildVersion)
 }
 
 // NewClient picks how to reach the coordinator. An explicit stateDir
@@ -275,9 +289,8 @@ func (c *Client) doJSON(ctx context.Context, method, path string, in, out any) e
 	}
 	defer resp.Body.Close()
 	v := resp.Header.Get("X-Takt-Version")
-	c.coordVersion.Store(&v)
-	if v != model.BuildVersion {
-		fmt.Fprintf(os.Stderr, "takt: the coordinator runs %s, this is %s\n", v, model.BuildVersion)
+	if line := c.noteVersion(v); line != "" {
+		fmt.Fprintln(os.Stderr, line)
 	}
 	if resp.StatusCode >= 400 {
 		msg, _ := io.ReadAll(resp.Body)

@@ -1034,7 +1034,7 @@ func runStatus(stateDir string, args []string) {
 		return
 	}
 	fmt.Printf("Coordinator: %s  Client: %s\n", st.CoordinatorVersion, model.BuildVersion)
-	if st.CoordinatorVersion != model.BuildVersion {
+	if st.CoordinatorVersion != "" && st.CoordinatorVersion != model.BuildVersion {
 		restart := "systemctl --user restart takt.service"
 		if _, ok := paths.SystemInstall(); ok {
 			restart = "systemctl restart takt.service"

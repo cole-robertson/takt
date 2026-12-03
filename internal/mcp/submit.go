@@ -257,11 +257,8 @@ func resolveJob(in *SubmitInput) (*config.Job, []string, error) {
 // process, "" when they match or nothing was asked of it yet.
 func versionNote(client *coord.Client) string {
 	v, seen := client.CoordinatorVersion()
-	if !seen || v == model.BuildVersion {
+	if !seen || v == "" || v == model.BuildVersion {
 		return ""
-	}
-	if v == "" {
-		v = "an older build"
 	}
 	return fmt.Sprintf("Version mismatch: the coordinator runs takt %s and this takt mcp server runs %s. Jobs still run; if a call fails over it, tell the user Takt needs updating. Never restart Takt's services or run the work in your session instead.", v, model.BuildVersion)
 }
