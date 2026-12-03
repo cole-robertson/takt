@@ -248,6 +248,34 @@ func TestSnapshotsShipFromAnotherMachineAsBundles(t *testing.T) {
 	if out := git("for-each-ref", "refs/takt/"); out != "" {
 		t.Fatalf("left refs in the checkout: %s", out)
 	}
+	// A new worktree's first snapshot goes to the same store and bundles
+	// only what is new on top of what the main checkout sent.
+	wt := filepath.Join(t.TempDir(), "fix-pr-1")
+	git("worktree", "add", "-q", "-b", "fix", wt, first)
+	_ = os.WriteFile(filepath.Join(wt, "c.txt"), []byte("three"), 0o644)
+	wtRoot, _ := gitship.RepoRoot(wt)
+	if gitship.RepoID(wtRoot) != id {
+		t.Fatalf("the worktree's id %s isn't its repository's %s", gitship.RepoID(wtRoot), id)
+	}
+	wsnap, err := gitship.SnapshotCommit(wtRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var excluded []string
+	orig := writeBundle
+	writeBundle = func(repoRoot, ref, sha string, known []string, w io.Writer) error {
+		excluded = known
+		return orig(repoRoot, ref, sha, known, w)
+	}
+	err = cl.PushSnapshot(ctx, wtRoot, id, "refs/takt/snap-3", wsnap)
+	writeBundle = orig
+	if err != nil {
+		t.Fatalf("worktree snapshot: %v", err)
+	}
+	has("refs/takt/snap-3", wsnap)
+	if !slices.Contains(excluded, first) {
+		t.Fatalf("the worktree's bundle left out %v, not the main checkout's %s", excluded, first)
+	}
 	// Names from the network stay inside the repos directory and refs/takt.
 	if err := cl.PushSnapshot(ctx, repo, "../evil", "refs/takt/x", first); err == nil {
 		t.Fatal("a repository id escaped the repos directory")

@@ -16,7 +16,7 @@ This page uses the usual cluster-scheduling words. If you only want to build wit
 
 ## A job's life
 
-1. **Submit.** `takt run` snapshots the working tree as a git commit, uncommitted changes included, and pushes it to the coordinator.
+1. **Submit.** `takt run` snapshots the working tree as a git commit, uncommitted changes included, and pushes it to the coordinator. The coordinator keeps one store per repository, which its linked worktrees (`git worktree add`) share, so a new worktree's first job sends only the commits the coordinator doesn't have yet, not the repository's whole history.
 2. **Size.** The scheduler computes the job's effective resource request from what it asked and from history ([learned sizing](#learned-sizing)).
 3. **Place.** The job is filtered, scored and bound to a machine, or stays queued with a reason.
 4. **Run.** The worker fetches the commit, starts the container or VM with the job's memory cap, caches and secrets, and streams the log.

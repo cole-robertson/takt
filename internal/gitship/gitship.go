@@ -24,11 +24,38 @@ func RepoRoot(dir string) (string, error) {
 	return strings.TrimSpace(string(out)), nil
 }
 
-// RepoID returns a stable filesystem-safe identifier for a repo root.
+// RepoID returns a stable filesystem-safe identifier for a repository: the
+// coordinator's store of its snapshots and each worker's mirror go by it.
+// A linked worktree (git worktree add) has its main checkout's, as they
+// share one object store: a new worktree's first job then ships only what
+// is new on top of the snapshots its siblings sent, not the whole history.
 func RepoID(repoRoot string) string {
-	base := filepath.Base(repoRoot)
-	sum := sha256.Sum256([]byte(repoRoot))
+	root, bare := sharedRoot(repoRoot)
+	base := filepath.Base(root)
+	if bare {
+		base = strings.TrimSuffix(base, ".git")
+	}
+	sum := sha256.Sum256([]byte(root))
 	return fmt.Sprintf("%s-%s", base, hex.EncodeToString(sum[:])[:8])
+}
+
+// sharedRoot is the path a linked worktree's RepoID comes from: its main
+// checkout's folder, or (bare) a bare repository's own path. Any other
+// checkout (a main one, a submodule) keeps its own top level.
+func sharedRoot(repoRoot string) (root string, bare bool) {
+	out, err := exec.Command("git", "-C", repoRoot, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir").Output()
+	if err != nil {
+		return repoRoot, false
+	}
+	dirs := strings.Split(strings.TrimSpace(string(out)), "\n")
+	if len(dirs) != 2 || filepath.Clean(dirs[0]) == filepath.Clean(dirs[1]) {
+		return repoRoot, false
+	}
+	common := filepath.Clean(dirs[1])
+	if filepath.Base(common) == ".git" {
+		return filepath.Dir(common), false
+	}
+	return common, true
 }
 
 // ProjectName is the project dir belongs to, the same in each of its
@@ -49,7 +76,7 @@ func ProjectName(dir string) string {
 
 // ProjectKey names a project the same in every worktree and clone: its
 // ProjectName and its first root commit. Caches and images are shared
-// under it; RepoID stays per checkout.
+// under it; RepoID stays per repository (a clone has its own).
 func ProjectKey(repoRoot string) string {
 	name := ProjectName(repoRoot)
 	root := ""
