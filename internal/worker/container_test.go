@@ -204,7 +204,7 @@ func TestSidecarLimitOverrideLimitsOnlyUnlimitedServices(t *testing.T) {
 		t.Fatalf("nothing to limit, got %q", got)
 	}
 	got := sidecarOverride(nil, []string{"postgres"}, 1536, "")
-	if got != `{"services":{"postgres":{"mem_limit":"1536m"}}}` {
+	if got != `{"services":{"postgres":{"mem_limit":"1536m","memswap_limit":"1536m"}}}` {
 		t.Fatalf("got %q", got)
 	}
 }
@@ -216,7 +216,7 @@ func TestSidecarOverridePutsSidecarsInTheContainersSlice(t *testing.T) {
 		t.Fatalf("nothing to change, got %q", got)
 	}
 	got := sidecarOverride([]string{"db", "cache"}, []string{"cache"}, 512, ContainersSlice)
-	if got != `{"services":{"cache":{"cgroup_parent":"takt-containers.slice","mem_limit":"512m"},"db":{"cgroup_parent":"takt-containers.slice"}}}` {
+	if got != `{"services":{"cache":{"cgroup_parent":"takt-containers.slice","mem_limit":"512m","memswap_limit":"512m"},"db":{"cgroup_parent":"takt-containers.slice"}}}` {
 		t.Fatalf("got %q", got)
 	}
 }

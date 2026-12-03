@@ -476,7 +476,7 @@ func labelVolumes(ctx context.Context, project string, mounts []string) {
 
 // sidecarOverride is a compose file (JSON is YAML) putting every sidecar in
 // cgroupParent, when there is one, and giving each of unlimited a memory
-// limit of mb; "" when it would change nothing.
+// limit of mb, with no swap beyond it; "" when it would change nothing.
 func sidecarOverride(sidecars, unlimited []string, mb int, cgroupParent string) string {
 	svcs := map[string]map[string]string{}
 	if cgroupParent != "" {
@@ -490,6 +490,7 @@ func sidecarOverride(sidecars, unlimited []string, mb int, cgroupParent string) 
 				svcs[name] = map[string]string{}
 			}
 			svcs[name]["mem_limit"] = fmt.Sprintf("%dm", mb)
+			svcs[name]["memswap_limit"] = fmt.Sprintf("%dm", mb) // no swap beyond it
 		}
 	}
 	if len(svcs) == 0 {
