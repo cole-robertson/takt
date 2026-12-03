@@ -754,6 +754,7 @@ func (c *Coordinator) linkConnected(name string, hello link.Hello) {
 	// Its worker may have restarted or rebooted: send its Interactive mode again.
 	go c.applyInteractive(name)
 	go c.applyCapabilities(name, false)
+	go c.reapJustConnected(name)
 	c.mu.Lock()
 	wokenByTakt := !c.wokeAt[name].IsZero() && time.Since(c.wokeAt[name]) < 5*time.Minute
 	c.noteConnectedLocked(name, wasAsleep || wokenByTakt, time.Now())

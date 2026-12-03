@@ -359,9 +359,46 @@ func (c *Coordinator) reapAllMachines() {
 	if err != nil {
 		return
 	}
+	keep, ok := c.reapKeep()
+	if !ok {
+		return // never sweep without knowing what runs
+	}
+	var wg sync.WaitGroup
+	for _, m := range machines {
+		if !m.Online {
+			continue
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			c.reapMachine(m, keep[m.Name])
+		}()
+	}
+	wg.Wait()
+}
+
+// reapJustConnected sweeps a machine as soon as its worker dials in, so a
+// run it kept while it slept or was away (its job since moved elsewhere,
+// or cancelled) stops at once instead of at the next sweep.
+func (c *Coordinator) reapJustConnected(name string) {
+	if c.reapInterval <= 0 {
+		return // the reaper is off (tests)
+	}
+	m, found, _ := c.store.GetMachine(name)
+	keep, ok := c.reapKeep()
+	if !found || !ok {
+		return
+	}
+	c.reapMachine(m, keep[name])
+}
+
+// reapKeep is, per machine, the attempts the reaper leaves alone: every
+// attempt of a job that is not terminal, and of one that ended normally
+// within FinishedKeep.
+func (c *Coordinator) reapKeep() (map[string][]string, bool) {
 	live, err := c.store.ListJobsByStates(model.StateQueued, model.StateRunning)
 	if err != nil {
-		return // never sweep without knowing what runs
+		return nil, false
 	}
 	// Daemons a job that ended normally left behind (a shared Postgres a
 	// --here CI started for its siblings) live for FinishedKeep, so jobs
@@ -375,35 +412,32 @@ func (c *Coordinator) reapAllMachines() {
 			keep[j.Machine] = append(keep[j.Machine], worker.AttemptKey(j.ID, j.Attempt()))
 		}
 	}
-	var wg sync.WaitGroup
-	for _, m := range machines {
-		// A Windows job's VM runs only its job, kept under its host's name,
-		// and goes with it: never reap there.
-		if !m.Online || m.EphemeralJob != "" {
-			continue
-		}
-		m := m
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			defer cancel()
-			var reaped []string
-			var err error
-			switch {
-			case c.reapFn != nil:
-				reaped, err = c.reapFn(ctx, m, keep[m.Name], ReapGrace)
-			default:
-				var res worker.ReapResult
-				res, err = c.remoteFor(m).ReapJobs(ctx, keep[m.Name], ReapGrace, c.id)
-				reaped = res.Reaped
-			}
-			if err == nil && len(reaped) > 0 {
-				fmt.Fprintf(os.Stderr, "takt: reaped orphaned job attempts on %s: %s\n", m.Name, strings.Join(reaped, ", "))
-			}
-		}()
+	return keep, true
+}
+
+// reapMachine asks m's worker to stop this coordinator's job attempts that
+// keep doesn't hold.
+func (c *Coordinator) reapMachine(m model.Machine, keep []string) {
+	// A Windows job's VM runs only its job, kept under its host's name,
+	// and goes with it: never reap there.
+	if m.EphemeralJob != "" {
+		return
 	}
-	wg.Wait()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	var reaped []string
+	var err error
+	switch {
+	case c.reapFn != nil:
+		reaped, err = c.reapFn(ctx, m, keep, ReapGrace)
+	default:
+		var res worker.ReapResult
+		res, err = c.remoteFor(m).ReapJobs(ctx, keep, ReapGrace, c.id)
+		reaped = res.Reaped
+	}
+	if err == nil && len(reaped) > 0 {
+		fmt.Fprintf(os.Stderr, "takt: reaped orphaned job attempts on %s: %s\n", m.Name, strings.Join(reaped, ", "))
+	}
 }
 
 func (c *Coordinator) triggerTick() {
