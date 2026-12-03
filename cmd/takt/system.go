@@ -121,6 +121,7 @@ func systemSetup(noAgents, asCoordinator bool, cache string, move moveFlags, arg
 		}
 	}
 	setupContainersSlice(sys)
+	ensureCommandLineTools(os.Stdout, false) // a Mac: as root already, so no prompt
 	if person != "" && person != "root" && !noAgents {
 		teachAgentsAs(person, sys.Program(), os.Stdout)
 	}
@@ -187,6 +188,7 @@ func runSystem(args []string) {
 		}
 		report(sys, res)
 		setupContainersSlice(sys)
+		ensureCommandLineTools(os.Stdout, false) // a Mac: as root already, so no prompt
 		if *token != "" {
 			join := []string{"join", "--url", *url, "--urls", *urls, "--pin", *pin, "--token", *token}
 			if *name != "" {
@@ -198,6 +200,19 @@ func runSystem(args []string) {
 		}
 		if *person != "" && *person != "root" && !*noAgents {
 			teachAgentsAs(*person, sys.Program(), os.Stdout)
+		}
+	case "command-line-tools":
+		// A Mac's setup, as root: Apple's Command Line Tools, so jobs
+		// have a real git (macclt.go).
+		if os.Geteuid() != 0 {
+			fatal(errors.New("installing the Command Line Tools needs an administrator: sudo takt system command-line-tools"))
+		}
+		if commandLineToolsPresent() {
+			fmt.Println("takt: the Command Line Tools are here already")
+			return
+		}
+		if err := installCommandLineTools(os.Stdout); err != nil {
+			fatal(err)
 		}
 	case "script":
 		// The PowerShell that installs Takt for the whole Windows machine:

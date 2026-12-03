@@ -432,6 +432,7 @@ func (w *wizard) plan(system bool, role string) setupPlan {
 		role:   role,
 		person: person,
 		agents: agentsHere(w.answers.agents != "off", w.person),
+		clt:    !commandLineToolsPresent(),
 	}
 }
 

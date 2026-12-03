@@ -318,6 +318,7 @@ func runMachineSetup(args []string) {
 	if runtime.GOOS == "darwin" && !*perUser {
 		fmt.Println("takt: setting Takt up for you on this Mac (per user), so macOS VMs run from your login; takt setup --whole-machine runs it from boot instead, for Linux container jobs only")
 	}
+	ensureCommandLineTools(os.Stdout, hasTTY())
 	exe, _ := os.Executable()
 	if _, err := install.InitWith(exe, !*noAgents); err != nil {
 		fatal(err)

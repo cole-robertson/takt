@@ -613,6 +613,7 @@ func (w *wizard) join(cfg link.WorkerConfig, coordinator string) {
 	if err := worker.Join(cfg); err != nil {
 		fatal(err)
 	}
+	ensureCommandLineTools(w.out, hasTTY())
 	w.teachAgents()
 	if hint := worker.ContainersSetupHint(); hint != "" {
 		w.say("%s", hint)
@@ -695,6 +696,7 @@ func (w *wizard) finishNewFleet(stateDir string) {
 	} else if hint := worker.ContainersSetupHint(); hint != "" && !w.system {
 		w.say("%s", hint)
 	}
+	ensureCommandLineTools(w.out, hasTTY())
 	w.proveIt(client, name)
 	w.summary(name, "", jobs, false, interactive)
 }
