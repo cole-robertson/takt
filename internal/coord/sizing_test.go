@@ -159,3 +159,67 @@ func TestANewNameIsSizedFromSimilarJobs(t *testing.T) {
 		t.Fatalf("small similar jobs sized it at %dMB", eff.MemMB)
 	}
 }
+
+// A test shard that peaks near 9 GB was killed once at an 18.5 GB cap (a
+// leak in one branch). The kill sizes its retry and the runs after it a
+// step above the cap; once three of them pass well below it, the job is
+// sized from its passing runs again, not at 28 GB for good. A kill the
+// later runs don't outvote keeps sizing it.
+func TestOneCapKillStopsSizingAJobOnceRunsAfterItPassBelowIt(t *testing.T) {
+	c, err := New(Config{StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	at := time.Now().Add(-time.Hour)
+	record := func(machine string, peak int, outcome string) {
+		at = at.Add(time.Minute)
+		_ = c.store.RecordRun(store.Run{Project: "app", Kind: "app: test shard 3", Machine: machine, DurationSec: 600, PeakMemMB: peak, AvgCores: 4, Outcome: outcome, At: at})
+	}
+	j := model.Job{Project: "app", Kind: "app: test shard 3"}
+	sized := func() int {
+		hist, _ := c.store.LoadHistoryStats()
+		return sched.EffectiveNeeds(j, hist).MemMB
+	}
+	for range 5 {
+		record("box", 9216, "done")
+	}
+	normal := sized()
+	if normal != 11776 {
+		t.Fatalf("sized at %dMB from 9 GB peaks, want 11776", normal)
+	}
+	record("box", 18944, "oom")
+	raised := sized()
+	if raised != sched.CapKillStep(18944) {
+		t.Fatalf("after the cap kill sized at %dMB, want the step above it, %d", raised, sched.CapKillStep(18944))
+	}
+	// The retry and the next run pass near 9 GB, one on another machine:
+	// the kill still sizes the job.
+	record("other", 9400, "done")
+	record("box", 9100, "done")
+	if got := sized(); got != raised {
+		t.Fatalf("after two passing runs sized at %dMB, want %d still", got, raised)
+	}
+	// The third: the kill is outvoted.
+	record("box", 9300, "done")
+	if got := sized(); got != 11776 {
+		t.Fatalf("after three passing runs below the cap sized at %dMB, want 11776 again", got)
+	}
+	hist, _ := c.store.LoadHistoryStats()
+	if h := hist[store.HistoryKey("app: test shard 3", "box")]; h.CapKillMB != 0 || h.PeakMemMB != 9300 || h.InfraFails != 1 {
+		t.Fatalf("history after the outvoted kill: %+v", h)
+	}
+
+	// Killed again: sized up again, as a real need would be.
+	record("box", 18944, "oom")
+	if got := sized(); got != raised {
+		t.Fatalf("a second kill sized it at %dMB, want %d", got, raised)
+	}
+	// Runs after a kill that pass above its cap are a real peak, and size it.
+	record("box", 20480, "done")
+	record("box", 20480, "done")
+	record("box", 20480, "done")
+	if got := sized(); got != 25600 {
+		t.Fatalf("passing runs at 20 GB sized it at %dMB, want 25600", got)
+	}
+}

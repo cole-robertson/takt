@@ -462,9 +462,34 @@ func FailedRaisesSize(outcome string, durationSec float64) bool {
 // recorded 122,212 cores), so one bad sample can't size a job.
 const MaxSaneCores = 512
 
+// CapKillOutvotedAfter is how many passing runs, recorded after a run
+// killed at its memory cap and each using less than that cap, take the
+// kill out of sizing. A cap kill says one run needed more than its cap,
+// which may be a leak in one branch rather than what the job needs. Until
+// it is outvoted it sizes the retry and the runs after it a step above
+// the cap (sched.CapKillStep), which gives them room to show what they
+// use: once that many of them pass below the cap, they are the better
+// measure, and the job is sized from its passing runs again. A job that
+// really needs more passes above the cap, or is killed again, and stays
+// sized up.
+const CapKillOutvotedAfter = 3
+
+// capKillOutvoted says whether a run killed at capMB is outvoted by the
+// peaks of the passing runs recorded after it: CapKillOutvotedAfter of
+// them used less than that cap.
+func capKillOutvoted(passedSince []int, capMB int) bool {
+	below := 0
+	for _, p := range passedSince {
+		if p < capMB {
+			below++
+		}
+	}
+	return below >= CapKillOutvotedAfter
+}
+
 func (s *Store) LoadHistoryStats() (map[string]model.HistoryStats, error) {
 	rows, err := s.db.Query(
-		`SELECT project, kind, machine, family, duration_sec, peak_mem_mb, sidecar_peak_mb, avg_cpu_cores, peak_cpu_cores, outcome FROM job_history ORDER BY recorded_at DESC LIMIT 2000`,
+		`SELECT project, kind, machine, family, duration_sec, peak_mem_mb, sidecar_peak_mb, avg_cpu_cores, peak_cpu_cores, outcome FROM job_history ORDER BY recorded_at DESC, id DESC LIMIT 2000`,
 	)
 	if err != nil {
 		return nil, err
@@ -483,6 +508,7 @@ func (s *Store) LoadHistoryStats() (map[string]model.HistoryStats, error) {
 		capKill                int
 	}
 	buckets := map[string]*bucket{}
+	passedSince := map[string][]int{} // each job's passing runs' peaks so far
 	for rows.Next() {
 		var project, kind, machine, family, outcome string
 		var dur, avgC, peakC float64
@@ -501,6 +527,16 @@ func (s *Store) LoadHistoryStats() (map[string]model.HistoryStats, error) {
 		}
 		if b.family == "" && family != "" {
 			b.family = family // the latest run's (newest first)
+		}
+		// Runs come newest first, so passedSince holds the passing runs
+		// recorded after this one, on any machine.
+		job := project + "\x00" + kind
+		if outcome == "oom" && capKillOutvoted(passedSince[job], peak) {
+			b.infra++ // still a cap hit, but it no longer sizes the job
+			continue
+		}
+		if outcome == "done" && peak > 0 {
+			passedSince[job] = append(passedSince[job], peak)
 		}
 		if outcome == "done" {
 			b.durs = append(b.durs, dur)
