@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"takt.now/takt/internal/filelock"
 	"takt.now/takt/internal/paths"
@@ -284,6 +285,29 @@ func WorkerCheckout(cacheBase, repoID, remoteURL, refName, jobID string) (string
 	return workDir, WorkerCheckoutAt(cacheBase, repoID, remoteURL, refName, workDir)
 }
 
+// RemoveTree deletes a checkout before a job's code goes into it. The worker
+// replaces it with one that falls back to a root container, for files a job
+// that ran as another user left behind (a retry reuses its job's folder).
+var RemoveTree = os.RemoveAll
+
+// clearWorkDir empties workDir for a fresh checkout. What can't be removed
+// is moved aside, never checked out over: an earlier attempt's untracked
+// files make git refuse the checkout, or leak into the next run.
+func clearWorkDir(workDir string) error {
+	if err := RemoveTree(workDir); err == nil {
+		return nil
+	}
+	if _, err := os.Lstat(workDir); os.IsNotExist(err) {
+		return nil
+	}
+	aside := fmt.Sprintf("%s.stale-%d", workDir, time.Now().UnixNano())
+	if err := os.Rename(workDir, aside); err != nil {
+		return fmt.Errorf("clear %s for a fresh checkout: %w", workDir, err)
+	}
+	_ = RemoveTree(aside)
+	return nil
+}
+
 // WorkerCheckoutAt checks refName out at workDir as a clean detached
 // worktree of the worker's mirror of repoID.
 func WorkerCheckoutAt(cacheBase, repoID, remoteURL, refName, workDir string) error {
@@ -294,7 +318,9 @@ func WorkerCheckoutAt(cacheBase, repoID, remoteURL, refName, workDir string) err
 	if err != nil {
 		return err
 	}
-	_ = os.RemoveAll(workDir)
+	if err := clearWorkDir(workDir); err != nil {
+		return err
+	}
 	_ = runGitEnv(mirrorDir, fetchEnv, "worktree", "prune")
 	if err := os.MkdirAll(filepath.Dir(workDir), 0o755); err != nil {
 		return err
@@ -340,7 +366,9 @@ func WorkerCloneAt(cacheBase, repoID, remoteURL, refName, workDir string) (objec
 	}
 	sha = strings.TrimSpace(sha)
 	objectsDir = filepath.Join(mirrorDir, "objects")
-	_ = os.RemoveAll(workDir)
+	if err := clearWorkDir(workDir); err != nil {
+		return "", err
+	}
 	if err := os.MkdirAll(workDir, 0o755); err != nil {
 		return "", err
 	}

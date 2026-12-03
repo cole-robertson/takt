@@ -302,3 +302,57 @@ func TestBundlesPackWithBoundedMemory(t *testing.T) {
 		}
 	}
 }
+
+// A retry checks its code out into the folder its first attempt used. Files
+// that attempt left and the worker can't remove (a container's root wrote
+// them) must not block the checkout, as untracked files the new commit
+// tracks did ("would be overwritten by checkout"), nor leak into the retry.
+func TestARetryChecksOutOverLeftoversItCannotRemove(t *testing.T) {
+	root := t.TempDir()
+	repo := filepath.Join(root, "repo")
+	bare := filepath.Join(root, "bare.git")
+	cache := filepath.Join(root, "cache")
+	git := func(dir string, args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	_ = os.MkdirAll(filepath.Join(repo, "cassettes"), 0o755)
+	git(repo, "init", "-q")
+	_ = os.WriteFile(filepath.Join(repo, "cassettes", "a.yml"), []byte("recorded\n"), 0o644)
+	git(repo, "add", "-A")
+	git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "v1")
+	snap, err := SnapshotCommit(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := PushSnapshot(repo, bare, "refs/takt/job-1", snap); err != nil {
+		t.Fatal(err)
+	}
+	workDir := JobRoot(cache, "r", "job-1")
+	// The first attempt's leftovers: a file the next commit tracks, and one
+	// it doesn't, in a folder the worker can't empty.
+	_ = os.MkdirAll(filepath.Join(workDir, "cassettes"), 0o755)
+	_ = os.WriteFile(filepath.Join(workDir, "cassettes", "a.yml"), []byte("half written\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(workDir, "stray.log"), []byte("x\n"), 0o644)
+	orig := RemoveTree
+	t.Cleanup(func() { RemoveTree = orig })
+	RemoveTree = func(p string) error {
+		if p == workDir {
+			return os.ErrPermission // as for files a container's root wrote
+		}
+		return os.RemoveAll(p)
+	}
+	if _, _, err := WorkerClone(cache, "r", bare, "refs/takt/job-1", "job-1"); err != nil {
+		t.Fatalf("retry checkout: %v", err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(workDir, "cassettes", "a.yml")); string(got) != "recorded\n" {
+		t.Fatalf("checkout has %q", got)
+	}
+	if _, err := os.Stat(filepath.Join(workDir, "stray.log")); err == nil {
+		t.Fatal("the first attempt's file leaked into the retry")
+	}
+}

@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"takt.now/takt/internal/gitship"
 	"time"
 
 	"takt.now/takt/internal/model"
@@ -1039,4 +1040,11 @@ func newTidyEnv(ctx context.Context, root string, measure bool) *tidyEnv {
 		e.measure(ctx)
 	}
 	return e
+}
+
+// A retry checks its code out into the folder its first attempt used, where
+// a job that ran as another user (a container's root) can leave files the
+// worker's user can't remove.
+func init() {
+	gitship.RemoveTree = func(path string) error { return removeCache(context.Background(), path) }
 }
