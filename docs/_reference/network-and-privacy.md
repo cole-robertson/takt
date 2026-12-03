@@ -35,6 +35,7 @@ Workers open no ports. A worker's only listeners are local to its own machine.
 | :--- | :--- | :--- | :--- |
 | The installer | When you run it | Takt's release archive and checksums from `github.com/crmne/takt/releases` | `TAKT_RELEASE_URL`, or `TAKT_FROM_DIR` for local files |
 | A build for another platform | When a worker on a platform the coordinator has no build for asks for one | The coordinator downloads that platform's archive from GitHub releases once, and checks its checksum | `TAKT_RELEASE_URL` |
+| Apple's Command Line Tools, on a Mac | When a Mac joins or is set up without them | Apple's software update servers | Install them yourself first |
 | Tart, on a Mac | When the worker starts and Tart isn't installed | `github.com/cirruslabs/tart` releases | Install Tart yourself first |
 | macOS VM images | On a Mac with macOS VMs on | `ghcr.io/cirruslabs`: the macOS base image (27 GB) and the Xcode image (71 GB) | `takt machine set <machine> --macos off` |
 | The Linux VM, on a Mac | With the Linux VM on | `ghcr.io/cirruslabs/ubuntu`, then Ubuntu's package mirrors for Docker inside it | `--linux-vm off` |

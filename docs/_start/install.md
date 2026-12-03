@@ -19,9 +19,11 @@ description: Install Takt on each machine; the first starts your fleet, the next
    curl -fsSL https://takt.now/install | sh
    ```
 
-   It ends with a summary of what it set up and what to do next, and runs a small first job to show this machine works.
+   Before it asks for sudo, it lists what it will set up. `--dry-run` prints that plan and changes nothing.
 
-3. Check that this machine is ready:
+3. Watch the first job. The installer runs one on this machine and says where it ran: `First job ran here in 1.4s.`
+
+4. Check that this machine is ready:
 
    ```sh
    takt status
@@ -29,17 +31,9 @@ description: Install Takt on each machine; the first starts your fleet, the next
 
    You should see it listed, marked `(coordinator)`.
 
-4. Run a job yourself:
+5. Start a new Claude Code or Codex session. Open ones don't know about Takt yet. In Codex, open `/hooks` and trust `takt hook pre-tool`; the installer reminds you while it isn't trusted.
 
-   ```sh
-   takt run -- echo hello
-   ```
-
-   The last line says where it ran: `takt: <id> done (exit 0; ... on <machine>)`.
-
-5. Start a new Claude Code or Codex session. Sessions that were already open don't have Takt's skill yet. In Codex, open `/hooks` and trust `takt hook pre-tool`.
-
-To add another machine, run the same installer there, or `takt join <host>` from here. See [Add machines](/add-machines/).
+To add another machine, run the same installer there, or `takt join <host>` from here. See [Add machines](/add-machines/). Your own first job: [Your first job](/first-job/).
 
 Each project needs an image, a `.devcontainer/` or a `Dockerfile`, for its jobs to run on any of your machines. Your agent adds one when a project has none: see [Project images](/images/).
 
@@ -66,7 +60,7 @@ Apple silicon.
 curl -fsSL https://takt.now/install | sh
 ```
 
-Installs Takt for you, starting at your login, then fetches Tart and its VM images in the background.
+Installs Takt for you, starting at your login, and Apple's Command Line Tools if they're missing. Then it fetches Tart and its VM images in the background.
 </div>
 <div class="tk-card" markdown="1">
 ### Windows

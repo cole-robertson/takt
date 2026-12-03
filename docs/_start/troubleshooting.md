@@ -33,6 +33,10 @@ Codex runs a hook only once you trust it. Open `/hooks` in Codex and trust `takt
 
 Wake-on-LAN must be on in its firmware and its network settings, and the dashboard says when it isn't. Packets don't cross routers, so an awake machine of the fleet must be on the same network. Cloud VMs can't be woken. See [Sleep and wake machines](/sleep-and-wake/).
 
+## A Mac can't reach the fleet
+
+macOS may keep apps off the local network until you allow them. Takt says so when it happens: allow `takt` in System Settings > Privacy & Security > Local Network.
+
 ## "coordinator unreachable; running here"
 
 The coordinator's machine is off, asleep or out of reach. `takt run` then runs the job on this machine, under the same memory cap, so the work still gets done. Turn the coordinator's machine on, or check the network between the two.
