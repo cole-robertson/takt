@@ -62,3 +62,19 @@ func TestReplyWithoutVersionHeaderWarnsOfNothing(t *testing.T) {
 		t.Errorf("another version: %q", line)
 	}
 }
+
+// A process says the coordinator's other version once, however many calls
+// it makes: a takt run makes several, and waits with more.
+func TestSayVersionOnce(t *testing.T) {
+	old := SaySkew
+	t.Cleanup(func() { SaySkew = old })
+	var said []string
+	SaySkew = func(line string) { said = append(said, line) }
+	for range 3 {
+		SayVersionOnce("takt: the coordinator runs 7.7.7, this is x")
+	}
+	SayVersionOnce("takt: the coordinator runs 7.7.8, this is x")
+	if len(said) != 2 || said[1] != "takt: the coordinator runs 7.7.8, this is x" {
+		t.Errorf("said %q", said)
+	}
+}

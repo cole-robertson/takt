@@ -317,7 +317,7 @@ func (c *Client) doJSON(ctx context.Context, method, path string, in, out any) e
 	defer resp.Body.Close()
 	v := resp.Header.Get("X-Takt-Version")
 	if line := c.noteVersion(v); line != "" {
-		fmt.Fprintln(os.Stderr, line)
+		SayVersionOnce(line)
 	}
 	if resp.StatusCode >= 400 {
 		msg, _ := io.ReadAll(resp.Body)

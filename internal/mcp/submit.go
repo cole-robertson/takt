@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"takt.now/takt/internal/config"
@@ -253,6 +254,8 @@ func resolveJob(in *SubmitInput) (*config.Job, []string, error) {
 	return &j, notes, nil
 }
 
+const versionNotePrefix = "Version mismatch:"
+
 // versionNote is one line when the coordinator runs another takt than this
 // process, "" when they match or nothing was asked of it yet.
 func versionNote(client *coord.Client) string {
@@ -260,24 +263,51 @@ func versionNote(client *coord.Client) string {
 	if !seen || v == "" || v == model.BuildVersion {
 		return ""
 	}
-	return fmt.Sprintf("Version mismatch: the coordinator runs takt %s and this takt mcp server runs %s. Jobs still run; if a call fails over it, tell the user Takt needs updating. Never restart Takt's services or run the work in your session instead.", v, model.BuildVersion)
+	return fmt.Sprintf(versionNotePrefix+" the coordinator runs takt %s and this takt mcp server runs %s. Jobs still run; if a call fails over it, tell the user Takt needs updating. Never restart Takt's services or run the work in your session instead.", v, model.BuildVersion)
 }
 
-// versionMiddleware adds versionNote to every tool result, where the agent
-// reads it; the client's own warning goes to the server's stderr, which no
-// one sees.
+// versionMiddleware adds versionNote to a tool result, where the agent
+// reads it (the client's own warning goes to the server's stderr, which no
+// one sees), once per connection: a deploy lasts minutes, and the note
+// on every answer meanwhile only buries the answers. A note an installed
+// takt's submit gave is said once too.
 func versionMiddleware(client *coord.Client) mcp.Middleware {
+	var mu sync.Mutex
+	said := map[string]bool{}
+	first := func(note string) bool {
+		mu.Lock()
+		defer mu.Unlock()
+		if said[note] {
+			return false
+		}
+		said[note] = true
+		return true
+	}
 	return func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
 			res, err := next(ctx, method, req)
 			if tr, ok := res.(*mcp.CallToolResult); ok && err == nil && tr != nil {
-				if note := versionNote(client); note != "" {
+				kept := tr.Content[:0]
+				for _, c := range tr.Content {
+					if t, ok := c.(*mcp.TextContent); ok && isVersionNote(t.Text) && !first(t.Text) {
+						continue
+					}
+					kept = append(kept, c)
+				}
+				tr.Content = kept
+				if note := versionNote(client); note != "" && first(note) {
 					tr.Content = append(tr.Content, &mcp.TextContent{Text: note})
 				}
 			}
 			return res, err
 		}
 	}
+}
+
+// isVersionNote says whether a result's text is a versionNote, as is or
+// as withNotes passes one on.
+func isVersionNote(text string) bool {
+	return strings.HasPrefix(strings.TrimPrefix(text, "takt: "), versionNotePrefix)
 }
 
 // withNotes adds a submit's notes to its tool result, one text each.

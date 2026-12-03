@@ -184,6 +184,17 @@ func TestVersionMismatchInToolResult(t *testing.T) {
 	if !strings.Contains(text, want) {
 		t.Errorf("status: %q lacks %q", text, want)
 	}
+	// Once per connection: the next answers during the deploy don't repeat it.
+	for range 2 {
+		if text, _ := callText(t, cs, "status", nil); strings.Contains(text, "mismatch") {
+			t.Errorf("said again: %q", text)
+		}
+	}
+	// Another version is news.
+	version.Store("9.9.10")
+	if text, _ := callText(t, cs, "status", nil); !strings.Contains(text, "runs takt 9.9.10") {
+		t.Errorf("a new version wasn't said: %q", text)
+	}
 	version.Store(model.BuildVersion)
 	if text, _ := callText(t, cs, "status", nil); strings.Contains(text, "mismatch") {
 		t.Errorf("same versions: %q", text)

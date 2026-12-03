@@ -39,6 +39,7 @@ func main() {
 	args := os.Args[2:]
 	stateDir := os.Getenv("TAKT_STATE_DIR")
 	coord.UseForWindowsImages(stateDir)
+	coord.SaySkew = sayOncePerSession
 
 	switch sub {
 	case "worker":
@@ -1190,7 +1191,7 @@ func runStatus(stateDir string, args []string) {
 		if _, ok := paths.SystemInstall(); ok {
 			restart = "systemctl restart takt.service"
 		}
-		fmt.Fprintf(os.Stderr, "takt: the coordinator runs %s, this is %s; restart it with takt drain && %s\n", st.CoordinatorVersion, model.BuildVersion, restart)
+		coord.SayVersionOnce(fmt.Sprintf("takt: the coordinator runs %s, this is %s; restart it with takt drain && %s", st.CoordinatorVersion, model.BuildVersion, restart))
 	}
 	cwd, _ := os.Getwd()
 	writeStatus(os.Stdout, st, client.Caller(cwd), time.Now())

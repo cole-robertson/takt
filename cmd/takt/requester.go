@@ -54,23 +54,30 @@ func agentFromEnv() string {
 // agentFromAncestors walks up to 8 parent processes through /proc (Linux
 // only; elsewhere there is none to read).
 func agentFromAncestors() string {
+	name, _ := agentAncestor()
+	return name
+}
+
+// agentAncestor is the coding agent among this process's first 8
+// ancestors, and its pid; "" and 0 when there is none (or no /proc).
+func agentAncestor() (string, int) {
 	pid := os.Getppid()
 	for range 8 {
 		if pid <= 1 {
-			return ""
+			return "", 0
 		}
 		comm, _ := os.ReadFile(fmt.Sprintf("/proc/%d/comm", pid))
 		name := strings.ToLower(strings.TrimSpace(string(comm)))
 		for _, a := range agents {
 			for _, c := range a.comm {
 				if name != "" && strings.Contains(name, c) {
-					return a.name
+					return a.name, pid
 				}
 			}
 		}
 		pid = parentPID(pid)
 	}
-	return ""
+	return "", 0
 }
 
 // parentPID reads a process's parent from /proc/<pid>/stat, or 0.

@@ -16,6 +16,8 @@ codex mcp add takt -- ~/.local/bin/takt mcp
 
 Every tool that runs work says: *Takt queues work across your machines; it never vetoes a task.*
 
+When the coordinator runs another version of Takt than the server (during a deploy), the next tool result says so once per connection, and again only when the version changes.
+
 | Tool | What it does |
 | :--- | :--- |
 | `run` | Queue a job: `command`, or `job` (a job named in `takt.yml`), with the flags above as fields. Answers inline when the job ends within 10 seconds, else returns its `job_id`; nothing notifies the agent when it ends, so it calls `wait`. |
