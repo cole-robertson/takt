@@ -10,6 +10,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"os/exec"
@@ -664,13 +665,33 @@ func collectArtifacts(repoID, jobID, workDir string, patterns []string, out io.W
 		dir = filepath.Join(paths.CacheDir(), "worktrees", repoID, jobID)
 	}
 	var files []string
+	seen := map[string]bool{}
+	add := func(p string) {
+		if rel, err := filepath.Rel(dir, p); err == nil && !strings.HasPrefix(rel, "..") && !seen[rel] {
+			seen[rel] = true
+			files = append(files, rel)
+		}
+	}
 	for _, p := range patterns {
 		matches, _ := filepath.Glob(filepath.Join(dir, p))
 		for _, m := range matches {
-			if st, err := os.Stat(m); err == nil && st.Mode().IsRegular() {
-				if rel, err := filepath.Rel(dir, m); err == nil && !strings.HasPrefix(rel, "..") {
-					files = append(files, rel)
-				}
+			st, err := os.Stat(m)
+			if err != nil {
+				continue
+			}
+			if st.Mode().IsRegular() {
+				add(m)
+				continue
+			}
+			if st.IsDir() {
+				// A folder (takt.yml's "artifacts: tmp/screenshots/")
+				// brings back the files in it.
+				_ = filepath.WalkDir(m, func(p string, d fs.DirEntry, err error) error {
+					if err == nil && d.Type().IsRegular() {
+						add(p)
+					}
+					return nil
+				})
 			}
 		}
 	}

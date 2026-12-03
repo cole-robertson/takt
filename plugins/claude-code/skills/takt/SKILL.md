@@ -49,7 +49,7 @@ When the project has no Dockerfile or devcontainer, its jobs run `--here` and `t
 
 ## Code in, results out
 
-Each job runs a clean snapshot of your checkout, uncommitted changes and untracked files included (gitignored files stay behind). Bring files back with `--artifact 'out/*.mp4'`. To build against another local repository that isn't pushed (a library patched in by a relative path, like a Cargo `[patch]` with `path = "../lib"`), add `--with ../lib`: it ships with its uncommitted changes and sits beside the checkout in the job as it does here. A job's edits to the code stay in its box: to change code, edit it in your checkout. To run one job after another, `takt wait` for the first, then submit the next.
+Each job runs a clean snapshot of your checkout, uncommitted changes and untracked files included (gitignored files stay behind). Bring files back with `--artifact 'out/*.mp4'`; a failed browser test's screenshots come back by themselves. To build against another local repository that isn't pushed (a library patched in by a relative path, like a Cargo `[patch]` with `path = "../lib"`), add `--with ../lib`: it ships with its uncommitted changes and sits beside the checkout in the job as it does here. A job's edits to the code stay in its box: to change code, edit it in your checkout. To run one job after another, `takt wait` for the first, then submit the next.
 
 ## Secrets and environment
 

@@ -40,7 +40,7 @@ Inside a Takt job (the worker sets `TAKT_JOB_ID` in every job), `takt run` runs 
 | `--machine` | none | Run on this machine only, to test it. A machine that isn't used takes it only from the coordinator's machine. |
 | `--detach` | off | Queue it and print its id at once; `takt wait <id>` waits for it. |
 | `--env` | none | `NAME` or `NAME=VALUE`, repeatable. Secrets go in `takt.yml`. |
-| `--artifact` | none | A path or glob to copy back after the job, repeatable. |
+| `--artifact` | none | A path, glob or folder to copy back after the job, passed or failed, repeatable. A failed job also brings back the screenshots its log names under `tmp/screenshots/` or `tmp/capybara/`, up to 10. |
 | `--with` | none | Another local git repository to build against, uncommitted changes included, checked out where it sits relative to this one. Repeatable. See [takt.yml](/takt-yml/#build-against-another-local-repository). |
 | `--group` | none | A group id shared by related jobs: when one fails, the others are cancelled. |
 | `--supersede` | none | Cancel older queued or running jobs with this key. |

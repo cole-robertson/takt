@@ -20,7 +20,7 @@ This page uses the usual cluster-scheduling words. If you only want to build wit
 2. **Size.** The scheduler computes the job's effective resource request from what it asked and from history ([learned sizing](#learned-sizing)).
 3. **Place.** The job is filtered, scored and bound to a machine, or stays queued with a reason.
 4. **Run.** The worker fetches the commit, starts the container or VM with the job's memory cap, caches and secrets, and streams the log.
-5. **Report.** The worker reports the exit code, peak memory and CPU, which feed back into sizing. Files the job declared as artifacts come back to your checkout.
+5. **Report.** The worker reports the exit code, peak memory and CPU, which feed back into sizing. Files the job declared as artifacts come back to your checkout, whether it passed or failed, and so do the screenshots a failed job's log names (`tmp/screenshots/`, `tmp/capybara/`).
 
 Binding is late: a job stays in the central queue until a machine has room, and is never pre-assigned to a per-machine queue (as in Sparrow).
 

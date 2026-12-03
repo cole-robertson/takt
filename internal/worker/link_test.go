@@ -57,3 +57,33 @@ func TestReceiveBundleAndCollectArtifacts(t *testing.T) {
 		t.Fatalf("got %v %v", hdr, err)
 	}
 }
+
+// A folder as an artifact (takt.yml's "artifacts: tmp/screenshots/")
+// brings back the files in it, each once.
+func TestCollectArtifactsOfAFolder(t *testing.T) {
+	work := t.TempDir()
+	_ = os.MkdirAll(filepath.Join(work, "tmp", "screenshots", "nested"), 0o755)
+	_ = os.WriteFile(filepath.Join(work, "tmp", "screenshots", "a.png"), []byte("a"), 0o644)
+	_ = os.WriteFile(filepath.Join(work, "tmp", "screenshots", "nested", "b.html"), []byte("b"), 0o644)
+	_ = os.WriteFile(filepath.Join(work, "tmp", "other.txt"), []byte("no"), 0o644)
+	var buf bytes.Buffer
+	if err := collectArtifacts("", "", work, []string{"tmp/screenshots/", "tmp/screenshots/a.png"}, &buf); err != nil {
+		t.Fatal(err)
+	}
+	gz, err := gzip.NewReader(&buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := tar.NewReader(gz)
+	var names []string
+	for {
+		hdr, err := tr.Next()
+		if err != nil {
+			break
+		}
+		names = append(names, hdr.Name)
+	}
+	if len(names) != 2 || names[0] != "tmp/screenshots/a.png" || names[1] != "tmp/screenshots/nested/b.html" {
+		t.Fatalf("got %q", names)
+	}
+}

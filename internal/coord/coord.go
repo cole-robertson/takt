@@ -1223,18 +1223,7 @@ func (c *Coordinator) completeJobExecution(ctx context.Context, j model.Job, m m
 	}
 	cur.OOMKills = res.OOMKills
 	if res.ExitCode == 0 {
-		var artifacts []byte
-		if len(j.Artifacts) > 0 {
-			collected, kept, data, aerr := c.collectArtifacts(ctx, m, j)
-			artifacts = data
-			if aerr != nil {
-				_, _ = fmt.Fprintf(logFile, "\ntakt: warning collecting artifacts: %v\n", aerr)
-			} else if len(collected) > 0 && kept {
-				_, _ = fmt.Fprintf(logFile, "\ntakt: %d artifact(s) ready for %s: %s (takt run and takt wait write them there; takt artifacts %s does for a detached job)\n", len(collected), j.WorkDir, strings.Join(collected, ", "), j.ID)
-			} else if len(collected) > 0 {
-				_, _ = fmt.Fprintf(logFile, "\ntakt: collected %d artifact(s): %s\n", len(collected), strings.Join(collected, ", "))
-			}
-		}
+		_, artifacts, _ := c.bringBackArtifacts(ctx, m, j, logFile)
 		peak := res.PeakMemMB
 		if res.OOMKills > 0 && capMem > peak {
 			// It passed with processes killed at its cap: it needed the
@@ -1253,13 +1242,20 @@ func (c *Coordinator) completeJobExecution(ctx context.Context, j model.Job, m m
 	if failReason == "" {
 		failReason = fmt.Sprintf("exit %d", res.ExitCode)
 	}
-	if hints := failHints(j, logTail(j.LogPath, failLogTailBytes)); len(hints) > 0 {
+	tail := logTail(j.LogPath, failLogTailBytes)
+	hints := failHints(j, tail)
+	artifacts, wanted, shotHints := c.failedRunArtifacts(ctx, m, j, tail, logFile)
+	hints = append(hints, shotHints...)
+	if len(hints) > 0 || len(wanted) > len(j.Artifacts) {
 		if latest, ok, _ := c.store.GetJob(j.ID); ok {
 			latest.FailHints = hints
+			if len(wanted) > len(latest.Artifacts) {
+				latest.Artifacts = wanted // so its client fetches the screenshots too
+			}
 			_ = c.store.SaveJob(latest)
 		}
 	}
-	c.finishJob(j.ID, model.StateFailed, res.ExitCode, res.PeakMemMB, res.AvgCPUCores, res.PeakCPUCores, failReason, "", m)
+	c.finishJobSharing(j.ID, model.StateFailed, res.ExitCode, res.PeakMemMB, res.AvgCPUCores, res.PeakCPUCores, failReason, "", m, artifacts)
 }
 
 func (c *Coordinator) handleMemoryCapOOM(j model.Job, m model.Machine, capMemMB, peakMemMB int, reason string) {

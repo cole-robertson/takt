@@ -73,7 +73,7 @@ Over MCP, `run` takes `job` instead of `command`: `{"job": "test", "work_dir": "
 | `here` | `true` runs it on the submitting machine, in the checkout as it is. Only for jobs that need that machine's running services or attached devices. |
 | `env` | Plain environment variables. Not for secrets. |
 | `secrets` | This job's own secrets, on top of the top-level ones. |
-| `artifacts` | Paths or globs copied back to the working directory after the job. |
+| `artifacts` | Paths, globs or folders copied back to the working directory after the job, passed or failed. |
 | `with` | This job's own local repositories to build against, on top of the top-level ones. |
 
 Flags on the command line win over a job's keys. `--feature`, `--env`, `--artifact` and `--with` add to them. Every job gets `TAKT_JOB_ID`, `TAKT_CORES` and `TAKT_MEM_MB` in its environment, so parallel suites can size themselves.
