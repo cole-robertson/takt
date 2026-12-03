@@ -6,9 +6,11 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"syscall"
@@ -194,6 +196,8 @@ Jobs:
   takt wait <id>               Wait for a job and print how it ended
   takt artifacts <id>          Write a finished job's --artifact files into its checkout
   takt logs <id>               Print a job's log
+  takt logs <id> -f            Follow it until the job ends; exit with its code
+  takt logs <id> --until <re>  Wait until a log line matches (a ready line)
   takt cancel <id>             Cancel a job
   takt status [--json]         Machines, and running and queued jobs
   takt capabilities [--json]   What jobs can ask for, and where it runs
@@ -1003,15 +1007,129 @@ func runWait(stateDir string, args []string) {
 	}
 }
 
-func runLogs(stateDir string, args []string) {
-	if len(args) < 1 {
-		fatal(fmt.Errorf("usage: takt logs <job-id>"))
+const logsUsage = "usage: takt logs <job-id> [--follow | -f] [--until <regex>]"
+
+// logsArgs is what takt logs was asked: the job, whether to follow its
+// log, and the line to wait for.
+type logsArgs struct {
+	id     string
+	follow bool
+	until  string
+}
+
+func parseLogsArgs(args []string) (logsArgs, error) {
+	var a logsArgs
+	for i := 0; i < len(args); i++ {
+		switch arg := args[i]; {
+		case arg == "-f" || arg == "--follow" || arg == "-follow":
+			a.follow = true
+		case arg == "--until" || arg == "-until":
+			if i+1 >= len(args) {
+				return a, errors.New("--until needs a regular expression\n" + logsUsage)
+			}
+			i++
+			a.until = args[i]
+		case strings.HasPrefix(arg, "--until="):
+			a.until = strings.TrimPrefix(arg, "--until=")
+		case strings.HasPrefix(arg, "-"):
+			return a, fmt.Errorf("unknown flag %s\n%s", arg, logsUsage)
+		case a.id == "":
+			a.id = arg
+		default:
+			return a, errors.New(logsUsage)
+		}
 	}
-	logs, err := coord.NewClient(stateDir).Logs(context.Background(), args[0])
+	if a.id == "" {
+		return a, errors.New(logsUsage)
+	}
+	return a, nil
+}
+
+func runLogs(stateDir string, args []string) {
+	a, err := parseLogsArgs(args)
 	if err != nil {
 		fatal(err)
 	}
-	fmt.Print(logs)
+	client := coord.NewClient(stateDir)
+	ctx := context.Background()
+	switch {
+	case a.until != "":
+		re, err := regexp.Compile(a.until)
+		if err != nil {
+			fatal(fmt.Errorf("--until %q isn't a regular expression: %v", a.until, err))
+		}
+		var w io.Writer // only the matching line, unless following
+		if a.follow {
+			w = os.Stdout
+		}
+		res, err := client.LogsUntil(ctx, a.id, re, w)
+		if err != nil {
+			fatal(err)
+		}
+		if res.Matched {
+			if !a.follow {
+				fmt.Println(res.Line)
+			}
+			return
+		}
+		fmt.Fprintf(os.Stderr, "takt: %s ended before a line matched %q: %s\n", a.id, a.until, endedLine(ctx, client, a.id))
+		if !a.follow {
+			if logs, err := client.Logs(ctx, a.id); err == nil && logs != "" {
+				fmt.Fprintf(os.Stderr, "takt: the end of its log:\n%s\n", tailOf(logs, 20))
+			}
+		}
+		os.Exit(1)
+	case a.follow:
+		state, err := client.FollowLogs(ctx, a.id, os.Stdout)
+		if err != nil {
+			fatal(err)
+		}
+		if state.Terminal() {
+			return // it was over already: its log is all there is
+		}
+		j, err := client.Wait(ctx, a.id)
+		if err != nil {
+			fatal(err)
+		}
+		if j.State != model.StateDone {
+			fmt.Fprintf(os.Stderr, "takt: %s %s\n", j.ID, jobEnd(j))
+			if j.ExitCode != 0 {
+				os.Exit(j.ExitCode)
+			}
+			os.Exit(1)
+		}
+	default:
+		logs, err := client.Logs(ctx, a.id)
+		if err != nil {
+			fatal(err)
+		}
+		fmt.Print(logs)
+	}
+}
+
+// endedLine says how job id ended, for a wait for a log line it ended
+// before.
+func endedLine(ctx context.Context, client *coord.Client, id string) string {
+	j, err := client.Wait(ctx, id)
+	if err != nil {
+		return "it is over"
+	}
+	return jobEnd(j)
+}
+
+// jobEnd is a job's end state in a few words: "failed (exit 2)".
+func jobEnd(j model.Job) string {
+	detail := fmt.Sprintf("exit %d", j.ExitCode)
+	if j.State != model.StateDone && j.Reason != "" && j.Reason != detail {
+		detail = j.Reason
+	}
+	return fmt.Sprintf("%s (%s)", j.State, detail)
+}
+
+// tailOf is the last n lines of s.
+func tailOf(s string, n int) string {
+	lines := strings.Split(strings.TrimRight(s, "\n"), "\n")
+	return strings.Join(lines[max(0, len(lines)-n):], "\n")
 }
 
 func runCancel(stateDir string, args []string) {

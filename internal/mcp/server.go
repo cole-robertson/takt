@@ -44,8 +44,10 @@ type WaitInput struct {
 }
 
 type LogsInput struct {
-	JobID string `json:"job_id" jsonschema:"Job ID"`
-	Lines int    `json:"lines,omitempty" jsonschema:"Number of trailing lines to return (default 100)"`
+	JobID          string `json:"job_id" jsonschema:"Job ID"`
+	Lines          int    `json:"lines,omitempty" jsonschema:"Number of trailing lines to return (default 100)"`
+	Until          string `json:"until,omitempty" jsonschema:"a regular expression: wait until a line of the running job's log matches it (a ready line), then return that line"`
+	TimeoutSeconds int    `json:"timeout_seconds,omitempty" jsonschema:"with until, how long to wait for the line (default 540, at most 1500)"`
 }
 
 type MachineInput struct {
@@ -193,8 +195,11 @@ func newServer(client *coord.Client, started *build) *mcp.Server {
 
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "logs",
-		Description: "Read the output log of a Takt job.",
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, in LogsInput) (*mcp.CallToolResult, any, error) {
+		Description: "Read the output log of a Takt job. To wait for a line in a running job's log (a server's ready line), give until, a regular expression: it returns the line as soon as one matches, or says the job ended first; never poll logs in a loop.",
+	}, func(ctx context.Context, req *mcp.CallToolRequest, in LogsInput) (*mcp.CallToolResult, any, error) {
+		if in.Until != "" {
+			return logsUntil(ctx, client, req, in)
+		}
 		logs, err := client.Logs(ctx, in.JobID)
 		if err != nil {
 			return nil, nil, err

@@ -1981,6 +1981,11 @@ func (c *Coordinator) addRoutes(mux *http.ServeMux, remote bool) {
 	mux.HandleFunc("GET /jobs/{id}/artifacts", withVersion(c.serveArtifacts))
 	mux.HandleFunc("DELETE /jobs/{id}/artifacts", withVersion(c.serveArtifacts))
 	mux.HandleFunc("GET /jobs/{id}/logs", withVersion(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("follow") != "" {
+			offset, _ := strconv.ParseInt(r.URL.Query().Get("offset"), 10, 64)
+			c.followLog(w, r, r.PathValue("id"), max(offset, 0))
+			return
+		}
 		j, ok, err := c.store.GetJob(r.PathValue("id"))
 		if err != nil || !ok {
 			http.Error(w, "not found", 404)

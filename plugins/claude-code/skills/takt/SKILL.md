@@ -57,7 +57,7 @@ Secrets go in `takt.yml`'s `secrets:` (`RAILS_MASTER_KEY: { from_file: config/ma
 
 ## Never poll
 
-`takt run` and `takt wait <id>` block until the job ends; MCP `run` answers inline when the job ends within 10 seconds, else returns its id for `takt wait`. A job that may outlast your shell tool's timeout: start `takt run ...` (or `takt run --detach ...`, then `takt wait <id>`) as a background command, such as Claude Code's `run_in_background`, and you are told when it exits. Don't read its output, `takt status` or `takt logs` until then, and never wait with `sleep` or a loop. If Takt says it is restarting, updating or unreachable, wait for it or tell the user; never run the work in your session instead.
+`takt run` and `takt wait <id>` block until the job ends; MCP `run` answers inline when the job ends within 10 seconds, else returns its id for `takt wait`. A job that may outlast your shell tool's timeout: start `takt run ...` (or `takt run --detach ...`, then `takt wait <id>`) as a background command, such as Claude Code's `run_in_background`, and you are told when it exits. Don't read its output, `takt status` or `takt logs` until then, and never wait with `sleep` or a loop. To wait for a ready line in a running job (a dev server's), use `takt logs <id> --until '<regex>'` (MCP: `logs` with `until`), never a sleep loop: it returns as soon as a line matches, and fails if the job ends first. If Takt says it is restarting, updating or unreachable, wait for it or tell the user; never run the work in your session instead.
 
 ## When you brief a subagent
 

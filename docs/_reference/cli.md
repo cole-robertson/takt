@@ -19,10 +19,14 @@ takt run [flags] <job>         # run a job from takt.yml
 takt run --detach ...          # queue it and print its id at once
 takt wait <id>                 # wait for a job and print how it ended
 takt logs <id>                 # print a job's log
+takt logs <id> -f              # follow it until the job ends; exit with its code
+takt logs <id> --until '<re>'  # wait until a line of its log matches, then print it
 takt cancel <id>               # cancel a job
 takt status [--json]           # machines, and running and queued jobs
 takt capabilities [--json]     # what jobs can ask for, and where it runs
 ```
+
+`takt logs <id> --follow` (`-f`) prints the log as the job writes it and exits when the job ends, with its exit code (0 for a job that was over already: it prints the log and exits). `takt logs <id> --until '<regex>'` waits for a line partway through a running job, such as a dev server's ready line: it prints the first line that matches and exits 0, while the job runs on. If the job ends first, it says so with how the job ended and the end of its log, and exits 1. With `-f` too, it prints every line up to the match. To wait for a ready line, use `--until`, never a loop of `takt logs` and `sleep`.
 
 If the agent that ran `takt run` goes away, its job is cancelled; a `--detach` job keeps running on its own. If the coordinator can't be reached at all, `takt run` runs the command here under a memory cap and says so. A coordinator that answers never makes it run here: when it refuses the job, or runs another version of Takt that doesn't understand the request (version skew, such as `unknown field`), `takt run` exits with that reason, both versions, and nothing run.
 
