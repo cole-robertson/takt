@@ -259,3 +259,17 @@ func TestProjectNameInAWorktree(t *testing.T) {
 		t.Errorf("name %q", name)
 	}
 }
+
+// ANSI-C quoting with an escaped quote, $'a\'b', lost track of quotes, so
+// a later single-quoted argument was read as code and the command denied.
+func TestANSICQuoting(t *testing.T) {
+	if f := Check(`probe $'a\'b'; probe 'export T=x && bin/rails test test/models/a_test.rb'`, nil); f != nil {
+		t.Fatalf("a quoted argument read as code: %+v", f)
+	}
+	if f := Check(`printf $'x\'y\n'; cargo test`, nil); f == nil || f.Run != "cargo test" {
+		t.Fatalf("the command after it: %+v", f)
+	}
+	if w := parse(`echo $'a\'b' c`)[0].texts(); len(w) != 3 || w[1] != "a'b" {
+		t.Fatalf("words %q", w)
+	}
+}

@@ -178,6 +178,20 @@ func readWord(src string, i int) (word, int) {
 			}
 			i += 2
 		case '$':
+			if i+1 < len(src) && src[i+1] == '\'' {
+				// ANSI-C quoting, $'...': a backslash escapes the next
+				// character, a quote included.
+				i += 2
+				for i < len(src) && src[i] != '\'' {
+					if src[i] == '\\' && i+1 < len(src) {
+						i++
+					}
+					b.WriteByte(src[i])
+					i++
+				}
+				i++
+				continue
+			}
 			if i+1 < len(src) && src[i+1] == '(' {
 				j := matchParen(src, i+1)
 				b.WriteString(src[i:j])
