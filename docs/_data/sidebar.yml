@@ -1,6 +1,10 @@
-- title: Get started
+- title: Start
   collection: start
-- title: Guides
-  collection: guide
+- title: Use with agents
+  collection: agents
+- title: Machines
+  collection: machines
+- title: Projects
+  collection: projects
 - title: Reference
   collection: reference

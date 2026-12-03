@@ -1,7 +1,7 @@
 ---
 layout: default
 title: Run Windows and macOS jobs
-nav_order: 3
+nav_order: 2
 description: "Every job runs in a fresh box that fits it: containers, macOS VMs, Windows VMs, a Linux VM on a Mac, WSL2 on Windows, and GPUs by capability."
 ---
 

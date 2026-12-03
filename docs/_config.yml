@@ -1,5 +1,5 @@
 title: Takt
-description: "Takt is the job scheduler for coding agents like Claude Code and Codex. It queues their builds and tests, protects the computer you're using, and runs the work across every machine you own or rent."
+description: "Build your software factory on every computer you own. Takt runs the builds and tests your Claude Code and Codex agents start on whichever of your machines has room, so the one you're using stays fast."
 url: https://takt.now
 lang: en-US
 timezone: Europe/Berlin
@@ -18,7 +18,13 @@ collections:
   start:
     output: true
     permalink: "/:name/"
-  guide:
+  agents:
+    output: true
+    permalink: "/:name/"
+  machines:
+    output: true
+    permalink: "/:name/"
+  projects:
     output: true
     permalink: "/:name/"
   reference:
@@ -35,7 +41,15 @@ defaults:
     values:
       layout: default
   - scope:
-      type: guide
+      type: agents
+    values:
+      layout: default
+  - scope:
+      type: machines
+    values:
+      layout: default
+  - scope:
+      type: projects
     values:
       layout: default
   - scope:
@@ -67,9 +81,10 @@ jekyll_vitepress:
       caps, learned sizing, priorities, auto-sleep and wake, and an MCP server.
     full: true
     details: >-
-      Start with the overview, installing Takt and your first job; then the
-      guides (adding machines, agents, Windows and macOS jobs, secrets, sleep and
-      wake, running Takt safely) and the CLI, MCP, takt.yml, scheduling and FAQ
+      Start with the overview, installing Takt and your first job. Then: using
+      Takt with coding agents and the hook; adding machines, Windows and macOS
+      jobs, sleep and wake, and running Takt safely; projects (images, takt.yml,
+      secrets); and the CLI, MCP, scheduling, network and privacy, and FAQ
       references.
       Source is on [GitHub](https://github.com/crmne/takt).
   branding:

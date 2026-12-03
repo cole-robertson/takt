@@ -1,7 +1,7 @@
 ---
 layout: default
 title: Run jobs from agents
-nav_order: 2
+nav_order: 1
 description: Give Claude Code, Codex and other coding agents Takt's skill and MCP server, and the job features they use.
 ---
 

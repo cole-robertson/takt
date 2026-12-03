@@ -2,14 +2,11 @@
   url: /overview/
   collections:
     - start
-    - guide
-- title: Reference
-  url: /cli/
-  collections:
+    - agents
+    - machines
+    - projects
     - reference
 - title: Changelog
   url: /changelog/
-- title: Get involved
-  url: /get-involved/
-- title: Blog
-  url: https://paolino.me
+- title: Install
+  url: /install/

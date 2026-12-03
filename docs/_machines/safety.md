@@ -1,7 +1,7 @@
 ---
 layout: default
 title: Run Takt safely
-nav_order: 6
+nav_order: 4
 description: What a job can touch on each OS, how jobs are bounded, how machines join and talk, and what to trust.
 ---
 

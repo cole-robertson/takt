@@ -1,7 +1,7 @@
 ---
 layout: default
 title: How Takt works
-nav_order: 2
+nav_order: 4
 description: Takt's model (one coordinator, a worker on every machine, agents that submit), what one machine gets on its own, and which setups are supported.
 ---
 

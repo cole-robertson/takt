@@ -1,7 +1,7 @@
 ---
 layout: default
 title: Sleep and wake machines
-nav_order: 5
+nav_order: 3
 description: Let idle machines sleep and wake them with Wake-on-LAN for work, keep using a machine while it builds, or take it out of use.
 ---
 

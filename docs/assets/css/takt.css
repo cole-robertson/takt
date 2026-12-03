@@ -84,6 +84,20 @@
   color: var(--tk-muted);
 }
 
+/* The top bar's Install link, as a button. */
+.VPNavBarMenuLink[href="/install/"] {
+  margin-left: 8px;
+  padding: 0 14px;
+  height: 32px;
+  line-height: 32px;
+  align-self: center;
+  border-radius: 8px;
+  background: #c9370d;
+  color: #fff !important;
+  font-weight: 600;
+}
+.VPNavBarMenuLink[href="/install/"]:hover { background: #a92d0a; }
+
 /* ---------- Home ---------- */
 
 .tk {

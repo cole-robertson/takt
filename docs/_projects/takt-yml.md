@@ -1,7 +1,7 @@
 ---
 layout: default
 title: takt.yml
-nav_order: 3
+nav_order: 2
 redirect_from:
   - /takt-toml/
 description: Name a project's jobs, their needs and their secrets in takt.yml, then run them with takt run <job>.

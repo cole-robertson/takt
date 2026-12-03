@@ -1,7 +1,7 @@
 ---
 layout: default
 title: Keep secrets
-nav_order: 4
+nav_order: 3
 redirect_from:
   - /code-and-secrets/
 description: Give jobs API keys and credentials, sealed to the one worker that runs the job and never readable by the coordinator.
