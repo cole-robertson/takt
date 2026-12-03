@@ -291,6 +291,9 @@ func memCapOrigin(j model.Job, capMem int, history map[string]model.HistoryStats
 	if learned, _, _, _ := sched.LearnedNeeds(j, history); learned > 0 {
 		return worker.MemLearned, 0
 	}
+	if similar, _, _ := sched.SimilarNeeds(j, history); similar > 0 {
+		return worker.MemLearned, 0
+	}
 	if capMem == sched.DefaultMemMB {
 		return worker.MemDefault, 0
 	}
@@ -611,6 +614,7 @@ func (c *Coordinator) Submit(j model.Job) (model.Job, error) {
 	if j.Kind == "" {
 		j.Kind = normalizeKind(j.Command)
 	}
+	j.Family = jobFamily(j)
 	// Without a snapshot there is no checkout to ship: the job can only run
 	// in place, in the directory it came from.
 	if !j.Here && j.SnapshotRef == "" && j.WorkDir != "" {
@@ -913,9 +917,10 @@ func (c *Coordinator) runJob(j model.Job, m model.Machine) {
 
 	history, _ := c.store.LoadHistoryStats()
 	eff := sched.EffectiveNeeds(j, history)
-	if eff.MemMB != j.ReservedMemMB || eff.Cores != j.ReservedCores {
+	if from := sched.SizeOrigin(j, history); eff.MemMB != j.ReservedMemMB || eff.Cores != j.ReservedCores || from != j.SizedFrom {
 		j.ReservedMemMB = eff.MemMB
 		j.ReservedCores = eff.Cores
+		j.SizedFrom = from
 		_ = c.store.SaveJob(j)
 	}
 	capCores := j.Needs.Cores
@@ -1268,7 +1273,7 @@ func (c *Coordinator) handleMemoryCapOOM(j model.Job, m model.Machine, capMemMB,
 		observed = capMemMB
 	}
 	// Record the observed peak as an OOM so learned sizing immediately raises above it.
-	_ = c.store.RecordRun(store.Run{Project: j.Project, Kind: j.Kind, Machine: m.Name, DurationSec: dur, PeakMemMB: observed, Outcome: "oom", At: now})
+	_ = c.store.RecordRun(store.Run{Project: j.Project, Kind: j.Kind, Family: j.Family, Machine: m.Name, DurationSec: dur, PeakMemMB: observed, Outcome: "oom", At: now})
 
 	// Compute 1.5x cap (rounded up to 512 MB), bounded by what fits on the largest online machine.
 	bumped := ((int(float64(observed)*1.5) + 511) / 512) * 512
@@ -1327,7 +1332,7 @@ func (c *Coordinator) handleInfraFailure(j model.Job, m model.Machine, reason st
 	}
 	now := time.Now()
 	dur := now.Sub(j.StartedAt).Seconds()
-	_ = c.store.RecordRun(store.Run{Project: j.Project, Kind: j.Kind, Machine: m.Name, DurationSec: dur, PeakMemMB: peakMemMB, Outcome: "infra", At: now})
+	_ = c.store.RecordRun(store.Run{Project: j.Project, Kind: j.Kind, Family: j.Family, Machine: m.Name, DurationSec: dur, PeakMemMB: peakMemMB, Outcome: "infra", At: now})
 
 	if j.Retries < 1 {
 		j.TriedMachines = append(j.TriedMachines, m.Name)
@@ -1397,12 +1402,12 @@ func (c *Coordinator) finishJobSharing(jobID string, state model.JobState, exitC
 		sizedMem, sizedAvg, sizedPeak = 0, 0, 0
 	}
 	if state == model.StateDone {
-		_ = c.store.RecordRun(store.Run{Project: j.Project, Kind: j.Kind, Machine: m.Name, DurationSec: dur, PeakMemMB: sizedMem, SidecarPeakMB: j.SidecarPeakMB, AvgCores: sizedAvg, PeakCores: sizedPeak, Outcome: "done", At: now})
+		_ = c.store.RecordRun(store.Run{Project: j.Project, Kind: j.Kind, Family: j.Family, Machine: m.Name, DurationSec: dur, PeakMemMB: sizedMem, SidecarPeakMB: j.SidecarPeakMB, AvgCores: sizedAvg, PeakCores: sizedPeak, Outcome: "done", At: now})
 		if hist, err := c.store.LoadHistoryStats(); err == nil && !j.RanContainers {
 			j.SizingHint = sched.OverAskHint(j, hist)
 		}
 	} else if state == model.StateFailed {
-		_ = c.store.RecordRun(store.Run{Project: j.Project, Kind: j.Kind, Machine: m.Name, DurationSec: dur, PeakMemMB: sizedMem, SidecarPeakMB: j.SidecarPeakMB, AvgCores: sizedAvg, PeakCores: sizedPeak, Outcome: "failed", At: now})
+		_ = c.store.RecordRun(store.Run{Project: j.Project, Kind: j.Kind, Family: j.Family, Machine: m.Name, DurationSec: dur, PeakMemMB: sizedMem, SidecarPeakMB: j.SidecarPeakMB, AvgCores: sizedAvg, PeakCores: sizedPeak, Outcome: "failed", At: now})
 		active, _ := c.store.ListJobsByStates(model.StateQueued, model.StateRunning)
 		for _, act := range sched.GroupFailFast(j, active) {
 			c.cancelLocked(act.JobID, act.Reason, "fail_fast")

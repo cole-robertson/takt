@@ -3,7 +3,10 @@ package coord
 import (
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
+
+	"takt.now/takt/internal/model"
 )
 
 // normalizeKind names a job submitted without a name, for its sizing
@@ -79,4 +82,19 @@ func commandName(w string) string {
 		return w
 	}
 	return filepath.Base(w)
+}
+
+// jobFamily is what j runs and needs, for sizing it from its project's
+// similar jobs while its own name has no history: its command as
+// normalizeKind reads it, and its features ("bin/rails test +browser").
+func jobFamily(j model.Job) string {
+	fam := normalizeKind(j.Command)
+	if fam == "job" {
+		return "" // nothing to go by
+	}
+	feats := slices.Sorted(slices.Values(j.Needs.Features))
+	for _, f := range slices.Compact(feats) {
+		fam += " +" + f
+	}
+	return fam
 }

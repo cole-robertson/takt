@@ -103,6 +103,7 @@ CREATE TABLE IF NOT EXISTS machine_order (
 		`ALTER TABLE job_history ADD COLUMN avg_cpu_cores REAL NOT NULL DEFAULT 0`,
 		`ALTER TABLE job_history ADD COLUMN peak_cpu_cores REAL NOT NULL DEFAULT 0`,
 		`ALTER TABLE job_history ADD COLUMN sidecar_peak_mb INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE job_history ADD COLUMN family TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE machines DROP COLUMN ssh_host`, // from when machines were reached over SSH
 	} {
 		_, _ = s.db.Exec(stmt)
@@ -422,6 +423,7 @@ func scanJobs(rows *sql.Rows) ([]model.Job, error) {
 // it ended (done, failed, oom, infra).
 type Run struct {
 	Project, Kind, Machine string
+	Family                 string // its command and features (model.Job.Family), for sizing a job of the same family with no history of its own
 	DurationSec            float64
 	PeakMemMB              int
 	SidecarPeakMB          int // its compose sidecars' peaks, summed
@@ -433,9 +435,9 @@ type Run struct {
 // RecordRun adds a run to the history sizing learns from.
 func (s *Store) RecordRun(r Run) error {
 	_, err := s.db.Exec(
-		`INSERT INTO job_history(project, kind, machine, duration_sec, peak_mem_mb, sidecar_peak_mb, avg_cpu_cores, peak_cpu_cores, outcome, recorded_at)
-		 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		r.Project, r.Kind, r.Machine, r.DurationSec, r.PeakMemMB, r.SidecarPeakMB, r.AvgCores, r.PeakCores, r.Outcome, r.At.Unix(),
+		`INSERT INTO job_history(project, kind, machine, family, duration_sec, peak_mem_mb, sidecar_peak_mb, avg_cpu_cores, peak_cpu_cores, outcome, recorded_at)
+		 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		r.Project, r.Kind, r.Machine, r.Family, r.DurationSec, r.PeakMemMB, r.SidecarPeakMB, r.AvgCores, r.PeakCores, r.Outcome, r.At.Unix(),
 	)
 	return err
 }
@@ -462,7 +464,7 @@ const MaxSaneCores = 512
 
 func (s *Store) LoadHistoryStats() (map[string]model.HistoryStats, error) {
 	rows, err := s.db.Query(
-		`SELECT project, kind, machine, duration_sec, peak_mem_mb, sidecar_peak_mb, avg_cpu_cores, peak_cpu_cores, outcome FROM job_history ORDER BY recorded_at DESC LIMIT 2000`,
+		`SELECT project, kind, machine, family, duration_sec, peak_mem_mb, sidecar_peak_mb, avg_cpu_cores, peak_cpu_cores, outcome FROM job_history ORDER BY recorded_at DESC LIMIT 2000`,
 	)
 	if err != nil {
 		return nil, err
@@ -471,6 +473,7 @@ func (s *Store) LoadHistoryStats() (map[string]model.HistoryStats, error) {
 
 	type bucket struct {
 		project, kind, machine string
+		family                 string
 		durs                   []float64
 		mems                   []float64
 		cores                  []float64
@@ -480,10 +483,10 @@ func (s *Store) LoadHistoryStats() (map[string]model.HistoryStats, error) {
 	}
 	buckets := map[string]*bucket{}
 	for rows.Next() {
-		var project, kind, machine, outcome string
+		var project, kind, machine, family, outcome string
 		var dur, avgC, peakC float64
 		var peak, sidecarPeak int
-		if err := rows.Scan(&project, &kind, &machine, &dur, &peak, &sidecarPeak, &avgC, &peakC, &outcome); err != nil {
+		if err := rows.Scan(&project, &kind, &machine, &family, &dur, &peak, &sidecarPeak, &avgC, &peakC, &outcome); err != nil {
 			return nil, err
 		}
 		k := kind + "\x00" + machine
@@ -494,6 +497,9 @@ func (s *Store) LoadHistoryStats() (map[string]model.HistoryStats, error) {
 		}
 		if b.project == "" && project != "" {
 			b.project = project
+		}
+		if b.family == "" && family != "" {
+			b.family = family // the latest run's (newest first)
 		}
 		if outcome == "done" {
 			b.durs = append(b.durs, dur)
@@ -539,6 +545,7 @@ func (s *Store) LoadHistoryStats() (map[string]model.HistoryStats, error) {
 			Project:       b.project,
 			Kind:          b.kind,
 			Machine:       b.machine,
+			Family:        b.family,
 			Samples:       len(b.durs),
 			SizeRuns:      b.sized,
 			P50Sec:        percentile(b.durs, 0.50),

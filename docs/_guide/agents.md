@@ -67,7 +67,7 @@ When a project keeps some commands in the session on purpose, say fast unit test
   ```
 
 - **Supersede.** A newer job with the same `--supersede` key cancels the older one, queued or running.
-- **Sizing feedback.** The result line says what the job used against what it asked, and a hint when it asked for far too much. Leave the size out and Takt sizes it from history. A `--here` job that starts containers (`docker build`, `docker run`, `podman`) runs its work in the engine's processes, which Takt doesn't measure: its result says so, and the run sizes nothing.
+- **Sizing feedback.** The result line says what the job used against what it asked, and a hint when it asked for far too much. Leave the size out and Takt sizes it from history: the job's own runs, or, for a name it hasn't seen, its project's runs of the same command and features. The result line says which. A `--here` job that starts containers (`docker build`, `docker run`, `podman`) runs its work in the engine's processes, which Takt doesn't measure: its result says so, and the run sizes nothing.
 - **Artifacts.** `--artifact <path, glob or folder>` copies files back to the working directory when the job ends, passed or failed. A failed job also brings back the screenshots its log names under `tmp/screenshots/` or `tmp/capybara/` (failed Rails and Capybara system tests), up to 10.
 - **Failure hints.** When a failed job's log shows what it lacked, the result says how to run it again: `no such module 'XCTest'` under `--feature darwin` gets `--feature xcode`.
 

@@ -210,6 +210,77 @@ func LearnedNeeds(j model.Job, history map[string]model.HistoryStats) (learnedMe
 	return learnedMemMB, learnedCores, samples, maxMemMB
 }
 
+// MinSimilarRuns is how many runs of a project's similar jobs it takes to
+// size a job by them.
+const MinSimilarRuns = 2
+
+// SimilarNeeds sizes a job whose name has no history from its project's
+// other jobs of the same family (Job.Family: the same command and
+// features), where names vary per run ("app: test <files>"). It is
+// conservative: the 90th percentile of what those jobs needed, with the
+// margin a learned size gets, and never below the default. runs is how
+// many runs it drew on, 0 when there were too few to say.
+func SimilarNeeds(j model.Job, history map[string]model.HistoryStats) (memMB, cores, runs int) {
+	if j.Family == "" || j.Project == "" {
+		return 0, 0, 0
+	}
+	var mems, avgCores []float64
+	for _, h := range history {
+		if h.Family != j.Family || h.Project != j.Project || h.Kind == j.Kind || h.SizeRuns == 0 {
+			continue
+		}
+		runs += h.SizeRuns
+		if m := max(h.PeakMemMB, h.P95MemMB); m > 0 {
+			mems = append(mems, float64(m))
+		}
+		if h.P95AvgCores > 0 {
+			avgCores = append(avgCores, h.P95AvgCores)
+		}
+	}
+	if runs < MinSimilarRuns || len(mems) == 0 {
+		return 0, 0, 0
+	}
+	sort.Float64s(mems)
+	memMB = max(withMemMargin(int(percentile(mems, 0.90))), DefaultMemMB)
+	if len(avgCores) > 0 {
+		sort.Float64s(avgCores)
+		cores = max(int(percentile(avgCores, 0.90)*1.25+0.99), 1)
+	}
+	return memMB, cores, runs
+}
+
+// percentile is the p-th of sorted, interpolated.
+func percentile(sorted []float64, p float64) float64 {
+	if len(sorted) == 0 {
+		return 0
+	}
+	k := float64(len(sorted)-1) * p
+	f := int(k)
+	if f+1 >= len(sorted) {
+		return sorted[len(sorted)-1]
+	}
+	return sorted[f] + (sorted[f+1]-sorted[f])*(k-float64(f))
+}
+
+// SizeOrigin says where an unsized job's memory comes from, for its result
+// line: its own runs, its project's similar jobs, or the default. "" when
+// it asked for its memory itself.
+func SizeOrigin(j model.Job, history map[string]model.HistoryStats) string {
+	if j.Needs.MemMB > 0 {
+		return ""
+	}
+	if learned, _, samples, _ := LearnedNeeds(j, history); learned > 0 {
+		if samples == 1 {
+			return "sized from its last run"
+		}
+		return fmt.Sprintf("sized from its last %d runs", samples)
+	}
+	if _, _, runs := SimilarNeeds(j, history); runs > 0 {
+		return fmt.Sprintf("sized from %d runs of similar %s jobs", runs, j.Family)
+	}
+	return "default size: no runs of this job or similar ones yet"
+}
+
 // withMemMargin is a measured peak as a size: never below the peak plus
 // 25%, rounded up to 512 MB, at least MinLearnedMemMB.
 func withMemMargin(peakMB int) int {
@@ -224,6 +295,17 @@ func withMemMargin(peakMB int) int {
 func EffectiveNeeds(j model.Job, history map[string]model.HistoryStats) model.Needs {
 	n := j.Needs
 	learnedMem, learnedCores, samples, maxMem := LearnedNeeds(j, history)
+	if (n.MemMB <= 0 && learnedMem == 0) || (n.Cores <= 0 && learnedCores == 0) {
+		// Nothing of its own to go by: its project's similar jobs.
+		if simMem, simCores, _ := SimilarNeeds(j, history); simMem > 0 {
+			if n.MemMB <= 0 && learnedMem == 0 {
+				n.MemMB = simMem
+			}
+			if n.Cores <= 0 && learnedCores == 0 && simCores > 0 {
+				n.Cores = simCores
+			}
+		}
+	}
 	if n.Cores <= 0 {
 		if learnedCores > 0 {
 			n.Cores = learnedCores

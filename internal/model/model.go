@@ -745,27 +745,34 @@ type Job struct {
 	SealedSecrets map[string]string `json:"-"` // In-memory only: machineName -> base64 NaCl sealed box; never persisted.
 	SealedFor     []string          `json:"-"` // In-memory only, set by the coordinator for placement: the machines holding a box of its secrets. nil places it anywhere.
 	Kind          string            `json:"kind"`
-	NamedJob      string            `json:"named_job,omitempty"` // the takt.yml job it runs (takt run <name>)
-	Needs         Needs             `json:"needs"`
-	Priority      Priority          `json:"priority"`
-	GroupID       string            `json:"group_id,omitempty"`
-	SupersedeKey  string            `json:"supersede_key,omitempty"`
-	DedupeKey     string            `json:"dedupe_key,omitempty"`
-	TimeoutSec    int               `json:"timeout_sec,omitempty"`
-	State         JobState          `json:"state"`
-	Machine       string            `json:"machine,omitempty"` // the physical machine that runs it, never a VM in it
-	VM            string            `json:"vm,omitempty"`      // the VM it runs in on Machine ("macOS VM", "Linux VM", "Windows VM"), "" when on Machine itself
-	ExitCode      int               `json:"exit_code"`
-	Reason        string            `json:"reason,omitempty"`
-	WasteCause    string            `json:"waste_cause,omitempty"` // superseded, fail_fast, infra, cancelled
-	Retries       int               `json:"retries"`
-	Requeues      int               `json:"requeues,omitempty"`    // times it went back to the queue because its machine was stopped, or its link failed as it was starting
-	AskedCores    int               `json:"asked_cores,omitempty"` // the cores it asked for, when a machine granted fewer
-	TriedMachines []string          `json:"tried_machines,omitempty"`
-	TriedAt       time.Time         `json:"tried_at,omitempty"` // when the last of TriedMachines failed it
-	PeakMemMB     int               `json:"peak_mem_mb,omitempty"`
-	SidecarPeakMB int               `json:"sidecar_peak_mb,omitempty"` // compose sidecars' measured peak, summed
-	OOMKills      int               `json:"oom_kills,omitempty"`       // its processes the kernel killed at its memory cap while it went on
+	// Family is what its command runs and the features it needs ("bin/rails
+	// test +browser"): a job whose name has no history yet is sized from
+	// its project's jobs of the same family.
+	Family string `json:"family,omitempty"`
+	// SizedFrom says where Takt took its size from when it asked for none:
+	// its own runs, similar jobs, or the default.
+	SizedFrom     string    `json:"sized_from,omitempty"`
+	NamedJob      string    `json:"named_job,omitempty"` // the takt.yml job it runs (takt run <name>)
+	Needs         Needs     `json:"needs"`
+	Priority      Priority  `json:"priority"`
+	GroupID       string    `json:"group_id,omitempty"`
+	SupersedeKey  string    `json:"supersede_key,omitempty"`
+	DedupeKey     string    `json:"dedupe_key,omitempty"`
+	TimeoutSec    int       `json:"timeout_sec,omitempty"`
+	State         JobState  `json:"state"`
+	Machine       string    `json:"machine,omitempty"` // the physical machine that runs it, never a VM in it
+	VM            string    `json:"vm,omitempty"`      // the VM it runs in on Machine ("macOS VM", "Linux VM", "Windows VM"), "" when on Machine itself
+	ExitCode      int       `json:"exit_code"`
+	Reason        string    `json:"reason,omitempty"`
+	WasteCause    string    `json:"waste_cause,omitempty"` // superseded, fail_fast, infra, cancelled
+	Retries       int       `json:"retries"`
+	Requeues      int       `json:"requeues,omitempty"`    // times it went back to the queue because its machine was stopped, or its link failed as it was starting
+	AskedCores    int       `json:"asked_cores,omitempty"` // the cores it asked for, when a machine granted fewer
+	TriedMachines []string  `json:"tried_machines,omitempty"`
+	TriedAt       time.Time `json:"tried_at,omitempty"` // when the last of TriedMachines failed it
+	PeakMemMB     int       `json:"peak_mem_mb,omitempty"`
+	SidecarPeakMB int       `json:"sidecar_peak_mb,omitempty"` // compose sidecars' measured peak, summed
+	OOMKills      int       `json:"oom_kills,omitempty"`       // its processes the kernel killed at its memory cap while it went on
 	// RanContainers says a container client (docker, podman) ran among its
 	// processes: the containers' memory and cores weren't measured, so its
 	// run sizes nothing and its result says so.
@@ -897,6 +904,8 @@ func (j Job) UsageSummary() string {
 			} else {
 				parts = append(parts, fmt.Sprintf("used %s of %s asked", fmtMemShort(j.PeakMemMB), fmtMemShort(j.Needs.MemMB)))
 			}
+		} else if j.ReservedMemMB > 0 && j.SizedFrom != "" {
+			parts = append(parts, fmt.Sprintf("used %s of %s reserved (%s)", fmtMemShort(j.PeakMemMB), fmtMemShort(j.ReservedMemMB), j.SizedFrom))
 		} else if j.ReservedMemMB > 0 {
 			parts = append(parts, fmt.Sprintf("used %s of %s reserved", fmtMemShort(j.PeakMemMB), fmtMemShort(j.ReservedMemMB)))
 		} else {
@@ -980,6 +989,7 @@ type HistoryStats struct {
 	Project       string  `json:"project,omitempty"`
 	Kind          string  `json:"kind"`
 	Machine       string  `json:"machine"`
+	Family        string  `json:"family,omitempty"`    // its command and features (Job.Family)
 	Samples       int     `json:"samples"`             // passing runs (durations)
 	SizeRuns      int     `json:"size_runs,omitempty"` // runs that teach sizing (see store.TeachesSizing)
 	P50Sec        float64 `json:"p50_sec"`

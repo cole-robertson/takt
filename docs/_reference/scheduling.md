@@ -84,12 +84,14 @@ The effective request then follows these rules:
 
 | The job asks | Takt reserves | The cap the job runs under |
 | :--- | :--- | :--- |
-| nothing | the learned size (2 GB and 1 core with no history) | the reservation |
+| nothing | the learned size; with no history, its project's similar jobs, else 2 GB and 1 core | the reservation |
 | far more than learned: over 2x after one run, or any amount over after three | the learned size | what it asked |
 | less than its measured peak | the peak | the reservation |
 | about what it uses | what it asked | what it asked |
 
 So an over-ask no longer strands free memory, and the job still keeps its own limit as a safety margin. When a job asks at least twice its peak over at least three runs, Takt tells the agent: *this job peaked at 2.8G over the last 5 runs; ask --mem 4G (or omit --mem to auto-size)*. A memory-cap kill is recorded too, so the next estimate starts above it. Only passing runs and memory-cap kills set the learned size. A failed run may have stopped before its real work (a missing database), so its peak can only raise the size above what passing runs used, and alone it never sizes a job below the 2 GB default; a run that failed within 10 seconds, or for an infrastructure reason, counts for nothing.
+
+A job whose name has no history yet (names that change every run, such as "app: test <files>") is sized from its project's other jobs of the same family: the same command (as `bin/rails test` or `go test`) and the same features (`browser`). It takes the 90th percentile of what those jobs needed, plus the same margin, and never less than the 2 GB default; it needs at least two such runs. The result line says where an unsized job's size came from: *used 4.1G of 6G reserved (sized from 12 runs of similar bin/rails test +browser jobs)*. A run whose work went into containers it started (`docker build` in a `--here` job) measured only the client, so it sizes nothing.
 
 Cores work the same way, with one more rule: since CPU is a weight, a job that uses more cores than it asks is reserved at what it really uses, so the machine isn't overcommitted unseen.
 
