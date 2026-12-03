@@ -3,7 +3,7 @@ name: takt
 description: Use before running any test (even one file), build, browser, server, render or eval. Takt runs them across your machines instead of in the agent session.
 license: AGPL-3.0-only
 metadata:
-  version: "0.5.0"
+  version: "0.6.0"
 ---
 
 # Work with Takt
@@ -57,10 +57,10 @@ Secrets go in `takt.yml`'s `secrets:` (`RAILS_MASTER_KEY: { from_file: config/ma
 
 ## Never poll
 
-`takt run` and `takt wait <id>` block until the job ends; MCP `run` answers inline when the job ends within 10 seconds, else returns its id for `takt wait`. A job that may outlast your shell tool's timeout: start `takt run ...` (or `takt run --detach ...`, then `takt wait <id>`) as a background command, such as Claude Code's `run_in_background`, and you are told when it exits. Don't read its output, `takt status` or `takt logs` until then, and never wait with `sleep` or a loop. To wait for a ready line in a running job (a dev server's), use `takt logs <id> --until '<regex>'` (MCP: `logs` with `until`), never a sleep loop: it returns as soon as a line matches, and fails if the job ends first. If Takt says it is restarting, updating or unreachable, wait for it or tell the user; never run the work in your session instead.
+`takt run` and `takt wait <id>` block until the job ends; `takt run` first prints `takt: job <id> ...`, and `takt run --detach` prints the id at once. MCP `run` answers inline when the job ends within 10 seconds, else returns its `job_id`: call MCP `wait` with it. A job that may outlast your shell tool's timeout: start it with `takt run --detach ...`, then run `takt wait <id>` as a background command, such as Claude Code's `run_in_background`, and you are told when it ends. After you start a job, wait for it only with `takt wait <id>` (or `takt logs <id> --until '<regex>'`): never by reading your harness's output file, searching `takt status` or `takt logs`, `sleep`, or a loop. If you lost the id, `takt status` lists your own jobs first. To wait for a ready line in a running job (a dev server's), use `takt logs <id> --until '<regex>'` (MCP: `logs` with `until`), never a sleep loop: it returns as soon as a line matches, and fails if the job ends first. If Takt says it is restarting, updating or unreachable, wait for it or tell the user; never run the work in your session instead.
 
 ## When you brief a subagent
 
 When you start a subagent that may build, test, browse or render, paste this into its brief as it is, with no sizes and no exceptions:
 
-> Every test run (one file included), build, browser, server, container build and render goes through Takt: `takt run --name "<project>: <what>" -- <command>`. Load the takt skill. Don't pass --here, --machine, --mem or --cores unless the skill says to. Never run them in your shell or over ssh. Wait for a long job with your harness's background command and its notification, never a sleep loop.
+> Every test run (one file included), build, browser, server, container build and render goes through Takt: `takt run --name "<project>: <what>" -- <command>`. Load the takt skill. Don't pass --here, --machine, --mem or --cores unless the skill says to. Never run them in your shell or over ssh. Wait for a job with `takt wait <id>` (`takt run` prints the id first), never by reading the harness's output file, searching `takt status`, or a sleep loop.
