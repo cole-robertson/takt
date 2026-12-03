@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"time"
 
+	"takt.now/takt/internal/gitship"
 	"takt.now/takt/internal/link"
 	"takt.now/takt/internal/power"
 )
@@ -87,6 +88,28 @@ func Calls(name string) map[string]link.Command {
 				return nil, errArgs
 			}
 			return nil, receiveBundle(args[0], in)
+		},
+		// mirror-haves <repo>: the newest snapshots the mirror of repo has,
+		// so the coordinator sends only what is new.
+		"mirror-haves": func(_ context.Context, args []string, _ io.Reader, _ io.Writer) (any, error) {
+			if len(args) != 1 || !gitship.ValidRepoID.MatchString(args[0]) {
+				return nil, errArgs
+			}
+			haves := gitship.Haves(gitship.MirrorDir("", args[0]), 64)
+			if haves == nil {
+				haves = []string{}
+			}
+			return haves, nil
+		},
+		// receive-snapshot <repo> <ref>=<sha>...: fetch the bundle on stdin,
+		// if any, into the mirror of repo, then point each ref at its
+		// commit: refs whose commits the mirror had already aren't in the
+		// bundle.
+		"receive-snapshot": func(_ context.Context, args []string, in io.Reader, _ io.Writer) (any, error) {
+			if len(args) < 2 {
+				return nil, errArgs
+			}
+			return nil, receiveSnapshot(args[0], args[1:], in)
 		},
 		// collect-artifacts <repo> <job> <work-dir> <pattern>...: a gzipped
 		// tar of the matching files.

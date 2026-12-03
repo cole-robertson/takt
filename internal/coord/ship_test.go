@@ -7,11 +7,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"takt.now/takt/internal/gitship"
+	"takt.now/takt/internal/link"
 	"takt.now/takt/internal/model"
 )
 
@@ -26,7 +28,7 @@ type shipFleet struct {
 	commit func(msg string) string // a new commit on the store's main
 }
 
-func newShipFleet(t *testing.T) *shipFleet {
+func newShipFleet(t *testing.T, calls map[string]link.Command) *shipFleet {
 	t.Helper()
 	t.Setenv("GIT_CONFIG_PARAMETERS", "'gc.auto=0' 'maintenance.auto=false'")
 	cache := t.TempDir()
@@ -74,7 +76,10 @@ func newShipFleet(t *testing.T) *shipFleet {
 	}
 	first := f.commit("one")
 	git("update-ref", "refs/takt/snap-1", first)
-	linkWorker(t, c, "w1", false)
+	if calls == nil {
+		calls = testWorkerCalls("w1")
+	}
+	linkWorkerCalls(t, c, "w1", false, calls)
 	return f
 }
 
@@ -96,7 +101,7 @@ func (f *shipFleet) leftovers() []string {
 // disk while it arrives (not /tmp, often memory). One git breaks off part
 // way gives git's error, and the worker discards what it got.
 func TestTheCoordinatorStreamsBundlesToWorkers(t *testing.T) {
-	f := newShipFleet(t)
+	f := newShipFleet(t, nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	orig := shipBundleWriter
@@ -135,5 +140,82 @@ func TestTheCoordinatorStreamsBundlesToWorkers(t *testing.T) {
 	}
 	if f.mirrorRef("refs/takt/snap-1") == "" {
 		t.Fatal("the worker's mirror lacks the snapshot")
+	}
+}
+
+// recordBundles makes the coordinator's bundles go through as before, noting
+// each one's refs and what it left out.
+func recordBundles(t *testing.T) *[][2][]string {
+	t.Helper()
+	var got [][2][]string
+	orig := shipBundleWriter
+	t.Cleanup(func() { shipBundleWriter = orig })
+	shipBundleWriter = func(ctx context.Context, store string, refs, known []string, w io.Writer) error {
+		got = append(got, [2][]string{refs, known})
+		return orig(ctx, store, refs, known, w)
+	}
+	return &got
+}
+
+// A worker gets only what its mirror lacks: a follow-up job's bundle is its
+// new commit on top of what the machine got before, and a snapshot (or a
+// base branch) the mirror has already takes no bundle, only its ref.
+func TestWorkersGetOnlyWhatTheirMirrorLacks(t *testing.T) {
+	f := newShipFleet(t, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	bundles := recordBundles(t)
+	first, _ := gitship.RefCommit(f.store, "refs/takt/snap-1")
+	if err := f.c.shipBundle(ctx, f.m, model.Job{RepoID: f.id, SnapshotRef: "refs/takt/snap-1"}); err != nil {
+		t.Fatalf("first: %v", err)
+	}
+	if len(*bundles) != 1 || len((*bundles)[0][1]) != 0 {
+		t.Fatalf("the first job's bundles: %v", *bundles)
+	}
+	// A follow-up: a new commit, with the first as its base branch.
+	second := f.commit("two")
+	if out, err := exec.Command("git", "-C", f.store, "update-ref", "refs/takt/snap-2", second).CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	if out, err := exec.Command("git", "-C", f.store, "update-ref", "refs/takt/snap-2-base", first).CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	if err := f.c.shipBundle(ctx, f.m, model.Job{RepoID: f.id, SnapshotRef: "refs/takt/snap-2", BaseRef: "refs/takt/snap-2-base"}); err != nil {
+		t.Fatalf("follow-up: %v", err)
+	}
+	if len(*bundles) != 2 || !slices.Equal((*bundles)[1][0], []string{"refs/takt/snap-2"}) || !slices.Contains((*bundles)[1][1], first) {
+		t.Fatalf("the follow-up's bundle: %v", (*bundles)[1:])
+	}
+	if f.mirrorRef("refs/takt/snap-2") != second || f.mirrorRef("refs/takt/snap-2-base") != first {
+		t.Fatal("the worker's mirror lacks the follow-up's refs")
+	}
+	// The same snapshot again (a retry on the machine): no bundle at all.
+	if err := f.c.shipBundle(ctx, f.m, model.Job{RepoID: f.id, SnapshotRef: "refs/takt/snap-2", BaseRef: "refs/takt/snap-2-base"}); err != nil {
+		t.Fatalf("again: %v", err)
+	}
+	if len(*bundles) != 2 {
+		t.Fatalf("a snapshot the mirror had took a bundle: %v", (*bundles)[2:])
+	}
+}
+
+// A worker from before mirror-haves gets the whole history, as it did.
+func TestAnOlderWorkerGetsTheWholeHistory(t *testing.T) {
+	calls := testWorkerCalls("w1")
+	delete(calls, "mirror-haves")
+	delete(calls, "receive-snapshot")
+	f := newShipFleet(t, calls)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	bundles := recordBundles(t)
+	for range 2 {
+		if err := f.c.shipBundle(ctx, f.m, model.Job{RepoID: f.id, SnapshotRef: "refs/takt/snap-1"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(*bundles) != 2 || len((*bundles)[1][1]) != 0 {
+		t.Fatalf("bundles to an older worker: %v", *bundles)
+	}
+	if f.mirrorRef("refs/takt/snap-1") == "" {
+		t.Fatal("the older worker's mirror lacks the snapshot")
 	}
 }

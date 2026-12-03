@@ -663,6 +663,49 @@ func receiveBundle(repoID string, stdin io.Reader) error {
 	return gitship.ReceiveBundle(mirror, tmp.Name())
 }
 
+// receiveSnapshot fetches the git bundle on stdin, when there is one, into
+// the mirror of repoID, then points each ref=sha of refs at its commit: the
+// bundle leaves out the refs whose commits the mirror had already.
+func receiveSnapshot(repoID string, refs []string, stdin io.Reader) error {
+	if !gitship.ValidRepoID.MatchString(repoID) {
+		return fmt.Errorf("bad repo id %q", repoID)
+	}
+	type pair struct{ ref, sha string }
+	var set []pair
+	for _, r := range refs {
+		ref, sha, ok := strings.Cut(r, "=")
+		if !ok || !gitship.ValidSnapRef.MatchString(ref) {
+			return fmt.Errorf("bad snapshot ref %q", r)
+		}
+		set = append(set, pair{ref, sha})
+	}
+	mirror := gitship.MirrorDir("", repoID)
+	if err := os.MkdirAll(filepath.Dir(mirror), 0o755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(mirror), "receive-*.bundle")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	n, err := io.Copy(tmp, stdin)
+	tmp.Close()
+	if err != nil {
+		return err
+	}
+	if n > 0 {
+		if err := gitship.ReceiveBundle(mirror, tmp.Name()); err != nil {
+			return err
+		}
+	}
+	for _, p := range set {
+		if err := gitship.SetRef(mirror, p.ref, p.sha); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // collectArtifacts writes a gzipped tar of the files matching patterns in
 // a job's checkout (or workDir) to out.
 func collectArtifacts(repoID, jobID, workDir string, patterns []string, out io.Writer) error {

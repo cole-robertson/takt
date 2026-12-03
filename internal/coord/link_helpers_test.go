@@ -45,6 +45,12 @@ func serveLink(t *testing.T, c *Coordinator) string {
 // takt setup joins it.
 func linkWorker(t *testing.T, c *Coordinator, name string, own bool) {
 	t.Helper()
+	linkWorkerCalls(t, c, name, own, testWorkerCalls(name))
+}
+
+// linkWorkerCalls is linkWorker with the worker answering calls.
+func linkWorkerCalls(t *testing.T, c *Coordinator, name string, own bool, calls map[string]link.Command) {
+	t.Helper()
 	port := serveLink(t, c)
 	mint := c.tokens.mint
 	if own {
@@ -58,7 +64,7 @@ func linkWorker(t *testing.T, c *Coordinator, name string, own bool) {
 	t.Cleanup(cancel)
 	cfg := link.WorkerConfig{URL: "https://127.0.0.1:" + port, Token: tok, Pin: c.linkPin, Name: name}
 	hello := link.Hello{Machine: name, Version: model.BuildVersion, OS: runtime.GOOS, Arch: runtime.GOARCH}
-	go func() { _ = link.Serve(ctx, cfg, hello, link.Handler(testWorkerCalls(name)), func(string, ...any) {}) }()
+	go func() { _ = link.Serve(ctx, cfg, hello, link.Handler(calls), func(string, ...any) {}) }()
 	for i := 0; i < 2000; i++ {
 		if m, ok, _ := c.store.GetMachine(name); ok && m.Online && c.hub.Connected(name) {
 			return
@@ -119,7 +125,7 @@ func waitFor(t *testing.T, what string, within time.Duration, ok func() bool) {
 // so a test worker answers them without doing anything.
 func testWorkerCalls(name string) map[string]link.Command {
 	jobs := map[string]bool{"probe": true, "start": true, "attach": true, "stop": true, "reap": true,
-		"receive-bundle": true, "collect-artifacts": true}
+		"receive-bundle": true, "collect-artifacts": true, "mirror-haves": true, "receive-snapshot": true}
 	calls := worker.Calls(name)
 	for k := range calls {
 		if !jobs[k] {

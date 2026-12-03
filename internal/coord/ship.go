@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 
 	"takt.now/takt/internal/gitship"
+	"takt.now/takt/internal/link"
 	"takt.now/takt/internal/model"
 )
 
@@ -37,14 +39,60 @@ func (c *Coordinator) shipBundle(ctx context.Context, m model.Machine, j model.J
 	return nil
 }
 
-// shipRepo sends refs of the coordinator's store of repoID to m's mirror.
+// shipRepo sends refs of the coordinator's store of repoID to m's mirror:
+// only the commits the mirror lacks, and no bundle at all when it has them
+// (a follow-up job of a snapshot it ran, a base branch it got before).
 func (c *Coordinator) shipRepo(ctx context.Context, m model.Machine, repoID string, refs []string) error {
-	return c.streamBundle(ctx, repoID, refs, nil, func(bundle io.Reader) error {
-		if err := c.remoteFor(m).ReceiveBundle(ctx, repoID, bundle); err != nil {
-			return fmt.Errorf("unbundle on %s: %w", m.Name, err)
+	r := c.remoteFor(m)
+	haves, err := r.MirrorHaves(ctx, repoID)
+	if err != nil {
+		if link.LinkFailed(err) {
+			return err
 		}
-		return nil
-	})
+		// A worker from before mirror-haves: the whole history, as it
+		// always got.
+		return c.streamBundle(ctx, repoID, refs, nil, func(bundle io.Reader) error {
+			if err := r.ReceiveBundle(ctx, repoID, bundle); err != nil {
+				return fmt.Errorf("unbundle on %s: %w", m.Name, err)
+			}
+			return nil
+		})
+	}
+	store := filepath.Join(c.stateDir, "repos", repoID+".git")
+	var known, need, set []string
+	for _, ref := range refs {
+		sha, err := gitship.RefCommit(store, ref)
+		if err != nil {
+			return err
+		}
+		k, has, err := gitship.BundleBase(store, sha, haves)
+		if err != nil {
+			return err
+		}
+		known = k
+		if !has {
+			need = append(need, ref)
+		}
+		set = append(set, ref+"="+sha)
+	}
+	send := func(known, need []string) error {
+		if len(need) == 0 {
+			return r.ReceiveSnapshot(ctx, repoID, set, http.NoBody)
+		}
+		return c.streamBundle(ctx, repoID, need, known, func(bundle io.Reader) error {
+			return r.ReceiveSnapshot(ctx, repoID, set, bundle)
+		})
+	}
+	err = send(known, need)
+	if err != nil && len(known) > 0 && !link.LinkFailed(err) && ctx.Err() == nil {
+		// The mirror lost what it said it had (its disk tidied away
+		// meanwhile): once more with the whole history.
+		err = send(nil, refs)
+	}
+	if err != nil {
+		return fmt.Errorf("unbundle on %s: %w", m.Name, err)
+	}
+	return nil
 }
 
 // streamBundle hands send a bundle of refs of the store of repoID, minus

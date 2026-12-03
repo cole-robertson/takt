@@ -71,6 +71,20 @@ func (r remote) ReceiveBundle(ctx context.Context, repoID string, bundle io.Read
 	return r.hub.Call(ctx, r.name, []string{"receive-bundle", repoID}, bundle, nil, nil)
 }
 
+// MirrorHaves lists the newest snapshots the worker's mirror of repoID has.
+// A worker from before the call refuses it.
+func (r remote) MirrorHaves(ctx context.Context, repoID string) ([]string, error) {
+	var haves []string
+	err := r.hub.Call(ctx, r.name, []string{"mirror-haves", repoID}, nil, nil, &haves)
+	return haves, err
+}
+
+// ReceiveSnapshot fetches bundle (which may be empty) into the worker's
+// mirror of repoID and points each ref=sha of refs at its commit.
+func (r remote) ReceiveSnapshot(ctx context.Context, repoID string, refs []string, bundle io.Reader) error {
+	return r.hub.Call(ctx, r.name, append([]string{"receive-snapshot", repoID}, refs...), bundle, nil, nil)
+}
+
 // CollectArtifacts returns a gzipped tar of the files matching patterns in
 // job jobID's checkout of repoID on the worker, or in workDir for a job
 // that ran in place.

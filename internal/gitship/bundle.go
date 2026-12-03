@@ -192,13 +192,22 @@ func ReceiveBundle(bareRepo, bundlePath string) error {
 	return runGitEnv(bareRepo, os.Environ(), "fetch", "-q", "--force", bundlePath, "refs/takt/*:refs/takt/*")
 }
 
+// RefCommit is the commit ref names in one of Takt's own repositories.
+func RefCommit(repo, ref string) (string, error) {
+	out, err := outputGitEnv(repo, os.Environ(), "rev-parse", "--verify", ref+"^{commit}")
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(out), nil
+}
+
 // SetRef points ref at sha in a bare repository that has the commit already.
 func SetRef(bareRepo, ref, sha string) error {
 	if !ValidSnapRef.MatchString(ref) || !validSHA.MatchString(sha) {
 		return fmt.Errorf("bad snapshot %s %s", ref, sha)
 	}
 	if err := runGitEnv(bareRepo, os.Environ(), "cat-file", "-e", sha+"^{commit}"); err != nil {
-		return fmt.Errorf("the coordinator doesn't have %s: %w", sha, err)
+		return fmt.Errorf("%s lacks %s: %w", filepath.Base(bareRepo), sha, err)
 	}
 	return runGitEnv(bareRepo, os.Environ(), "update-ref", ref, sha)
 }
