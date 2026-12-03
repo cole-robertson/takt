@@ -101,6 +101,10 @@ func writeResultFile(dir string, res ExecResult) {
 	}
 }
 
+// RunnerGone is the InfraError of a job whose detached runner ended
+// without writing its result: it was stopped, or its machine restarted.
+const RunnerGone = "detached worker exited without result"
+
 // Attach streams output.log starting at byte offset until result.json appears
 // or ctx is cancelled. Returns (res, true) on completion or (zero, false) if ctx was cancelled.
 func Attach(ctx context.Context, jobID string, attempt int, offset int64, out io.Writer) (ExecResult, bool) {
@@ -154,7 +158,7 @@ func Attach(ctx context.Context, jobID string, attempt int, offset int64, out io
 						return res, true
 					}
 				}
-				return ExecResult{ExitCode: 1, InfraError: "detached worker exited without result"}, true
+				return ExecResult{ExitCode: 1, InfraError: RunnerGone}, true
 			}
 		} else {
 			deadSince = time.Time{}

@@ -1355,6 +1355,17 @@ func (c *Coordinator) handleInfraFailure(j model.Job, m model.Machine, reason st
 	dur := now.Sub(j.StartedAt).Seconds()
 	_ = c.store.RecordRun(store.Run{Project: j.Project, Kind: j.Kind, Family: j.Family, Machine: m.Name, DurationSec: dur, PeakMemMB: peakMemMB, Outcome: "infra", At: now})
 
+	// A --here job runs in its person's folder as it is, and what it did
+	// there (files written, containers started, a deploy, a benchmark's
+	// finished attempts) isn't undone: run again from the start under the
+	// same id, it repeated all of it unasked. It ends here, and says why.
+	if j.Here {
+		why := hereNotRerun(m.Name, reason)
+		appendJobLog(j.LogPath, why)
+		c.finishJob(j.ID, model.StateLost, 1, peakMemMB, 0, 0, why, "infra", m)
+		return
+	}
+
 	if j.Retries < 1 {
 		j.TriedMachines = append(j.TriedMachines, m.Name)
 		j.TriedAt = now
