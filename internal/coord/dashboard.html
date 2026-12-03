@@ -1004,12 +1004,34 @@ html.m-dragging, html.m-dragging * { cursor: grabbing !important; }
 }
 .drop-ind.on { display: block; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-.pairs { margin: 0 0 12px; display: grid; gap: 8px; }
-.pair-row { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; justify-content: space-between; padding: 10px 14px; border: 1px solid var(--accent); border-radius: 10px; }
-.pair-code { font-weight: 700; letter-spacing: .08em; }
-.pair-btns { display: flex; gap: 8px; }
-.pair-btns button { font: inherit; padding: 4px 12px; border-radius: 8px; border: 1px solid var(--muted); background: transparent; color: inherit; cursor: pointer; }
-.pair-btns button[data-decision="approve"] { border-color: var(--accent); color: var(--accent-text); }
+/* What needs the person, under the header: machines asking to join, and
+   machines that wait for something only a person can do. Each item leads
+   to its fix. Shown only when there is something. */
+.needs-you {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 0;
+  padding: 10px 0 0;
+  font: 500 13px/1.45 "Inter", sans-serif;
+  color: var(--text);
+}
+.needs-you[hidden] { display: none; }
+.ny-lbl { display: inline-flex; align-items: center; gap: 7px; font-weight: 600; margin-right: 12px; }
+.ny-lbl::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--amber); }
+.ny-item { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.ny-item + .ny-item::before { content: "·"; color: var(--muted); margin: 0 10px 0 2px; }
+a.ny-link { color: inherit; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; cursor: pointer; }
+a.ny-link:hover { text-decoration-color: var(--muted); }
+.ny-code { font: 600 12px/1 "JetBrains Mono", monospace; letter-spacing: .06em; }
+.ny-item .wake-btn[data-decision="approve"] { border-color: var(--text); }
+/* A machine a needs-you item leads to, for a moment. */
+.ny-flash { animation: nyFlash 1.6s ease-out; }
+@keyframes nyFlash { 0%, 40% { box-shadow: 0 0 0 3px var(--amber-soft); background: var(--amber-soft); } 100% { box-shadow: none; } }
+@media (max-width: 640px) {
+  .needs-you { flex-direction: column; align-items: flex-start; }
+  .ny-item + .ny-item::before { display: none; }
+}
 </style>
 </head>
 <body>
@@ -1036,7 +1058,7 @@ html.m-dragging, html.m-dragging * { cursor: grabbing !important; }
     </div>
   </header>
 
-  <div class="pairs" id="pairs" hidden></div>
+  <div class="needs-you" id="needs-you" role="region" aria-label="Needs you" hidden></div>
 
   <div class="summary-line">
     <span id="summary-left">Loading fleet...</span>
@@ -2405,10 +2427,12 @@ function renderCompact(running, machines, nowMs) {
       const ready = m.readiness || [];
       const prog = ready.find(r => r.blocking && r.percent);
       const tip = ready.map(r => `${r.what}: ${r.detail}${r.fix ? ' (' + r.fix + ')' : ''}`).join('\n');
-      stateTag = `<span class="warn-tag" title="${esc(tip)}">${esc(st)}${prog ? ' ' + Math.round(prog.percent) + '%' : ''}</span>`;
+      // A click on it shows what it waits for, and each fix, under the row.
+      stateTag = `<span class="warn-tag" data-fix="${esc(m.name)}" role="button" tabindex="0" aria-expanded="${fixOpen.has(m.name)}" title="${esc(tip)}">${esc(st)}${prog ? ' ' + Math.round(prog.percent) + '%' : ''}</span>`;
     }
     const count = rows.length ? `<strong>${rows.length}</strong> ${rows.length === 1 ? 'job' : 'jobs'}` : (st === 'stopped' ? 'No jobs' : 'Idle');
-    const card = powerCardHTML(m);
+    const fixes = fixOpen.has(m.name) && (m.readiness || []).length ? `<div class="ready-list">${m.readiness.map(renderReadyItem).join('')}</div>` : '';
+    const card = (fixes || '') + powerCardHTML(m);
     const menu = menuHTML(m);
     const usedTag = (machineState(m).paused ? notUsedTag(m) : '') + vmDiskTag(m);
     return `<div class="c-mrow" data-machine="${esc(m.name)}" data-group="${machineGroup(m)}" tabindex="0" aria-label="${esc(machineLabel(m))}: Alt+Up or Alt+Down moves it">
@@ -2763,12 +2787,64 @@ const rectsOf = (els) => new Map([...els].map(el => [el.dataset.machine, el.getB
 
 // Machines asking to join through the installer: approve or deny each,
 // after checking the code matches the one on that machine's screen.
-function renderPairs(pairs) {
-  const el = document.getElementById('pairs');
-  el.hidden = !pairs.length;
-  el.innerHTML = pairs.map(p => `<div class="pair-row"><span><strong>${esc(p.machine)}</strong>${p.from ? ` (${esc(p.from)})` : ''} wants to join, code <code class="pair-code">${esc(p.code)}</code>: approve only if that machine shows the same code</span>` +
-    `<span class="pair-btns"><button type="button" data-pair="${esc(p.code)}" data-decision="approve">Approve</button><button type="button" data-pair="${esc(p.code)}" data-decision="deny">Deny</button></span></div>`).join('');
+// They are the first thing the needs-you line says.
+function pairItem(p) {
+  const who = `${p.machine}${p.from ? ` (${p.from})` : ''}`;
+  return `<span class="ny-item ny-pair" title="${esc(`Approve only if ${p.machine} shows the same code`)}">${esc(who)} asks to join with code <code class="ny-code">${esc(p.code)}</code> `
+    + `<button class="wake-btn" type="button" data-pair="${esc(p.code)}" data-decision="approve">Approve</button> <button class="wake-btn" type="button" data-pair="${esc(p.code)}" data-decision="deny">Deny</button></span>`;
 }
+// needsYou lists what only a person can fix, machine by machine: one that
+// won't wake, one waiting for someone to log in, one whose setup needs a
+// command (Docker that isn't usable, say), a VM that runs out of disk. Each
+// links to the machine, where its fix is.
+function needsYou(machines) {
+  const out = [];
+  machines.forEach(m => {
+    const { st, asleep, off, waitLogin } = machineState(m);
+    const n = machineLabel(m);
+    let say = '';
+    if ((asleep || off) && !m.lid_closed && (m.wake_failures || 0) >= 3) {
+      say = `${n} ${off ? 'is off' : 'is asleep'} and won't wake: ${m.laptop ? 'open its lid or press its power button' : 'press its power button'}`;
+    } else if (waitLogin) {
+      say = m.system_service ? `${n} waits for someone to unlock its disk` : `${n} waits for someone to log in`;
+    } else if (st === 'needs setup') {
+      const r = (m.readiness || []).find(r => r.blocking && r.fix) || {};
+      say = r.what === 'Docker' ? `Docker isn't usable on ${n}` : `${n} needs setup: ${r.what || 'see its card'}`;
+    }
+    if (say) out.push({ name: m.name, say });
+    if (m.online) (m.vm_disks || []).filter(d => vmDiskPct(d) < vmDiskShortPct).forEach(d => out.push({ name: m.name, say: `${d.name} on ${n} is nearly out of disk` }));
+  });
+  return out;
+}
+function renderNeedsYou(st, machines) {
+  const pairs = st.pairs || [];
+  const items = needsYou(machines);
+  const el = document.getElementById('needs-you');
+  el.hidden = !pairs.length && !items.length;
+  setHTML(el, el.hidden ? '' : `<span class="ny-lbl">Needs you</span>` + pairs.map(pairItem).join('')
+    + items.map(it => `<span class="ny-item"><a class="ny-link" href="#" data-goto="${esc(it.name)}" title="Show ${esc(it.name)} and how to fix it">${esc(it.say)}</a></span>`).join(''));
+}
+// A needs-you item shows its machine: the full view's card lists each fix;
+// the compact view opens the row's fixes under it.
+const fixOpen = new Set();
+document.addEventListener('click', (e) => {
+  const a = e.target.closest && e.target.closest('[data-goto], .warn-tag[data-fix]');
+  if (!a) return;
+  e.preventDefault();
+  const name = a.dataset.goto || a.dataset.fix;
+  if (a.dataset.fix && fixOpen.has(name)) fixOpen.delete(name);
+  else fixOpen.add(name);
+  if (lastStatus) render(lastStatus);
+  if (!a.dataset.goto) return;
+  const it = machineItem(name);
+  if (!it) return;
+  it.scrollIntoView({ block: 'center', behavior: reduceMotion ? 'auto' : 'smooth' });
+  it.classList.remove('ny-flash');
+  void it.offsetWidth;
+  it.classList.add('ny-flash');
+  setTimeout(() => it.classList.remove('ny-flash'), 1700);
+}, true);
+
 document.addEventListener('click', async (e) => {
   const b = e.target.closest('button[data-pair]');
   if (!b) return;
@@ -2781,7 +2857,6 @@ document.addEventListener('click', async (e) => {
 
 function render(st) {
   lastStatus = st;
-  renderPairs(st.pairs || []);
   // While a machine is dragged nothing moves under it: the next status
   // after the drop draws everything.
   if (drag && drag.started) return;
@@ -2791,6 +2866,7 @@ function render(st) {
   const machines = orderMachines(st.machines || [], currentOrder(st));
   shownOrder = machines.map(m => m.name);
   const nowMs = Date.now();
+  renderNeedsYou(st, machines);
 
   document.getElementById('summary-left').innerHTML =
     `<strong>${running.length}</strong> running · <strong>${queued.length}</strong> queued`;

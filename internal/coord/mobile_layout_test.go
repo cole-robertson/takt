@@ -281,6 +281,9 @@ func TestDashboardMobileNoHorizontalOverflow(t *testing.T) {
 		var out map[string]any
 		_ = json.Unmarshal(raw, &out)
 		out["events"] = []map[string]any{{"id": "ev1", "machine": "gpu-box", "text": "Windows image download failed: connection reset; it tries again at 14:20", "at": now.Add(-30 * time.Second), "retryable": true}}
+		// Two machines asking to join through the installer.
+		out["pairs"] = []map[string]any{{"code": "K7P-4QX", "machine": "studio-2", "os": "darwin", "from": "192.168.1.40", "at": now.Add(-time.Minute)},
+			{"code": "9TQ-2MD", "machine": "cloud-box", "os": "linux", "at": now.Add(-2 * time.Minute)}}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(out)
 	})
@@ -606,6 +609,22 @@ document.getElementById('f').addEventListener('load', () => {
       await new Promise(r => setTimeout(r, 30));
       dismissOK = asked === '/api/events/ev1/dismiss 1' && !log.querySelector('.ev-row[data-event-id="ev1"]');
     }
+    // What needs the person, under the header: each machine asking to
+    // join with Approve and Deny, then each machine problem as a link to
+    // the machine, where its fix is.
+    const ny = fd.getElementById('needs-you');
+    res.needs = {
+      shown: shown(ny), underHeader: !!ny && ny.previousElementSibling === fd.querySelector('header'),
+      items: ny ? [...ny.querySelectorAll('.ny-item')].map(text) : [],
+      approve: ny ? [...ny.querySelectorAll('button[data-decision="approve"]')].map(b => b.dataset.pair).join(',') : '',
+    };
+    const nyLaptop = ny && [...ny.querySelectorAll('[data-goto]')].find(a => a.dataset.goto === 'laptop');
+    if (nyLaptop) {
+      nyLaptop.dispatchEvent(new fw.MouseEvent('click', { bubbles: true, cancelable: true }));
+      const s = scope('laptop');
+      res.needs.fix = !!s && s.classList.contains('ny-flash')
+        && [...s.querySelectorAll('.ready-item')].some(r => shown(r) && /systemctl enable --now docker/.test(r.textContent));
+    }
     Object.assign(res, { checkOK, copyOK, dismissOK, retryOK });
     const el = document.createElement('pre');
     el.id = 'overflow-result';
@@ -667,14 +686,19 @@ type layoutResult struct {
 	Ctls         struct {
 		GPU, Laptop, Local, Studio, Nuc, Thinkpad, Builder string
 	} `json:"ctls"`
-	TogglesOK    bool     `json:"togglesOK"`
-	CantOK       bool     `json:"cantOK"`
-	PausedOK     bool     `json:"pausedOK"`
-	KeepOK       bool     `json:"keepOK"`
-	PowerOK      bool     `json:"powerOK"`
-	VMOK         bool     `json:"vmOK"`
-	VMDiskOK     bool     `json:"vmDiskOK"`
-	Stats        string   `json:"stats"`
+	TogglesOK bool   `json:"togglesOK"`
+	CantOK    bool   `json:"cantOK"`
+	PausedOK  bool   `json:"pausedOK"`
+	KeepOK    bool   `json:"keepOK"`
+	PowerOK   bool   `json:"powerOK"`
+	VMOK      bool   `json:"vmOK"`
+	VMDiskOK  bool   `json:"vmDiskOK"`
+	Stats     string `json:"stats"`
+	Needs     struct {
+		Shown, UnderHeader, Fix bool
+		Items                   []string
+		Approve                 string
+	} `json:"needs"`
 	StatesOK     bool     `json:"statesOK"`
 	LongHeads    []string `json:"longHeads"`
 	GPURows      int      `json:"gpuRows"`
@@ -807,6 +831,22 @@ func measure(t *testing.T, chromeBin, base, view string, width int, theme string
 	check(m.VMOK, "vps's card doesn't say only that a cloud VM can't be woken by Wake-on-LAN, or offers a fix, Check again or Interactive setup")
 	check(m.StatesOK, "getting ready, needs setup, asleep, offline since or waiting for login isn't shown")
 	check(m.HoverOK, "hovering a segment didn't highlight just its row")
+	// Needs you: the machines asking to join first, then what only a
+	// person can fix, in the machines' order, each leading to its fix.
+	ny := m.Needs
+	check(ny.Shown && ny.UnderHeader, "the needs-you line isn't shown under the header")
+	wantNY := []string{
+		"studio-2 (192.168.1.40) asks to join with code K7P-4QX Approve Deny",
+		"cloud-box asks to join with code 9TQ-2MD Approve Deny",
+		"Docker isn't usable on laptop",
+		"Linux VM on mac-studio is nearly out of disk",
+		"Docker isn't usable on render-node-basement-gpu",
+		"zenbook-windows is asleep and won't wake: open its lid or press its power button",
+		"macbook-air waits for someone to log in",
+	}
+	check(strings.Join(ny.Items, "\n") == strings.Join(wantNY, "\n"), "needs-you items:\n%s\nwant:\n%s", strings.Join(ny.Items, "\n"), strings.Join(wantNY, "\n"))
+	check(ny.Approve == "K7P-4QX,9TQ-2MD", "Approve buttons for %q", ny.Approve)
+	check(ny.Fix, "following laptop's item didn't show laptop with its Docker fix")
 	// The machines with the longest header tags are there, saying them.
 	if len(m.LongHeads) != 3 {
 		t.Fatalf("%s: long header machines %q", at, m.LongHeads)
