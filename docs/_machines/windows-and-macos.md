@@ -27,7 +27,13 @@ takt machine set laptop --linux-vm on      # the Linux VM for containers (on for
 
 ## macOS
 
-A Mac runs the worker and Tart, nothing else. Each macOS job gets a fresh VM, deleted afterwards, so your Mac stays as you left it. A VM that doesn't boot within 5 minutes, or that Tart loses while it boots, is deleted and replaced once by a fresh one, and the job's log says so; only a second one that doesn't come up loses the job. macOS VMs run only from a logged-in session, so on a Mac Takt installs for you and starts at your login; with FileVault the Mac needs a login after a restart. A Mac installed with `--whole-machine` starts at boot instead, and runs Linux container jobs only. Linux container jobs run in one Linux VM that starts on demand and stops after 15 idle minutes. It gets all of the Mac but what macOS keeps (at least 4 GB or a quarter of its memory, and 2 cores): macOS gives a VM memory only as it uses it, so the Mac lends what its jobs use, not the VM's size. When its disk runs short and the Mac has room, Takt grows it by half once no job runs in it, and the event log says so; when the Mac hasn't the room, the dashboard gives the command to run once you've made some. Apple's licence allows two macOS VMs per Mac, and Takt keeps to it.
+A Mac runs the worker and Tart, nothing else. Each macOS job gets a fresh VM, deleted afterwards, so your Mac stays as you left it. Apple's licence allows two macOS VMs per Mac, and Takt keeps to it.
+
+A VM that doesn't boot within 5 minutes is replaced once by a fresh one, and the job's log says so. Only a second failure loses the job.
+
+macOS VMs run only from a logged-in session, so on a Mac Takt installs for you and starts at your login. With FileVault, the Mac needs a login after a restart. A Mac installed with `--whole-machine` starts at boot instead, and runs Linux container jobs only.
+
+Linux container jobs run in one Linux VM that starts on demand and stops after 15 idle minutes. It gets all of the Mac but what macOS keeps (at least 4 GB or a quarter of its memory, and 2 cores): macOS gives a VM memory only as it uses it, so the Mac lends what its jobs use, not the VM's size. When its disk runs short, Takt grows it by half if the Mac has room, and the dashboard says when it hasn't.
 
 ## Windows
 
@@ -44,7 +50,13 @@ windows:
 
 The image is keyed by a hash of the setup, so every checkout with the same setup shares it. See [`takt.yml`](/takt-yml/#windows-jobs).
 
-A Windows PC can join too, with no administrator, and the join line sets it up: Git for Windows, and, after one explained administrator prompt, what its VMs need. It runs Windows jobs natively, faster than a VM boots, and Takt prefers it when it has room. With QEMU and the Windows Hypervisor Platform it also runs Windows VMs, Windows 11 Home included, so jobs never touch your own install. With its Linux VM on, it runs Linux containers via WSL2, in a distro of Takt's own, tested on real hardware; Takt never touches your own distros or your `.wslconfig`. Windows VMs on a Windows machine run under QEMU with the Windows Hypervisor Platform (tested on a Windows 11 Home laptop), started with `-cpu max,-xsave,-svm,-vmx`: QEMU can't read a guest's extended state back from WHPX, so those VMs have no AVX.
+A Windows PC can join too. The join line sets it up: Git for Windows, and, after one explained administrator prompt, what its VMs need. It runs Windows jobs natively, faster than a VM boots, and Takt prefers it when it has room.
+
+| On a Windows machine | Runs in |
+| :--- | :--- |
+| Windows jobs | Natively, as Takt's account, in a Job Object |
+| Windows VMs | QEMU with the Windows Hypervisor Platform, Windows 11 Home included. These VMs have no AVX: QEMU can't read a guest's extended state back from WHPX. |
+| Linux containers | WSL 2, in a distro of Takt's own, once its Linux VM is on. Takt never touches your own distros or your `.wslconfig`. |
 
 For a project whose `takt.yml` declares `windows`, jobs run only in VMs from its image, so a pass means the same thing everywhere. `--feature windows-native` sends one to a Windows machine instead.
 
