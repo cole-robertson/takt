@@ -678,18 +678,35 @@ header {
   background: var(--surface);
   cursor: pointer;
 }
-/* What every machine lacks, said once for the jobs that all wait for it. */
+/* Jobs that all wait for the same room: one quiet line, which machine is
+   how full behind a click. A busy queue is normal: not a warning colour. */
 .q-room {
-  font: 500 10.5px/1.45 "JetBrains Mono", monospace;
-  color: var(--accent-text);
-  padding: 7px 10px;
+  font: 500 12px/1.45 "Inter", sans-serif;
+  color: var(--muted);
+  padding: 6px 10px;
   border-radius: 8px;
-  background: var(--ship-bg);
+  border: 1px solid var(--line);
   overflow-wrap: anywhere;
 }
-.q-room-lbl { font-weight: 700; color: var(--text); }
-.q-room.q-image { background: var(--amber-soft); color: var(--text); }
-.q-room-part { white-space: normal; }
+.q-room-btn {
+  display: flex;
+  width: 100%;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+.q-room-more { color: var(--muted); font-size: 11px; flex: none; }
+.q-room-btn:hover .q-room-more { color: var(--text); }
+.q-room-parts { margin: 6px 0 0; padding: 0; list-style: none; font: 500 11px/1.5 "JetBrains Mono", monospace; display: grid; gap: 2px; }
+.q-room-lbl { font-weight: 600; color: var(--text); }
+.q-room.q-image { background: var(--amber-soft); border-color: transparent; color: var(--text); }
 /* Compact queue: one line per job. */
 .q-item.q-line { padding: 5px 9px 5px 8px; border-left: 4px solid var(--prio-c); border-radius: 7px; }
 .q-line.p0 { --prio-c: var(--prio-0); }
@@ -715,7 +732,7 @@ header {
   text-overflow: ellipsis;
 }
 .q-line-wait, .q-line-main .jsize { flex: none; }
-.q-line-main .q-why { flex: 0 1 auto; min-width: 4em; max-width: 38%; margin-left: auto; }
+.q-line-main .q-why { flex: 0 1 auto; min-width: 4em; max-width: 45%; margin-left: auto; }
 /* Room for the reason on a compact queue line. */
 @media (min-width: 981px) { [data-view="compact"] .board { grid-template-columns: minmax(0, 1fr) 400px; } }
 .log-panel {
@@ -908,12 +925,14 @@ header {
 }
 .jsize { white-space: nowrap; }
 .jrow:focus-visible, .q-line:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.jrow-why, .q-why { color: var(--accent-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.jrow-why { color: var(--accent-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.q-why { color: var(--text); font-family: "Inter", sans-serif; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .jrow-meta .jrow-why, .jrow-meta .q-why { flex: 0 1 auto; max-width: 100%; min-width: 0; }
 /* A queue card is narrow: its reason ellipsizes inside the card, never past it. */
 .q-item .jrow-meta { min-width: 0; max-width: 100%; overflow: hidden; }
 .q-item { min-width: 0; overflow: hidden; }
-.q-item .q-why { display: block; max-width: 100%; }
+/* In the full queue the sentence is a line of its own, whole. */
+.q-item .jrow-meta .q-why { flex: 1 1 100%; display: block; max-width: 100%; white-space: normal; font-size: 12px; }
 /* A job's details, under its row once clicked. */
 .jdetails {
   display: none;
@@ -932,7 +951,7 @@ header {
 .jdetails dt { color: var(--muted); }
 .jdetails dd { margin: 0; color: var(--text); overflow-wrap: anywhere; min-width: 0; }
 .jdetails .jd-cmd code { font: inherit; white-space: pre-wrap; word-break: break-all; }
-.jdetails .jd-why { color: var(--accent-text); }
+.jdetails .jd-why { color: var(--text); }
 .jdetails .jd-dim { color: var(--muted); }
 /* What Interactive mode keeps for the person, hatched at the end of a strip. */
 .keep {
@@ -2106,7 +2125,8 @@ function jobDetails(j, m) {
   add('Command', `<code>${esc(j.command)}</code>`, 'jd-cmd');
   if (j.attached_to) add('Shares', esc(j.reason || `job ${j.attached_to}`), 'jd-why');
   else if (j.state === 'queued') {
-    add('Waits', esc(j.wait_reason || 'waiting'), 'jd-why');
+    // The full reason, a machine to a line.
+    add('Waits', String(j.wait_reason || 'waiting').split(' · ').map(esc).join('<br>'), 'jd-why');
     if (j.requeues && j.reason) add('Requeued', esc(j.reason), 'jd-why');
   }
   add('Asked by', esc([rq.name, rq.session ? `session ${rq.session}` : ''].filter(Boolean).join(', ')));
@@ -2432,23 +2452,19 @@ function renderCompact(running, machines, nowMs) {
   }
 }
 
-// The queue. Jobs that wait for the same room (every machine they could use
-// is full) say it once at the top; each job then says only its own short
-// reason, and its details the full one. In the compact view each job is one
-// line.
-// besidesRoom is what a job waiting for the shared room says about the
-// other machines it could use, which the banner leaves out: "mac-mini:
-// Linux VM has 8 GB memory (needs 14 GB)", so an idle machine that can't
-// take the job doesn't look like one that should.
-function besidesRoom(j, room) {
-  const inRoom = new Set(room.split(' · ').map(p => p.split(':')[0]));
-  // Machines that are away say so on their own card; only the ones up and
-  // still unable to take it need saying here.
-  const away = /: (offline|stopped|asleep|not used|waiting for login|waiting for disk unlock|getting ready)/;
-  const rest = String(j.wait_reason || '').split(' · ').filter(p => p.includes(':') && !inRoom.has(p.split(':')[0]) && !away.test(p));
-  if (!rest.length) return '';
-  return rest[0] + (rest.length > 1 ? ` · ${rest.length - 1} more` : '');
-}
+// The queue. Each job says why it waits in one sentence about the job
+// ("Waits for 6 free cores", "Next on gpu-box"), and its details the full
+// reason, machine by machine. A busy queue is normal, so none of it is red.
+// Jobs that wait for the same room (every machine they could use is full)
+// get one quiet line at the top, with which machine is how full behind a
+// click. In the compact view each job is one line.
+let roomOpen = false;
+document.addEventListener('click', (e) => {
+  const b = e.target.closest && e.target.closest('.q-room-btn');
+  if (!b) return;
+  roomOpen = !roomOpen;
+  if (lastStatus) render(lastStatus);
+});
 // imageNotes says, once per machine, how many queued jobs can run only
 // there because their project has no image (Takt made them --here).
 function imageNotes(queued) {
@@ -2472,8 +2488,10 @@ function renderQueue(queued, nowMs) {
   queued.forEach(j => { if (j.wait_room) byRoom.set(j.wait_room, (byRoom.get(j.wait_room) || 0) + 1); });
   let shared = '';
   byRoom.forEach((n, room) => { if (n >= 2 && (!shared || n > byRoom.get(shared))) shared = room; });
+  const n = shared ? byRoom.get(shared) : 0;
   const sharedHTML = shared
-    ? `<div class="q-room"><span class="q-room-lbl">Waiting for room:</span> ${shared.split(' · ').map(p => `<span class="q-room-part">${esc(p)}</span>`).join(' · ')}</div>`
+    ? `<div class="q-room"><button type="button" class="q-room-btn" aria-expanded="${roomOpen}" title="Which machine is how full">${n} jobs wait for room <span class="q-room-more">${roomOpen ? 'Hide' : 'Show machines'}</span></button>${roomOpen
+      ? `<ul class="q-room-parts">${shared.split(' · ').map(p => `<li>${esc(p)}</li>`).join('')}</ul>` : ''}</div>`
     : '';
   const compact = view === 'compact';
   return imageNotes(queued) + sharedHTML + queued.map(j => {
@@ -2481,9 +2499,8 @@ function renderQueue(queued, nowMs) {
     const cores = (j.needs && j.needs.cores) || 1;
     const mem = (j.needs && j.needs.mem_mb) || 512;
     const waited = j.created_at ? Math.max(0, (nowMs - Date.parse(j.created_at)) / 1000) : 0;
-    const why = j.wait_short || j.wait_reason || 'waiting';
-    const own = shared && j.wait_room === shared ? besidesRoom(j, shared) : why;
-    const whyHTML = own ? `<span class="q-why" title="${esc(j.wait_reason || own)}">${esc(own)}</span>` : '';
+    const why = j.wait_short || j.wait_reason || 'Waits';
+    const whyHTML = `<span class="q-why" title="${esc(j.wait_reason || why)}">${esc(why)}</span>`;
     if (compact) {
       const exp = expandedJobs.has(j.id);
       return `<div class="q-item q-line ${pcls}${exp ? ' expanded' : ''}" data-job-id="${esc(j.id)}" tabindex="0" role="button" aria-expanded="${exp}">
@@ -2500,7 +2517,7 @@ function renderQueue(queued, nowMs) {
     }
     return jobRow(j, {
       m: null, here: !!j.here, cls: 'q-item',
-      meta: `${sizeHTML(cores, mem)}<span>wait ${fmtDur(waited)}</span>${whyHTML}`,
+      meta: `${whyHTML}${sizeHTML(cores, mem)}<span>wait ${fmtDur(waited)}</span>`,
     });
   }).join('');
 }

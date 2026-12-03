@@ -132,7 +132,7 @@ func TestAJobBackForABrokenLinkWaitsForItsMachineToReconnect(t *testing.T) {
 		Reason: "waits for workstation to reconnect (its link failed as the job was starting: workstation: http2: client conn not usable)"}
 	offline := []model.MachineStatus{{Machine: model.Machine{Name: "workstation", Cores: 24, MemTotalMB: 60000}}}
 	w := waitWordsFor(j, offline, nil, "", nil, false, time.Now())
-	if w.short != "waits for workstation to reconnect" || w.why != j.Reason {
+	if w.short != "Waits for workstation to reconnect" || w.why != j.Reason {
 		t.Fatalf("got %+v", w)
 	}
 	online := []model.MachineStatus{{Machine: model.Machine{Name: "workstation", Online: true, Cores: 24, MemTotalMB: 60000}}}

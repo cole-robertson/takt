@@ -490,8 +490,9 @@ document.getElementById('f').addEventListener('load', () => {
       res.menu.thinkpad = menuRows(menuOf('thinkpad')).split(',')[0];
       fd.body.dispatchEvent(click());
     }
-    // The queue: the room every machine lacks said once, each job only
-    // what is its own, in a few words.
+    // The queue: each job's wait in one sentence about the job, in the
+    // text's colour; the jobs that wait for the same room counted on one
+    // quiet line, with which machine is how full behind a click.
     const q = fd.getElementById('q-list');
     const qRow = (id) => q.querySelector('[data-job-id="20261129-033000-' + id + '"]');
     const rooms = [...q.querySelectorAll('.q-room:not(.q-image)')];
@@ -507,7 +508,18 @@ document.getElementById('f').addEventListener('load', () => {
       q1Pills: pills(qRow('q1')),
       items: q.querySelectorAll('.q-item').length, lines: lines.length,
       tallLines: lines.filter(l => l.getBoundingClientRect().height > 30).map(l => text(l)),
+      calm: [...q.querySelectorAll('.q-why')].every(el => fw.getComputedStyle(el).color === fw.getComputedStyle(fd.body).color)
+        && rooms.every(el => { const bg = fw.getComputedStyle(el).backgroundColor; return bg === 'transparent' || bg === 'rgba(0, 0, 0, 0)'; }),
     };
+    const roomBtn = rooms[0] && rooms[0].querySelector('.q-room-btn');
+    if (roomBtn) {
+      const closed = !rooms[0].querySelector('.q-room-parts') && roomBtn.getAttribute('aria-expanded') === 'false';
+      roomBtn.dispatchEvent(new fw.MouseEvent('click', { bubbles: true }));
+      const parts = q.querySelector('.q-room-parts');
+      res.queue.roomParts = closed && parts ? [...parts.children].map(li => li.textContent) : [];
+      q.querySelector('.q-room-btn').dispatchEvent(new fw.MouseEvent('click', { bubbles: true }));
+      res.queue.roomClosed = !q.querySelector('.q-room-parts');
+    }
     // The event log: the failed job with its pill, and the machine event.
     const log = fd.getElementById('log-list');
     const logJob = log.querySelector('.log-row[data-job-id="20261129-033000-done1"]');
@@ -695,6 +707,9 @@ type layoutResult struct {
 		Items         int      `json:"items"`
 		Lines         int      `json:"lines"`
 		TallLines     []string `json:"tallLines"`
+		Calm          bool     `json:"calm"`
+		RoomParts     []string `json:"roomParts"`
+		RoomClosed    bool     `json:"roomClosed"`
 	} `json:"queue"`
 	Log struct {
 		JobPills string `json:"jobPills"`
@@ -841,14 +856,14 @@ func measure(t *testing.T, chromeBin, base, view string, width int, theme string
 	check(m.GPUBPills == "", "a job on gpu-box repeats what its lane says: %q", m.GPUBPills)
 
 	q := m.Queue
-	check(q.Rooms == 1 && strings.HasPrefix(q.RoomText, "Waiting for room: tower: 0 of 4 cores free") && strings.Contains(q.RoomText, "gpu-box: 2 of 12 cores free"),
-		"%d shared lines, %q, want one naming tower and gpu-box", q.Rooms, q.RoomText)
-	// Each says only what the banner leaves out: the machine that is up but
-	// can't take it, never the room again.
-	check(!strings.Contains(q.SharedWhyText, "cores free") && strings.HasPrefix(q.SharedWhyText, "laptop: no Docker daemon"),
-		"a job waiting for the shared room says %q, want only what else stops it", q.SharedWhyText)
-	check(strings.Count(q.Canary, "gpu-box") == 1 && strings.Contains(q.Canary, "gpu-box full") && !strings.Contains(q.Canary, "cores free"),
-		"canary's row %q, want only \"gpu-box full\"", q.Canary)
+	check(q.Rooms == 1 && q.RoomText == "3 jobs wait for room Show machines", "%d shared lines, %q, want one counting the 3 jobs", q.Rooms, q.RoomText)
+	check(len(q.RoomParts) == 2 && strings.HasPrefix(q.RoomParts[0], "tower: 0 of 4 cores free") && strings.HasPrefix(q.RoomParts[1], "gpu-box: 2 of 12 cores free") && q.RoomClosed,
+		"a click on the room line shows %q, want tower's and gpu-box's room, and a second click hides it", q.RoomParts)
+	// Each job says why it waits in a sentence about the job, never in red.
+	check(q.SharedOwnWhy == 3 && q.SharedWhyText == "Waits for 8 free cores", "a job waiting for the shared room says %q", q.SharedWhyText)
+	check(strings.Count(q.Canary, "gpu-box") == 1 && strings.Contains(q.Canary, "Waits for 6 free cores on gpu-box") && !strings.Contains(q.Canary, "cores free ("),
+		"canary's row %q, want \"Waits for 6 free cores on gpu-box\"", q.Canary)
+	check(q.Calm, "a queue reason or the room line is in a warning colour")
 	// Jobs tied to one machine for lack of an image: one note for them all.
 	check(len(q.Images) == 1 && q.Images[0] == "3 jobs can run only on tower: shop and blog have no image. Add a .devcontainer to run them on every machine.",
 		"the no-image note %q", q.Images)

@@ -1747,7 +1747,7 @@ func (c *Coordinator) Status() (model.StatusSummary, error) {
 	for i := range queued {
 		if queued[i].AttachedTo != "" {
 			// It waits for the job it shares, not for room of its own.
-			queued[i].WaitReason, queued[i].WaitShort = queued[i].Reason, "shares "+queued[i].AttachedTo
+			queued[i].WaitReason, queued[i].WaitShort = queued[i].Reason, "Shares the run of job "+queued[i].AttachedTo
 			continue
 		}
 		w := waitWordsFor(queued[i], ms, usageByMachine, held[queued[i].ID], history, draining, now)

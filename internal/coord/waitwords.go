@@ -14,21 +14,21 @@ import (
 // machines it could use lack, when only room holds it and it asked for
 // nothing of its own (room: "workstation: 0 of 24 cores free · gpubox:
 // ...", which the dashboard says once for every job waiting on it); and in
-// a few words for the dashboard's queue line (short: "workstation full ·
-// server full", "needs cuda", "waits for mac-builder").
+// one sentence about the job for the dashboard's queue (short: "Waits for
+// 6 free cores", "Waits for 4 GB of memory on a machine with cuda", "Next
+// on gpubox", "Waits for mac-builder to wake"; see waitsentence.go).
 type waitWords struct {
 	why, room, short string
 }
 
 // waitWordsFor says why queued job j waits. waking is the scheduler's own
-// reason when it holds j for a machine it wakes.
+// reason when it holds j (for a machine it wakes, or keeps for it).
 func waitWordsFor(j model.Job, machines []model.MachineStatus, used map[string]sched.Usage, waking string, history map[string]model.HistoryStats, draining bool, now time.Time) waitWords {
 	if draining {
-		return waitWords{why: "coordinator draining for restart", short: "draining for a restart"}
+		return waitWords{why: "coordinator draining for restart", short: "Waits for the coordinator to restart"}
 	}
 	if waking != "" {
-		short, _, _ := strings.Cut(waking, " (")
-		return waitWords{why: waking, short: short}
+		return waitWords{why: waking, short: heldSentence(waking)}
 	}
 	if j.LinkWait != "" && !slices.ContainsFunc(machines, func(m model.MachineStatus) bool { return m.Name == j.LinkWait && m.Online }) {
 		short := "waits for " + j.LinkWait + " to reconnect"
@@ -36,7 +36,7 @@ func waitWordsFor(j model.Job, machines []model.MachineStatus, used map[string]s
 		if !strings.HasPrefix(why, short) {
 			why = short
 		}
-		return waitWords{why: why, short: short}
+		return waitWords{why: why, short: capFirst(short)}
 	}
 	plain := make([]model.Machine, len(machines))
 	for i, m := range machines {
@@ -73,10 +73,10 @@ func refusalWords(j model.Job, n model.Needs, machines []model.MachineStatus, us
 	// A machine building its Windows image says so first; then a machine
 	// that runs it once one of its settings is on names the command.
 	if why, ok := sched.WindowsVMWait(all, n.Features); ok && why != sched.WindowsVMsOff {
-		return waitWords{why: why, short: withNeeds("waits for a Windows image", " · ")}
+		return waitWords{why: why, short: "Waits for a Windows image"}
 	}
 	if why, ok := settingWait(all, j, n); ok {
-		return waitWords{why: why, short: withNeeds("waits for a setting", " · ")}
+		return waitWords{why: why, short: "Needs " + joinAnd(asked) + ", which a machine setting turns on"}
 	}
 
 	var could, stopped []model.MachineStatus
@@ -102,7 +102,7 @@ func refusalWords(j model.Job, n model.Needs, machines []model.MachineStatus, us
 		}
 		return waitWords{
 			why:   "waits for " + joinOr(names) + " to be used again",
-			short: withNeeds(joinOr(names)+" stopped", " · "),
+			short: "Waits for " + joinOr(names) + " to run jobs again",
 		}
 	}
 	could = append(could, stopped...)
@@ -120,7 +120,7 @@ func refusalWords(j model.Job, n model.Needs, machines []model.MachineStatus, us
 					r := sched.Refuse(m.Machine, used[m.Name], j, n, now)
 					return waitWords{
 						why:   withNeeds("waits for "+label+": "+r.String(), "; "),
-						short: withNeeds("waits for "+label, " · "),
+						short: oneMachineSentence(label, r, n),
 					}
 				}
 			}
@@ -140,12 +140,12 @@ func refusalWords(j model.Job, n model.Needs, machines []model.MachineStatus, us
 			}
 			return waitWords{
 				why:   withNeeds("waits for "+joinOr(wontWake)+": "+why, "; "),
-				short: withNeeds(joinOr(wontWake)+" won't wake", " · "),
+				short: "Waits for " + joinOr(wontWake) + ", which won't wake",
 			}
 		}
-		short := "no machine online"
+		short := "Waits for a machine to come online"
 		if needs != "" {
-			short = needs
+			short = "Waits for a machine with " + joinAnd(asked)
 		}
 		if why, ok := sched.GPUCapWait(all, n.Features); ok {
 			return waitWords{why: why, short: short}
@@ -175,15 +175,9 @@ func refusalWords(j model.Job, n model.Needs, machines []model.MachineStatus, us
 			r.State = "its " + r.State
 		}
 		label := machineLabelFor(could[0].Machine)
-		// The queue line says why too, as for several machines
-		// ("mac-builder full", "mac-builder Linux VM full"), not only whose.
-		short := label + " " + shortState(r)
-		if st := shortState(r); st == "starting" || st == "can't run it" {
-			short = "waits for " + label
-		}
 		return waitWords{
 			why:   withNeeds("waits for "+label+": "+sched.Refusal{State: r.State, Need: r.Need}.String(), "; "),
-			short: withNeeds(short, " · "),
+			short: oneMachineSentence(label, r, n),
 		}
 	}
 
@@ -191,7 +185,7 @@ func refusalWords(j model.Job, n model.Needs, machines []model.MachineStatus, us
 	// (they take it soonest), and what the job needs the first time it
 	// differs. The ones that can't take it as things are come last, in
 	// short ("laptop: stopped since 18:01", without what to do about it).
-	var parts, roomParts, shortParts []string
+	var parts, roomParts []string
 	saidNeed := map[string]bool{}
 	for _, busy := range []bool{true, false} {
 		for i, m := range could {
@@ -210,7 +204,6 @@ func refusalWords(j model.Job, n model.Needs, machines []model.MachineStatus, us
 				saidNeed[r.Need] = true
 			}
 			parts = append(parts, part)
-			shortParts = append(shortParts, label+" "+shortState(r))
 			if r.Busy {
 				roomParts = append(roomParts, label+": "+state)
 			}
@@ -220,10 +213,7 @@ func refusalWords(j model.Job, n model.Needs, machines []model.MachineStatus, us
 	if needs == "" && len(roomParts) > 0 {
 		w.room = strings.Join(roomParts, " · ")
 	}
-	if len(shortParts) > 3 {
-		shortParts = append(shortParts[:3:3], fmt.Sprintf("%d more", len(shortParts)-3))
-	}
-	w.short = withNeeds(strings.Join(shortParts, " · "), " · ")
+	w.short = severalSentence(could, refusals, n, asked)
 	return w
 }
 

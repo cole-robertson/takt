@@ -8,9 +8,9 @@ import (
 	"takt.now/takt/internal/sched"
 )
 
-// The queue line says why a job waits in a few words; the full reason
-// stays for its details.
-func TestWaitShortSaysWhyInAFewWords(t *testing.T) {
+// The queue says why a job waits in one sentence about the job; the full
+// reason, machine by machine, stays for its details.
+func TestWaitShortSaysWhyInOneSentence(t *testing.T) {
 	now := time.Now()
 	ms := []model.MachineStatus{
 		{Machine: model.Machine{Name: "workstation", OS: "linux", Cores: 16, MemTotalMB: 32768, MemAvailMB: 20000, Online: true, Features: []string{"linux"}}},
@@ -22,39 +22,71 @@ func TestWaitShortSaysWhyInAFewWords(t *testing.T) {
 		return waitWordsFor(j, ms, usage, waking, nil, false, now).short
 	}
 	plain := model.Job{ID: "a", Kind: "k", SnapshotRef: "refs/x", Needs: model.Needs{Cores: 4, MemMB: 2048}}
-	if got := short(plain, ""); got != "workstation full · server full" {
+	if got := short(plain, ""); got != "Waits for 4 free cores" {
 		t.Errorf("full fleet: %q", got)
 	}
 	gpu := plain
 	gpu.Needs.Features = []string{"cuda"}
-	if got := short(gpu, ""); got != "needs cuda · server full" {
+	if got := short(gpu, ""); got != "Waits for 4 free cores on server" {
 		t.Errorf("cuda: %q", got)
 	}
 	metal := plain
 	metal.Needs.Features = []string{"metal"}
-	if got := short(metal, ""); got != "needs metal" {
+	if got := short(metal, ""); got != "Waits for a machine with metal" {
 		t.Errorf("metal: %q", got)
 	}
-	// One machine that could run it says why it waits, like several do.
-	vmFull := sched.Refusal{State: "its Linux VM has 0 of 8 GB memory free", Busy: true}
-	if got := shortState(vmFull); got != "Linux VM full" {
-		t.Errorf("Linux VM full: %q", got)
+	// Short of memory on both, and asking for a feature both have.
+	ms[0].Features = append(ms[0].Features, "browser")
+	ms[1].Features = append(ms[1].Features, "browser")
+	usage = map[string]sched.Usage{"workstation": {Cores: 2, MemMB: 30000, Jobs: 1}, "server": {Cores: 2, MemMB: 30000, Jobs: 1}}
+	big := model.Job{ID: "b", Kind: "k", SnapshotRef: "refs/x", Needs: model.Needs{Cores: 2, MemMB: 9216, Features: []string{"browser"}}}
+	if got := short(big, ""); got != "Waits for 9 GB of memory on a machine with browser" {
+		t.Errorf("memory and browser: %q", got)
 	}
-	lowMem := sched.Refusal{State: "34 GB memory free right now", Need: "32 GB plus 2 GB", Busy: true}
-	if got := shortState(lowMem); got != "low on memory" {
-		t.Errorf("live memory short: %q", got)
-	}
+	usage = map[string]sched.Usage{"workstation": {Cores: 16, Jobs: 2}, "server": {Cores: 8, Jobs: 1}}
 	pinned := plain
 	pinned.Needs.Features = []string{"on:builder"}
 	ms[2].Features = append(ms[2].Features, "on:builder")
-	if got := short(pinned, ""); got != "waits for builder" {
+	if got := short(pinned, ""); got != "Waits for builder to come back online" {
 		t.Errorf("pinned to an offline machine: %q", got)
 	}
-	if got := short(plain, "waking builder (no awake machine has room)"); got != "waking builder" {
-		t.Errorf("waking: %q", got)
-	}
 	ms[0].PausedSince, ms[1].PausedSince = now, now
-	if got := short(plain, ""); got != "workstation or server stopped" {
+	if got := short(plain, ""); got != "Waits for workstation or server to run jobs again" {
 		t.Errorf("stopped: %q", got)
+	}
+	// The scheduler's own reasons for holding a job.
+	for why, want := range map[string]string{
+		"waking builder (no awake machine has room)":                                                                                                      "Waits for builder to wake",
+		"next on server (waits for 8 GB and 12 cores to free up there; jobs queued behind it)":                                                            "Next on server",
+		"server is kept free for docs build (P1, needs 8 GB and 12 cores), which waits for room there; it starts elsewhere when another machine has room": "Waits while server is kept for an earlier job",
+		"waits up to 5m for server, which has its image ready: building it on workstation would take longer than the job runs":                            "Waits for server, which has its image ready",
+		"going back to the queue: Takt is stopping it on server":                                                                                          "Going back to the queue",
+	} {
+		if got := short(plain, why); got != want {
+			t.Errorf("held %q: %q, want %q", why, got, want)
+		}
+	}
+	// One machine, each reason it is busy.
+	for _, c := range []struct {
+		r    sched.Refusal
+		want string
+	}{
+		{sched.Refusal{State: "its Linux VM has 0 of 8 GB memory free", Need: "4 GB", Busy: true}, "Waits for 2 GB in mac's Linux VM"},
+		{sched.Refusal{State: "34 GB memory free right now", Need: "32 GB plus 2 GB", Busy: true}, "Waits for 2 GB of memory on mac"},
+		{sched.Refusal{State: "asleep since 14:02; Takt wakes it when work needs it", Busy: true}, "Waits for mac to wake"},
+		{sched.Refusal{State: "has room; starts in a moment", Busy: true}, "Starts on mac in a moment"},
+		{sched.Refusal{State: sched.DiskFullState, Busy: true}, "Waits for disk space on mac"},
+		{sched.Refusal{State: "has 16 GB memory in all", Need: "64 GB"}, "Too big for mac: needs 64 GB"},
+	} {
+		if got := oneMachineSentence("mac", c.r, plain.Needs); got != c.want {
+			t.Errorf("%q: %q, want %q", c.r.State, got, c.want)
+		}
+	}
+	// What a machine lacks, in a word or two, stays for takt status.
+	if got := shortState(sched.Refusal{State: "its Linux VM has 0 of 8 GB memory free", Busy: true}); got != "Linux VM full" {
+		t.Errorf("Linux VM full: %q", got)
+	}
+	if got := shortState(sched.Refusal{State: "34 GB memory free right now", Need: "32 GB plus 2 GB", Busy: true}); got != "low on memory" {
+		t.Errorf("live memory short: %q", got)
 	}
 }
