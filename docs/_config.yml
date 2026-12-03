@@ -82,7 +82,7 @@ jekyll_vitepress:
     full: true
     details: >-
       Start with the overview, installing Takt and your first job. Then: using
-      Takt with coding agents and the hook; adding machines, Windows and macOS
+      Takt with coding agents and its hooks; adding machines, Windows and macOS
       jobs, sleep and wake, and running Takt safely; projects (images, takt.yml,
       secrets); and the CLI, MCP, scheduling, network and privacy, and FAQ
       references.
