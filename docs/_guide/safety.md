@@ -47,6 +47,8 @@ On every OS, jobs run inside hard limits, so they can't take the memory your ses
 
 On Linux a job that reaches its cap is stopped whole, not a process at a time: a `--here` job's scope has `OOMPolicy=kill` (its `memory.oom.group` on systemd older than 253), and the worker kills a container job's container at the first process the kernel kills in it. The job ends as a cap hit and runs again once with more memory.
 
+On Linux, a job Takt stops (`takt cancel`, a timeout, a machine stopped) gets TERM first, so its traps and cleanup run, and KILL only for what is still there 10 seconds later: its scope's `TimeoutStopSec`, `docker stop --time 10` for its containers, and the same for a plain process group. Its log says so as it starts.
+
 ### Containers a `--here` job starts
 
 A `--here` job that runs `docker run` or `docker compose` (a benchmark harness, a script that starts a database) does its work in containers the Docker daemon starts, outside the job's own scope. On Linux, Takt gives such a job a Docker socket of its own (`DOCKER_HOST`), which passes everything on to the machine's Docker and changes only how containers are created:

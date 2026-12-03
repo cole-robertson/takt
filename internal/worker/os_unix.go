@@ -201,6 +201,11 @@ func scopeArgs(req ExecRequest, unit string) []string {
 		"--unit=" + unit,
 		"-p", fmt.Sprintf("CPUWeight=%d", weight),
 	}
+	// Stopping it (takt cancel) sends its processes TERM and kills what
+	// is left StopGrace later, not systemd's 90 seconds.
+	if systemdVersion() >= 247 {
+		args = append(args, "-p", fmt.Sprintf("TimeoutStopSec=%ds", int(StopGrace/time.Second)))
+	}
 	if req.MemMB > 0 {
 		// No swap beyond the cap, as a container job's --memory-swap equal
 		// to --memory: swap here is often zram, RAM by another name, and a
@@ -268,13 +273,14 @@ func Exec(ctx context.Context, req ExecRequest, out io.Writer) (result ExecResul
 	if scoped {
 		prepareJobSlices(req.Interactive)
 		cmd = exec.CommandContext(ctx, "systemd-run", scopeArgs(req, unit)...)
+		cmd.Cancel = func() error { return termThenKill(-cmd.Process.Pid) } // its process group
 	} else {
 		if req.MemMB > 0 && out != nil {
 			fmt.Fprintf(out, "takt: running here as a plain process (no systemd user session on this machine); Takt stops its processes at its %s memory cap\n", formatMemCap(req.MemMB))
 		}
 		argv := append(plainPriorityArgv(req.Interactive), shellArgv(req.Command, req.runAs, req.WorkDir, req.session)...)
 		cmd = exec.CommandContext(ctx, argv[0], argv[1:]...)
-		cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) } // the whole group
+		cmd.Cancel = func() error { return termThenKill(-cmd.Process.Pid) } // the whole group
 	}
 
 	if req.WorkDir != "" && req.runAs == "" { // a person's folder: their shell enters it (here_unix.go)

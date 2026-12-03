@@ -878,8 +878,9 @@ func runInContainer(ctx context.Context, req ExecRequest, repoRoot string, out i
 	go func() {
 		select {
 		case <-ctx.Done():
-			kctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			_, _ = docker(kctx, "kill", id)
+			// TERM first (its init passes it on), KILL after StopGrace.
+			kctx, cancel := context.WithTimeout(context.Background(), StopGrace+30*time.Second)
+			_, _ = docker(kctx, stopArgs(id)...)
 			cancel()
 		case <-runCtx.Done():
 		}
@@ -1210,6 +1211,9 @@ func StopContainers(jobID string, attempt int) {
 		prefix = containerName(jobID, attempt)
 	}
 	if ids, err := docker(ctx, filter...); err == nil && ids != "" {
+		// TERM first, so the job's traps and cleanup run; KILL for what is
+		// left after StopGrace, then remove them.
+		_, _ = docker(ctx, stopArgs(strings.Fields(ids)...)...)
 		_, _ = docker(ctx, append([]string{"rm", "-f", "-v"}, strings.Fields(ids)...)...)
 	}
 	// Networks a --here job made through its Docker endpoint carry its labels too.
@@ -1247,6 +1251,12 @@ func init() {
 			}
 		}
 	}
+}
+
+// stopArgs are docker's arguments to stop containers: TERM, then KILL
+// after StopGrace.
+func stopArgs(ids ...string) []string {
+	return append([]string{"stop", "--time", strconv.Itoa(int(StopGrace / time.Second))}, ids...)
 }
 
 // ListJobContainers returns the sanitized job ids of Takt containers on this machine.

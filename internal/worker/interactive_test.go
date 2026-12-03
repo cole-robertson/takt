@@ -28,7 +28,7 @@ func TestScopeArgsLeaveInteractiveModeToTheJobsSlice(t *testing.T) {
 	req := ExecRequest{JobID: "j", Command: "make test", Cores: 4, MemMB: 2048, Priority: model.PriorityCheck}
 	got := scopeArgs(req, "takt-j-r1")
 	want := []string{"--user", "--scope", "--quiet", "--collect", "--slice=takt-jobs.slice", "--unit=takt-j-r1",
-		"-p", "CPUWeight=400", "-p", "MemoryMax=2048M", "-p", "MemorySwapMax=0", "--", "sh", "-c", "make test"}
+		"-p", "CPUWeight=400", "-p", "TimeoutStopSec=10s", "-p", "MemoryMax=2048M", "-p", "MemorySwapMax=0", "--", "sh", "-c", "make test"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("plain scope %q", got)
 	}
@@ -36,7 +36,7 @@ func TestScopeArgsLeaveInteractiveModeToTheJobsSlice(t *testing.T) {
 	req.Interactive = true
 	got = scopeArgs(req, "takt-j-r1")
 	want = []string{"--user", "--scope", "--quiet", "--collect", "--slice=takt-jobs.slice", "--unit=takt-j-r1",
-		"-p", "CPUWeight=400", "-p", "MemoryMax=2048M", "-p", "MemorySwapMax=0",
+		"-p", "CPUWeight=400", "-p", "TimeoutStopSec=10s", "-p", "MemoryMax=2048M", "-p", "MemorySwapMax=0",
 		"--", "nice", "-n", "19", "sh", "-c", "make test"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("Interactive scope %q", got)
@@ -76,9 +76,9 @@ func TestScopeArgsKeepDollarsForTheShell(t *testing.T) {
 		help    string
 		want    string
 	}{
-		{252, "systemd-run [OPTIONS...]\n", "--unit=takt-j-r1 -p CPUWeight=100 -- sh -c echo ${#x} $1 $$ $HOME"},
-		{257, "     --expand-environment=BOOL    Control expansion\n", "--unit=takt-j-r1 -p CPUWeight=100 --expand-environment=no -- sh -c echo ${#x} $1 $$ $HOME"},
-		{262, "     --expand-environment=BOOL    Control expansion\n", "--unit=takt-j-r1 -p CPUWeight=100 --expand-environment=no -- sh -c echo ${#x} $1 $$ $HOME"},
+		{246, "systemd-run [OPTIONS...]\n", "--unit=takt-j-r1 -p CPUWeight=100 -- sh -c echo ${#x} $1 $$ $HOME"},
+		{257, "     --expand-environment=BOOL    Control expansion\n", "--unit=takt-j-r1 -p CPUWeight=100 -p TimeoutStopSec=10s --expand-environment=no -- sh -c echo ${#x} $1 $$ $HOME"},
+		{262, "     --expand-environment=BOOL    Control expansion\n", "--unit=takt-j-r1 -p CPUWeight=100 -p TimeoutStopSec=10s --expand-environment=no -- sh -c echo ${#x} $1 $$ $HOME"},
 	} {
 		systemdVersion = func() int { return tc.version }
 		systemdrun.Help = func() string { return tc.help }

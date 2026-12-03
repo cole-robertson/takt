@@ -21,7 +21,7 @@ takt wait <id>                 # wait for a job and print how it ended
 takt logs <id>                 # print a job's log
 takt logs <id> -f              # follow it until the job ends; exit with its code
 takt logs <id> --until '<re>'  # wait until a line of its log matches, then print it
-takt cancel <id>               # cancel a job
+takt cancel <id>               # cancel a job: TERM, then KILL 10 s later
 takt status [--json]           # machines, and running and queued jobs
 takt capabilities [--json]     # what jobs can ask for, and where it runs
 ```

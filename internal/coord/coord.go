@@ -1507,6 +1507,7 @@ func (c *Coordinator) cancelLocked(jobID, reason, wasteCause string) error {
 	}
 	if j.Machine != "" && j.AttachedTo == "" { // an attached job runs nothing of its own
 		if m, mok, _ := c.store.GetMachine(j.Machine); mok {
+			appendJobLog(j.LogPath, stoppingLine(reason))
 			go c.stopOnWorker(m, jobID)
 		}
 	}

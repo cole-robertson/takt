@@ -97,7 +97,7 @@ func cgroupHasProcs(dir string) bool {
 }
 
 // stopRuntimeDirProcesses signals the runner and every process of its job
-// tree: SIGTERM first, SIGKILL for whatever is left two seconds later.
+// tree: SIGTERM first, SIGKILL for whatever is left StopGrace later.
 func stopRuntimeDirProcesses(dir string) {
 	targets := runtimeDirTargets(dir)
 	if len(targets.pids) == 0 && len(targets.groups) == 0 {
@@ -120,7 +120,7 @@ func stopRuntimeDirProcesses(dir string) {
 		signalAsOwners(refused, sig)
 	}
 	signalAll(syscall.SIGTERM)
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(StopGrace)
 	for time.Now().Before(deadline) {
 		if !targets.anyAlive() {
 			return
