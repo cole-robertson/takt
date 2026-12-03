@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"takt.now/takt/internal/hook"
+	"takt.now/takt/internal/install"
 )
 
 // fromHookLine is the first line of a job Takt's agent hook moved out of
@@ -30,5 +31,29 @@ func runHook(args []string) {
 		hook.PreTool(os.Stdin, os.Stdout, os.Getenv)
 		return
 	}
-	fmt.Fprintln(os.Stderr, "usage: takt hook pre-tool (Claude Code and Codex run it before each shell command)")
+	if len(args) == 1 && args[0] == "check" {
+		runHookCheck()
+		return
+	}
+	fmt.Fprintln(os.Stderr, "usage: takt hook pre-tool (Claude Code and Codex run it before each shell command) | takt hook check")
+}
+
+// takt hook check says, for each agent here that runs hooks, whether
+// Takt's hook is in place and whether the agent runs it (Codex runs it only
+// once the person trusts it); it exits 1 when one won't.
+func runHookCheck() {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		fatal(err)
+	}
+	lines, ok := install.HookCheck(home)
+	if len(lines) == 0 {
+		fmt.Println("takt: no agent here runs hooks (Claude Code and Codex do)")
+	}
+	for _, l := range lines {
+		fmt.Println("takt: " + l)
+	}
+	if !ok {
+		os.Exit(1)
+	}
 }

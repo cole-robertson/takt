@@ -82,7 +82,13 @@ Takt: this session is at its memory cap (12.5G of 12G, 98% stalled), so everythi
 
 The list leaves out the agent and the hook's own shell. Below the cap, or outside a Takt scope, the hook says nothing.
 
-When a project keeps some commands in the session on purpose, say fast unit tests, it lists them in `takt.yml` under [`local`](/takt-yml/#commands-that-stay-local); the hook leaves exactly those alone. Codex runs a new hook only once someone trusts it: it asks at its next start (or see `/hooks` in Codex). `takt uninstall` takes the hook out again and leaves the agents' other hooks alone.
+When a project keeps some commands in the session on purpose, say fast unit tests, it lists them in `takt.yml` under [`local`](/takt-yml/#commands-that-stay-local); the hook leaves exactly those alone. `takt uninstall` takes the hook out again and leaves the agents' other hooks alone.
+
+### Trusting the hook in Codex
+
+Codex (0.129 and later) runs a hook from `~/.codex/hooks.json` only once you have trusted it, and skips it until then, `codex exec` runs included. Takt doesn't record that trust for you: Codex keeps it as a hash of its own form of the hook, which it doesn't document. So when Takt adds its hook to Codex, or changes it (because `takt` moved), the installer says so in one line. Start `codex` and choose **Trust all and continue** when it says hooks need review, or open `/hooks` and trust `takt hook pre-tool`. A one-off `codex exec --dangerously-bypass-hook-trust` runs hooks without trust, for that run only.
+
+`takt hook check` says, for each agent here that runs hooks, whether Takt's hook is in place and runs, and exits 1 when one won't: for Codex, whether its `config.toml` records trust for Takt's entry, or has it turned off. If Codex says the hook changed, trust it again in `/hooks`.
 
 ## What an agent gets
 

@@ -44,7 +44,7 @@ var codingAgents = []codingAgent{
 	{key: "codex", name: "Codex", skill: ".codex/skills/takt", dirs: []string{".codex"}, bins: []string{"codex"},
 		mcpCLI: "codex", mcpAdd: func(t string) []string { return []string{"mcp", "add", "takt", "--", t, "mcp"} },
 		mcpGet: []string{"mcp", "get", "takt"}, mcpRemove: []string{"mcp", "remove", "takt"},
-		hooks: ".codex/hooks.json"}, // Codex asks the person to trust a new hook before it runs it
+		hooks: ".codex/hooks.json"}, // Codex runs it once the person trusts it (codextrust.go)
 	{key: "cursor", name: "Cursor", skill: ".cursor/skills/takt", dirs: []string{".cursor"}, bins: []string{"cursor", "cursor-agent"},
 		mcpJSON: ".cursor/mcp.json"},
 	// Antigravity's CLI (agy) reads skills from ~/.gemini/config/skills.
@@ -173,26 +173,35 @@ func SetupAgents(home, takt string) (AgentSetup, error) {
 			}
 		}
 		if a.hooks != "" {
-			if err := addAgentHook(home, takt, a, &rec); err != nil {
+			if note, err := addAgentHook(home, takt, a, &rec); err != nil {
 				out.Notes = append(out.Notes, a.name+": couldn't add Takt's hook ("+err.Error()+")")
 			} else {
 				out.Hook = append(out.Hook, a.name)
+				if note != "" {
+					out.Notes = append(out.Notes, note)
+				}
 			}
 		}
 	}
 	return out, saveAgentRecord(home, rec)
 }
 
-// addAgentHook adds Takt's hook to a's settings and records the file.
-func addAgentHook(home, takt string, a codingAgent, rec *agentRecord) error {
+// addAgentHook adds Takt's hook to a's settings and records the file. note
+// is what the person still has to do for the agent to run it ("" for
+// nothing): Codex runs it only once they trust it.
+func addAgentHook(home, takt string, a codingAgent, rec *agentRecord) (note string, err error) {
 	p := filepath.Join(home, a.hooks)
-	if _, err := AddHook(p, takt); err != nil {
-		return err
+	changed, err := AddHook(p, takt)
+	if err != nil {
+		return "", err
 	}
 	if !slices.Contains(rec.Hooks, p) {
 		rec.Hooks = append(rec.Hooks, p)
 	}
-	return nil
+	if a.key == "codex" {
+		note = codexTrustNote(home, changed)
+	}
+	return note, nil
 }
 
 // InstallHooks adds Takt's hook for the named agents (keys, as InstallSkill
@@ -204,11 +213,15 @@ func InstallHooks(home, takt string, agents []string) (written, notes []string) 
 		if a.hooks == "" || !slices.Contains(agents, a.key) || !a.installed(home) {
 			continue
 		}
-		if err := addAgentHook(home, takt, a, &rec); err != nil {
+		note, err := addAgentHook(home, takt, a, &rec)
+		if err != nil {
 			notes = append(notes, a.name+": couldn't add Takt's hook ("+err.Error()+")")
 			continue
 		}
 		written = append(written, filepath.Join(home, a.hooks))
+		if note != "" {
+			notes = append(notes, note)
+		}
 	}
 	if len(written) > 0 {
 		if err := saveAgentRecord(home, rec); err != nil {

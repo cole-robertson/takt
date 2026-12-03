@@ -106,11 +106,13 @@ takt protect --self             # shield the calling agent session from jobs
 takt agent [flags] -- <cmd>     # start an agent session in a protected scope
 takt skill install|print        # install or print the agent skill, and add the agents' hook
 takt hook pre-tool              # the agents' hook: send heavy shell commands to Takt
+takt hook check                 # say whether the agents here run that hook
 takt mcp                        # the MCP server, on stdio
 ```
 
 - **`takt skill install`** writes the skill for `--agents` (`claude`, `codex`, `cursor`, `antigravity`, `agents`, or `all`, the default), and adds [the agents' hook](/agents/#the-hook) to Claude Code's `~/.claude/settings.json` and Codex's `~/.codex/hooks.json` when they are installed. `--no-hook` leaves the hook out.
 - **`takt hook pre-tool`** is what Claude Code and Codex run before each shell command. It reads the hook's JSON on stdin and, when the command starts heavy work in the session, rewrites the command line to run that work as a Takt job in place (`takt run --from-hook ...`), or denies it with the `takt run` line to use where it can't rewrite it. `TAKT_HOOK=deny` in the environment, or `hook: deny` in a project's `takt.yml`, makes it deny instead of rewriting. It always exits 0 and fails open: anything it can't read runs as usual.
+- **`takt hook check`** says, for Claude Code and Codex when they are installed, whether Takt's hook is in their settings and, for Codex, whether Codex has trusted it (it runs a hook only once you have; see [Trusting the hook in Codex](/agents/#trusting-the-hook-in-codex)). It exits 1 when an agent won't run the hook.
 
 ## Files
 

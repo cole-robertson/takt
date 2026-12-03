@@ -239,6 +239,7 @@ Agents:
   takt agent [flags] -- <cmd>  Start an agent session in a protected scope
   takt skill install|print     Install or print the agent skill (and the agents' hook)
   takt hook pre-tool           The agents' hook: send heavy shell commands to Takt
+  takt hook check              Say whether the agents here run that hook (Codex: once trusted)
   takt mcp                     Run the MCP server on stdio
 
 Run takt <command> -h for its flags.`)
