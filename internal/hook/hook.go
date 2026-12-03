@@ -98,8 +98,12 @@ func PreTool(r io.Reader, w io.Writer, getenv func(string) string) {
 			for k, v := range in.ToolInput {
 				updated[k] = v
 			}
-			updated["command"], _ = json.Marshal(line)
-			out = output{hookOutput{HookEventName: "PreToolUse", UpdatedInput: updated, AdditionalContext: warning}}
+			updated["command"], _ = json.Marshal(MovedNotice(f) + line)
+			context := movedContext(f)
+			if warning != "" {
+				context += "\n\n" + warning
+			}
+			out = output{hookOutput{HookEventName: "PreToolUse", UpdatedInput: updated, AdditionalContext: context}}
 			// Codex takes a rewritten command only with allow; Claude Code
 			// gets none, so the rewritten line goes through its usual
 			// permission rules and prompts, as the typed one would have.
@@ -260,6 +264,30 @@ func Rewrite(command string, f *Finding, project string) (string, bool) {
 		return command[:f.Start] + line + command[f.End:], true
 	}
 	return command[:f.RunAt] + takeLine(f, project, true, "command") + command[f.End:], true
+}
+
+// MovedNotice opens a rewritten line: it tells the agent, on stderr and
+// before anything else runs, that its command became a Takt job. The job's
+// own first line can't do that when the command's output goes through a
+// pipe (| tail holds it back until the end), and a job that first builds
+// its project's image prints nothing for minutes: an agent that sees
+// nothing takes it for stuck, stops it and runs it again.
+func MovedNotice(f *Finding) string {
+	what := "this command"
+	if f.GitHook != "" {
+		what = "the " + f.GitHook + " checks"
+	}
+	return "echo " + shellWord("takt: the Takt hook moved "+what+" into a Takt job; its output and exit code come back here when it ends (a first run may take a few minutes to build the project image). Wait for it, do not stop or rerun it: takt status lists it.") + " >&2; "
+}
+
+// movedContext is the same notice for the agent's context, where the
+// harness supports it.
+func movedContext(f *Finding) string {
+	what := "your command"
+	if f.GitHook != "" {
+		what = "the git " + f.GitHook + " hook's checks"
+	}
+	return "Takt: the Takt hook moved " + what + " into a Takt job, which runs on whichever machine has room. Its output and exit code come back as usual when it ends; output piped through tail or head shows nothing until then, and a first run may spend a few minutes building the project's image. It isn't stuck: wait for it, and don't stop it or run it again. `takt status` lists it, and `takt logs <id>` shows its log so far."
 }
 
 // Suggest is the takt run line for f.

@@ -82,6 +82,23 @@ func rewriteHook(t *testing.T, in string, env map[string]string) map[string]any 
 	return res["hookSpecificOutput"]
 }
 
+// movedCommand is the rewritten command without the notice that opens it,
+// failing the test when the notice is missing.
+func movedCommand(t *testing.T, cmd any) any {
+	t.Helper()
+	s, _ := cmd.(string)
+	if !strings.HasPrefix(s, "echo 'takt: the Takt hook moved ") {
+		t.Errorf("no moved notice before the command: %q", s)
+		return cmd
+	}
+	_, rest, ok := strings.Cut(s, " >&2; ")
+	if !ok {
+		t.Errorf("the moved notice doesn't go to stderr: %q", s)
+		return cmd
+	}
+	return rest
+}
+
 func TestPreToolRewritesForClaudeCodeAndCodex(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "webapp")
 	_ = os.MkdirAll(filepath.Join(dir, ".git"), 0o755)
@@ -92,7 +109,7 @@ func TestPreToolRewritesForClaudeCodeAndCodex(t *testing.T) {
 	b, _ := json.Marshal(ev)
 	h := rewriteHook(t, string(b), nil)
 	in, _ := h["updatedInput"].(map[string]any)
-	if in == nil || in["command"] != `takt run --name "webapp: upload_test" --from-hook command -- bin/rails test test/system/upload_test.rb | tail -3` {
+	if in == nil || movedCommand(t, in["command"]) != `takt run --name "webapp: upload_test" --from-hook command -- bin/rails test test/system/upload_test.rb | tail -3` {
 		t.Fatalf("claude: %v", h)
 	}
 	// The whole input, the rest unchanged.
@@ -200,7 +217,7 @@ func TestRewriteGitHooks(t *testing.T) {
 				return
 			}
 			in, _ := h["updatedInput"].(map[string]any)
-			if in == nil || in["command"] != c.want {
+			if in == nil || movedCommand(t, in["command"]) != c.want {
 				t.Errorf("\n got %v\nwant %s", in["command"], c.want)
 			}
 		})
