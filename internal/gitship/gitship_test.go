@@ -264,3 +264,41 @@ func TestAShallowCloneShips(t *testing.T) {
 		t.Fatalf("receive: %v", err)
 	}
 }
+
+// The bundle's git packs with bounded memory: one delta thread and small
+// windows and caches, whatever the person's own config says, since it runs
+// in their agent's session.
+func TestBundlesPackWithBoundedMemory(t *testing.T) {
+	repo := t.TempDir()
+	git := func(args ...string) string {
+		t.Helper()
+		out, err := exec.Command("git", append([]string{"-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	git("init", "-q")
+	git("config", "pack.threads", "0")
+	git("config", "pack.windowMemory", "0")
+	_ = os.WriteFile(filepath.Join(repo, "a.txt"), []byte("one\n"), 0o644)
+	git("add", "a.txt")
+	git("commit", "-qm", "one")
+	sha := git("rev-parse", "HEAD")
+	trace := filepath.Join(t.TempDir(), "trace.json")
+	t.Setenv("GIT_TRACE2_EVENT", trace)
+	t.Setenv("GIT_TRACE2_CONFIG_PARAMS", "pack.threads,pack.windowMemory,core.packedGitLimit")
+	var b strings.Builder
+	if err := WriteBundle(repo, "refs/takt/snap-1", sha, nil, &b); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(b.String(), "# v2 git bundle") {
+		t.Fatalf("not a bundle: %.40q", b.String())
+	}
+	got, _ := os.ReadFile(trace)
+	for _, want := range []string{`"param":"pack.threads","value":"1"`, `"param":"pack.windowMemory","value":"64m"`, `"param":"core.packedGitLimit","value":"128m"`} {
+		if !strings.Contains(strings.ToLower(string(got)), strings.ToLower(want)) {
+			t.Fatalf("git packed without %s", want)
+		}
+	}
+}

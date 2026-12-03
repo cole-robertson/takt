@@ -81,6 +81,23 @@ func BundleBase(repoRoot, sha string, haves []string) (known []string, empty boo
 	return known, strings.TrimSpace(count) == "0", nil
 }
 
+// bundleMemory keeps git's packing small whatever the repository's size or
+// the machine's core count. By default pack-objects searches for deltas on
+// a thread per core, each with a window of unbounded size, and maps up to
+// gigabytes of packs: on a 24-core machine a 3 GB repository's full bundle
+// peaked at 1.4 GB (1.2 GB anonymous) per git, in the agent's session that
+// runs takt run. With these it peaks at 0.24 GB (0.21 GB anonymous) for
+// the same 804 MB bundle, in 52 s instead of 35 s; a bundle of a few new
+// commits, the usual one, takes neither noticeably.
+var bundleMemory = []string{
+	"-c", "pack.threads=1",
+	"-c", "pack.windowMemory=64m",
+	"-c", "pack.deltaCacheSize=16m",
+	"-c", "core.packedGitLimit=128m",
+	"-c", "core.packedGitWindowSize=16m",
+	"-c", "core.deltaBaseCacheLimit=16m",
+}
+
 // WriteBundle streams a bundle of commit sha, named ref, to w as git writes
 // it, leaving out what the known commits reach (BundleBase). The bundle
 // needs a ref, so ref is set in the caller's repository for as long as the
@@ -94,7 +111,7 @@ func WriteBundle(repoRoot, ref, sha string, known []string, w io.Writer) error {
 		return err
 	}
 	defer func() { _ = runGitEnv(repoRoot, os.Environ(), "update-ref", "-d", ref) }()
-	args := append(append(ownRepoArgs(repoRoot), "bundle", "create", "-q", "-", ref), negate(known)...)
+	args := append(append(append(ownRepoArgs(repoRoot), bundleMemory...), "bundle", "create", "-q", "-", ref), negate(known)...)
 	cmd := exec.Command("git", args...)
 	cmd.Stdout = w
 	var stderr bytes.Buffer
