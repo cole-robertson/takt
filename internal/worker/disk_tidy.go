@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -130,10 +131,10 @@ func (e *tidyEnv) checkoutItems(context.Context) []tidyItem {
 // the coordinator sent, which job checkouts are made from. One that took no
 // snapshot and no checkout for mirrorMaxAge goes, with its folder of
 // checkouts: a repository no longer worked on, or a store of its own that
-// a worktree had before worktrees shared their repository's. Never while
-// a checkout of it is left, nor under pressure before its age (rebuilding
-// one ships the repository's whole history again). A bundle left half
-// received by a worker that stopped goes after a day.
+// a worktree had before worktrees shared their repository's. Under
+// pressure one goes sooner, least recently used first like everything
+// else. Never while a checkout of it is left. A bundle left half received
+// by a worker that stopped goes after a day.
 func (e *tidyEnv) mirrorItems(context.Context) []tidyItem {
 	dir := filepath.Join(e.root, "mirrors")
 	entries, _ := os.ReadDir(dir)
@@ -157,16 +158,74 @@ func (e *tidyEnv) mirrorItems(context.Context) []tidyItem {
 			continue
 		}
 		used := gitship.LastUsed(path)
-		if e.now.Sub(used) < mirrorMaxAge {
+		if e.now.Sub(used) < recentlyUsed {
 			continue
 		}
-		out = append(out, tidyItem{what: "the mirror of " + id, kind: tidyMirrors, disk: e.cacheDisk, used: used, expired: true,
+		out = append(out, tidyItem{what: "the mirror of " + id, kind: tidyMirrors, disk: e.cacheDisk, used: used, expired: e.now.Sub(used) > mirrorMaxAge,
 			remove: func(ctx context.Context) error {
 				unlock := lockFile(path + ".lock")
 				defer unlock()
 				_ = os.Remove(checkouts)
 				return removeCache(ctx, path)
 			}})
+	}
+	return out
+}
+
+// legacyDirs are what earlier versions of Takt kept in the cache dir and
+// nothing uses any more: host jobs' cargo target dirs, one per repository
+// (now one per project in cache/<project>), and their prepare markers.
+var legacyDirs = []string{"cargo-target", "prepared"}
+
+// taktDirs are the directories Takt keeps in its cache dir. Anything else
+// there isn't Takt's: a pass leaves it alone and names it.
+var taktDirs = map[string]bool{"cache": true, "worktrees": true, "mirrors": true, "jobs": true, "canary": true,
+	"images": true, "locks": true, "used": true, "registry": true, "pushes": true, "linux-vm": true, "keep-awake": true}
+
+// leftoverItems: canary builds canaryMaxAge after they were fetched (under
+// pressure sooner), and what earlier versions left in the cache dir.
+func (e *tidyEnv) leftoverItems(context.Context) []tidyItem {
+	var out []tidyItem
+	dir := filepath.Join(e.root, "canary")
+	builds, _ := os.ReadDir(dir)
+	for _, b := range builds {
+		info, err := b.Info()
+		if err != nil || b.IsDir() || e.now.Sub(info.ModTime()) < recentlyUsed {
+			continue
+		}
+		path := filepath.Join(dir, b.Name())
+		out = append(out, tidyItem{what: "canary build " + b.Name(), kind: tidyCanaries, disk: e.cacheDisk, used: info.ModTime(),
+			expired: e.now.Sub(info.ModTime()) > canaryMaxAge, bytes: uint64(info.Size()),
+			remove: func(context.Context) error { return os.Remove(path) }})
+	}
+	for _, name := range legacyDirs {
+		path := filepath.Join(e.root, name)
+		info, err := os.Stat(path)
+		if err != nil || !info.IsDir() {
+			continue
+		}
+		out = append(out, tidyItem{what: path, kind: tidyLegacy, disk: e.cacheDisk, used: info.ModTime(), expired: true,
+			remove: func(ctx context.Context) error { return removeCache(ctx, path) }})
+	}
+	return out
+}
+
+// unknownDirs names the directories in the cache dir that aren't Takt's
+// (a project's script may write there), at most a few.
+func unknownDirs(root string) []string {
+	entries, _ := os.ReadDir(root)
+	var out []string
+	n := 0
+	for _, en := range entries {
+		if !en.IsDir() || taktDirs[en.Name()] || slices.Contains(legacyDirs, en.Name()) {
+			continue
+		}
+		if n++; n <= 5 {
+			out = append(out, en.Name())
+		}
+	}
+	if n > 5 {
+		out = append(out, fmt.Sprintf("%d more", n-5))
 	}
 	return out
 }
@@ -278,7 +337,7 @@ func (e *tidyEnv) cacheItems(ctx context.Context) []tidyItem {
 			return nil // can't tell what running jobs mount
 		}
 		for _, c := range ctrs {
-			if c.running() {
+			if c.running() || c.State == "created" { // created: about to run
 				for _, b := range c.Binds {
 					mounted[b] = true
 				}
@@ -324,9 +383,20 @@ func (e *tidyEnv) cacheItems(ctx context.Context) []tidyItem {
 			if inUse(path, mounted) || (!legacy && e.now.Sub(used) < recentlyUsed) {
 				continue
 			}
+			remove := func(ctx context.Context) error { return removeCache(ctx, path) }
+			if en.Name() == cargoTarget {
+				lock := cargoTargetLock(dir)
+				remove = func(ctx context.Context) error {
+					unlock, ok := filelock.TryLock(lock)
+					if !ok {
+						return errInUse // a job holds it
+					}
+					defer unlock()
+					return removeCache(ctx, path)
+				}
+			}
 			out = append(out, tidyItem{what: path, kind: tidyCaches, disk: e.cacheDisk, used: used,
-				expired: legacy || e.now.Sub(used) > projectCacheMaxAge,
-				remove:  func(ctx context.Context) error { return removeCache(ctx, path) }})
+				expired: legacy || e.now.Sub(used) > projectCacheMaxAge, remove: remove})
 		}
 	}
 	if e.docker == nil {
@@ -357,13 +427,17 @@ func (e *tidyEnv) cacheItems(ctx context.Context) []tidyItem {
 	return out
 }
 
-// measure adds up, per disk, what the policy could remove: job checkouts and
-// project caches in the cache dir, Takt's images and volumes, and VM images
-// no longer needed. The registry, mirrors and a needed VM image stay
-// whatever the policy does, so they don't count against maxTaktPercent.
+// measure adds up, per disk, what the policy could remove: job checkouts,
+// mirrors, project caches, canary builds and what earlier versions left in
+// the cache dir, Takt's images and volumes, and VM images no longer needed.
+// The registry and a needed VM image stay whatever the policy does, and
+// what isn't Takt's isn't its to remove, so neither counts against
+// maxTaktPercent.
 func (e *tidyEnv) measure(ctx context.Context) {
 	if e.cacheDisk != nil {
-		e.cacheDisk.takt += dirBytes(filepath.Join(e.root, "cache")) + dirBytes(filepath.Join(e.root, "worktrees"))
+		for _, dir := range append([]string{"cache", "worktrees", "mirrors", "canary"}, legacyDirs...) {
+			e.cacheDisk.takt += dirBytes(filepath.Join(e.root, dir))
+		}
 	}
 	if e.docker != nil && e.dockerDisk != nil {
 		e.dockerDisk.takt += e.docker.TaktBytes(ctx)
@@ -386,45 +460,84 @@ func tidyDisks(ctx context.Context, log io.Writer, measure bool) tidyReport {
 	}
 	unlock := lockFile(filepath.Join(root, ".evict.lock"))
 	defer unlock()
-	rep := runTidy(ctx, newTidyEnv(ctx, root, measure).steps(), log)
+	e := newTidyEnv(ctx, root, measure)
+	rep := runTidy(ctx, e.steps(), log)
+	for _, d := range e.disks() {
+		if note := shortNote(d); note != "" {
+			rep.Short = append(rep.Short, note)
+		}
+	}
+	rep.Unknown = unknownDirs(root)
 	rep.merge(tidyElsewhere(ctx, log))
 	return rep
 }
 
+// disks are the disks the pass looked at, each once.
+func (e *tidyEnv) disks() []*tidyDisk {
+	var out []*tidyDisk
+	for _, d := range []*tidyDisk{e.cacheDisk, e.dockerDisk, e.vmDisk} {
+		if d != nil && !slices.Contains(out, d) {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
 // keepDisksTidy runs a pass every DiskTidyEvery, the first a few minutes
-// after the worker starts.
+// after the worker starts, and one at once whenever a look every
+// diskCheckEvery finds a disk short of free space. Only the hourly pass
+// measures Takt's share (a walk of the whole cache dir): a short disk is
+// under pressure whatever the share.
 func keepDisksTidy(ctx context.Context) {
-	wait := 5 * time.Minute
+	last := time.Now().Add(diskCheckEvery - DiskTidyEvery) // the first pass a few minutes in
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(wait):
+		case <-time.After(diskCheckEvery):
 		}
-		wait = DiskTidyEvery
+		hourly := time.Since(last) >= DiskTidyEvery
+		if !hourly && !disksShort(ctx, keepFreePercent) {
+			continue
+		}
+		if hourly {
+			last = time.Now()
+		}
 		pctx, cancel := context.WithTimeout(ctx, 50*time.Minute)
-		rep := tidyDisks(pctx, os.Stderr, true)
+		rep := tidyDisks(pctx, os.Stderr, hourly)
 		cancel()
 		reportTidy(ctx, tidyMachineName(), rep)
 	}
 }
 
+// disksShort says whether a disk jobs write to (the cache dir's, Docker's)
+// has less than pct percent free.
+func disksShort(ctx context.Context, pct uint64) bool {
+	if free, size, _, ok := statDisk(cacheRoot()); ok && free*100 < size*pct {
+		return true
+	}
+	free, size, ok := dockerDiskSpace(ctx)
+	return ok && free*100 < size*pct
+}
+
 // tidyBeforeJob runs a pass before a job builds or starts when a disk it
-// writes to has less than keepFreePercent free.
-func tidyBeforeJob(out io.Writer) {
+// writes to has less than keepFreePercent free. With less than
+// minFreePercent free after it, it says why the job can't start here, so
+// the job goes back to the queue rather than filling the disk.
+func tidyBeforeJob(out io.Writer) string {
 	root := cacheRoot()
 	_ = os.MkdirAll(root, 0o755)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	short := false
-	if free, size, _, ok := statDisk(root); ok && free*100 < size*keepFreePercent {
-		short = true
-	}
-	if !short && !dockerDiskShort(ctx) {
-		return
+	if !disksShort(ctx, keepFreePercent) {
+		return ""
 	}
 	rep := tidyDisks(ctx, out, false)
 	reportTidy(ctx, tidyMachineName(), rep)
+	if !disksShort(ctx, minFreePercent) {
+		return ""
+	}
+	return fmt.Sprintf("this machine's disk has less than %d%% free after Takt removed what it could (%s)", minFreePercent, strings.Join(rep.Short, ", "))
 }
 
 // runTidyDiskCLI is `takt worker tidy-disk [--vm]`: one pass, then what it

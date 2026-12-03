@@ -36,6 +36,11 @@ import (
 // free (its cache directory's and Docker's), and the registry's too.
 const KeepFreePercent = 15
 
+// MinFreePercent: a worker whose disk has less than this free even after
+// Takt removed what it could takes no new jobs until it has more, since a
+// job filling the disk would take the machine down with it.
+const MinFreePercent = 5
+
 // env is what the defaults read: the OS, the environment and the home
 // directory. Tests give their own.
 type env struct {

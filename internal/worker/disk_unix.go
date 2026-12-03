@@ -226,7 +226,7 @@ func (dockerCLI) Volumes(ctx context.Context) ([]dVolume, error) {
 }
 
 func (dockerCLI) PruneBuildCache(ctx context.Context, olderThan time.Duration) error {
-	_, err := docker(ctx, "builder", "prune", "-af", "--filter", fmt.Sprintf("until=%dh", int(olderThan.Hours())))
+	_, err := docker(ctx, "builder", "prune", "-af", "--filter", "until="+olderThan.String())
 	return err
 }
 
@@ -254,13 +254,13 @@ func (dockerCLI) TaktBytes(ctx context.Context) uint64 {
 }
 
 // taktDockerBytes reads `docker system df -v`: what the policy could free
-// in Docker. That is the space only Takt's images take (each project's
-// newest stays, and layers shared with other images aren't freed), and
-// Takt's volumes. The build cache is everyone's, so it doesn't count.
+// in Docker. That is the space only Takt's images take (layers shared with
+// other images aren't freed), and Takt's volumes. The build cache is
+// everyone's, so it doesn't count.
 func taktDockerBytes(df string) uint64 {
 	var raw struct {
 		Images []struct {
-			Repository, Tag, UniqueSize, CreatedAt string
+			Repository, Tag, UniqueSize string
 		}
 		Volumes []struct {
 			Name, Labels, Size string
@@ -270,23 +270,8 @@ func taktDockerBytes(df string) uint64 {
 		return 0
 	}
 	b := func(s string) uint64 { return uint64(parseDockerSize(s)) << 20 }
-	newest := map[string]int{} // a project's repo: its newest image
-	at := func(s string) time.Time {
-		t, _ := time.Parse("2006-01-02 15:04:05 -0700 MST", s)
-		return t
-	}
-	for i, im := range raw.Images {
-		if strings.HasPrefix(im.Repository, "takt/") {
-			if j, ok := newest[im.Repository]; !ok || at(im.CreatedAt).After(at(raw.Images[j].CreatedAt)) {
-				newest[im.Repository] = i
-			}
-		}
-	}
 	var total uint64
-	for i, im := range raw.Images {
-		if j, ok := newest[im.Repository]; ok && j == i {
-			continue
-		}
+	for _, im := range raw.Images {
 		if isTaktImageRef(im.Repository + ":" + im.Tag) {
 			total += b(im.UniqueSize)
 		}
@@ -356,44 +341,47 @@ func isTaktVolume(v dVolume) bool {
 
 // --- The steps --------------------------------------------------------------
 
+// steps lists every kind of thing a pass may remove. The pass goes through
+// all their items together, least recently used first, so their order
+// here doesn't matter.
 func (e *tidyEnv) steps() []tidyStep {
-	var steps []tidyStep
-	if e.docker != nil && e.ownedVM {
-		// In a VM Takt owns, the build cache is Takt's too, and the most
-		// expendable: it goes first, by the rules, not as a last resort.
-		steps = append(steps, tidyStep{"build cache", e.vmBuildCacheItems})
-	}
+	steps := []tidyStep{{"checkouts", e.checkoutItems}, {"mirrors", e.mirrorItems},
+		{"cargo targets", e.cargoTrimItems}, {"caches", e.cacheItems}, {"leftovers", e.leftoverItems}}
 	if e.docker != nil {
 		steps = append(steps,
 			tidyStep{"images", e.imageItems},
 			tidyStep{"containers", e.containerItems},
-			tidyStep{"volumes", e.orphanVolumeItems})
+			tidyStep{"volumes", e.orphanVolumeItems},
+			tidyStep{"build cache", e.buildCacheItems})
 	}
 	if e.docker != nil && e.ownedVM {
 		steps = append(steps, tidyStep{"other images", e.vmOtherImageItems}, tidyStep{"other volumes", e.vmOtherVolumeItems})
 	}
-	steps = append(steps, tidyStep{"checkouts", e.checkoutItems}, tidyStep{"mirrors", e.mirrorItems},
-		tidyStep{"cargo targets", e.cargoTrimItems}, tidyStep{"caches", e.cacheItems})
 	if e.vmImages != nil {
 		steps = append(steps, tidyStep{"VM images", func(ctx context.Context) []tidyItem { return e.vmImages(e, ctx) }})
-	}
-	if e.docker != nil && !e.ownedVM {
-		steps = append(steps, tidyStep{"build cache", e.buildCacheItems}) // the last resort
 	}
 	return steps
 }
 
-// vmBuildCacheItems: in a VM Takt owns, build cache unused for
-// buildCacheMaxAge goes on every pass, and under pressure what no build
-// used for recentlyUsed goes too.
-func (e *tidyEnv) vmBuildCacheItems(context.Context) []tidyItem {
-	prune := func(age time.Duration) func(context.Context) error {
-		return func(ctx context.Context) error { return e.docker.PruneBuildCache(ctx, age) }
+// buildCacheItems: Docker's build cache, pruned by age under pressure, one
+// item per pressureAges step. On a machine it is shared with every build
+// there, not only Takt's (BuildKit's docker driver keeps one cache per
+// daemon, and a builder of Takt's own would need the docker-container
+// driver, whose --load copies every image into Docker once more), so it
+// goes only when the disk is short of free space. In a VM Takt owns it is
+// all Takt's: what no build used for buildCacheMaxAge goes on every pass.
+func (e *tidyEnv) buildCacheItems(context.Context) []tidyItem {
+	kind, what := tidyBuildCache, "Docker's shared build cache"
+	if e.ownedVM {
+		kind, what = tidyVMBuildCache, "build cache"
 	}
-	return []tidyItem{
-		{what: "build cache unused for 7 days", kind: tidyVMBuildCache, disk: e.dockerDisk, expired: true, remove: prune(buildCacheMaxAge)},
-		{what: "build cache unused for 3 hours", kind: tidyVMBuildCache, disk: e.dockerDisk, used: e.now.Add(-recentlyUsed), remove: prune(recentlyUsed)},
+	var out []tidyItem
+	for _, age := range pressureAges {
+		out = append(out, tidyItem{what: what + " unused for " + fmtAge(age), kind: kind, disk: e.dockerDisk, used: e.now.Add(-age),
+			expired: e.ownedVM && age >= buildCacheMaxAge, shared: !e.ownedVM,
+			remove: func(ctx context.Context) error { return e.docker.PruneBuildCache(ctx, age) }})
 	}
+	return out
 }
 
 // vmOtherImageItems: in a VM Takt owns, the images no job made by name
@@ -472,22 +460,27 @@ func (e *tidyEnv) vmOtherVolumeItems(ctx context.Context) []tidyItem {
 	return out
 }
 
-// buildCacheItems: Docker's build cache is shared with every build on the
-// machine, not only Takt's, and BuildKit's docker driver keeps one cache
-// per daemon (a builder of Takt's own would need the docker-container
-// driver, whose --load copies every image into Docker once more). So it
-// goes only as a last resort, on a nearly full disk after all of Takt's own
-// steps, and only what a week hasn't used.
-func (e *tidyEnv) buildCacheItems(context.Context) []tidyItem {
-	return []tidyItem{{what: "Docker's shared build cache unused for 7 days", kind: tidyBuildCache, disk: e.dockerDisk, lastResort: true,
-		remove: func(ctx context.Context) error { return e.docker.PruneBuildCache(ctx, buildCacheMaxAge) }}}
+// fmtAge writes one of pressureAges for the log: "7 days", "1 hour".
+func fmtAge(d time.Duration) string {
+	n, unit := int(d.Minutes()), "minute"
+	switch {
+	case d >= 24*time.Hour:
+		n, unit = int(d.Hours()/24), "day"
+	case d >= time.Hour:
+		n, unit = int(d.Hours()), "hour"
+	}
+	if n != 1 {
+		unit += "s"
+	}
+	return fmt.Sprintf("%d %s", n, unit)
 }
 
-// imageItems: Takt's images that no running job uses and none used
-// lately. Each project keeps its newest image; the others go after
-// imageMaxAge unused, or sooner under pressure. A job user's image goes
-// with its base, or after imageMaxAge unused. Names a registry pull or push
-// left behind always go. Images that aren't Takt's are never touched.
+// imageItems: Takt's images that no job's container uses and none used
+// lately. Each project keeps its newest image until the disk is under
+// pressure; the others go after imageMaxAge unused, or sooner under
+// pressure. A job user's image goes with its base, or after imageMaxAge
+// unused. Names a registry pull or push left behind always go. Images that
+// aren't Takt's are never touched.
 func (e *tidyEnv) imageItems(ctx context.Context) []tidyItem {
 	imgs, err := e.docker.Images(ctx)
 	if err != nil {
@@ -555,10 +548,10 @@ func planImages(imgs []dImage, ctrs []dContainer, now time.Time, marker func(id 
 			}
 		}
 		for i, t := range ts {
-			if i == newest || protected(t.im) {
+			if protected(t.im) {
 				continue
 			}
-			expired := now.Sub(usedAt(t.im)) > imageMaxAge
+			expired := i != newest && now.Sub(usedAt(t.im)) > imageMaxAge
 			if expired {
 				going[t.im.ID], going[lowerName(t.ref)] = true, true
 			}
@@ -1003,23 +996,37 @@ func tidyElsewhere(ctx context.Context, log io.Writer) tidyReport {
 	return rep
 }
 
-// dockerDiskShort says whether Docker's disk has less than keepFreePercent free.
-func dockerDiskShort(ctx context.Context) bool {
-	free, size, ok := dockerDiskSpace(ctx)
-	return ok && free*100 < size*keepFreePercent
-}
-
 // dockerDiskSpace is the free and total bytes of Docker's disk, on Linux.
 func dockerDiskSpace(ctx context.Context) (free, size uint64, ok bool) {
 	if runtime.GOOS != "linux" {
 		return 0, 0, false
 	}
-	dir, err := docker(ctx, "info", "--format", "{{.DockerRootDir}}")
-	if err != nil {
+	dir := dockerRootDir(ctx)
+	if dir == "" {
 		return 0, 0, false
 	}
-	free, size, _, ok = statDisk(strings.TrimSpace(dir))
+	free, size, _, ok = statDisk(dir)
 	return free, size, ok
+}
+
+var dockerRoot struct {
+	sync.Mutex
+	dir string
+	at  time.Time
+}
+
+// dockerRootDir is where Docker keeps its data, asked at most every few
+// minutes (the probe reads its disk); "" when Docker doesn't answer.
+func dockerRootDir(ctx context.Context) string {
+	dockerRoot.Lock()
+	defer dockerRoot.Unlock()
+	if time.Since(dockerRoot.at) > diskCheckEvery {
+		dockerRoot.dir, dockerRoot.at = "", time.Now()
+		if dir, err := docker(ctx, "info", "--format", "{{.DockerRootDir}}"); err == nil {
+			dockerRoot.dir = strings.TrimSpace(dir)
+		}
+	}
+	return dockerRoot.dir
 }
 
 // tidyInLinuxVM runs the VM's pass and reads what it freed.

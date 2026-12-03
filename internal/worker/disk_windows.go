@@ -27,7 +27,7 @@ func newTidyEnv(_ context.Context, root string, measure bool) *tidyEnv {
 }
 
 func (e *tidyEnv) steps() []tidyStep {
-	return []tidyStep{{"checkouts", e.checkoutItems}, {"mirrors", e.mirrorItems}, {"caches", e.cacheItems}}
+	return []tidyStep{{"checkouts", e.checkoutItems}, {"mirrors", e.mirrorItems}, {"caches", e.cacheItems}, {"leftovers", e.leftoverItems}}
 }
 
 // statDisk is the free and total bytes of the disk path is on, and that
@@ -73,7 +73,5 @@ func tidyElsewhere(ctx context.Context, log io.Writer) tidyReport {
 	out, err := wslTidy(ctx)
 	return readVMTidy(out, err, log)
 }
-
-func dockerDiskShort(context.Context) bool { return false }
 
 func dockerDiskSpace(context.Context) (free, size uint64, ok bool) { return 0, 0, false }

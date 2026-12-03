@@ -286,7 +286,9 @@ func runMacJob(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 	if !macVMReady() {
 		return ExecResult{ExitCode: 1, InfraError: "macOS VMs aren't ready on this Mac yet"}
 	}
-	tidyBeforeJob(out) // a VM clone needs room
+	if why := tidyBeforeJob(out); why != "" { // a VM clone needs room
+		return ExecResult{ExitCode: 1, InfraError: why}
+	}
 	root, workDir, _, err := checkoutJob("", req, req.RemoteGitURL, false, out)
 	if err != nil {
 		return ExecResult{ExitCode: 1, InfraError: "git checkout: " + err.Error()}

@@ -474,11 +474,6 @@ func cacheMounts(ctx context.Context, repoRoot, repoID, image, home string, env 
 	return mounts, release
 }
 
-// cargoTarget is a project's one cargo target dir. It was one per image,
-// and every Dockerfile change left another of tens of GB behind; cargo
-// itself rebuilds what a new toolchain changes.
-const cargoTarget = "cargo-target"
-
 // prepareCargoTarget makes the project's cargo target dir ready for a job
 // in image: a project that still has only per-image dirs gets its newest
 // one (the disk policy removes the rest), and when the image changed, every
@@ -765,7 +760,9 @@ func runInContainer(ctx context.Context, req ExecRequest, repoRoot string, out i
 		}
 	}
 
-	tidyBeforeJob(out) // before a build or a pull fills the disk further
+	if why := tidyBeforeJob(out); why != "" { // before a build or a pull fills the disk further
+		return ExecResult{ExitCode: 1, InfraError: why}
+	}
 	image, err := ensureImage(ctx, repoRoot, project, &c, registryFor(req), out)
 	if err != nil {
 		if ctx.Err() != nil {

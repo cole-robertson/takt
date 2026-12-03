@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -54,9 +55,6 @@ import (
 // before it mounts the dir until its container is gone (prepareCargoTarget),
 // and a pass trims only when it can take the lock exclusively and no
 // container that is running, or created to run, mounts the dir.
-
-// cargoTargetLock is the lock of the cargo target dir in a project's cache dir.
-func cargoTargetLock(cacheDir string) string { return filepath.Join(cacheDir, cargoTargetLockName) }
 
 // cargoTargetCap is how much one cargo target dir may take on a disk of
 // diskSize bytes (0 when unknown).
@@ -345,9 +343,11 @@ func cargoBytes(path string) uint64 {
 // it fits in limit, never one used since keepAfter, and says how much it
 // freed and how many it removed. The caller holds the dir's lock.
 func trimCargoTarget(ctx context.Context, target string, limit uint64, keepAfter time.Time) (freed uint64, removed int, err error) {
-	total := cargoBytes(target)
-	if total <= limit {
-		return 0, 0, nil
+	total := uint64(math.MaxUint64) // a limit of 0: whatever it takes
+	if limit > 0 {
+		if total = cargoBytes(target); total <= limit {
+			return 0, 0, nil
+		}
 	}
 	var units []*cargoUnit
 	for _, p := range cargoProfiles(target) {
@@ -414,7 +414,9 @@ func trimCargoTarget(ctx context.Context, target string, limit uint64, keepAfter
 }
 
 // cargoTrimItems: each project's cargo target dir, trimmed to
-// cargoTargetCap on every pass whatever the free space. One unused for
+// cargoTargetCap on every pass whatever the free space. Under pressure its
+// build artifacts go by age too, one item per pressureAges step, in the
+// pass's least-recently-used order with everything else. One unused for
 // projectCacheMaxAge is left to cacheItems, which removes it whole.
 func (e *tidyEnv) cargoTrimItems(context.Context) []tidyItem {
 	var size uint64
@@ -431,29 +433,47 @@ func (e *tidyEnv) cargoTrimItems(context.Context) []tidyItem {
 		if !p.IsDir() || err != nil || !info.IsDir() || e.now.Sub(info.ModTime()) > projectCacheMaxAge {
 			continue
 		}
-		out = append(out, tidyItem{what: target, kind: tidyCargo, disk: e.cacheDisk, used: info.ModTime(), expired: true,
-			trim: func(ctx context.Context) (uint64, string, error) {
-				unlock, ok := filelock.TryLock(cargoTargetLock(dir))
-				if !ok {
-					return 0, "", nil // a job uses it
-				}
-				defer unlock()
-				if e.mountedByJob(ctx, target) {
-					return 0, "", nil
-				}
-				freed, n, err := trimCargoTarget(ctx, target, limit, e.now.Add(-recentlyUsed))
-				if n == 0 {
-					return freed, "", err
-				}
-				what := "build artifacts"
-				if n == 1 {
-					what = "build artifact"
-				}
-				return freed, fmt.Sprintf("trimmed %s from %s: %d least recently used %s (to keep it under %s)",
-					formatGB(freed), target, n, what, formatGB(limit)), err
-			}})
+		out = append(out, tidyItem{what: target + " (to its cap)", kind: tidyCargo, disk: e.cacheDisk, used: info.ModTime(), expired: true,
+			trim: e.cargoTrim(dir, limit, recentlyUsed, "to keep it under "+formatGB(limit))})
+		for _, age := range pressureAges {
+			out = append(out, tidyItem{what: target + " (build artifacts unused for " + fmtAge(age) + ")", kind: tidyCargo, disk: e.cacheDisk, used: e.now.Add(-age),
+				trim: e.cargoTrim(dir, 0, age, "unused for "+fmtAge(age)+", to free space on "+diskName(e.cacheDisk))})
+		}
 	}
 	return out
+}
+
+func diskName(d *tidyDisk) string {
+	if d == nil {
+		return "its disk"
+	}
+	return d.name
+}
+
+// cargoTrim trims the cargo target dir in a project's cache dir to limit,
+// removing no build artifact used within keep; why ends its log line.
+// Never while a job uses the dir.
+func (e *tidyEnv) cargoTrim(dir string, limit uint64, keep time.Duration, why string) func(context.Context) (uint64, string, error) {
+	target := filepath.Join(dir, cargoTarget)
+	return func(ctx context.Context) (uint64, string, error) {
+		unlock, ok := filelock.TryLock(cargoTargetLock(dir))
+		if !ok {
+			return 0, "", errInUse
+		}
+		defer unlock()
+		if e.mountedByJob(ctx, target) {
+			return 0, "", errInUse
+		}
+		freed, n, err := trimCargoTarget(ctx, target, limit, e.now.Add(-keep))
+		if n == 0 {
+			return freed, "", err
+		}
+		what := "build artifacts"
+		if n == 1 {
+			what = "build artifact"
+		}
+		return freed, fmt.Sprintf("trimmed %s from %s: %d least recently used %s (%s)", formatGB(freed), target, n, what, why), err
+	}
 }
 
 // mountedByJob says whether a container that runs, or was created to run,

@@ -50,18 +50,19 @@ func TestAVMTaktOwnsTidiesItsWholeDocker(t *testing.T) {
 		return f.removed
 	}
 
-	// With room: the week-old build cache, the untagged image, the
-	// anonymous volume and the volume past its age, and nothing else.
+	// With room: the volume past its age, the week-old build cache, the
+	// untagged image and the anonymous volume, least recently used first,
+	// and nothing else.
 	got := run(50)
-	want := []string{"build cache 168h0m0s", "image sha256:dangling", "volume notes", "volume " + strings.Repeat("ab", 32)}
+	want := []string{"volume notes", "build cache 168h0m0s", "image sha256:dangling", "volume " + strings.Repeat("ab", 32)}
 	if !slices.Equal(got, want) {
 		t.Fatalf("with room: removed %v, want %v", got, want)
 	}
-	// Short of 15%: the build cache down to the last 3 hours' first, then
-	// the oldest pulled images, until back within budget (3 + 3 + 1 GB
-	// here, from a pruneFreer that frees 3 GB a prune).
+	// Short of 15%: the build cache by age, in step with images and
+	// volumes, until back within budget (9 + 3 + 3 GB here, from a
+	// pruneFreer that frees 3 GB a prune).
 	got = run(9)
-	if len(got) < 2 || got[0] != "build cache 168h0m0s" || got[1] != "build cache 3h0m0s" {
+	if !slices.Contains(got, "build cache 168h0m0s") || !slices.Contains(got, "build cache 24h0m0s") || slices.Contains(got, "build cache 6h0m0s") {
 		t.Fatalf("short: removed %v", got)
 	}
 	for _, kept := range []string{"image postgres:16", "image redis:7", "volume pgdata"} {
@@ -70,7 +71,7 @@ func TestAVMTaktOwnsTidiesItsWholeDocker(t *testing.T) {
 		}
 	}
 
-	// On a host, Docker's build cache stays everyone's: only the last resort.
+	// On a host, Docker's build cache stays everyone's, and other images and volumes aren't Takt's.
 	e := &tidyEnv{now: now, root: t.TempDir(), docker: f}
 	for _, st := range e.steps() {
 		if st.name == "other images" || st.name == "other volumes" {

@@ -2,55 +2,60 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"takt.now/takt/internal/paths"
 )
 
 // Takt's disk policy. Everything Takt keeps on a worker (job checkouts,
-// project images, containers and volumes, per-project caches, VM images)
-// can be rebuilt, and nothing else would ever remove it, so the
-// worker tidies it itself: every hour, and before a job when its disks are
-// short of space.
+// repository mirrors, project images, containers and volumes, per-project
+// caches, VM images) can be rebuilt, and nothing else would ever remove it,
+// so the worker tidies it itself: every hour, every few minutes while a disk
+// is short of space, and before a job when it is.
 //
-// Each pass goes through the steps below, most expendable first. Anything
-// past its age rule, and anything orphaned, goes on every pass whatever the
-// free space. When a disk is under pressure (less than keepFreePercent of
-// it free, or Takt's own files over maxTaktPercent of it), the pass also
-// evicts what is still within its age, least recently used first, and
-// stops as soon as the disk is back within budget. Nothing a running job
-// uses, nothing used in the last recentlyUsed, and nothing that isn't
-// Takt's is ever touched, with one exception: Docker's build cache, which
-// Takt's builds share with everyone else's on the machine. Only when a disk
-// is nearly full (lastResortFreePercent) after all of Takt's own steps does
-// the pass prune build cache unused for buildCacheMaxAge, and the event
-// says so.
+// One rule: anything past its age rule, and anything orphaned, goes on
+// every pass whatever the free space. When a disk is under pressure (less
+// than keepFreePercent of it free, or Takt's own files over maxTaktPercent
+// of it), everything else of Takt's goes too, least recently used first
+// whatever its kind, until the disk is back within budget. Nothing a
+// running job uses and nothing used in the last recentlyUsed is ever
+// touched, under pressure or not, and nothing that isn't Takt's, with one
+// exception: Docker's build cache, which Takt's builds share with
+// everyone else's on the machine, goes by the same order when the disk is
+// short of free space (not merely over Takt's share, which it isn't part
+// of), and the event says so. Directories in the cache dir that aren't
+// Takt's stay, and the event names them.
 
 // The rules, in one place.
 const (
-	// maxTaktPercent: what the policy may remove (project caches, Takt's
-	// images and volumes, VM images no longer needed) may take at most this
-	// much of a disk before older ones go. What it can't remove (the
-	// registry, mirrors, checkouts, a needed VM image) doesn't count, so a
-	// small disk never loses every cache trying to get under it.
+	// maxTaktPercent: what the policy may remove (project caches, checkouts,
+	// mirrors, Takt's images and volumes, VM images no longer needed) may
+	// take at most this much of a disk before the least recently used go.
+	// What it can't remove (the registry, a needed VM image) doesn't count.
 	maxTaktPercent = 25
-	// lastResortFreePercent: with less than this free after Takt's own
-	// steps, the pass prunes Docker's shared build cache too.
-	lastResortFreePercent = 5
+	// minFreePercent: with less than this free after a pass, the worker
+	// takes no new job until it has more (the scheduler places none here
+	// either), since a job filling the disk would take the machine down.
+	minFreePercent = paths.MinFreePercent
 	// DiskTidyEvery is how often the worker tidies on its own (and the
 	// coordinator collects its registry's garbage).
 	DiskTidyEvery = time.Hour
-	// buildCacheMaxAge: the last resort prunes Docker build cache unused
-	// this long, never newer.
+	// diskCheckEvery: between passes, the worker looks this often whether a
+	// disk is short of space, and tidies at once when one is.
+	diskCheckEvery = 5 * time.Minute
+	// buildCacheMaxAge: in a VM Takt owns, build cache unused this long goes.
 	buildCacheMaxAge = 7 * 24 * time.Hour
 	// imageMaxAge: a Takt image unused this long goes, except each
-	// project's newest, which stays until a newer one replaces it.
+	// project's newest, which stays until a newer one replaces it or the
+	// disk is under pressure.
 	imageMaxAge = 7 * 24 * time.Hour
 	// projectCacheMaxAge: a project's build and package caches (directories
 	// in the cache dir, and the volumes its image declares) unused this long go.
@@ -64,6 +69,10 @@ const (
 	// cargoTargetLockName is the lock file beside a project's cargo target
 	// dir: jobs hold it shared, a trim exclusively.
 	cargoTargetLockName = ".cargo-target.lock"
+	// cargoTarget is a project's one cargo target dir, in its cache dir. It
+	// was one per image, and every Dockerfile change left another of tens
+	// of GB behind; cargo itself rebuilds what a new toolchain changes.
+	cargoTarget = "cargo-target"
 	// vmImageMaxAge: a VM image this machine's settings no longer need
 	// (an old Tart image, the Windows image once Windows VMs are off) goes
 	// after this long unused. Images the settings need always stay.
@@ -72,23 +81,35 @@ const (
 	// (its artifacts went back as it ended).
 	checkoutMaxAge = 24 * time.Hour
 	// mirrorMaxAge: a repository's mirror that took no snapshot and no
-	// checkout this long goes (only by age: rebuilding one ships the
-	// repository's whole history again).
+	// checkout this long goes (rebuilding one ships the repository's whole
+	// history again, so only pressure takes one sooner).
 	mirrorMaxAge = 14 * 24 * time.Hour
 	// jobRecordMaxAge: an attempt's runtime directory (its log and result,
 	// which a coordinator restarted meanwhile reads) goes this long after
 	// the job ended.
 	jobRecordMaxAge = 7 * 24 * time.Hour
+	// canaryMaxAge: a staged build a canary job fetched goes this long after.
+	canaryMaxAge = 7 * 24 * time.Hour
 	// orphanGrace: a stopped Takt container, or one created but never
 	// started, is an orphan after this long (a job starting has one briefly).
 	orphanGrace = time.Hour
 	// recentlyUsed protects anything used this recently, even under
-	// pressure: a job that is starting may be about to use it.
-	recentlyUsed = 3 * time.Hour
+	// pressure: a job that is starting may be about to use it. What a
+	// running job uses is protected by its mounts and locks, however old.
+	recentlyUsed = 10 * time.Minute
 	// reportFreedOver: a pass that frees more than this tells the
 	// coordinator, which shows it in the dashboard's event log.
 	reportFreedOver = 5 << 30
+	// reportShortEvery: a disk Takt can't get back within budget is
+	// reported at most this often.
+	reportShortEvery = 6 * time.Hour
 )
+
+// pressureAges: what is pruned by age rather than item by item (Docker's
+// build cache, a cargo target dir's build artifacts) goes under pressure in
+// these steps, each placed in the pass's least-recently-used order by its
+// age, so it goes after older things of other kinds and before newer ones.
+var pressureAges = []time.Duration{7 * 24 * time.Hour, 24 * time.Hour, 6 * time.Hour, time.Hour, recentlyUsed}
 
 // keepFreePercent is how much of each disk Takt writes to stays free; tests
 // change it.
@@ -96,7 +117,7 @@ var keepFreePercent = uint64(paths.KeepFreePercent)
 
 // What a pass freed, by kind, in the order the event names them.
 const (
-	tidyBuildCache = "build cache"
+	tidyBuildCache = "Docker's shared build cache"
 	// tidyVMBuildCache is the build cache in a VM Takt owns: all Takt's,
 	// so it goes by the rules like any of Takt's own things.
 	tidyVMBuildCache = "build caches"
@@ -107,9 +128,11 @@ const (
 	tidyVMImages     = "VM images"
 	tidyCheckouts    = "job checkouts"
 	tidyMirrors      = "repository mirrors"
+	tidyCanaries     = "canary builds"
+	tidyLegacy       = "files from earlier versions of Takt"
 )
 
-var tidyKinds = []string{tidyBuildCache, tidyVMBuildCache, tidyCheckouts, tidyMirrors, tidyImages, tidyOrphans, tidyCargo, tidyCaches, tidyVMImages}
+var tidyKinds = []string{tidyCheckouts, tidyMirrors, tidyImages, tidyOrphans, tidyCargo, tidyCaches, tidyVMImages, tidyVMBuildCache, tidyCanaries, tidyLegacy, tidyBuildCache}
 
 // tidyDisk is one disk Takt writes to: its free space and size, and how
 // much of it Takt's own files take (0 when not measured).
@@ -149,19 +172,32 @@ type tidyItem struct {
 	disk    *tidyDisk // the disk removing it frees
 	used    time.Time // its last use: under pressure the oldest go first
 	expired bool      // past its age rule, or orphaned: it goes on every pass
-	// lastResort: it goes only when its disk has less than
-	// lastResortFreePercent free (it isn't only Takt's).
-	lastResort bool
-	bytes      uint64 // its size when known, else 0
-	remove     func(context.Context) error
+	// shared: it isn't only Takt's (Docker's build cache), so it goes only
+	// when its disk is short of free space, not for Takt's share.
+	shared bool
+	bytes  uint64 // its size when known, else 0
+	remove func(context.Context) error
 	// trim, when set, takes the place of remove: it removes part of the
-	// item on every pass, and says what it freed and the line for the log
-	// ("" when it had nothing to do).
+	// item, and says what it freed and the line for the log ("" when it
+	// had nothing to do). It runs in a pass's first round only.
 	trim func(context.Context) (freed uint64, line string, err error)
 }
 
-// tidyStep lists a step's items when the pass reaches it, so it sees what
-// the steps before it removed.
+// errInUse: an item's remove found a job using it, and left it.
+var errInUse = errors.New("in use")
+
+// due says whether the item goes now.
+func (it tidyItem) due() bool {
+	if it.expired {
+		return true
+	}
+	if it.shared {
+		return it.disk.short()
+	}
+	return it.disk.over()
+}
+
+// tidyStep lists a kind's items.
 type tidyStep struct {
 	name string
 	list func(context.Context) []tidyItem
@@ -170,6 +206,15 @@ type tidyStep struct {
 // tidyReport is what a pass freed, by kind.
 type tidyReport struct {
 	Freed map[string]uint64 `json:"freed"`
+	// Pressure: the pass removed something still within its age, to bring
+	// a disk back within budget.
+	Pressure bool `json:"pressure,omitempty"`
+	// Short says which disks are still short of free space after the pass:
+	// "the cache disk has 3% free".
+	Short []string `json:"short,omitempty"`
+	// Unknown names the directories in the cache dir that aren't Takt's,
+	// which the pass leaves alone.
+	Unknown []string `json:"unknown,omitempty"`
 	// DiskFree and DiskSize are Docker's disk after the pass, which a VM's
 	// pass reports to its host (takt worker tidy-disk --vm).
 	DiskFree uint64 `json:"disk_free,omitempty"`
@@ -195,14 +240,19 @@ func (r *tidyReport) merge(o tidyReport) {
 	for k, n := range o.Freed {
 		r.add(k, n)
 	}
+	r.Pressure = r.Pressure || o.Pressure
+	r.Short = append(r.Short, o.Short...)
+	r.Unknown = append(r.Unknown, o.Unknown...)
 }
 
 // message is the event's text: "freed 38 GB on flow: old images and
-// project caches", and the last resort when it ran.
+// project caches", or, when the disk was under pressure, "freed 38 GB on
+// flow to make room: job checkouts and Docker's shared build cache"; then
+// any disk still short, and what in the cache dir isn't Takt's.
 func (r tidyReport) message(machine string) string {
 	var kinds []string
 	for _, k := range tidyKinds {
-		if r.Freed[k] > 0 && k != tidyBuildCache {
+		if r.Freed[k] > 0 {
 			kinds = append(kinds, k)
 		}
 	}
@@ -215,102 +265,165 @@ func (r tidyReport) message(machine string) string {
 		what = strings.Join(kinds[:len(kinds)-1], ", ") + " and " + kinds[len(kinds)-1]
 	}
 	gb := (r.total() + 1<<29) >> 30
-	msg := fmt.Sprintf("freed %d GB on %s: ", gb, machine)
-	if what != "" {
-		msg += "old " + what
+	msg := fmt.Sprintf("freed %d GB on %s", gb, machine)
+	switch {
+	case what != "" && r.Pressure:
+		msg += " to make room: " + what
+	case what != "":
+		msg += ": old " + what
 	}
-	if r.prunedShared() {
-		if what != "" {
-			msg += "; "
-		}
-		msg += "pruned Docker's shared build cache older than 7 days"
+	if len(r.Short) > 0 {
+		msg += "; " + strings.Join(r.Short, ", ")
+	}
+	if len(r.Unknown) > 0 {
+		msg += "; not Takt's, left alone in its cache dir: " + strings.Join(r.Unknown, ", ")
 	}
 	return msg
 }
 
-// prunedShared says whether the last resort pruned Docker's build cache.
-func (r tidyReport) prunedShared() bool {
-	_, ran := r.Freed[tidyBuildCache]
-	return ran
-}
+// maxTidyRounds: a pass lists again while a disk is still under pressure
+// and its last round removed something (a mirror can go only once its
+// checkouts have), at most this many times.
+const maxTidyRounds = 3
 
-// runTidy runs the steps in order. Expired items always go; the others go
-// only while their disk is under pressure, least recently used first, so
-// the pass stops evicting once the disk is back within budget.
+// runTidy lists every step's items and goes through them all least
+// recently used first, whatever their kind. Expired items always go; the
+// others only while their disk is under pressure, so the pass stops
+// evicting once the disk is back within budget.
 func runTidy(ctx context.Context, steps []tidyStep, log io.Writer) tidyReport {
 	var rep tidyReport
-	for _, st := range steps {
-		items := st.list(ctx)
+	tried := map[string]bool{} // each item at most once a pass
+	for round := 0; round < maxTidyRounds; round++ {
+		var items []tidyItem
+		for _, st := range steps {
+			for _, it := range st.list(ctx) {
+				if (it.trim != nil && round > 0) || tried[it.what] {
+					continue
+				}
+				items = append(items, it)
+			}
+		}
 		sort.SliceStable(items, func(i, j int) bool { return items[i].used.Before(items[j].used) })
+		removed := false
 		for _, it := range items {
 			if ctx.Err() != nil {
 				return rep
 			}
-			if it.trim != nil {
-				freed, line, err := it.trim(ctx)
-				if err != nil {
-					fmt.Fprintf(log, "takt: could not trim %s: %s\n", it.what, lastLines(err.Error(), 1))
-				}
-				if line != "" {
-					fmt.Fprintf(log, "takt: %s\n", line)
-				}
-				if it.disk != nil {
-					it.disk.refresh()
-					it.disk.takt -= min(freed, it.disk.takt)
-				}
-				if freed > 0 {
-					rep.add(it.kind, freed)
-				}
+			if it.disk.refresh(); !it.due() {
 				continue
 			}
-			if it.lastResort {
-				if it.disk.refresh(); !it.disk.below(lastResortFreePercent) {
-					continue
-				}
-			} else if !it.expired && !it.disk.over() {
-				continue
-			}
-			it.disk.refresh()
+			tried[it.what] = true
 			var before uint64
 			if it.disk != nil {
 				before = it.disk.free
 			}
-			if err := it.remove(ctx); err != nil {
-				fmt.Fprintf(log, "takt: could not remove %s: %s\n", it.what, lastLines(err.Error(), 1))
+			freed, line := it.bytes, ""
+			var err error
+			if it.trim != nil {
+				freed, line, err = it.trim(ctx)
+			} else {
+				err = it.remove(ctx)
+			}
+			if errors.Is(err, errInUse) {
 				continue
 			}
+			if err != nil {
+				if it.trim == nil {
+					fmt.Fprintf(log, "takt: could not remove %s: %s\n", it.what, lastLines(err.Error(), 1))
+					continue
+				}
+				fmt.Fprintf(log, "takt: could not trim %s: %s\n", it.what, lastLines(err.Error(), 1))
+			}
 			it.disk.refresh()
-			freed := it.bytes
-			if it.disk != nil && it.disk.free > before && it.disk.free-before > freed {
+			if it.trim == nil && it.disk != nil && it.disk.free > before && it.disk.free-before > freed {
 				freed = it.disk.free - before
 			}
 			if it.disk != nil {
 				it.disk.takt -= min(freed, it.disk.takt)
 			}
+			if it.trim != nil && line == "" && freed == 0 {
+				continue // nothing to trim
+			}
+			removed = true
 			rep.add(it.kind, freed)
+			if !it.expired {
+				rep.Pressure = true
+			}
 			why := "unused for long"
-			if it.lastResort {
-				why = fmt.Sprintf("less than %d%% of %s free", lastResortFreePercent, it.disk.name)
-			} else if !it.expired {
+			if !it.expired {
 				why = "to free space on " + it.disk.name
 			}
-			if it.used.IsZero() {
+			switch {
+			case it.trim != nil:
+				if line != "" {
+					fmt.Fprintf(log, "takt: %s\n", line)
+				}
+			case it.used.IsZero():
 				fmt.Fprintf(log, "takt: removed %s (%s)\n", it.what, why)
-			} else {
+			default:
 				fmt.Fprintf(log, "takt: removed %s (last used %s, %s)\n", it.what, it.used.Format("Jan 2 15:04"), why)
 			}
+		}
+		if !removed || !anyOver(items) {
+			break
 		}
 	}
 	return rep
 }
 
-// reportTidy tells the coordinator when a pass freed a lot.
+// anyOver says whether any of the items' disks is still under pressure.
+func anyOver(items []tidyItem) bool {
+	for _, it := range items {
+		if it.disk.over() {
+			return true
+		}
+	}
+	return false
+}
+
+// shortNote says how short d is: "the cache disk has 3% free", or "" when
+// it has keepFreePercent free.
+func shortNote(d *tidyDisk) string {
+	if d.refresh(); !d.short() {
+		return ""
+	}
+	return fmt.Sprintf("%s has %d%% free", d.name, d.free*100/d.size)
+}
+
+// reportTidy tells the coordinator when a pass freed a lot, and, at most
+// every reportShortEvery, when a disk is still short after one.
 func reportTidy(ctx context.Context, machine string, rep tidyReport) {
-	// Pruning the build cache everyone shares is always worth a line.
-	if (rep.total() <= reportFreedOver && !rep.prunedShared()) || ReportEvent == nil {
+	if ReportEvent == nil {
 		return
 	}
+	short := len(rep.Short) > 0 && time.Since(lastShortReport.Load()) > reportShortEvery
+	if rep.total() <= reportFreedOver && !short {
+		return
+	}
+	if len(rep.Short) > 0 {
+		lastShortReport.Store(time.Now())
+	}
 	_ = ReportEvent(ctx, "disk", rep.message(machine))
+}
+
+// lastShortReport is when a pass last reported a disk still short.
+var lastShortReport atomicTime
+
+type atomicTime struct {
+	mu sync.Mutex
+	t  time.Time
+}
+
+func (a *atomicTime) Load() time.Time {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.t
+}
+
+func (a *atomicTime) Store(t time.Time) {
+	a.mu.Lock()
+	a.t = t
+	a.mu.Unlock()
 }
 
 // markUsed records that a job used something now, in a marker file: Docker
@@ -352,3 +465,6 @@ func tidyMachineName() string {
 	h, _ := os.Hostname()
 	return strings.Split(h, ".")[0]
 }
+
+// cargoTargetLock is the lock of the cargo target dir in a project's cache dir.
+func cargoTargetLock(cacheDir string) string { return filepath.Join(cacheDir, cargoTargetLockName) }

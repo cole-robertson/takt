@@ -63,7 +63,7 @@ func TestJobCheckoutsGoOnceTheJobEndedAndAged(t *testing.T) {
 	old, oldRecord := checkout("20261120-100000-aaaaaaaa", 10*day, false)
 	yesterday, yesterdayRecord := checkout("20261129-100000-bbbbbbbb", 30*time.Hour, false)
 	ended, _ := checkout("20261130-100000-cccccccc", 5*time.Hour, false)
-	justEnded, _ := checkout("20261130-140000-dddddddd", time.Hour, false)
+	justEnded, _ := checkout("20261130-140000-dddddddd", 5*time.Minute, false)
 	running, runningRecord := checkout("20261128-100000-eeeeeeee", 2*day, true)
 	// A checkout with no record (a Windows VM's host copies it into the VM).
 	loose := filepath.Join(root, "worktrees", "repo2", "20261125-100000-ffffffff")
@@ -127,8 +127,9 @@ func TestJobCheckoutsGoOnceTheJobEndedAndAged(t *testing.T) {
 
 // A mirror nothing shipped to or checked out of for two weeks goes, as the
 // stores worktrees had of their own before they shared their repository's
-// do; one in use, or with a checkout left, stays, and so does a younger one
-// under pressure. A bundle left half received goes after a day.
+// do; under pressure a younger one goes too, but never one with a checkout
+// left or one used minutes ago. A bundle left half received goes after a
+// day.
 func TestIdleMirrorsGo(t *testing.T) {
 	root := t.TempDir()
 	now := time.Now()
@@ -159,14 +160,29 @@ func TestIdleMirrorsGo(t *testing.T) {
 		_ = os.Chtimes(p, ts, ts)
 	}
 
-	e := &tidyEnv{now: now, root: root, cacheDisk: fakeDisk(1*gb, 100*gb, 0)} // under pressure
+	justUsed := mirror("web-33333333", 5*time.Minute)
+
+	// With room, only the idle mirror and the stale bundle go.
+	e := &tidyEnv{now: now, root: root, cacheDisk: fakeDisk(50*gb, 100*gb, 0)}
 	runTidy(context.Background(), []tidyStep{{list: e.mirrorItems}}, &bytes.Buffer{})
 	for _, p := range []string{idle, stale} {
 		if _, err := os.Stat(p); !os.IsNotExist(err) {
 			t.Errorf("%s not removed: %v", p, err)
 		}
 	}
-	for _, p := range []string{used, checkedOut, fresh} {
+	for _, p := range []string{used, checkedOut, fresh, justUsed} {
+		if _, err := os.Stat(p); err != nil {
+			t.Errorf("removed %s", p)
+		}
+	}
+	// Under pressure the one used two days ago goes too; never one with a
+	// checkout left, nor one used minutes ago.
+	e.cacheDisk = fakeDisk(1*gb, 100*gb, 0)
+	runTidy(context.Background(), []tidyStep{{list: e.mirrorItems}}, &bytes.Buffer{})
+	if _, err := os.Stat(used); !os.IsNotExist(err) {
+		t.Errorf("under pressure %s stayed", used)
+	}
+	for _, p := range []string{checkedOut, fresh, justUsed} {
 		if _, err := os.Stat(p); err != nil {
 			t.Errorf("removed %s", p)
 		}

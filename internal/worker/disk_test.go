@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"takt.now/takt/internal/filelock"
 )
 
 // item frees n GB of d when removed and records it in removed.
@@ -33,16 +35,16 @@ func steps(lists ...[]tidyItem) []tidyStep {
 	return out
 }
 
-// Under pressure the steps go in order, least recently used first within
-// each, and stop as soon as the disk is back within budget; expired things
-// go anyway.
-func TestTidyGoesInOrderAndStopsOnceUnderBudget(t *testing.T) {
+// Under pressure everything goes in one order, least recently used first
+// whatever its kind, and stops as soon as the disk is back within budget;
+// expired things go anyway.
+func TestTidyGoesLeastRecentlyUsedFirstAcrossKindsAndStopsOnceUnderBudget(t *testing.T) {
 	d := fakeDisk(5*gb, 100*gb, 0) // 5% free: short of 15%
 	var removed []string
 	rep := runTidy(context.Background(), steps(
 		[]tidyItem{
-			fakeItem("build cache, recent", d, 2, time.Hour*5, false, &removed),
-			fakeItem("build cache, older", d, 2, time.Hour*30, false, &removed),
+			fakeItem("checkout, recent", d, 2, time.Hour*5, false, &removed),
+			fakeItem("checkout, older", d, 2, time.Hour*30, false, &removed),
 		},
 		[]tidyItem{
 			fakeItem("image b", d, 3, 2*24*time.Hour, false, &removed),
@@ -53,14 +55,51 @@ func TestTidyGoesInOrderAndStopsOnceUnderBudget(t *testing.T) {
 			fakeItem("cache, a month unused", d, 1, 30*24*time.Hour, true, &removed),
 		},
 	), &bytes.Buffer{})
-	// 5 + 2 + 2 = 9, + 3 = 12, + 3 = 15: within budget; the fresh cache stays,
-	// the month-old one goes all the same.
-	want := []string{"build cache, older", "build cache, recent", "image a", "image b", "cache, a month unused"}
+	// 5 + 1 = 6, + 3 = 9, + 3 = 12, + 2 = 14, + 2 = 16: within budget; the
+	// fresh cache, the most recently used of all, stays.
+	want := []string{"cache, a month unused", "image a", "image b", "checkout, older", "checkout, recent"}
 	if !slices.Equal(removed, want) {
 		t.Fatalf("removed %v, want %v", removed, want)
 	}
-	if rep.total() != 11*gb {
-		t.Errorf("reported %d GB freed", rep.total()/gb)
+	if rep.total() != 11*gb || !rep.Pressure {
+		t.Errorf("reported %d GB freed, pressure %v", rep.total()/gb, rep.Pressure)
+	}
+}
+
+// A pass lists again while the disk is still under pressure, so what can
+// go only once something else went (a mirror after its checkouts) goes in
+// the same pass; a remove that fails isn't tried again in it.
+func TestTidyListsAgainWhatTheFirstRoundFreed(t *testing.T) {
+	d := fakeDisk(5*gb, 100*gb, 0)
+	var removed []string
+	checkoutGone := false
+	failures := 0
+	rep := runTidy(context.Background(), []tidyStep{
+		{list: func(context.Context) []tidyItem {
+			if checkoutGone {
+				return nil
+			}
+			it := fakeItem("checkout", d, 2, time.Hour, false, &removed)
+			rm := it.remove
+			it.remove = func(ctx context.Context) error { checkoutGone = true; return rm(ctx) }
+			return []tidyItem{it}
+		}},
+		{list: func(context.Context) []tidyItem {
+			if !checkoutGone {
+				return nil // a mirror with a checkout left stays
+			}
+			return []tidyItem{fakeItem("mirror", d, 4, 48*time.Hour, false, &removed)}
+		}},
+		{list: func(context.Context) []tidyItem {
+			return []tidyItem{{what: "stuck", disk: d, used: time.Now().Add(-90 * 24 * time.Hour), expired: true,
+				remove: func(context.Context) error { failures++; return errors.New("busy") }}}
+		}},
+	}, &bytes.Buffer{})
+	if !slices.Equal(removed, []string{"checkout", "mirror"}) || rep.total() != 6*gb {
+		t.Fatalf("removed %v, freed %d GB", removed, rep.total()/gb)
+	}
+	if failures != 1 {
+		t.Errorf("tried a failing remove %d times", failures)
 	}
 }
 
@@ -101,20 +140,29 @@ func TestTidyReportsLargePassesToTheCoordinator(t *testing.T) {
 	}
 	defer func() { ReportEvent = old }()
 
-	rep := tidyReport{}
+	lastShortReport.Store(time.Time{})
+	defer lastShortReport.Store(time.Time{})
+
+	rep := tidyReport{Pressure: true}
 	rep.add(tidyImages, 8*gb)
 	rep.add(tidyBuildCache, 30*gb)
 	reportTidy(context.Background(), "flow", rep)
+	aged := tidyReport{}
+	aged.add(tidyImages, 6*gb)
+	reportTidy(context.Background(), "flow", aged)
 	small := tidyReport{}
 	small.add(tidyCaches, 4*gb)
 	reportTidy(context.Background(), "flow", small)
-	// Pruning the shared build cache is always reported, however little it freed.
-	shared := tidyReport{}
-	shared.add(tidyBuildCache, gb)
-	reportTidy(context.Background(), "flow", shared)
+	// A disk still short after a pass is reported however little it
+	// freed, at most every few hours, with what isn't Takt's.
+	short := tidyReport{Pressure: true, Short: []string{"the cache disk has 3% free"}, Unknown: []string{"pg-data", "venv"}}
+	short.add(tidyCaches, gb)
+	reportTidy(context.Background(), "flow", short)
+	reportTidy(context.Background(), "flow", short)
 	want := []string{
-		"disk: freed 38 GB on flow: old images; pruned Docker's shared build cache older than 7 days",
-		"disk: freed 1 GB on flow: pruned Docker's shared build cache older than 7 days",
+		"disk: freed 38 GB on flow to make room: images and Docker's shared build cache",
+		"disk: freed 6 GB on flow: old images",
+		"disk: freed 1 GB on flow to make room: project caches; the cache disk has 3% free; not Takt's, left alone in its cache dir: pg-data, venv",
 	}
 	if !slices.Equal(events, want) {
 		t.Fatalf("events %q", events)
@@ -180,7 +228,8 @@ func TestImagesTidyOnlyTaktsAndKeepEachProjectsNewest(t *testing.T) {
 		{ID: "sha256:foreign-dangling", Created: ago(100 * day)},
 	}
 	ctrs := []dContainer{{ID: "c1", State: "running", ImageID: "sha256:running"}}
-	// "new" was used an hour ago by a job, by its marker: the project's newest.
+	// "new" was used 5 hours ago by a job, by its marker: the project's newest,
+	// which goes only under pressure, as does other's only image.
 	marker := func(id string) time.Time {
 		if id == "sha256:new" {
 			return ago(time.Hour * 5)
@@ -195,6 +244,8 @@ func TestImagesTidyOnlyTaktsAndKeepEachProjectsNewest(t *testing.T) {
 		"takt/app:shared":                    true,  // a month unused
 		"takt/app:week":                      true,  // ten days
 		"takt/app:fresh":                     false, // within its week: only under pressure
+		"takt/app:new":                       false,
+		"takt/other:only":                    false,
 		"takt-user:gonebase":                 true,
 		"takt-user:onweek":                   true, // its base goes on this pass
 		"takt-user:legacygone":               true,
@@ -210,7 +261,7 @@ func TestImagesTidyOnlyTaktsAndKeepEachProjectsNewest(t *testing.T) {
 	}
 	for k := range got {
 		if _, ok := want[k]; !ok {
-			t.Errorf("listed %s, which must stay", k) // ruby, myapp, takt/app:new, running, other
+			t.Errorf("listed %s, which must stay", k) // ruby, myapp, running
 		}
 	}
 }
@@ -279,7 +330,7 @@ func TestProjectCachesGoByAgeOrUnderPressure(t *testing.T) {
 	target := mk("cache/app/cargo-target", 5*time.Hour)
 	legacy := mk("cache/app/cargo-target-0123456789ab", 2*time.Hour) // replaced by cargo-target
 	week := mk("cache/lib/cache", 7*day)
-	recent := mk("cache/lib/cargo-registry", time.Hour)
+	recent := mk("cache/lib/cargo-registry", 5*time.Minute)
 	mounted := mk("cache/web/cache", 20*day)
 	checkout := mk("worktrees/app/job-1", 50*day) // not a cache
 	f := &fakeDocker{
@@ -299,7 +350,7 @@ func TestProjectCachesGoByAgeOrUnderPressure(t *testing.T) {
 			t.Errorf("%s: listed %v expired %v, want expired %v", k, ok, e, v)
 		}
 	}
-	// lib's image volume counts as used when lib's caches were: an hour ago.
+	// lib's image volume counts as used when lib's caches were: five minutes ago.
 	for _, kept := range []string{recent, mounted, checkout, "volume takt-x-vol-y", "volume takt-lib-vol-opt-sdk"} {
 		if _, ok := got[kept]; ok {
 			t.Errorf("listed %s, which must stay", kept)
@@ -323,21 +374,25 @@ func TestProjectCachesGoByAgeOrUnderPressure(t *testing.T) {
 	}
 }
 
-// Docker's build cache is shared, so a pass prunes it only as a last
-// resort: after all of Takt's own steps, with less than 5% of the disk free.
-func TestSharedBuildCacheIsOnlyTheLastResort(t *testing.T) {
+// Docker's build cache is shared, so a pass prunes it only when the disk
+// is short of free space, not for Takt's share, which it isn't part of;
+// then it goes by age in the same order as everything else. In a VM Takt
+// owns it is all Takt's, and what a week hasn't used always goes.
+func TestSharedBuildCacheGoesOnlyForFreeSpace(t *testing.T) {
 	for _, c := range []struct {
-		free uint64
-		want []string
+		free, takt uint64
+		ownedVM    bool
+		want       []string
 	}{
-		{10, []string{"VM image"}},                        // short, but not nearly full
-		{2, []string{"VM image", "build cache 168h0m0s"}}, // 2 + 1: still under 5%
-		{4, []string{"VM image"}},                         // 4 + 1: back at 5%
-		{50, nil},                                         // room: nothing within its age goes
+		// 10 + 3 (unused a week) + 1 (the VM image, 2 days) + 3 (a day): 17.
+		{10, 0, false, []string{"build cache 168h0m0s", "VM image", "build cache 24h0m0s"}},
+		{50, 30, false, []string{"VM image"}}, // over Takt's share, with room
+		{50, 0, false, nil},                   // room: nothing within its age goes
+		{50, 0, true, []string{"build cache 168h0m0s"}},
 	} {
-		d := fakeDisk(c.free*gb, 100*gb, 0)
+		d := fakeDisk(c.free*gb, 100*gb, c.takt*gb)
 		f := &fakeDocker{}
-		e := &tidyEnv{now: time.Now(), root: t.TempDir(), docker: &pruneFreer{fakeDocker: f, d: d}, cacheDisk: d, dockerDisk: d}
+		e := &tidyEnv{now: time.Now(), root: t.TempDir(), docker: &pruneFreer{fakeDocker: f, d: d}, cacheDisk: d, dockerDisk: d, ownedVM: c.ownedVM}
 		e.vmImages = func(e *tidyEnv, _ context.Context) []tidyItem {
 			return []tidyItem{{what: "VM image", disk: d, used: time.Now().Add(-48 * time.Hour), remove: func(context.Context) error {
 				f.removed = append(f.removed, "VM image")
@@ -352,8 +407,9 @@ func TestSharedBuildCacheIsOnlyTheLastResort(t *testing.T) {
 	}
 }
 
-// The budget counts only what the policy may remove (job checkouts too):
-// not the registry or mirrors, nor a VM image the machine needs.
+// The budget counts only what the policy may remove (job checkouts and
+// mirrors too): not the registry, a VM image the machine needs, nor what
+// isn't Takt's.
 func TestTaktsShareCountsOnlyWhatThePolicyCanRemove(t *testing.T) {
 	root := t.TempDir()
 	write := func(rel string, n int) {
@@ -367,15 +423,21 @@ func TestTaktsShareCountsOnlyWhatThePolicyCanRemove(t *testing.T) {
 	write("mirrors/app.git/objects/pack/p", 4<<20)
 	write("worktrees/app/job/file", 4<<20)
 	write("cache/app/cache/npm/blob", 1<<20)
+	write("canary/takt-1.2.3", 1<<20)
+	write("cargo-target/app-1234/debug/lib.rlib", 1<<20) // an earlier version's
+	write("someones-db/data", 4<<20)                     // not Takt's
 	d := fakeDisk(50*gb, 100*gb, 0)
 	e := &tidyEnv{now: time.Now(), root: root, cacheDisk: d}
 	e.vmImages = func(e *tidyEnv, _ context.Context) []tidyItem {
 		return []tidyItem{{what: "old VM image", disk: d, bytes: 2 << 20}} // a needed one is never listed
 	}
 	e.measure(context.Background())
-	want := dirBytes(filepath.Join(root, "cache")) + dirBytes(filepath.Join(root, "worktrees")) + 2<<20
-	if d.takt != want || want < 7<<20 || want > 8<<20 {
-		t.Fatalf("Takt's share %d, want %d: only the checkouts, project caches and the VM image it may drop", d.takt, want)
+	var want uint64 = 2 << 20
+	for _, dir := range []string{"cache", "worktrees", "mirrors", "canary", "cargo-target"} {
+		want += dirBytes(filepath.Join(root, dir))
+	}
+	if d.takt != want || want < 13<<20 || want > 14<<20 {
+		t.Fatalf("Takt's share %d, want %d: only the checkouts, mirrors, caches, leftovers and the VM image it may drop", d.takt, want)
 	}
 }
 
@@ -387,6 +449,201 @@ type pruneFreer struct {
 func (p *pruneFreer) PruneBuildCache(ctx context.Context, age time.Duration) error {
 	p.d.free += 3 * gb
 	return p.fakeDocker.PruneBuildCache(ctx, age)
+}
+
+// A busy worker's disk, in the proportions of one seen 98% full (a unit
+// stands for a GB): its project caches, checkouts and mirrors all used in
+// the last few hours or days, a cargo target dir an earlier version left,
+// a pile of canary builds, and a directory that isn't Takt's. A pass gets
+// it back to keepFreePercent free from what is Takt's, least recently used
+// first, and under sustained pressure takes everything of Takt's but what
+// a job uses or used minutes ago.
+func TestAFullDiskGetsBackWithinBudgetFromWhatIsTakts(t *testing.T) {
+	const unit = 64 << 10
+	root, jobs := t.TempDir(), t.TempDir()
+	now := time.Now()
+	day := 24 * time.Hour
+	at := func(p string, age time.Duration) {
+		ts := now.Add(-age)
+		_ = os.Chtimes(p, ts, ts)
+	}
+	fill := func(rel string, units int, age time.Duration) string {
+		dir := filepath.Join(root, rel)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "data"), bytes.Repeat([]byte{7}, units*unit), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		at(dir, age)
+		return dir
+	}
+	// job records the end of a job's attempt, or its start when it runs.
+	job := func(id string, ended time.Duration, running bool) {
+		rec := filepath.Join(jobs, id+"-r0")
+		_ = os.MkdirAll(rec, 0o755)
+		if !running {
+			_ = os.WriteFile(filepath.Join(rec, "result.json"), []byte(`{"exit_code":0}`), 0o600)
+			at(filepath.Join(rec, "result.json"), ended)
+		}
+		at(rec, ended)
+	}
+	mirror := func(id string, units int, age time.Duration) string {
+		dir := fill("mirrors/"+id+".git/objects/pack", units, age)
+		for p := dir; p != filepath.Join(root, "mirrors"); p = filepath.Dir(p) {
+			at(p, age)
+		}
+		return filepath.Dir(filepath.Dir(dir))
+	}
+
+	busyTarget := fill("cache/busy-1/cargo-target", 115, 2*time.Hour)
+	_ = os.WriteFile(filepath.Join(root, "cache/busy-1", cargoTargetLockName), nil, 0o644)
+	idleTarget := fill("cache/idle-1/cargo-target", 30, 40*time.Minute)
+	mountedTarget := fill("cache/mounted-1/cargo-target", 30, 3*time.Hour)
+	freshTarget := fill("cache/fresh-1/cargo-target", 30, 5*time.Minute)
+	ended := fill("worktrees/app-1/20261203-100000-aaaaaaaa", 40, 3*time.Hour)
+	job("20261203-100000-aaaaaaaa", time.Hour, false)
+	running := fill("worktrees/app-1/20261203-110000-bbbbbbbb", 20, 3*time.Hour)
+	job("20261203-110000-bbbbbbbb", 3*time.Hour, true)
+	endedLib := fill("worktrees/lib-1/20261203-090000-cccccccc", 28, 4*time.Hour)
+	job("20261203-090000-cccccccc", 150*time.Minute, false)
+	appMirror := mirror("app-1", 20, 30*time.Minute)
+	libMirror := mirror("lib-1", 5, 2*time.Hour)
+	oldMirror := mirror("old-1", 16, 3*day)
+	legacy := fill("cargo-target/busy-316389be", 29, 4*day)
+	at(filepath.Join(root, "cargo-target"), 4*day)
+	canary := fill("canary", 0, day)
+	_ = os.WriteFile(filepath.Join(canary, "takt-0.1.0+abc"), bytes.Repeat([]byte{7}, 2*unit), 0o755)
+	at(filepath.Join(canary, "takt-0.1.0+abc"), day)
+	_ = os.Remove(filepath.Join(canary, "data"))
+	notTakts := fill("pg-data", 1, day)
+
+	// 464 units with 12 free: what isn't Takt's takes what Takt's doesn't.
+	size := uint64(464 * unit)
+	others := size - 12*unit - dirBytes(root)
+	d := &tidyDisk{name: "the cache disk", size: size}
+	d.stat = func() (uint64, uint64, bool) { return size - others - dirBytes(root), size, true }
+	d.refresh()
+	f := &fakeDocker{containers: []dContainer{{ID: "job", State: "running", Binds: []string{mountedTarget}}}}
+	e := &tidyEnv{now: now, root: root, jobs: jobs, docker: f, cacheDisk: d, dockerDisk: d}
+	gone := func(p string) bool { _, err := os.Stat(p); return os.IsNotExist(err) }
+
+	var log bytes.Buffer
+	rep := runTidy(context.Background(), e.steps(), &log)
+	if d.refresh(); d.short() {
+		t.Fatalf("still short: %d of %d units free\n%s", d.free/unit, d.size/unit, log.String())
+	}
+	// Least recently used first: the earlier version's target dir (4 days),
+	// the idle mirror (3 days), the canary build (a day), the checkout of a
+	// job that ended 2.5 hours ago; then the disk is back within budget.
+	for _, p := range []string{legacy, oldMirror, filepath.Join(canary, "takt-0.1.0+abc"), endedLib} {
+		if !gone(p) {
+			t.Errorf("%s stayed\n%s", p, log.String())
+		}
+	}
+	for _, p := range []string{busyTarget, idleTarget, mountedTarget, freshTarget, ended, running, appMirror, libMirror, notTakts} {
+		if gone(p) {
+			t.Errorf("%s went, with the disk back within budget\n%s", p, log.String())
+		}
+	}
+	if !rep.Pressure || rep.Freed[tidyLegacy] == 0 || rep.Freed[tidyCheckouts] == 0 {
+		t.Errorf("report %+v", rep)
+	}
+	if got := unknownDirs(root); !slices.Equal(got, []string{"pg-data"}) {
+		t.Errorf("not Takt's: %v", got)
+	}
+	if !slices.Contains(f.removed, "build cache 168h0m0s") {
+		t.Errorf("the shared build cache unused for a week wasn't pruned on a short disk: %v", f.removed)
+	}
+
+	// Under pressure that won't let up, everything of Takt's goes but what
+	// a job uses (a running job's checkout, its mirror, a mounted cache)
+	// and what was used minutes ago.
+	defer func(p uint64) { keepFreePercent = p }(keepFreePercent)
+	keepFreePercent = 99
+	log.Reset()
+	runTidy(context.Background(), e.steps(), &log)
+	for _, p := range []string{busyTarget, idleTarget, ended, libMirror} {
+		if !gone(p) {
+			t.Errorf("under pressure %s stayed\n%s", p, log.String())
+		}
+	}
+	for _, p := range []string{mountedTarget, freshTarget, running, appMirror, notTakts} {
+		if gone(p) {
+			t.Errorf("under pressure %s went\n%s", p, log.String())
+		}
+	}
+}
+
+// A job holding its project's cargo target dir keeps it whole however
+// hard the disk is pressed.
+func TestUnderPressureACargoTargetAJobHoldsStays(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "cache", "app")
+	target := filepath.Join(dir, cargoTarget)
+	_ = os.MkdirAll(target, 0o755)
+	at := time.Now().Add(-5 * time.Hour)
+	_ = os.Chtimes(target, at, at)
+	release, err := filelock.LockShared(cargoTargetLock(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := &tidyEnv{now: time.Now(), root: root, cacheDisk: fakeDisk(1*gb, 100*gb, 0)}
+	var log bytes.Buffer
+	runTidy(context.Background(), e.steps(), &log)
+	if _, err := os.Stat(target); err != nil || log.Len() > 0 {
+		t.Fatalf("a target a job holds went (%v): %q", err, log.String())
+	}
+	release()
+	runTidy(context.Background(), e.steps(), &log)
+	if _, err := os.Stat(target); !os.IsNotExist(err) {
+		t.Fatalf("once free, the target stayed under pressure: %q", log.String())
+	}
+}
+
+// Under pressure a cargo target dir's build artifacts go by age, oldest
+// first, in step with everything else, down to what a build used minutes ago.
+func TestUnderPressureCargoArtifactsGoByAge(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "cache", "app")
+	c := newCargoTree(t, filepath.Join(dir, cargoTarget), "debug")
+	day := 24 * time.Hour
+	week := c.oldUnit("debug", "old", "1111111111111111", 1, nil, mb, 8*day)
+	hours := c.oldUnit("debug", "mid", "2222222222222222", 2, nil, mb, 2*time.Hour)
+	minutes := c.oldUnit("debug", "app", "3333333333333333", 3, nil, mb, 2*time.Minute)
+	// An image unused for 3 days goes between the week-old artifact and
+	// the two-hour-old one.
+	d := fakeDisk(1*gb, 100*gb, 0)
+	var order []string
+	image := tidyItem{what: "image", kind: tidyImages, disk: d, used: time.Now().Add(-3 * day), remove: func(context.Context) error {
+		order = append(order, "image")
+		if c.exists(week[0]) || !c.exists(hours[0]) {
+			t.Error("the image went out of order with the build artifacts")
+		}
+		return nil
+	}}
+	e := &tidyEnv{now: time.Now(), root: root, cacheDisk: d}
+	var log bytes.Buffer
+	images := func(context.Context) []tidyItem {
+		if len(order) > 0 {
+			return nil // gone
+		}
+		return []tidyItem{image}
+	}
+	runTidy(context.Background(), []tidyStep{{list: e.cargoTrimItems}, {list: images}}, &log)
+	for _, p := range append(week, hours...) {
+		if c.exists(p) {
+			t.Errorf("%s stayed under pressure\n%s", p, log.String())
+		}
+	}
+	for _, p := range minutes {
+		if !c.exists(p) {
+			t.Errorf("%s, built 2 minutes ago, went\n%s", p, log.String())
+		}
+	}
+	if len(order) != 1 || !strings.Contains(log.String(), "unused for 1 hour, to free space on the fake disk") {
+		t.Errorf("image removed %v; log %q", order, log.String())
+	}
 }
 
 func TestCargoTargetIsOnePerProject(t *testing.T) {
@@ -580,9 +837,10 @@ func TestTaktDockerBytesCountsOnlyWhatThePolicyCanFree(t *testing.T) {
 	 "Volumes":[{"Name":"takt-app-cache","Labels":"","Size":"3GB"},{"Name":"mydata","Labels":"","Size":"9GB"}],
 	 "BuildCache":[{"Size":"7GB"}]}`
 	got := taktDockerBytes(df)
-	// The old app image, the job user's image and the old cache volume:
-	// not the project's newest, not postgres, not the shared build cache.
-	want := uint64(parseDockerSize("1GB")+parseDockerSize("2GB")+parseDockerSize("3GB")) << 20
+	// Takt's images (the newest too, which goes under pressure), the job
+	// user's image and the old cache volume: not postgres, not the shared
+	// build cache.
+	want := uint64(parseDockerSize("8GB")+parseDockerSize("1GB")+parseDockerSize("2GB")+parseDockerSize("3GB")) << 20
 	if got != want {
 		t.Fatalf("got %d want %d", got, want)
 	}
