@@ -910,6 +910,9 @@ func runSubmit(stateDir string, args []string, block bool) {
 	if done.SizingHint != "" {
 		fmt.Fprintf(os.Stderr, "takt: hint: %s\n", done.SizingHint)
 	}
+	for _, h := range done.FailHints {
+		fmt.Fprintf(os.Stderr, "takt: hint: %s\n", h)
+	}
 	if done.State != model.StateDone {
 		if done.ExitCode != 0 {
 			os.Exit(done.ExitCode)
@@ -988,6 +991,9 @@ func runWait(stateDir string, args []string) {
 	}
 	if j.SizingHint != "" {
 		fmt.Printf("takt: hint: %s\n", j.SizingHint)
+	}
+	for _, h := range j.FailHints {
+		fmt.Printf("takt: hint: %s\n", h)
 	}
 	if j.State != model.StateDone {
 		if j.ExitCode != 0 {

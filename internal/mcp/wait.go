@@ -64,6 +64,9 @@ func finishedAnswer(ctx context.Context, client *coord.Client, j model.Job) map[
 	if j.SizingHint != "" {
 		out["sizing_hint"] = j.SizingHint
 	}
+	if len(j.FailHints) > 0 {
+		out["hints"] = j.FailHints
+	}
 	if a := deliverArtifacts(ctx, client, j); len(a) > 0 {
 		out["artifacts"] = a
 	}

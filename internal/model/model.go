@@ -782,9 +782,12 @@ type Job struct {
 	SetupSec float64 `json:"setup_sec,omitempty"`
 	// Step is what a running job does before its command, when that takes
 	// a while: "Windows image" while its project's image is got or built.
-	Step       string    `json:"step,omitempty"`
-	RunSec     float64   `json:"run_sec,omitempty"`
-	SizingHint string    `json:"sizing_hint,omitempty"`
+	Step       string  `json:"step,omitempty"`
+	RunSec     float64 `json:"run_sec,omitempty"`
+	SizingHint string  `json:"sizing_hint,omitempty"`
+	// FailHints say what to change to run a failed job again, from what
+	// its log shows (XCTest without --feature xcode, say).
+	FailHints  []string  `json:"fail_hints,omitempty"`
 	AttachedTo string    `json:"attached_to,omitempty"`
 	LogPath    string    `json:"log_path,omitempty"`
 	CreatedAt  time.Time `json:"created_at"`

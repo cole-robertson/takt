@@ -1253,6 +1253,12 @@ func (c *Coordinator) completeJobExecution(ctx context.Context, j model.Job, m m
 	if failReason == "" {
 		failReason = fmt.Sprintf("exit %d", res.ExitCode)
 	}
+	if hints := failHints(j, logTail(j.LogPath, failLogTailBytes)); len(hints) > 0 {
+		if latest, ok, _ := c.store.GetJob(j.ID); ok {
+			latest.FailHints = hints
+			_ = c.store.SaveJob(latest)
+		}
+	}
 	c.finishJob(j.ID, model.StateFailed, res.ExitCode, res.PeakMemMB, res.AvgCPUCores, res.PeakCPUCores, failReason, "", m)
 }
 
