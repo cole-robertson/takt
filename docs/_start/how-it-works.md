@@ -9,7 +9,7 @@ description: Takt's model (one coordinator, a worker on every machine, agents th
 
 ## The model
 
-You have one computer where your coding agents run: your desktop, say. That computer runs the fleet's **coordinator**, which holds the queue, places jobs, serves the dashboard and keeps the image registry. It also runs a **worker**, so it takes jobs itself.
+You have one computer where your coding agents run: your desktop, say. It runs the fleet's **coordinator**, which holds the queue, places jobs, serves the dashboard and keeps the image registry. It also runs a **worker**, so it takes jobs itself.
 
 Agents type `takt run` (or call the MCP server) instead of running a build or a test suite in their session. The coordinator queues the job and gives it to a worker with room. The worker runs it in a container or a VM under a memory cap and streams the log back.
 
@@ -22,10 +22,10 @@ With that single computer and nothing else, you get:
 - **A queue with priorities.** Jobs wait their turn instead of all starting at once, `P0` (landing) before `P1` (checks) before `P2` and `P3`. See [How scheduling works](/scheduling/).
 - **Admission by real free memory.** A job starts only when the memory it needs, plus headroom, is free right now, as measured, not only as booked.
 - **A memory cap on every job.** A job that grows past its size is stopped; it can't take the memory your session needs.
-- **Sessions protected on Linux.** `takt agent -- claude` (or `takt protect --self` in a running session) puts the agent in `takt-agents.slice` with a memory guarantee, jobs run in slices that systemd-oomd stops first, and Takt's slices are capped at about 90% of memory.
+- **Your agent sessions survive.** On Linux, each agent session gets memory that jobs can't take. When memory runs short, jobs stop first. Start a session with `takt agent -- claude`, or run `takt protect --self` in one that's already open.
 - **A fresh box per job.** Linux jobs run in the project's container image; macOS and Windows jobs run in VMs. See [Run Takt safely](/safety/).
 - **Interactive mode.** Takt keeps cores and memory free for you while you use the machine, and runs its jobs at the lowest priority. See [Sleep and wake machines](/sleep-and-wake/#interactive-mode).
-- **Learned sizing, shared runs, fail-fast groups and supersede keys.** See [Run jobs from agents](/agents/).
+- **Learned sizing, shared runs, fail-fast groups and supersede keys.** See [Use Takt with agents](/agents/#what-an-agent-gets).
 
 More machines add room and kinds of jobs, not protection: each machine protects itself the same way.
 
