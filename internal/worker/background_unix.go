@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"syscall"
 
@@ -25,11 +26,31 @@ type background struct {
 	log         string   // where its output goes without systemd ("" drops it)
 }
 
+// backgroundBus is the user bus startBackground hands work to the user
+// manager over, "" for none; tests replace it.
+var backgroundBus = func() string {
+	if !hasSystemdUser() {
+		return ""
+	}
+	return userBusPath(os.Getenv, os.Getuid())
+}
+
+// runSystemdRun runs systemd-run with env and args; tests replace it.
+var runSystemdRun = func(env, args []string) ([]byte, error) {
+	cmd := exec.Command("systemd-run", args...)
+	cmd.Env = env
+	return cmd.CombinedOutput()
+}
+
 // startBackground starts argv as b: a transient systemd user unit where
 // there is a user manager (its output goes to the journal), else a session
 // of its own. It returns the process's pid when it started one itself.
+// When systemd-run can't reach the user manager after all ("Failed to
+// connect to bus: No medium found" from a runner with no login session,
+// as in the Linux VM on a Mac), it starts the process itself as well,
+// rather than leave the work for another machine to do again.
 func startBackground(b background, argv ...string) (pid int, err error) {
-	if hasSystemdUser() && userBusPath(os.Getenv, os.Getuid()) != "" {
+	if bus := backgroundBus(); bus != "" {
 		args := []string{"--user", "--quiet", "--collect", "--unit=" + b.unit, "--slice=" + b.slice, "--description=" + b.description}
 		if b.maxSec > 0 {
 			args = append(args, fmt.Sprintf("--property=RuntimeMaxSec=%d", b.maxSec))
@@ -49,10 +70,13 @@ func startBackground(b background, argv ...string) (pid int, err error) {
 		// in a service's command line unless told not to (systemdrun).
 		flags, words := systemdrun.Service(argv)
 		args = append(append(append(args, flags...), "--"), words...)
-		if out, err := exec.Command("systemd-run", args...).CombinedOutput(); err != nil {
+		out, err := runSystemdRun(withUserBus(os.Environ(), bus), args)
+		if err == nil {
+			return 0, nil
+		}
+		if !busUnreachable(string(out)) {
 			return 0, fmt.Errorf("systemd-run %s: %w (%s)", b.unit, err, strings.TrimSpace(string(out)))
 		}
-		return 0, nil
 	}
 	out, err := os.OpenFile(os.DevNull, os.O_RDWR, 0)
 	if b.log != "" {
@@ -71,6 +95,37 @@ func startBackground(b background, argv ...string) (pid int, err error) {
 	}
 	pid = cmd.Process.Pid
 	return pid, cmd.Process.Release()
+}
+
+// withUserBus is env with the way to the user bus at bus that systemd-run
+// --user needs: it looks for the bus in DBUS_SESSION_BUS_ADDRESS or
+// XDG_RUNTIME_DIR, and with neither set fails with "No medium found" even
+// when the socket is there (a runner started without a login session).
+func withUserBus(env []string, bus string) []string {
+	has := func(k string) bool {
+		for _, kv := range env {
+			if v, ok := strings.CutPrefix(kv, k+"="); ok && v != "" {
+				return true
+			}
+		}
+		return false
+	}
+	out := append([]string(nil), env...)
+	if !has("DBUS_SESSION_BUS_ADDRESS") {
+		out = append(out, "DBUS_SESSION_BUS_ADDRESS=unix:path="+bus)
+	}
+	if !has("XDG_RUNTIME_DIR") {
+		out = append(out, "XDG_RUNTIME_DIR="+filepath.Dir(bus))
+	}
+	return out
+}
+
+// busUnreachable says whether systemd-run's output says it couldn't reach
+// the user manager at all, so it started nothing.
+func busUnreachable(out string) bool {
+	return strings.Contains(out, "Failed to connect to bus") ||
+		strings.Contains(out, "Failed to connect to user scope bus") ||
+		strings.Contains(out, "No medium found")
 }
 
 // detachProcess starts cmd in a session of its own, so it outlives the worker.
