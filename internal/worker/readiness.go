@@ -357,7 +357,11 @@ func classifyDocker() (model.ReadyItem, bool) {
 		if item.Detail == "not running" && runtime.GOOS == "linux" {
 			// Docker that can't start for want of netfilter modules says
 			// "not running" too, and starting it again changes nothing.
-			if missing := dockernet.Missing(); len(missing) > 0 {
+			// So does Docker on a kernel an update replaced: its modules
+			// are gone until the machine reboots into the new one.
+			if running, installed, stale := dockernet.StaleKernel(); stale {
+				item = DockerStaleKernel(running, installed)
+			} else if missing := dockernet.Missing(); len(missing) > 0 {
 				rel, _ := os.ReadFile("/proc/sys/kernel/osrelease")
 				osr, _ := os.ReadFile("/etc/os-release")
 				item = DockerNetfilterMissing(missing, strings.TrimSpace(string(rel)), dockernet.RHELFamily(string(osr)))
@@ -375,6 +379,15 @@ func DockerNetfilterMissing(missing []string, rel string, rhel bool) model.Ready
 	return model.ReadyItem{What: "Docker", Blocking: true,
 		Detail: "can't start: the running kernel (" + rel + ") lacks the netfilter modules its bridge network needs (" + strings.Join(missing, ", ") + ")",
 		Fix:    dockernet.Fix(rel, rhel)}
+}
+
+// DockerStaleKernel is the readiness item for Docker that can't start
+// because the kernel was updated (installed) and the machine still runs
+// the old one (running), whose modules are gone: only a reboot helps.
+func DockerStaleKernel(running, installed string) model.ReadyItem {
+	return model.ReadyItem{What: "Docker", Blocking: true,
+		Detail: "can't start: the kernel was updated and this machine hasn't rebooted into it (running " + running + ", installed " + installed + ")",
+		Fix:    "reboot it"}
 }
 
 var (

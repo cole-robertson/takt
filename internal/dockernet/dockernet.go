@@ -115,3 +115,64 @@ func Fix(rel string, rhel bool) string {
 	}
 	return "install your distribution's kernel modules package for the running kernel (" + rel + "), or reboot into a kernel that has them, then sudo systemctl reset-failed docker && sudo systemctl restart docker"
 }
+
+// ModuleRoots are where a Linux distribution keeps its kernels' module
+// trees (/lib is a link to /usr/lib on most current ones).
+var ModuleRoots = []string{"/lib/modules", "/usr/lib/modules"}
+
+// StaleKernel says whether the running kernel was replaced by an update
+// the machine hasn't rebooted into: its module tree is gone while another
+// kernel's is there. Docker can't load the modules it needs then, and
+// only a reboot helps. It returns the running and installed releases.
+func StaleKernel() (running, installed string, stale bool) {
+	rel, err := os.ReadFile("/proc/sys/kernel/osrelease")
+	if err != nil {
+		return "", "", false
+	}
+	running = strings.TrimSpace(string(rel))
+	installed, stale = StaleKernelIn(running, ModuleRoots)
+	return running, installed, stale
+}
+
+// StaleKernelIn is StaleKernel for kernel release rel, given the module
+// roots: the other installed releases, comma-separated, when rel has no
+// module tree in any root and some other kernel has one.
+func StaleKernelIn(rel string, roots []string) (string, bool) {
+	if rel == "" {
+		return "", false
+	}
+	seen := map[string]bool{}
+	var others []string
+	for _, root := range roots {
+		if _, err := os.Stat(filepath.Join(root, rel)); err == nil {
+			return "", false
+		}
+		entries, err := os.ReadDir(root)
+		if err != nil {
+			continue
+		}
+		for _, e := range entries {
+			n := e.Name()
+			if seen[n] || !kernelTree(filepath.Join(root, n)) {
+				continue
+			}
+			seen[n] = true
+			others = append(others, n)
+		}
+	}
+	if len(others) == 0 {
+		return "", false
+	}
+	return strings.Join(others, ", "), true
+}
+
+// kernelTree says whether dir is a kernel's module tree, not a stray
+// directory beside them (Arch's extramodules-*).
+func kernelTree(dir string) bool {
+	for _, f := range []string{"modules.dep", "kernel"} {
+		if _, err := os.Stat(filepath.Join(dir, f)); err == nil {
+			return true
+		}
+	}
+	return false
+}

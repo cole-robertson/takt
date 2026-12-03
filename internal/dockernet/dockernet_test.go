@@ -58,3 +58,25 @@ func TestRHELFamilyAndFix(t *testing.T) {
 		t.Fatalf("other fix %q", got)
 	}
 }
+
+// A kernel update removes the running kernel's module tree before the
+// machine reboots: that's a stale kernel, and a reboot is the fix.
+func TestStaleKernelIn(t *testing.T) {
+	root := t.TempDir()
+	lib, usr := filepath.Join(root, "lib"), filepath.Join(root, "usr")
+	for _, d := range []string{filepath.Join(usr, "6.18.2-arch1-1", "kernel"), filepath.Join(usr, "extramodules-6.18-arch1"), lib} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	roots := []string{lib, usr, filepath.Join(root, "absent")}
+	if got, ok := StaleKernelIn("6.17.9-arch1-1", roots); !ok || got != "6.18.2-arch1-1" {
+		t.Fatalf("stale: %q %v", got, ok)
+	}
+	if _, ok := StaleKernelIn("6.18.2-arch1-1", roots); ok {
+		t.Fatal("running kernel's tree is there: not stale")
+	}
+	if _, ok := StaleKernelIn("6.17.9-arch1-1", []string{lib}); ok {
+		t.Fatal("no module trees at all (a container): can't tell")
+	}
+}

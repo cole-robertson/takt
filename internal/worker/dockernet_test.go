@@ -16,3 +16,13 @@ func TestDockerNetfilterMissingCard(t *testing.T) {
 		t.Fatalf("%+v", item)
 	}
 }
+
+// Docker on a kernel an update replaced gets "reboot", not the modules
+// package advice: the modules for the running kernel are gone for good.
+func TestDockerStaleKernelCard(t *testing.T) {
+	item := DockerStaleKernel("6.17.9-arch1-1", "6.18.2-arch1-1")
+	line := item.What + " " + item.Detail + ". " + item.Fix
+	if !item.Blocking || line != "Docker can't start: the kernel was updated and this machine hasn't rebooted into it (running 6.17.9-arch1-1, installed 6.18.2-arch1-1). reboot it" {
+		t.Fatalf("%q", line)
+	}
+}
