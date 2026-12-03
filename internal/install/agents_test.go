@@ -105,7 +105,7 @@ func TestSetupAgentsAndRemoveThem(t *testing.T) {
 
 	// An update with another skill: refreshed.
 	stale := filepath.Join(home, ".claude", "skills", "takt", "SKILL.md")
-	_ = os.WriteFile(stale, []byte("old"), 0o644)
+	_ = os.WriteFile(stale, []byte(oldTaktSkill), 0o644)
 	if n := RefreshSkills(home); n != 1 {
 		t.Errorf("refreshed %d", n)
 	}

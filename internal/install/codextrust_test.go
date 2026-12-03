@@ -72,7 +72,7 @@ func TestCodexHookTrust(t *testing.T) {
 // and says nothing once Codex trusts the hook as it is.
 func TestInstallHooksTellsHowToTrustInCodex(t *testing.T) {
 	home, hooksPath, configPath := codexHome(t)
-	written, notes := InstallHooks(home, "/usr/bin/takt", []string{"codex"})
+	written, notes := InstallHooks(home, fakeTakt(t, home), []string{"codex"})
 	if len(written) != 1 || written[0] != hooksPath {
 		t.Fatalf("written %v", written)
 	}
@@ -91,7 +91,7 @@ func TestInstallHooksTellsHowToTrustInCodex(t *testing.T) {
 	if err := os.WriteFile(configPath, []byte(trusted), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, notes := InstallHooks(home, "/usr/bin/takt", []string{"codex"}); len(notes) != 0 {
+	if _, notes := InstallHooks(home, fakeTakt(t, home), []string{"codex"}); len(notes) != 0 {
 		t.Fatalf("trusted and unchanged, yet: %q", notes)
 	}
 	if lines, ok := HookCheck(home); !ok || len(lines) != 1 || !strings.Contains(lines[0], "Codex trusts them") {

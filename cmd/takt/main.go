@@ -1364,44 +1364,6 @@ func (s *stringListFlag) Set(v string) error {
 	return nil
 }
 
-func runSkill(args []string) {
-	if len(args) == 0 {
-		fatal(fmt.Errorf("usage: takt skill <install [--agents claude,codex,cursor,antigravity,all] [--no-hook]|print>"))
-	}
-	switch args[0] {
-	case "print":
-		fmt.Print(install.SkillMarkdown())
-	case "install":
-		fs := flag.NewFlagSet("skill install", flag.ExitOnError)
-		agents := fs.String("agents", "all", "Comma-separated agents: claude, codex, cursor, antigravity, agents, or all")
-		noHook := fs.Bool("no-hook", false, "Don't add the hook that sends heavy shell commands to Takt (Claude Code, Codex)")
-		_ = fs.Parse(args[1:])
-		written, err := install.InstallSkill("", []string{*agents})
-		if err != nil {
-			fatal(err)
-		}
-		for _, p := range written {
-			fmt.Printf("Installed Takt skill: %s\n", p)
-		}
-		if *noHook {
-			return
-		}
-		home, err := os.UserHomeDir()
-		if err != nil {
-			fatal(err)
-		}
-		hooks, notes := install.InstallHooks(home, worker.AgentProgram(), install.ChosenAgents([]string{*agents}))
-		for _, p := range hooks {
-			fmt.Printf("Installed Takt hook: %s\n", p)
-		}
-		for _, n := range notes {
-			fmt.Println("takt: " + n)
-		}
-	default:
-		fatal(fmt.Errorf("unknown skill subcommand %q (use install or print)", args[0]))
-	}
-}
-
 // runCapabilities prints what the fleet can run, for people or (--json)
 // for scripts and agents.
 func runCapabilities(stateDir string, args []string) {
