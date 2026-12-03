@@ -731,7 +731,10 @@ header {
   text-overflow: ellipsis;
 }
 .q-line-wait, .q-line-main .jsize { flex: none; }
-.q-line-main .q-why { flex: 0 1 auto; min-width: 4em; max-width: 45%; margin-left: auto; }
+.q-line-main .jsize { margin-left: auto; }
+/* Why it waits, under its name: the whole sentence, wrapped if it must. */
+.q-line-why { padding: 1px 0 0 34px; font-size: 12px; line-height: 1.35; }
+.q-line-why .q-why { display: block; white-space: normal; overflow: visible; }
 /* Room for the reason on a compact queue line. */
 @media (min-width: 981px) { [data-view="compact"] .board { grid-template-columns: minmax(0, 1fr) 400px; } }
 .log-panel {
@@ -1002,29 +1005,34 @@ html.m-dragging, html.m-dragging * { cursor: grabbing !important; }
    machines that wait for something only a person can do. Each item leads
    to its fix. Shown only when there is something. */
 .needs-you {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 0;
   padding: 10px 0 0;
   font: 500 13px/1.45 "Inter", sans-serif;
   color: var(--text);
 }
 .needs-you[hidden] { display: none; }
-.ny-lbl { display: inline-flex; align-items: center; gap: 7px; font-weight: 600; margin-right: 12px; }
+.ny-lbl { display: flex; align-items: center; gap: 7px; font-weight: 600; margin-bottom: 4px; }
 .ny-lbl::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--amber); }
-.ny-item { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
-.ny-item + .ny-item::before { content: "·"; color: var(--muted); margin: 0 10px 0 2px; }
-a.ny-link { color: inherit; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; cursor: pointer; }
-a.ny-link:hover { text-decoration-color: var(--muted); }
-.ny-code { font: 600 12px/1 "JetBrains Mono", monospace; letter-spacing: .06em; }
+/* One item a line: its sentence, then its action, the actions lined up in
+   one column. A long sentence wraps beside its action. */
+.ny-list {
+  list-style: none;
+  margin: 0;
+  padding: 0 0 0 15px;
+  display: grid;
+  grid-template-columns: minmax(0, max-content) auto;
+  gap: 4px 14px;
+  align-items: center;
+}
+.ny-item { display: contents; }
+.ny-say { min-width: 0; overflow-wrap: anywhere; }
+.ny-act { display: inline-flex; gap: 6px; white-space: nowrap; }
+.ny-code { font: 600 12px/1 "JetBrains Mono", monospace; letter-spacing: .06em; white-space: nowrap; }
 .ny-item .wake-btn[data-decision="approve"] { border-color: var(--text); }
 /* A machine a needs-you item leads to, for a moment. */
 .ny-flash { animation: nyFlash 1.6s ease-out; }
 @keyframes nyFlash { 0%, 40% { box-shadow: 0 0 0 3px var(--amber-soft); background: var(--amber-soft); } 100% { box-shadow: none; } }
 @media (max-width: 640px) {
-  .needs-you { flex-direction: column; align-items: flex-start; }
-  .ny-item + .ny-item::before { display: none; }
+  .ny-list { padding-left: 0; gap: 8px 10px; }
 }
 /* A new fleet's first steps: each ticks itself off as it happens. */
 .first-run {
@@ -2563,8 +2571,8 @@ function renderQueue(queued, nowMs) {
         ${featurePills(j, null, !!j.here)}
         ${sizeHTML(cores, mem)}
         <span class="q-line-wait">${fmtDur(waited)}</span>
-        ${whyHTML}
       </div>
+      <div class="q-line-why">${whyHTML}</div>
       ${jobDetails(j, null)}
     </div>`;
     }
@@ -2816,62 +2824,99 @@ const rectsOf = (els) => new Map([...els].map(el => [el.dataset.machine, el.getB
 
 // Machines asking to join through the installer: approve or deny each,
 // after checking the code matches the one on that machine's screen.
-// They are the first thing the needs-you line says.
+// They are the first thing the needs-you list says.
 function pairItem(p) {
   const who = `${p.machine}${p.from ? ` (${p.from})` : ''}`;
-  return `<span class="ny-item ny-pair" title="${esc(`Approve only if ${p.machine} shows the same code`)}">${esc(who)} asks to join with code <code class="ny-code">${esc(p.code)}</code> `
-    + `<button class="wake-btn" type="button" data-pair="${esc(p.code)}" data-decision="approve">Approve</button> <button class="wake-btn" type="button" data-pair="${esc(p.code)}" data-decision="deny">Deny</button></span>`;
+  return `<li class="ny-item ny-pair" title="${esc(`Approve only if ${p.machine} shows the same code`)}"><span class="ny-say">${esc(who)} asks to join with code <code class="ny-code">${esc(p.code)}</code></span> `
+    + `<span class="ny-act"><button class="wake-btn" type="button" data-pair="${esc(p.code)}" data-decision="approve">Approve</button> <button class="wake-btn" type="button" data-pair="${esc(p.code)}" data-decision="deny">Deny</button></span></li>`;
 }
+const andList = (xs) => xs.length > 1 ? xs.slice(0, -1).join(', ') + ' and ' + xs[xs.length - 1] : (xs[0] || '');
 // needsYou lists what only a person can fix, machine by machine: one that
 // won't wake, one waiting for someone to log in, one whose setup needs a
 // command (Docker that isn't usable, say), a VM that runs out of disk. Each
-// links to the machine, where its fix is.
+// leads to the machine, where its fix is. Each item says its sentence for
+// one machine (say) and, under kind, for several at once (many).
 function needsYou(machines) {
   const out = [];
   machines.forEach(m => {
     const { st, asleep, off, waitLogin } = machineState(m);
     const n = machineLabel(m);
-    let say = '';
     if ((asleep || off) && !m.lid_closed && (m.wake_failures || 0) >= 3) {
-      say = `${n} ${off ? 'is off' : 'is asleep'} and won't wake: ${m.laptop ? 'open its lid or press its power button' : 'press its power button'}`;
+      out.push({ name: m.name, n, kind: 'wake', act: 'Show', laptop: !!m.laptop,
+        say: `${n} ${off ? 'is off' : 'is asleep'} and won't wake: ${m.laptop ? 'open its lid or press its power button' : 'press its power button'}`,
+        many: (its) => `${andList(its.map(i => i.n))} won't wake: ${its.some(i => i.laptop) ? 'open the lid or press the power button on each' : 'press the power button on each'}` });
     } else if (waitLogin) {
-      say = m.system_service ? `${n} waits for someone to unlock its disk` : `${n} waits for someone to log in`;
+      const what = m.system_service ? 'unlock its disk' : 'log in';
+      out.push({ name: m.name, n, kind: `login ${what}`, act: 'Show',
+        say: `${n} waits for someone to ${what}`,
+        many: (its) => `${andList(its.map(i => i.n))} wait for someone to ${m.system_service ? 'unlock their disks' : 'log in'}` });
     } else if (st === 'needs setup') {
       const r = (m.readiness || []).find(r => r.blocking && r.fix) || {};
-      say = r.what === 'Docker' ? `Docker isn't usable on ${n}` : `${n} needs setup: ${r.what || 'see its card'}`;
+      if (r.what === 'Docker') {
+        out.push({ name: m.name, n, kind: 'docker', act: 'Show fix', say: `Docker isn't usable on ${n}`,
+          many: (its) => `Docker isn't usable on ${andList(its.map(i => i.n))}` });
+      } else {
+        const what = r.what || 'see its card';
+        out.push({ name: m.name, n, kind: `setup ${what}`, act: 'Show fix', say: `${n} needs setup: ${what}`,
+          many: (its) => `${andList(its.map(i => i.n))} need setup: ${what}` });
+      }
     }
-    if (say) out.push({ name: m.name, say });
-    if (m.online) (m.vm_disks || []).filter(d => vmDiskPct(d) < vmDiskShortPct).forEach(d => out.push({ name: m.name, say: `${d.name} on ${n} is nearly out of disk` }));
+    if (m.online) (m.vm_disks || []).filter(d => vmDiskPct(d) < vmDiskShortPct).forEach(d => {
+      const one = `${d.name} on ${n}`;
+      out.push({ name: m.name, n: one, kind: 'disk', act: 'Show', say: `${one} is nearly out of disk`,
+        many: (its) => `${andList(its.map(i => i.n))} are nearly out of disk` });
+    });
   });
   return out;
 }
+// More than a handful of items reads as a wall: then items of one kind
+// become one, in the place of the first.
+const nyGroupOver = 4;
+function groupNeeds(items, total) {
+  if (total <= nyGroupOver) return items.map(it => ({ say: it.say, act: it.act, names: [it.name] }));
+  const byKind = new Map();
+  items.forEach(it => { if (!byKind.has(it.kind)) byKind.set(it.kind, []); byKind.get(it.kind).push(it); });
+  return [...byKind.values()].map(its => ({
+    say: its.length > 1 ? its[0].many(its) : its[0].say,
+    act: its[0].act,
+    names: [...new Set(its.map(i => i.name))],
+  }));
+}
 function renderNeedsYou(st, machines) {
   const pairs = st.pairs || [];
-  const items = needsYou(machines);
+  const found = needsYou(machines);
+  const items = groupNeeds(found, pairs.length + found.length);
   const el = document.getElementById('needs-you');
   el.hidden = !pairs.length && !items.length;
-  setHTML(el, el.hidden ? '' : `<span class="ny-lbl">Needs you</span>` + pairs.map(pairItem).join('')
-    + items.map(it => `<span class="ny-item"><a class="ny-link" href="#" data-goto="${esc(it.name)}" title="Show ${esc(it.name)} and how to fix it">${esc(it.say)}</a></span>`).join(''));
+  setHTML(el, el.hidden ? '' : `<div class="ny-lbl">Needs you</div><ul class="ny-list">` + pairs.map(pairItem).join('')
+    + items.map(it => `<li class="ny-item"><span class="ny-say">${esc(it.say)}</span> <span class="ny-act"><button class="wake-btn ny-go" type="button" data-goto="${esc(it.names.join(','))}" title="Show ${esc(andList(it.names))} and how to fix it">${esc(it.act)}</button></span></li>`).join('')
+    + '</ul>');
 }
-// A needs-you item shows its machine: the full view's card lists each fix;
-// the compact view opens the row's fixes under it.
+// A needs-you item shows its machines: the full view's cards list each
+// fix; the compact view opens the rows' fixes under them. The view scrolls
+// to the first, and each flashes for a moment.
 const fixOpen = new Set();
 document.addEventListener('click', (e) => {
   const a = e.target.closest && e.target.closest('[data-goto], .warn-tag[data-fix]');
   if (!a) return;
   e.preventDefault();
-  const name = a.dataset.goto || a.dataset.fix;
-  if (a.dataset.fix && fixOpen.has(name)) fixOpen.delete(name);
-  else fixOpen.add(name);
+  if (a.dataset.fix) {
+    const name = a.dataset.fix;
+    if (fixOpen.has(name)) fixOpen.delete(name);
+    else fixOpen.add(name);
+    if (lastStatus) render(lastStatus);
+    return;
+  }
+  const names = a.dataset.goto.split(',');
+  names.forEach(n => fixOpen.add(n));
   if (lastStatus) render(lastStatus);
-  if (!a.dataset.goto) return;
-  const it = machineItem(name);
-  if (!it) return;
-  it.scrollIntoView({ block: 'center', behavior: reduceMotion ? 'auto' : 'smooth' });
-  it.classList.remove('ny-flash');
-  void it.offsetWidth;
-  it.classList.add('ny-flash');
-  setTimeout(() => it.classList.remove('ny-flash'), 1700);
+  names.map(machineItem).filter(Boolean).forEach((it, i) => {
+    if (i === 0) it.scrollIntoView({ block: 'center', behavior: reduceMotion ? 'auto' : 'smooth' });
+    it.classList.remove('ny-flash');
+    void it.offsetWidth;
+    it.classList.add('ny-flash');
+    setTimeout(() => it.classList.remove('ny-flash'), 1700);
+  });
 }, true);
 
 // A new fleet (one machine, or no job yet) opens with its first steps, each

@@ -520,7 +520,8 @@ document.getElementById('f').addEventListener('load', () => {
       named: qRow('q-s3') ? qRow('q-s3').innerText : 'missing',
       q1Pills: pills(qRow('q1')),
       items: q.querySelectorAll('.q-item').length, lines: lines.length,
-      tallLines: lines.filter(l => l.getBoundingClientRect().height > 30).map(l => text(l)),
+      tallLines: lines.filter(l => { const h = l.querySelector('.q-line-main'); return !h || h.getBoundingClientRect().height > 30; }).map(l => text(l)),
+      cutWhy: [...q.querySelectorAll('.q-why')].filter(el => shown(el) && el.scrollWidth > el.clientWidth + 1).map(el => el.textContent),
       calm: [...q.querySelectorAll('.q-why')].every(el => fw.getComputedStyle(el).color === fw.getComputedStyle(fd.body).color)
         && rooms.every(el => { const bg = fw.getComputedStyle(el).backgroundColor; return bg === 'transparent' || bg === 'rgba(0, 0, 0, 0)'; }),
     };
@@ -627,8 +628,11 @@ document.getElementById('f').addEventListener('load', () => {
       shown: shown(ny), underHeader: !!ny && ny.previousElementSibling === fd.querySelector('header'),
       items: ny ? [...ny.querySelectorAll('.ny-item')].map(text) : [],
       approve: ny ? [...ny.querySelectorAll('button[data-decision="approve"]')].map(b => b.dataset.pair).join(',') : '',
+      // One item a line, the actions lined up in one column at the end.
+      oneALine: !!ny && [...ny.querySelectorAll('.ny-say')].every((s, i, all) => i === 0 || s.getBoundingClientRect().top >= all[i - 1].getBoundingClientRect().bottom - 1),
+      actsAligned: !!ny && new Set([...ny.querySelectorAll('.ny-act')].map(a => Math.round(a.getBoundingClientRect().left))).size === 1,
     };
-    const nyLaptop = ny && [...ny.querySelectorAll('[data-goto]')].find(a => a.dataset.goto === 'laptop');
+    const nyLaptop = ny && [...ny.querySelectorAll('[data-goto]')].find(a => a.dataset.goto.split(',').includes('laptop'));
     if (nyLaptop) {
       nyLaptop.dispatchEvent(new fw.MouseEvent('click', { bubbles: true, cancelable: true }));
       const s = scope('laptop');
@@ -711,6 +715,8 @@ type layoutResult struct {
 	} `json:"card"`
 	Needs struct {
 		Shown, UnderHeader, Fix bool
+		OneALine                bool `json:"oneALine"`
+		ActsAligned             bool `json:"actsAligned"`
 		Items                   []string
 		Approve                 string
 	} `json:"needs"`
@@ -746,6 +752,7 @@ type layoutResult struct {
 		Items         int      `json:"items"`
 		Lines         int      `json:"lines"`
 		TallLines     []string `json:"tallLines"`
+		CutWhy        []string `json:"cutWhy"`
 		Calm          bool     `json:"calm"`
 		RoomParts     []string `json:"roomParts"`
 		RoomClosed    bool     `json:"roomClosed"`
@@ -848,16 +855,18 @@ func measure(t *testing.T, chromeBin, base, view string, width int, theme string
 	check(m.HoverOK, "hovering a segment didn't highlight just its row")
 	// Needs you: the machines asking to join first, then what only a
 	// person can fix, in the machines' order, each leading to its fix.
+	// More than four items: those of one kind say it once.
 	ny := m.Needs
-	check(ny.Shown && ny.UnderHeader, "the needs-you line isn't shown under the header")
+	check(ny.Shown && ny.UnderHeader, "the needs-you list isn't shown under the header")
+	check(ny.OneALine, "needs-you items share a line")
+	check(ny.ActsAligned, "needs-you actions aren't lined up in one column")
 	wantNY := []string{
 		"studio-2 (192.168.1.40) asks to join with code K7P-4QX Approve Deny",
 		"cloud-box asks to join with code 9TQ-2MD Approve Deny",
-		"Docker isn't usable on laptop",
-		"Linux VM on mac-studio is nearly out of disk",
-		"Docker isn't usable on render-node-basement-gpu",
-		"zenbook-windows is asleep and won't wake: open its lid or press its power button",
-		"macbook-air waits for someone to log in",
+		"Docker isn't usable on laptop and render-node-basement-gpu Show fix",
+		"Linux VM on mac-studio is nearly out of disk Show",
+		"zenbook-windows is asleep and won't wake: open its lid or press its power button Show",
+		"macbook-air waits for someone to log in Show",
 	}
 	check(strings.Join(ny.Items, "\n") == strings.Join(wantNY, "\n"), "needs-you items:\n%s\nwant:\n%s", strings.Join(ny.Items, "\n"), strings.Join(wantNY, "\n"))
 	check(ny.Approve == "K7P-4QX,9TQ-2MD", "Approve buttons for %q", ny.Approve)
@@ -924,6 +933,7 @@ func measure(t *testing.T, chromeBin, base, view string, width int, theme string
 	check(strings.Count(q.Canary, "gpu-box") == 1 && strings.Contains(q.Canary, "Waits for 6 free cores on gpu-box") && !strings.Contains(q.Canary, "cores free ("),
 		"canary's row %q, want \"Waits for 6 free cores on gpu-box\"", q.Canary)
 	check(q.Calm, "a queue reason or the room line is in a warning colour")
+	check(len(q.CutWhy) == 0, "queue reasons cut short: %q", q.CutWhy)
 	// Jobs tied to one machine for lack of an image: one note for them all.
 	check(len(q.Images) == 1 && q.Images[0] == "3 jobs can run only on tower: shop and blog have no image. Add a .devcontainer to run them on every machine.",
 		"the no-image note %q", q.Images)
