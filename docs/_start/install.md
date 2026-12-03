@@ -9,42 +9,113 @@ description: Install Takt on each machine; the first starts your fleet, the next
 
 # Install Takt
 
-Takt is one static Go binary. One machine runs the **coordinator**, on Linux, macOS or Windows; every machine, that one included, runs a **worker** that takes jobs. Start the fleet on the computer your agents run on, or on one that stays on; [How Takt works](/how-it-works/) lists the setups.
+## Quickstart
 
-## Before you start
+1. On Linux, install Docker and add yourself to its group (see [Linux notes](#linux-notes)). A Mac or a Windows machine needs nothing first.
 
-On Linux, a machine that runs jobs needs Docker with Compose and buildx that your user can use. Install it first:
+2. Run the installer and answer its questions. The defaults are fine.
 
-```sh
-sudo pacman -S --needed docker docker-compose docker-buildx   # Arch
-sudo dnf install moby-engine docker-compose docker-buildx      # Fedora
-sudo apt install docker.io docker-compose-v2 docker-buildx     # Debian, Ubuntu
-sudo systemctl enable --now docker && sudo usermod -aG docker $USER   # then log in again
-```
+   ```sh
+   curl -fsSL https://takt.now/install | sh
+   ```
 
-A Mac needs nothing: Takt installs [Tart](https://tart.run) and downloads its VM images by itself. Windows 10 or 11 needs no administrator to start; Takt explains the one administrator step its VMs need when it gets there.
+   It ends with a summary of what it set up and what to do next, and runs a small first job to show this machine works.
 
-Each project needs an image too: a `.devcontainer/` or a `Dockerfile` with its build and test tools. Without one, Takt runs the project's jobs only on the machine that submitted them, and the machines you add sit idle. Your agents create one when a project has none (the Takt skill tells them how), and `takt run` and the dashboard say when one is missing.
+3. Check that this machine is ready:
 
-## Install
+   ```sh
+   takt status
+   ```
 
-On each machine, on Linux, macOS, or Windows in Git Bash:
+   You should see it listed, marked `(coordinator)`.
+
+4. Run a job yourself:
+
+   ```sh
+   takt run -- echo hello
+   ```
+
+   The last line says where it ran: `takt: <id> done (exit 0; ... on <machine>)`.
+
+5. Start a new Claude Code or Codex session. Sessions that were already open don't have Takt's skill yet. In Codex, open `/hooks` and trust `takt hook pre-tool`.
+
+To add another machine, run the same installer there, or `takt join <host>` from here. See [Add machines](/add-machines/).
+
+Each project needs an image, a `.devcontainer/` or a `Dockerfile`, for its jobs to run on any of your machines. Your agent adds one when a project has none: see [Project images](/images/).
+
+## Your platform
+
+<div class="tk-cards" markdown="1">
+<div class="tk-card" markdown="1">
+### Linux
+
+x86_64 or arm64, with Docker and buildx.
 
 ```sh
 curl -fsSL https://takt.now/install | sh
 ```
 
-On Windows without Git, in PowerShell: `irm https://takt.now/install.ps1 | iex`.
+Installs Takt for the whole machine, as an account of its own that starts at boot. Sudo asks for your password once.
+</div>
+<div class="tk-card" markdown="1">
+### macOS
 
-The installer asks a few questions:
+Apple silicon.
 
-1. **For the whole machine.** On Linux and Windows, Takt runs as a machine-level service that starts at boot with nobody logged in, so it asks for an administrator once (sudo, or one User Account Control prompt on Windows). Answer no, or pass `--user`, to install it for you alone instead. On a Mac it installs for you by default, since macOS VMs run only from a login; `--whole-machine` runs it from boot, for Linux container jobs only.
-2. **Join or start.** It looks for a fleet on your network and your tailnet, and offers to join it, to start a new fleet on this machine, or to take a join code.
-3. **Approval.** Joining shows a short code, like `K7P-4QX`. Approve it on the coordinator's dashboard, or there with `takt approve K7P-4QX`, after checking it's the code this machine shows. Nobody joins without that. Requests expire after 15 minutes.
+```sh
+curl -fsSL https://takt.now/install | sh
+```
+
+Installs Takt for you, starting at your login, then fetches Tart and its VM images in the background.
+</div>
+<div class="tk-card" markdown="1">
+### Windows
+
+Windows 10 or 11, x86_64 or arm64.
+
+```powershell
+irm https://takt.now/install.ps1 | iex
+```
+
+Installs Takt for the whole machine. One User Account Control prompt asks for an administrator. In Git Bash, the `curl` line works too.
+</div>
+</div>
+
+## Requirements
+
+| | Linux | macOS | Windows |
+| :--- | :--- | :--- | :--- |
+| Takt itself | x86_64 or arm64 | Apple silicon | Windows 10 or 11, x86_64 or arm64 |
+| Container jobs | Docker with buildx; Compose for projects that use it | Takt's Linux VM | WSL 2 (Windows 10 version 2004 or later), installed once by an administrator; off until you turn it on |
+| macOS VMs | | Apple silicon, at most two at a time | |
+| Windows VMs | x86_64 with KVM, libvirt, QEMU and OVMF; off until you turn it on | | x86_64 with QEMU and the Windows Hypervisor Platform; Windows 11 Home works |
+| Native Windows jobs | | | Git for Windows, which Takt installs with winget |
+| Install for the whole machine | systemd | `--whole-machine`: Linux container jobs only | an administrator, once |
+| Agent sessions protected | systemd with cgroup v2; systemd-oomd recommended | | |
+| Disk | | 27 GB for the macOS image, 71 GB with Xcode | |
+
+Building the Windows image needs 60 GB free on the machine that builds it, and a project's own Windows image 40 GB. An Intel Mac isn't tested. Release trials install Takt on Debian and Fedora, in a fresh macOS VM and in a fresh Windows 11 VM.
+
+## Other ways to install
+
+| Where | Command |
+| :--- | :--- |
+| Homebrew | `brew install crmne/tap/takt` |
+| Arch (AUR) | `yay -S takt-bin` |
+| Debian, Ubuntu, Fedora, Alpine | the `.deb`, `.rpm` and `.apk` files on the [releases page](https://github.com/crmne/takt/releases) |
+| Windows | the `.msi` files on the [releases page](https://github.com/crmne/takt/releases) |
+
+A package installs the program only. Then `takt setup` starts a fleet on this machine, or the line `takt join-command` prints on the coordinator joins it to yours.
+
+## What the installer asks
+
+1. **For the whole machine?** On Linux and Windows, Takt runs as a service that starts at boot with nobody logged in, so it asks for an administrator once. Answer no, or pass `--user`, to install it for you alone. On a Mac it installs for you, since macOS VMs run only from a login.
+2. **Join or start?** It looks for a fleet on your network and your tailnet. It offers to join one, to start a new fleet here, or to take a join code.
+3. **Approval.** Joining shows a short code, like `K7P-4QX`. Approve it on the coordinator's dashboard, or there with `takt approve K7P-4QX`, after checking it's the code this machine shows. Requests expire after 15 minutes.
 4. **This machine.** Its name, whether it runs the fleet's jobs, auto-sleep, and Interactive mode (on by default for laptops).
-5. **Your agents.** Whether to teach your coding agents to use Takt (yes by default): it writes a version-matched skill for Claude Code, Codex, Cursor and agents reading `~/.agents`, and registers the MCP server with them. The summary says which agents got what; `--no-agents` skips it.
+5. **Your agents.** Whether to teach your coding agents to use Takt (yes by default). See [Use Takt with agents](/agents/).
 
-Starting a fleet makes this machine the coordinator: system services that start at boot (user services with `--user`), the slices that protect agent sessions on Linux, and this machine's own worker. On a system install, an account of its own, `takt`, runs the services and the jobs; see [Run Takt safely](/safety/#the-takt-account). The dashboard is at `http://127.0.0.1:7742`.
+Starting a fleet makes this machine the coordinator. On a whole-machine install, an account of its own, `takt`, runs the services and the jobs; see [Run Takt safely](/safety/#the-takt-account). The dashboard is at `http://127.0.0.1:7742`.
 
 ### Without questions
 
@@ -56,15 +127,35 @@ curl -fsSL https://takt.now/install | sh -s -- --fleet <name> --yes    # join th
 curl -fsSL https://takt.now/install | sh -s -- --join <code>           # join with a code from takt join-command
 ```
 
-To add a machine you can reach over SSH, run `takt join <host>` on the coordinator's machine; see [Add machines](/add-machines/). `takt join-command` prints a line to paste there instead. Packages: `brew install crmne/tap/takt`, `yay -S takt-bin`, and `.deb`, `.rpm` and `.apk` files on the [releases page](https://github.com/crmne/takt/releases).
+## Linux notes
 
-## Check the fleet
+Install Docker first, then log in again so the group change applies:
 
 ```sh
-takt status
+sudo pacman -S --needed docker docker-compose docker-buildx   # Arch
+sudo dnf install moby-engine docker-compose docker-buildx      # Fedora
+sudo apt install docker.io docker-compose-v2 docker-buildx     # Debian, Ubuntu
+sudo systemctl enable --now docker && sudo usermod -aG docker $USER
 ```
 
-It lists every machine and what each still needs, with the command that fixes it. Next: [Your first job](/first-job/).
+| Situation | What to know |
+| :--- | :--- |
+| Fedora | Fedora's Docker package is `moby-engine`. |
+| Ubuntu Server | It doesn't run systemd-oomd. Install it with `sudo apt install systemd-oomd` so jobs stop before agent sessions when memory runs short. |
+| Rootless Docker | Jobs run, but the containers a `--here` job starts don't count toward its memory. See [Run Takt safely](/safety/#containers-a---here-job-starts). |
+| No systemd | Install with `--user` and start `takt serve` and `takt worker serve` yourself. |
+| cgroup v1 | Takt warns that agent sessions' memory guarantees may not apply. |
+
+## Update Takt
+
+Update the coordinator's machine. The workers follow it.
+
+1. On the coordinator's machine, run the installer again, or upgrade the package you installed it with (`brew upgrade takt`, the AUR, a `.deb`, `.rpm`, `.apk` or `.msi`).
+2. Restart the coordinator. On Linux: `takt drain && sudo systemctl restart takt.service`, or `systemctl --user restart takt.service` for a `--user` install. Elsewhere, restart the machine.
+
+Every worker checks the coordinator's version each minute and updates itself to the coordinator's build. Running jobs keep running through a restart, the coordinator's or a worker's. `takt drain` is there for a calmer restart: it holds new jobs and waits for the running ones to end.
+
+`takt status` says when this machine's CLI runs another version than the coordinator.
 
 ## Uninstall
 
@@ -72,4 +163,6 @@ It lists every machine and what each still needs, with the command that fixes it
 takt uninstall
 ```
 
-It removes Takt's services, folders, programs, and the agent skills and MCP servers it added; for a system install it asks before removing the `takt` account. On Windows it prints the PowerShell line that does it. `takt remove <machine>` on the coordinator forgets a machine and uninstalls its worker when it next connects.
+It removes Takt's services, folders and programs, and the agent skills and MCP servers it added. For a whole-machine install it asks before removing the `takt` account. On Windows it prints the PowerShell line that does it.
+
+`takt remove <machine>` on the coordinator forgets a machine and uninstalls its worker when it next connects.
