@@ -58,7 +58,7 @@ func TestEarlyFailuresDontTeachSizing(t *testing.T) {
 	_ = s.RecordRun(Run{Project: "spotifast", Kind: "full checks", Machine: "workstation", DurationSec: 600, PeakMemMB: 14336, Outcome: "oom", At: now})
 	_ = s.RecordRun(Run{Project: "spotifast", Kind: "full checks", Machine: "workstation", DurationSec: 300, PeakMemMB: 9000, AvgCores: 6, PeakCores: 8, Outcome: "failed", At: now})
 	stats, _ = s.LoadHistoryStats()
-	if h := stats[HistoryKey("full checks", "workstation")]; h.SizeRuns != 1 || h.PeakMemMB != 14336 || h.FailedPeakMB != 9000 || h.P95AvgCores != 0 {
+	if h := stats[HistoryKey("full checks", "workstation")]; h.SizeRuns != 1 || h.PeakMemMB != 14336 || h.CapKillMB != 14336 || h.FailedPeakMB != 9000 || h.P95AvgCores != 0 {
 		t.Fatalf("a cap kill sizes, a failed run only offers its peak: %+v", h)
 	}
 }

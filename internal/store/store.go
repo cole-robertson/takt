@@ -480,6 +480,7 @@ func (s *Store) LoadHistoryStats() (map[string]model.HistoryStats, error) {
 		peakMem, sidecarPeak   int
 		pass, infra, sized     int
 		failedPeak             int
+		capKill                int
 	}
 	buckets := map[string]*bucket{}
 	for rows.Next() {
@@ -509,6 +510,9 @@ func (s *Store) LoadHistoryStats() (map[string]model.HistoryStats, error) {
 		}
 		if FailedRaisesSize(outcome, dur) && peak > b.failedPeak {
 			b.failedPeak = peak
+		}
+		if outcome == "oom" && peak > b.capKill {
+			b.capKill = peak
 		}
 		if TeachesSizing(outcome) {
 			b.sized++
@@ -553,6 +557,7 @@ func (s *Store) LoadHistoryStats() (map[string]model.HistoryStats, error) {
 			P95MemMB:      int(percentile(b.mems, 0.95)),
 			SidecarPeakMB: b.sidecarPeak,
 			FailedPeakMB:  b.failedPeak,
+			CapKillMB:     b.capKill,
 			P95AvgCores:   percentile(b.cores, 0.95),
 			PassCount:     b.pass,
 			InfraFails:    b.infra,

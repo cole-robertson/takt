@@ -158,7 +158,7 @@ func LearnedNeeds(j model.Job, history map[string]model.HistoryStats) (learnedMe
 	if j.Kind == "" || len(history) == 0 {
 		return 0, 0, 0, 0
 	}
-	var p95Mem, failedPeak int
+	var p95Mem, failedPeak, capKill int
 	var p95AvgCores float64
 	for _, h := range history {
 		if h.Kind != j.Kind {
@@ -184,6 +184,7 @@ func LearnedNeeds(j model.Job, history map[string]model.HistoryStats) (learnedMe
 		if h.FailedPeakMB > failedPeak {
 			failedPeak = h.FailedPeakMB
 		}
+		capKill = max(capKill, h.CapKillMB)
 	}
 	baseMem := p95Mem
 	if maxMemMB > baseMem {
@@ -198,6 +199,13 @@ func LearnedNeeds(j model.Job, history map[string]model.HistoryStats) (learnedMe
 	}
 	if baseMem > 0 {
 		learnedMemMB = withMemMargin(baseMem)
+	}
+	// A run killed at its cap peaked at the cap, not at what it needed:
+	// when that is the most any run reached, the next one gets the step a
+	// retry after a cap kill gets (handleMemoryCapOOM), not the cap again
+	// with a small margin.
+	if capKill > 0 && capKill >= baseMem {
+		learnedMemMB = max(learnedMemMB, CapKillStep(capKill))
 	}
 	if p95AvgCores > 0 {
 		// Cores are a weight, not a cap: a burst above this slows neighbours
@@ -279,6 +287,12 @@ func SizeOrigin(j model.Job, history map[string]model.HistoryStats) string {
 		return fmt.Sprintf("sized from %d runs of similar %s jobs", runs, j.Family)
 	}
 	return "default size: no runs of this job or similar ones yet"
+}
+
+// CapKillStep is the memory a job killed at its cap of capMB gets next:
+// 1.5 times the cap, rounded up to 512 MB.
+func CapKillStep(capMB int) int {
+	return max(((capMB*3/2+511)/512)*512, capMB+512)
 }
 
 // withMemMargin is a measured peak as a size: never below the peak plus
@@ -367,13 +381,28 @@ func OverAskHint(j model.Job, history map[string]model.HistoryStats) string {
 		return ""
 	}
 	if j.Needs.MemMB >= maxMem*2 && (j.Needs.MemMB-learnedMem) >= 2048 {
-		suggestG := (learnedMem + 1023) / 1024
-		if suggestG < 1 {
-			suggestG = 1
+		suggestG := max((learnedMem+1023)/1024, 1)
+		omit := fmt.Sprintf("or omit --mem: Takt reserves %s", fmtGB(learnedMem))
+		// A run killed at its cap peaked at the cap: that is no measure of
+		// what the job needs, only that it needs more.
+		if capKill := capKillOf(j, history); capKill > 0 && capKill >= maxMem {
+			return fmt.Sprintf("a run of this job was stopped at its %s memory cap, so it needs more than that; ask --mem %dG (%s)", fmtGB(capKill), suggestG, omit)
 		}
-		return fmt.Sprintf("this job peaked at %.1fG over the last %d runs; ask --mem %dG (or omit --mem to auto-size)", float64(maxMem)/1024.0, samples, suggestG)
+		return fmt.Sprintf("this job peaked at %.1fG over the last %d runs; ask --mem %dG (%s)", float64(maxMem)/1024.0, samples, suggestG, omit)
 	}
 	return ""
+}
+
+// capKillOf is the highest memory cap a run of j's kind was killed at, 0
+// when none was.
+func capKillOf(j model.Job, history map[string]model.HistoryStats) int {
+	most := 0
+	for _, h := range history {
+		if h.Kind == j.Kind && (j.Project == "" || h.Project == "" || h.Project == j.Project) {
+			most = max(most, h.CapKillMB)
+		}
+	}
+	return most
 }
 
 // spreadScore is the share of m's cores and memory still free after placing

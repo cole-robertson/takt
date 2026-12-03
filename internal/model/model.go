@@ -997,6 +997,7 @@ type HistoryStats struct {
 	P95MemMB      int     `json:"p95_mem_mb"`
 	SidecarPeakMB int     `json:"sidecar_peak_mb,omitempty"` // highest compose sidecar total measured
 	FailedPeakMB  int     `json:"failed_peak_mb,omitempty"`  // highest peak of failed runs (store.FailedRaisesSize): it may raise the size, never set it
+	CapKillMB     int     `json:"cap_kill_mb,omitempty"`     // highest memory cap a run was killed at: its peak is that cap, not what it needed
 	P95AvgCores   float64 `json:"p95_avg_cores"`             // p95 of each run's average cores: what it keeps busy, not its bursts
 	PassCount     int     `json:"pass_count"`
 	InfraFails    int     `json:"infra_fails"`

@@ -1277,10 +1277,7 @@ func (c *Coordinator) handleMemoryCapOOM(j model.Job, m model.Machine, capMemMB,
 	_ = c.store.RecordRun(store.Run{Project: j.Project, Kind: j.Kind, Family: j.Family, Machine: m.Name, DurationSec: dur, PeakMemMB: observed, Outcome: "oom", At: now})
 
 	// Compute 1.5x cap (rounded up to 512 MB), bounded by what fits on the largest online machine.
-	bumped := ((int(float64(observed)*1.5) + 511) / 512) * 512
-	if bumped < observed+512 {
-		bumped = observed + 512
-	}
+	bumped := sched.CapKillStep(observed)
 	machines, _ := c.store.ListMachines()
 	maxFit := 0
 	for _, cand := range machines {
