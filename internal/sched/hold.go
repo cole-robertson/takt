@@ -32,12 +32,37 @@ func (h hold) reserve(m model.Machine, u Usage) (model.Machine, Usage) {
 	return m, u
 }
 
-// keptWhy is the wait reason of a job that would start on machine on now,
-// but for h: "mac-x is kept free for app: system tests (P0, needs 28 GB
-// and 4 cores), which waits for room there".
-func (h hold) keptWhy(on string) string {
-	return fmt.Sprintf("%s is kept free for %s (%s, needs %s), which waits for room there; it starts elsewhere when another machine has room",
-		on, jobLabel(h.job), h.job.Priority, needsWords(h.n))
+// A tiny job (at most TinyCores and TinyMemMB) starts on a kept machine
+// even where it doesn't leave the kept job's needs free, while the tiny
+// jobs there hold at most TinyRoomCores and TinyRoomMemMB together and the
+// kept job fits beside that room. A screenshot or a quick check doesn't wait
+// for a large job, and a stream of them can't keep it waiting.
+const (
+	TinyCores     = 1
+	TinyMemMB     = 1024
+	TinyRoomCores = 2
+	TinyRoomMemMB = 2048
+)
+
+func tiny(n model.Needs) bool { return n.Cores <= TinyCores && n.MemMB <= TinyMemMB }
+
+// tinyFits says whether tiny job needs n start on m, kept for h, with
+// tiny jobs there already holding taken.
+func (h hold) tinyFits(m model.Machine, taken, n model.Needs) bool {
+	return tiny(n) &&
+		h.n.Cores+TinyRoomCores <= bookableCores(m) && h.n.MemMB+TinyRoomMemMB <= bookableMemMB(m) &&
+		taken.Cores+n.Cores <= TinyRoomCores && taken.MemMB+n.MemMB <= TinyRoomMemMB
+}
+
+// keptWhy is the wait reason of job j, which would start on machine on
+// now, but for h: "mac-x is kept free for app: system tests (P0, needs
+// 28 GB and 4 cores), which waits for room there".
+func (h hold) keptWhy(on string, j model.Job) string {
+	why := fmt.Sprintf("%s is kept free for %s (%s, needs %s), which waits for room there", on, jobLabel(h.job), h.job.Priority, needsWords(h.n))
+	if j.Here {
+		return why + "; it runs only there, so it starts once that job has"
+	}
+	return why + "; it starts elsewhere when another machine has room"
 }
 
 // heldWhy is the wait reason of the job a machine is kept for.

@@ -483,6 +483,19 @@ func Plan(snap Snapshot) []Action {
 	waking := map[string]Usage{}
 	// Machines kept for a job that has waited, by machine (see holdFor).
 	holds := map[string]hold{}
+	// tinyOn is what tiny jobs hold on each machine, running or placed this
+	// round: the room they may take on a kept machine (hold.tinyFits).
+	tinyOn := map[string]model.Needs{}
+	for _, r := range snap.Running {
+		if r.State != model.StateRunning || r.AttachedTo != "" {
+			continue
+		}
+		if rn := EffectiveNeeds(r, snap.History); tiny(rn) {
+			t := tinyOn[r.Machine]
+			t.Cores, t.MemMB = t.Cores+rn.Cores, t.MemMB+rn.MemMB
+			tinyOn[r.Machine] = t
+		}
+	}
 
 	// Queue order: priority, aged (see queuePriority), then age.
 	queued := append([]model.Job(nil), snap.Queued...)
@@ -524,6 +537,9 @@ func Plan(snap Snapshot) []Action {
 			if hm, hu := h.reserve(m, used[m.Name]); MachineFitsNow(hm, hu, j, n, now) {
 				return true
 			}
+			if h.tinyFits(m, tinyOn[m.Name], n) {
+				return true
+			}
 			if keptOn == "" {
 				keptBy, keptOn = h, m.Name
 			}
@@ -563,7 +579,7 @@ func Plan(snap Snapshot) []Action {
 				continue
 			}
 			if keptOn != "" {
-				actions = append(actions, Action{Kind: ActionWait, JobID: j.ID, Machine: keptOn, Reason: keptBy.keptWhy(keptOn)})
+				actions = append(actions, Action{Kind: ActionWait, JobID: j.ID, Machine: keptOn, Reason: keptBy.keptWhy(keptOn, j)})
 			}
 			continue
 		}
@@ -666,6 +682,11 @@ func Plan(snap Snapshot) []Action {
 		start.Reason = vmPlacementNote(snap.Machines, best.m, j, n, nativeOvercommits, now)
 		actions = append(actions, start)
 		// Account for the reservation now so later placements this round see it.
+		if tiny(n) {
+			t := tinyOn[best.m.Name]
+			t.Cores, t.MemMB = t.Cores+n.Cores, t.MemMB+n.MemMB
+			tinyOn[best.m.Name] = t
+		}
 		u := used[best.m.Name].add(best.m, j, n, best.grantedCores)
 		u.fresh += best.grantedCores
 		used[best.m.Name] = u
