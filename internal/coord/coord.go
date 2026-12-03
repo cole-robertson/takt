@@ -1223,9 +1223,10 @@ func (c *Coordinator) completeJobExecution(ctx context.Context, j model.Job, m m
 		c.handleInfraFailure(cur, m, res.InfraError, res.PeakMemMB)
 		return
 	}
-	if res.PrepareSec > 0 || res.CheckoutSec > 0 || res.RunSec > 0 || res.SidecarPeakMB > 0 || res.OOMKills != cur.OOMKills || res.RanContainers {
+	if res.PrepareSec > 0 || res.CheckoutSec > 0 || res.RunSec > 0 || res.SidecarPeakMB > 0 || res.OOMKills != cur.OOMKills || res.RanContainers || res.ContainersCounted {
 		if latest, ok, _ := c.store.GetJob(j.ID); ok {
 			latest.RanContainers = res.RanContainers
+			latest.ContainersCounted = res.ContainersCounted
 			latest.SidecarPeakMB = res.SidecarPeakMB
 			latest.PrepareSec = res.PrepareSec
 			latest.CheckoutSec = res.CheckoutSec
@@ -1428,14 +1429,16 @@ func (c *Coordinator) finishJobSharing(jobID string, state model.JobState, exitC
 
 	dur := now.Sub(j.StartedAt).Seconds()
 	// A run whose work was in containers it started measured only their
-	// client: it keeps its duration, but sizes nothing.
+	// client, unless they ran in a slice of its own: it keeps its
+	// duration, but sizes nothing.
+	unmeasured := j.RanContainers && !j.ContainersCounted
 	sizedMem, sizedAvg, sizedPeak := peakMemMB, avgCores, peakCores
-	if j.RanContainers {
+	if unmeasured {
 		sizedMem, sizedAvg, sizedPeak = 0, 0, 0
 	}
 	if state == model.StateDone {
 		_ = c.store.RecordRun(store.Run{Project: j.Project, Kind: j.Kind, Family: j.Family, Machine: m.Name, DurationSec: dur, PeakMemMB: sizedMem, SidecarPeakMB: j.SidecarPeakMB, AvgCores: sizedAvg, PeakCores: sizedPeak, Outcome: "done", At: now})
-		if hist, err := c.store.LoadHistoryStats(); err == nil && !j.RanContainers {
+		if hist, err := c.store.LoadHistoryStats(); err == nil && !unmeasured {
 			j.SizingHint = sched.OverAskHint(j, hist)
 		}
 	} else if state == model.StateFailed {

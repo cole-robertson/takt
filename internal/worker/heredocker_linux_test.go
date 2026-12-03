@@ -426,6 +426,21 @@ func TestExecStopsTheJobWhenItsContainerIsKilledAtItsCap(t *testing.T) {
 	}
 }
 
+// A job's containers count toward its use once one started in its slice.
+func TestHereDockerSaysWhenItsContainersAreCounted(t *testing.T) {
+	var none *hereDocker
+	d := &hereDocker{slice: jobContainersSlice("j", 0)}
+	unsliced := &hereDocker{}
+	if none.counted() || d.counted() {
+		t.Fatal("counted before any container started")
+	}
+	d.containContainer(map[string]any{})
+	unsliced.containContainer(map[string]any{})
+	if !d.counted() || unsliced.counted() {
+		t.Fatalf("in its slice %v, in Docker's own cgroup %v", d.counted(), unsliced.counted())
+	}
+}
+
 func TestUserCanUseSocketByOwnerOrGroup(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "s.sock")
 	ln, err := net.Listen("unix", p)

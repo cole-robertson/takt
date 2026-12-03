@@ -409,7 +409,7 @@ func Exec(ctx context.Context, req ExecRequest, out io.Writer) (result ExecResul
 				if !ranContainers && cg != "" {
 					ranContainers = runsContainerClient(cgroupPIDs(cg))
 				}
-				if usec := readCgroupCPUUsec(unit); usec > 0 {
+				if usec := jobCPUUsec(unit, hd); usec > 0 {
 					if prevUsec > 0 && usec > prevUsec {
 						if dt := now.Sub(prevAt).Seconds(); dt > 0.1 {
 							if cores := (float64(usec-prevUsec) / 1e6) / dt; cores > peakWatchCores {
@@ -438,13 +438,13 @@ func Exec(ctx context.Context, req ExecRequest, out io.Writer) (result ExecResul
 	if wallSec < 0.05 {
 		wallSec = 0.05
 	}
-	res := ExecResult{PeakMemMB: peakWatchMB, RanContainers: ranContainers || tree.ranContainers()}
+	res := ExecResult{PeakMemMB: peakWatchMB, RanContainers: ranContainers || tree.ranContainers(), ContainersCounted: hd.counted()}
 	// memory.peak counts page cache a build fills its cap with; the sampled
 	// working set is what the job needs. Fall back to it for short jobs.
 	if peak := readCgroupPeakMB(unit); peakWatchMB == 0 && peak > res.PeakMemMB {
 		res.PeakMemMB = peak
 	}
-	if usec := readCgroupCPUUsec(unit); usec > 0 {
+	if usec := jobCPUUsec(unit, hd); usec > 0 {
 		avg := (float64(usec) / 1e6) / wallSec
 		res.AvgCPUCores = float64(int(avg*10+0.5)) / 10.0
 	}
@@ -609,8 +609,22 @@ func readCgroupPeakMB(unit string) int {
 	return int(b / (1024 * 1024))
 }
 
-func readCgroupCPUUsec(unit string) int64 {
-	data, err := os.ReadFile(filepath.Join(cgroupPath(unit), "cpu.stat"))
+// jobCPUUsec is the CPU time a job in unit has used, its containers' in
+// their slice included (heredocker_linux.go).
+func jobCPUUsec(unit string, hd *hereDocker) int64 {
+	usec := readCgroupCPUUsec(unit)
+	if d := hd.cgroupDir(); d != "" {
+		usec += cpuUsecAt(d)
+	}
+	return usec
+}
+
+func readCgroupCPUUsec(unit string) int64 { return cpuUsecAt(cgroupPath(unit)) }
+
+// cpuUsecAt is the CPU time the cgroup at dir and everything that ran in
+// it have used, 0 when unreadable.
+func cpuUsecAt(dir string) int64 {
+	data, err := os.ReadFile(filepath.Join(dir, "cpu.stat"))
 	if err != nil {
 		return 0
 	}

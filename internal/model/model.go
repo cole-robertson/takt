@@ -776,17 +776,21 @@ type Job struct {
 	// RanContainers says a container client (docker, podman) ran among its
 	// processes: the containers' memory and cores weren't measured, so its
 	// run sizes nothing and its result says so.
-	RanContainers bool    `json:"ran_containers,omitempty"`
-	ReservedMemMB int     `json:"reserved_mem_mb,omitempty"`
-	ReservedCores int     `json:"reserved_cores,omitempty"`
-	MemClampMB    int     `json:"mem_clamp_mb,omitempty"` // Memory it runs with because no eligible machine could give what it asked
-	ClampNote     string  `json:"clamp_note,omitempty"`
-	PlaceNote     string  `json:"place_note,omitempty"` // why it runs in a VM while a machine that needs none is in the fleet
-	AvgCPUCores   float64 `json:"avg_cpu_cores,omitempty"`
-	PeakCPUCores  float64 `json:"peak_cpu_cores,omitempty"`
-	ShipSec       float64 `json:"ship_sec,omitempty"`
-	PrepareSec    float64 `json:"prepare_sec,omitempty"`
-	CheckoutSec   float64 `json:"checkout_sec,omitempty"` // checking the snapshot out on its machine, where that is a step of its own (a Windows job)
+	RanContainers bool `json:"ran_containers,omitempty"`
+	// ContainersCounted says the containers it started ran in a slice of
+	// its own (a --here job on Linux), so their memory and cores are in
+	// what it used: its run sizes it, and its result says so.
+	ContainersCounted bool    `json:"containers_counted,omitempty"`
+	ReservedMemMB     int     `json:"reserved_mem_mb,omitempty"`
+	ReservedCores     int     `json:"reserved_cores,omitempty"`
+	MemClampMB        int     `json:"mem_clamp_mb,omitempty"` // Memory it runs with because no eligible machine could give what it asked
+	ClampNote         string  `json:"clamp_note,omitempty"`
+	PlaceNote         string  `json:"place_note,omitempty"` // why it runs in a VM while a machine that needs none is in the fleet
+	AvgCPUCores       float64 `json:"avg_cpu_cores,omitempty"`
+	PeakCPUCores      float64 `json:"peak_cpu_cores,omitempty"`
+	ShipSec           float64 `json:"ship_sec,omitempty"`
+	PrepareSec        float64 `json:"prepare_sec,omitempty"`
+	CheckoutSec       float64 `json:"checkout_sec,omitempty"` // checking the snapshot out on its machine, where that is a step of its own (a Windows job)
 	// SetupSec is how long building the project's Windows image took (or,
 	// while it builds, the most it may take): the job's timeout doesn't
 	// count it.
@@ -911,7 +915,9 @@ func (j Job) UsageSummary() string {
 		} else {
 			parts = append(parts, fmt.Sprintf("used %s RAM", fmtMemShort(j.PeakMemMB)))
 		}
-		if j.RanContainers {
+		if j.ContainersCounted {
+			parts[len(parts)-1] += " (with the containers it started)"
+		} else if j.RanContainers {
 			parts[len(parts)-1] += " (not counting the containers it started)"
 		}
 	}

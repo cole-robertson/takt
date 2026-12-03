@@ -198,6 +198,12 @@ func (d *hereDocker) cgroupDir() string {
 	return filepath.Join(cgroupRoot, "takt.slice", ContainersSlice, d.slice)
 }
 
+// counted says whether the job started containers whose memory and CPU
+// count toward its own: in a slice of its own, which the worker reads.
+func (d *hereDocker) counted() bool {
+	return d != nil && d.slice != "" && d.created.Load() > 0
+}
+
 // stopContainers kills and removes every container the job created here,
 // and the networks it made; it returns how many containers there were.
 func (d *hereDocker) stopContainers() int {

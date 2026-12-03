@@ -15,3 +15,4 @@ func (d *hereDocker) env() string         { return "" }
 func (d *hereDocker) cgroupDir() string   { return "" }
 func (d *hereDocker) stopContainers() int { return 0 }
 func (d *hereDocker) close()              {}
+func (d *hereDocker) counted() bool       { return false }

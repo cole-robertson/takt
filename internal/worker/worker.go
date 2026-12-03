@@ -103,6 +103,10 @@ type ExecResult struct {
 	// job's processes: its containers' memory and CPU are the engine's, so
 	// PeakMemMB and the cores leave them out.
 	RanContainers bool `json:"ran_containers,omitempty"`
+	// ContainersCounted says the containers it started ran in a slice of
+	// its own (heredocker_linux.go), and their memory and CPU are in its
+	// peak and averages.
+	ContainersCounted bool `json:"containers_counted,omitempty"`
 }
 
 // homeDiskGB is the free and total gigabytes of the disk the home
