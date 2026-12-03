@@ -37,6 +37,7 @@ var (
 
 // capStall watches one job for being stuck at its memory cap.
 type capStall struct {
+	jobID   string
 	memMB   int
 	askedMB int
 	origin  string // how it got its cap: MemDefault, MemAsked, MemLearned, "" unknown
@@ -62,7 +63,7 @@ func newCapStall(req ExecRequest, kill func()) *capStall {
 	if req.MemMB <= 0 || kill == nil {
 		return nil
 	}
-	return &capStall{memMB: req.MemMB, askedMB: req.MemAskedMB, origin: req.MemOrigin, kill: kill}
+	return &capStall{jobID: req.JobID, memMB: req.MemMB, askedMB: req.MemAskedMB, origin: req.MemOrigin, kill: kill}
 }
 
 // readMemEvent reads one counter from a cgroup's memory.events.

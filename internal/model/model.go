@@ -177,16 +177,20 @@ type Machine struct {
 	// memory cap (Linux, in takt-agents.slice). Their stall is left out of
 	// MemPSI like a job's: it slows that session, not the machine.
 	SessionsAtCap []SessionPressure `json:"sessions_at_cap,omitempty"`
-	GPUs          []GPU             `json:"gpus,omitempty"`
-	FreeDiskGB    int               `json:"free_disk_gb"`
-	Features      []string          `json:"features,omitempty"`
-	Telemetry     *MachineTelemetry `json:"telemetry,omitempty"`
-	History       []TelemetryPoint  `json:"history,omitempty"`
-	PubKey        string            `json:"pub_key,omitempty"` // Base64 NaCl X25519 public key for sealed Takt secrets
-	Online        bool              `json:"online"`
-	OfflineSince  time.Time         `json:"offline_since,omitempty"`
-	LastProbeAt   time.Time         `json:"last_probe_at"`
-	Docker        *DockerEngine     `json:"docker,omitempty"` // Reachable Docker daemon, if any
+	// JobsMemPSI is each running job's own memory pressure (PSI some
+	// avg10), by job id, where it is 1% or more: a job waiting for memory,
+	// said on its own row rather than as the machine's.
+	JobsMemPSI   map[string]float64 `json:"jobs_mem_psi,omitempty"`
+	GPUs         []GPU              `json:"gpus,omitempty"`
+	FreeDiskGB   int                `json:"free_disk_gb"`
+	Features     []string           `json:"features,omitempty"`
+	Telemetry    *MachineTelemetry  `json:"telemetry,omitempty"`
+	History      []TelemetryPoint   `json:"history,omitempty"`
+	PubKey       string             `json:"pub_key,omitempty"` // Base64 NaCl X25519 public key for sealed Takt secrets
+	Online       bool               `json:"online"`
+	OfflineSince time.Time          `json:"offline_since,omitempty"`
+	LastProbeAt  time.Time          `json:"last_probe_at"`
+	Docker       *DockerEngine      `json:"docker,omitempty"` // Reachable Docker daemon, if any
 
 	// InteractiveApplied is the Interactive mode its worker last applied to the jobs
 	// running there (nil: not yet, or a worker too old to apply it live).
@@ -204,6 +208,18 @@ type SessionPressure struct {
 	MemMB   int     `json:"mem_mb"`            // what it uses
 	CapMB   int     `json:"cap_mb"`            // its MemoryHigh, else MemoryMax
 	PSIFull float64 `json:"psi_full"`          // memory PSI full avg10: all of it waited
+	Scope   string  `json:"scope,omitempty"`   // its systemd scope: takt-agent-claude-1234.scope
+	// Procs are its biggest processes by memory, the agent itself left
+	// out: what to move to takt run.
+	Procs []SessionProc `json:"procs,omitempty"`
+}
+
+// SessionProc is one process of a session: its program and first
+// argument only, since a full command line can carry a secret.
+type SessionProc struct {
+	PID     int    `json:"pid"`
+	MemMB   int    `json:"mem_mb"`
+	Command string `json:"command"`
 }
 
 // SleepAttempt is a worker's last call to put its machine to sleep.

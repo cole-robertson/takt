@@ -70,9 +70,11 @@ func TestDashboardMobileNoHorizontalOverflow(t *testing.T) {
 		Docker: &model.DockerEngine{Platform: "linux/amd64", CPUs: 12, MemMB: 31736, Compose: true},
 		Power:  &power.Info{Wakeable: true, CanSuspend: true, MAC: "30:c5:99:a8:ed:44", Broadcast: "192.168.1.255"}, AutoSleep: true,
 		WindowsVMs: &windowsOn, // a KVM host with Windows VMs on: its menu shows them pressed
-		// An agent session stalled at its own 12G cap: the strip says the
-		// pressure is that session's, not the machine's.
-		SessionsAtCap: []model.SessionPressure{{Agent: "claude", Project: "webapp", MemMB: 12800, CapMB: 12288, PSIFull: 98.2}},
+		// An agent session stalled at its own 12G cap, and a job waiting
+		// for memory: each says so on its own row, never in the strip.
+		SessionsAtCap: []model.SessionPressure{{Agent: "claude", Project: "webapp", MemMB: 12800, CapMB: 12288, PSIFull: 98.2, Scope: "takt-agent-claude-4242.scope",
+			Procs: []model.SessionProc{{PID: 600, MemMB: 3222, Command: "ruby bin/minitest-queue"}, {PID: 601, MemMB: 2832, Command: "ruby worker"}}}},
+		JobsMemPSI: map[string]float64{"20261129-033000-gpu-a": 33},
 		// Two cards: the NVIDIA module as before, and an AMD one with its
 		// capabilities as tags (Polaris: no rocm).
 		GPUs: []model.GPU{
@@ -399,7 +401,14 @@ document.getElementById('f').addEventListener('load', () => {
         && !!scope('mac-builder').querySelector('.dot.offline') && /offline since/.test(scope('mac-builder').textContent)
         && !!scope('macbook-air').querySelector('.dot.warn') && /waiting for login since/.test(scope('macbook-air').textContent),
       longHeads: ['zenbook-windows', 'workstation-old', 'render-node-basement-gpu'].map(n => text(head(n))),
-      gpuRows: scope('gpu-box') ? scope('gpu-box').querySelectorAll('.jrow').length : 0,
+      gpuRows: scope('gpu-box') ? scope('gpu-box').querySelectorAll('.jrow:not(.session)').length : 0,
+      session: (() => {
+        const r = scope('gpu-box') && scope('gpu-box').querySelector('.jrow.session');
+        if (!r) return 'missing';
+        const details = text(r.querySelector('.jdetails')); // shown once clicked; its text is there either way
+        return text(r.querySelector('.jrow-main')) + ' | ' + text(r.querySelector('.jrow-meta')) + ' | ' + details;
+      })(),
+      stall: (() => { const r = runRow('gpu-a'); return r ? text(r.querySelector('.jrow-meta')) : 'missing'; })(),
       gpuSegs: scope('gpu-box') ? scope('gpu-box').querySelectorAll('.seg').length : 0,
       localRows: scope('tower') ? scope('tower').querySelectorAll('.jrow').length : 0,
       runningLists: [...fd.querySelectorAll('.c-head')].filter(shown).length,
@@ -646,6 +655,8 @@ type layoutResult struct {
 	StatesOK     bool     `json:"statesOK"`
 	LongHeads    []string `json:"longHeads"`
 	GPURows      int      `json:"gpuRows"`
+	Session      string   `json:"session"`
+	Stall        string   `json:"stall"`
 	GPUSegs      int      `json:"gpuSegs"`
 	LocalRows    int      `json:"localRows"`
 	RunningLists int      `json:"runningLists"`
@@ -787,7 +798,9 @@ func measure(t *testing.T, chromeBin, base, view string, width int, theme string
 		s := m.Stats
 		check(strings.Contains(s, "load 5.4") && strings.Contains(s, "pressure 0.1%") && strings.Contains(s, "· 23.4G free"),
 			"gpu-box's stats strip %q doesn't say load, pressure and free memory", s)
-		check(strings.Contains(s, "pressure 0.1% · webapp session at its 12G cap"), "gpu-box's stats strip %q doesn't say the session at its cap", s)
+		for _, gone := range []string{"session", "cap", "jobs", "stalled"} {
+			check(!strings.Contains(s, gone), "gpu-box's stats strip %q says %q: a session or job belongs in its own row", s, gone)
+		}
 		for _, gone := range []string{" ld ", "PSI", " res", "/12c", "▴", "▾"} {
 			check(!strings.Contains(s, gone), "gpu-box's stats strip %q still says %q", s, gone)
 		}
@@ -796,6 +809,13 @@ func measure(t *testing.T, chromeBin, base, view string, width int, theme string
 	} else {
 		check(m.RunningLists == 0, "compact view still has a separate Running list")
 	}
+	// A session stalled at its cap: a row of its own under its machine,
+	// with its biggest processes once clicked; a job waiting for memory
+	// says so in its row.
+	check(strings.Contains(m.Session, "Claude session webapp | at its 12G cap · 98% stalled") && strings.Contains(m.Session, "12.5G") &&
+		strings.Contains(m.Session, "pid 600 ruby bin/minitest-queue · 3.1G") && strings.Contains(m.Session, "takt-agent-claude-4242.scope"),
+		"gpu-box's session row %q", m.Session)
+	check(strings.Contains(m.Stall, "waiting for memory 33%"), "gpu-a's row %q doesn't say it waits for memory", m.Stall)
 	// Jobs: under their machine in both views, drawn alike.
 	check(m.GPURows == small && m.GPUSegs == 2*small, "gpu-box: %d rows and %d segments, want %d and %d", m.GPURows, m.GPUSegs, small, 2*small)
 	check(m.LocalRows == 1, "the coordinator's machine has %d job rows, want 1", m.LocalRows)

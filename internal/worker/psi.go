@@ -30,13 +30,32 @@ func sessionsAtCap(root, procRoot string) ([]model.SessionPressure, []string) {
 		if !p.AtCap() {
 			continue
 		}
-		out = append(out, model.SessionPressure{
-			Agent: p.Agent, Project: sessionProject(procRoot, p.PID),
+		s := model.SessionPressure{
+			Agent: p.Agent, Project: sessionProject(procRoot, p.PID), Scope: p.Scope,
 			MemMB: int(p.Current >> 20), CapMB: int(p.Cap() >> 20), PSIFull: p.Full,
-		})
+		}
+		for _, pr := range agentscope.Top(p.Dir, procRoot, 3, map[int]bool{p.PID: true}) {
+			s.Procs = append(s.Procs, model.SessionProc{PID: pr.PID, MemMB: int(pr.RSS >> 20), Command: programAndFirstArg(pr.Command)})
+		}
+		out = append(out, s)
 		dirs = append(dirs, p.Dir)
 	}
 	return out, dirs
+}
+
+// programAndFirstArg is a command line's program and its first argument
+// that isn't an option: "ruby bin/minitest-queue".
+func programAndFirstArg(cmd string) string {
+	words := strings.Fields(cmd)
+	if len(words) == 0 {
+		return ""
+	}
+	for _, w := range words[1:] {
+		if !strings.HasPrefix(w, "-") && !strings.Contains(w, "=") {
+			return words[0] + " " + strings.TrimSuffix(w, "...")
+		}
+	}
+	return words[0]
 }
 
 // sessionProject names the folder pid works in: the repository it is in
@@ -93,12 +112,34 @@ func readPSI(path string) (avg10, avg60 float64, ok bool) {
 // runningJobCgroups are the cgroups of the jobs running here now, as their
 // watches found them: a container's scope may sit outside Takt's slices
 // (Docker's cgroupfs driver, or a daemon set up before them).
-var runningJobCgroups sync.Map // dir → struct{}
+var runningJobCgroups sync.Map // dir → the job's id ("" when its watch doesn't know it)
 
-func addRunningJobCgroup(dir string) {
+func addRunningJobCgroup(dir string) { addRunningJobCgroupFor(dir, "") }
+
+func addRunningJobCgroupFor(dir, jobID string) {
 	if dir != "" {
-		runningJobCgroups.Store(filepath.Clean(dir), struct{}{})
+		runningJobCgroups.Store(filepath.Clean(dir), jobID)
 	}
+}
+
+// jobsMemPressure is each running job's own memory pressure (PSI some
+// avg10), by id, where it is 1% or more.
+func jobsMemPressure() map[string]float64 {
+	var out map[string]float64
+	runningJobCgroups.Range(func(k, v any) bool {
+		id, _ := v.(string)
+		if id == "" {
+			return true
+		}
+		if avg10, _, ok := readPSI(filepath.Join(k.(string), "memory.pressure")); ok && avg10 >= 1 && avg10 > out[id] {
+			if out == nil {
+				out = map[string]float64{}
+			}
+			out[id] = avg10
+		}
+		return true
+	})
+	return out
 }
 
 func dropRunningJobCgroup(dir string) {

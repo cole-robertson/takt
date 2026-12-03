@@ -574,6 +574,9 @@ header {
   min-width: 0;
 }
 .jrow.hl { border-color: var(--prio-c); background: var(--track); }
+/* An agent session stalled at its own memory cap, under its machine. */
+.jrow.session { --prio-c: var(--amber); }
+.jrow-meta .jrow-stall.warn { color: var(--amber); }
 .jrow-main {
   flex: 1 1 280px;
   display: flex;
@@ -1795,25 +1798,12 @@ function memPressure(m) {
   const t = m.telemetry || {};
   if (m.os === 'linux') {
     // mem_psi is the machine's own, outside Takt's jobs and the agent
-    // sessions stalled at their own cap (what admission goes by);
-    // mem_psi_jobs is a job stalled at its own memory cap, and
-    // sessions_at_cap the sessions, by project.
-    const v = m.mem_psi || 0, jobs = m.mem_psi_jobs || 0;
-    const sessions = m.sessions_at_cap || [];
-    const jobsText = jobs >= 1 ? ` · jobs ${jobs.toFixed(0)}%` : '';
-    const cls = v >= 10 ? 'hot' : ((v >= 4 || jobs >= 20 || sessions.length) ? 'warn' : '');
-    const jobsTip = jobs >= 1 ? `; jobs ${jobs.toFixed(1)}% (a job waiting for memory at its own cap: it slows that job, not this machine)` : '';
-    const who = s => s.project || s.agent || 'agent';
-    let sessText = '', sessTip = '';
-    if (sessions.length === 1) {
-      sessText = ` · ${who(sessions[0])} session at its ${fmtMem(sessions[0].cap_mb)} cap`;
-    } else if (sessions.length > 1) {
-      sessText = ` · ${sessions.length} sessions at their caps`;
-    }
-    if (sessions.length) {
-      sessTip = '; ' + sessions.map(s => `${who(s)} session (${s.agent || 'agent'}) at its own ${fmtMem(s.cap_mb)} cap, ${fmtMem(s.mem_mb)} used, ${(s.psi_full || 0).toFixed(0)}% stalled`).join('; ') + ' (it slows that session, not this machine)';
-    }
-    return { text: `pressure ${v.toFixed(1)}%${jobsText}${sessText}`, cls, tip: `pressure ${v.toFixed(1)}% outside Takt's jobs and sessions at their cap (time some tasks waited for memory)${jobsTip}${sessTip}` };
+    // sessions stalled at their own cap (what admission goes by). A job or
+    // a session waiting for memory says so on its own row, not here: the
+    // strip is the machine's figures only.
+    const v = m.mem_psi || 0;
+    const cls = v >= 10 ? 'hot' : (v >= 4 ? 'warn' : '');
+    return { text: `pressure ${v.toFixed(1)}%`, cls, tip: `pressure ${v.toFixed(1)}% (time some tasks waited for memory), outside Takt's jobs and sessions at their own cap` };
   }
   if (!t.mem_pressure) return null;
   return {
@@ -1961,7 +1951,7 @@ function renderOmaDrawer(m) {
   ], { valueText: `${swapPct}%`, label: 'SWAP', sub: fmtMem(t.swap_used_mb || 0) });
   const psiRing = m.os === 'linux' ? svgRingGauge([
     { value: Math.min(1, (m.mem_psi || 0) / 100), color: (m.mem_psi || 0) >= 10 ? 'var(--red)' : 'var(--oma-s4)' }
-  ], { valueText: `${(m.mem_psi || 0).toFixed(0)}%`, label: 'PSI', sub: (m.mem_psi_jobs || 0) >= 1 ? `jobs ${(m.mem_psi_jobs).toFixed(0)}%` : `full ${(t.mem_psi_full||0).toFixed(0)}%` }) : '';
+  ], { valueText: `${(m.mem_psi || 0).toFixed(0)}%`, label: 'PSI', sub: `full ${(t.mem_psi_full||0).toFixed(0)}%` }) : '';
   const pressure = m.os === 'linux' ? null : memPressure(m);
   const memCard = `<div class="oma-card">
     <div class="oma-card-hdr"><span>Memory</span><span class="right">Takt res ${fmtMem(m.reserved_mem_mb)} · ${fmtMem(m.mem_avail_mb)} avail</span></div>
@@ -2168,11 +2158,40 @@ function jobRow(j, o) {
 }
 
 function renderJobRow(f) {
+  // A job waiting for memory says so on its own row (the machine's strip
+  // says only the machine's pressure).
+  const stall = (f.m && f.m.jobs_mem_psi || {})[f.j.id] || 0;
+  const stallHTML = stall >= 1 ? `<span class="jrow-stall${stall >= 20 ? ' warn' : ''}" title="${esc(`its processes waited for memory ${stall.toFixed(1)}% of the last 10 seconds: at its own cap, it slows this job, not the machine`)}">waiting for memory ${stall.toFixed(0)}%</span>` : '';
   return jobRow(f.j, {
     m: f.m, here: f.here,
-    meta: (f.j.attached_to ? `<span class="jrow-why" title="${esc(f.j.reason || '')}">${esc(f.j.reason || 'shares job ' + f.j.attached_to)}</span>` : sizeHTML(f.cores, f.mem)) + `<span>${fmtDur(f.elapsed)}</span>`,
+    meta: (f.j.attached_to ? `<span class="jrow-why" title="${esc(f.j.reason || '')}">${esc(f.j.reason || 'shares job ' + f.j.attached_to)}</span>` : sizeHTML(f.cores, f.mem)) + stallHTML + `<span>${fmtDur(f.elapsed)}</span>`,
   });
 }
+
+// An agent session stalled at its own memory cap: a row of its own under
+// its machine, amber, like a job's. Its details list its biggest
+// processes, the ones to move to takt run.
+const agentNames = { claude: 'Claude', codex: 'Codex', cursor: 'Cursor', antigravity: 'Antigravity', gemini: 'Gemini' };
+function sessionRow(s, m) {
+  const id = `session:${m.name}:${s.scope || s.agent || ''}`;
+  const exp = expandedJobs.has(id);
+  const agent = agentNames[s.agent] || (s.agent ? s.agent[0].toUpperCase() + s.agent.slice(1) : 'Agent');
+  const rows = [];
+  const add = (k, v, cls) => { if (v) rows.push(`<dt>${esc(k)}</dt><dd${cls ? ` class="${cls}"` : ''}>${v}</dd>`); };
+  add('Why', esc(`its processes waited for memory ${(s.psi_full || 0).toFixed(0)}% of the last 10 seconds at the session's own ${fmtMem(s.cap_mb)} cap: it slows this session, not the machine`), 'jd-why');
+  add('Biggest', (s.procs || []).map(p => esc(`pid ${p.pid} ${p.command} · ${fmtMem(p.mem_mb)}`)).join('<br>'));
+  add('Project', esc(s.project || ''));
+  add('Session', esc(s.scope || ''));
+  return `<div class="jrow session${exp ? ' expanded' : ''}" data-job-id="${esc(id)}" tabindex="0" role="button" aria-expanded="${exp}">
+    <div class="jrow-main">
+      <span class="jrow-name">${esc(agent)} session</span>
+      ${s.project ? `<span class="jrow-who">${esc(s.project)}</span>` : ''}
+    </div>
+    <div class="jrow-meta"><span class="jrow-stall warn">at its ${esc(fmtMem(s.cap_mb))} cap · ${(s.psi_full || 0).toFixed(0)}% stalled</span><span><strong>${esc(fmtMem(s.mem_mb))}</strong></span></div>
+    <dl class="jdetails">${rows.join('')}</dl>
+  </div>`;
+}
+const sessionRows = (m) => (m.sessions_at_cap || []).map(s => sessionRow(s, m)).join('');
 
 // When a job entered the event log: when it ended, else started, else queued.
 const jobAt = (j) => isSet(j.ended_at) ? j.ended_at : (isSet(j.started_at) ? j.started_at : j.created_at);
@@ -2368,7 +2387,7 @@ function renderCompact(running, machines, nowMs) {
       <div class="c-count">${count}</div>
       ${menu ? `<div class="c-power">${menu}</div>` : ''}
       ${card ? `<div class="c-power">${card}</div>` : ''}
-      ${rows.length ? `<div class="c-jobs jobrows">${rows.map(renderJobRow).join('')}</div>` : ''}
+      ${rows.length || (m.sessions_at_cap || []).length ? `<div class="c-jobs jobrows">${rows.map(renderJobRow).join('')}${sessionRows(m)}</div>` : ''}
     </div>`;
   }).join('');
 
@@ -2836,8 +2855,9 @@ function render(st) {
     const allocEl = laneEl.querySelector('.alloc');
     allocEl.style.display = (m.online || rows.length) ? '' : 'none';
     setHTML(allocEl, (m.online || rows.length) ? renderAlloc(m, rows) : '');
-    setHTML(laneEl.querySelector('.jobrows'), rows.length
-      ? rows.map(renderJobRow).join('')
+    const sessHTML = m.online ? sessionRows(m) : '';
+    setHTML(laneEl.querySelector('.jobrows'), rows.length || sessHTML
+      ? rows.map(renderJobRow).join('') + sessHTML
       : (m.online ? `<div class="tl-empty">${st === 'ready' ? 'Idle' : st === 'stopped' ? 'Not used: runs nothing until Run jobs here is on again (its ⋯ menu)' : 'Takes no jobs until it is ready'}</div>` : '')); // the head already says since when it is offline
   });
 

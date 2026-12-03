@@ -113,7 +113,11 @@ func watchMemCap(dir func() string, memMB int, out io.Writer, stall *capStall, k
 					if cg = dir(); cg == "" {
 						continue
 					}
-					addRunningJobCgroup(cg)
+					jobID := ""
+					if stall != nil {
+						jobID = stall.jobID
+					}
+					addRunningJobCgroupFor(cg, jobID)
 				}
 				w.observe(readOOMKills(cg))
 				if stall.check(cg, now) {
