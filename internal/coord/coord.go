@@ -750,7 +750,7 @@ func (c *Coordinator) scheduleTick() {
 	var activeRunning []model.Job
 	for _, r := range running {
 		if d := r.Deadline(); !d.IsZero() && time.Now().After(d) {
-			c.cancelLocked(r.ID, fmt.Sprintf("timeout after %ds", r.TimeoutSec), "infra")
+			c.cancelLocked(r.ID, fmt.Sprintf("timeout after %ds", r.TimeoutSec), "timeout")
 			continue
 		}
 		if !r.Detached && r.SubmitterPID > 0 && !processAlive(r.SubmitterPID) && time.Since(r.StartedAt) > 5*time.Second {
@@ -1170,7 +1170,7 @@ func (c *Coordinator) attachAndFinish(j model.Job, m model.Machine, offset int64
 	if deadline := j.Deadline(); !deadline.IsZero() {
 		if time.Now().After(deadline) {
 			c.stopOnWorker(m, j.ID)
-			c.finishJob(j.ID, model.StateFailed, 124, 0, 0, 0, fmt.Sprintf("timeout after %ds", j.TimeoutSec), "infra", m)
+			c.finishJob(j.ID, model.StateFailed, 124, 0, 0, 0, fmt.Sprintf("timeout after %ds", j.TimeoutSec), "timeout", m)
 			return
 		}
 		ctx, cancel = context.WithDeadline(context.Background(), deadline)
@@ -1218,7 +1218,7 @@ func (c *Coordinator) attachAndFinish(j model.Job, m model.Machine, offset int64
 	}
 	if ctx.Err() == context.DeadlineExceeded {
 		c.stopOnWorker(m, j.ID)
-		c.finishJob(j.ID, model.StateFailed, 124, 0, 0, 0, fmt.Sprintf("timeout after %ds", j.TimeoutSec), "infra", m)
+		c.finishJob(j.ID, model.StateFailed, 124, 0, 0, 0, fmt.Sprintf("timeout after %ds", j.TimeoutSec), "timeout", m)
 		return
 	}
 	c.completeJobExecution(ctx, j, m, res, capMem, logFile)
@@ -1314,22 +1314,15 @@ func (c *Coordinator) handleMemoryCapOOM(j model.Job, m model.Machine, capMemMB,
 	// Record the observed peak as an OOM so learned sizing immediately raises above it.
 	_ = c.store.RecordRun(store.Run{Project: j.Project, Kind: j.Kind, Family: j.Family, Machine: m.Name, DurationSec: dur, PeakMemMB: observed, Outcome: "oom", At: now})
 
-	// Compute 1.5x cap (rounded up to 512 MB), bounded by what fits on the largest online machine.
+	// Compute 1.5x cap (rounded up to 512 MB), bounded by what some online
+	// machine can actually give the job: the placement filter's own answer,
+	// with interactive use's share, Docker's or a VM's size and the job's
+	// needs (a browser, a GPU) counted. Bounding by a machine's total memory
+	// let a retry ask for more than any machine would place, and it waited
+	// in the queue forever.
 	bumped := sched.CapKillStep(observed)
 	machines, _ := c.store.ListMachines()
-	maxFit := 0
-	for _, cand := range machines {
-		if !cand.Online || cand.EphemeralJob != "" {
-			continue
-		}
-		avail := cand.MemTotalMB - sched.DefaultMemHeadroomMB
-		if avail > maxFit {
-			maxFit = avail
-		}
-	}
-	if maxFit > 0 && bumped > maxFit {
-		bumped = (maxFit / 512) * 512
-	}
+	bumped = c.largestPlaceable(machines, j, bumped, capMemMB, now)
 
 	stopped := worker.CapStopped(reason)
 	say := func(line string) {
@@ -2118,4 +2111,19 @@ func (c *Coordinator) liftDrain(gen int, why string) {
 		fmt.Fprintf(os.Stderr, "takt: starting jobs again (%s)\n", why)
 		c.triggerTick()
 	}
+}
+
+// largestPlaceable is the most memory, up to want and in 512 MB steps, that
+// some online machine would place j with; floor when none can give more.
+func (c *Coordinator) largestPlaceable(machines []model.Machine, j model.Job, want, floor int, now time.Time) int {
+	for mem := (want / 512) * 512; mem > floor; mem -= 512 {
+		n := j.Needs
+		n.MemMB = mem
+		for _, m := range machines {
+			if m.Online && m.EphemeralJob == "" && sched.MachineFitsStatic(m, j, n, now) {
+				return mem
+			}
+		}
+	}
+	return floor
 }

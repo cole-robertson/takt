@@ -793,7 +793,7 @@ type Job struct {
 	VM            string    `json:"vm,omitempty"`      // the VM it runs in on Machine ("macOS VM", "Linux VM", "Windows VM"), "" when on Machine itself
 	ExitCode      int       `json:"exit_code"`
 	Reason        string    `json:"reason,omitempty"`
-	WasteCause    string    `json:"waste_cause,omitempty"` // superseded, fail_fast, infra, cancelled
+	WasteCause    string    `json:"waste_cause,omitempty"` // superseded, fail_fast, infra, timeout, cancelled
 	Retries       int       `json:"retries"`
 	Requeues      int       `json:"requeues,omitempty"`    // times it went back to the queue because its machine was stopped, or its link failed as it was starting
 	AskedCores    int       `json:"asked_cores,omitempty"` // the cores it asked for, when a machine granted fewer
