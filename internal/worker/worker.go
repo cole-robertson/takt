@@ -224,6 +224,10 @@ func RunExec(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 			}
 		}
 	}
+	if req.Container == nil {
+		// A container job adds them itself, after its image's environment.
+		req.Env = withCoreEnv(req.Env, req.Cores)
+	}
 	wrappedOut := out
 	if len(secretVals) > 0 && out != nil {
 		wrappedOut = &redactingWriter{dst: out, values: secretVals}

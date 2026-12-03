@@ -76,7 +76,7 @@ Over MCP, `run` takes `job` instead of `command`: `{"job": "test", "work_dir": "
 | `artifacts` | Paths, globs or folders copied back to the working directory after the job, passed or failed. |
 | `with` | This job's own local repositories to build against, on top of the top-level ones. |
 
-Flags on the command line win over a job's keys. `--feature`, `--env`, `--artifact` and `--with` add to them. Every job gets `TAKT_JOB_ID`, `TAKT_CORES` and `TAKT_MEM_MB` in its environment, so parallel suites can size themselves.
+Flags on the command line win over a job's keys. `--feature`, `--env`, `--artifact` and `--with` add to them. Every job gets `TAKT_JOB_ID`, `TAKT_CORES` and `TAKT_MEM_MB` in its environment, so parallel suites can size themselves, and the well-known worker counts (`PARALLEL_WORKERS`, `OMP_NUM_THREADS`, `CARGO_BUILD_JOBS`, `GOMAXPROCS`, `MAKEFLAGS=-jN`, `CMAKE_BUILD_PARALLEL_LEVEL`, `PYTEST_XDIST_AUTO_NUM_WORKERS`) set to its cores unless `env:` or `--env` sets them (see [visible cores](/scheduling/#admission-control)).
 
 ## Build against another local repository
 

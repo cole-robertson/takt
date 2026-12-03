@@ -315,6 +315,9 @@ func Exec(ctx context.Context, req ExecRequest, out io.Writer) (result ExecResul
 	if req.MemMB > 0 {
 		env = append(env, fmt.Sprintf("TAKT_MEM_MB=%d", req.MemMB))
 	}
+	// Tools start as many workers as it reserved cores (cores.go), unless
+	// the job, or the shell that runs it here, says otherwise.
+	jobEnv = append(jobEnv, coreEnv(req.Cores, func(k string) bool { return envHas(jobEnv, k) || envHas(env, k) })...)
 	cmd.Env = append(env, jobEnv...)
 	// The job's Docker containers start in a slice of its own under its
 	// cap, and go when it ends (heredocker_linux.go).

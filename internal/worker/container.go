@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -756,6 +757,11 @@ func runInContainer(ctx context.Context, req ExecRequest, repoRoot string, out i
 	if req.MemMB > 0 {
 		env["TAKT_MEM_MB"] = strconv.Itoa(req.MemMB)
 	}
+	// Tools start as many workers as the job reserved cores (cores.go).
+	for _, kv := range coreEnv(req.Cores, func(k string) bool { _, ok := env[k]; return ok }) {
+		k, v, _ := strings.Cut(kv, "=")
+		env[k] = v
+	}
 	// Git in the container runs as another user over the mounted checkout.
 	env["GIT_CONFIG_COUNT"] = "1"
 	env["GIT_CONFIG_KEY_0"] = "safe.directory"
@@ -826,18 +832,39 @@ func runInContainer(ctx context.Context, req ExecRequest, repoRoot string, out i
 		fmt.Fprintf(out, "takt: preparing: %s\n", req.PrepareCmd)
 		command = posixPrepared(req.PrepareCmd, req.Command)
 	}
-	args = append(args, image, "sh", "-c", command)
+	run := []string{image, "sh", "-c", command}
 
 	_, _ = docker(context.Background(), "rm", "-f", name)
-	create := exec.CommandContext(ctx, dockerBin(), args...)
-	create.Env = cliEnv
-	var createErr bytes.Buffer
-	create.Stderr = &createErr
-	idOut, err := create.Output()
-	if err != nil {
-		return ExecResult{ExitCode: 1, InfraError: "docker create: " + strings.TrimSpace(createErr.String())}
+	create := func(extra ...string) (string, error) {
+		argv := append(append(append([]string(nil), args...), extra...), run...)
+		cmd := exec.CommandContext(ctx, dockerBin(), argv...)
+		cmd.Env = cliEnv
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		out, err := cmd.Output()
+		if err != nil {
+			return "", errors.New(strings.TrimSpace(stderr.String()))
+		}
+		return string(out), nil
 	}
-	id := strings.TrimSpace(string(idOut))
+	// The job sees only the CPUs it reserved (cpuset.go). An engine that
+	// can't pin CPUs (a rootless one without the cpuset controller) runs
+	// it on all of them, as before.
+	unlockCPUs := lockCPUs()
+	var idOut string
+	if cpus := jobCPUset(ctx, req.Cores); cpus != "" {
+		if idOut, err = create("--cpuset-cpus", cpus); err != nil {
+			_, _ = docker(context.Background(), "rm", "-f", name)
+			idOut, err = create()
+		}
+	} else {
+		idOut, err = create()
+	}
+	unlockCPUs()
+	if err != nil {
+		return ExecResult{ExitCode: 1, InfraError: "docker create: " + err.Error()}
+	}
+	id := strings.TrimSpace(idOut)
 	defer func() {
 		dctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 		defer cancel()
