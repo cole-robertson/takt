@@ -45,7 +45,7 @@ Inside a Takt job (the worker sets `TAKT_JOB_ID` in every job), `takt run` runs 
 | `--cores` | learned, else 1 | Cores to reserve. A CPU weight, not a cap. |
 | `--mem` | learned, else 2G | Memory to reserve and cap the job at (`512M`, `4G`). |
 | `--gpu-mem` | 0 | GPU memory in MB. |
-| `--feature` | none | What the job needs: `darwin`, `windows`, `xcode`, `ios-simulator`, `arm64`, `amd64`, or a GPU capability (`cuda`, `nvenc`, `vaapi`, `vulkan`, `opengl`, `rocm`, `metal`). Never a machine. |
+| `--feature` | none | What the job needs: `darwin`, `windows`, `xcode`, `ios-simulator`, `arm64`, `amd64`, `browser` (a headless Chromium, which a container job gets from its image: install it in the project's `.devcontainer/`, not a production Dockerfile), or a GPU capability (`cuda`, `nvenc`, `vaapi`, `vulkan`, `opengl`, `rocm`, `metal`). Never a machine. |
 | `--here` | off | Run on this machine, in the checkout as it is. Only for its running services or attached devices. It gets the submitting shell's graphical session (`DISPLAY`, `WAYLAND_DISPLAY`, `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS` and the compositor's socket), so it can open windows there; `--env` overrides them. On Linux its Docker containers run under its memory cap and are removed when it ends ([how](/safety/#containers-a---here-job-starts)). A command that looks like a test or build, in a project with an image, naming no path outside the checkout and no local service, gets a one-line hint to leave `--here` out. |
 | `--machine` | none | Run on this machine only, to test it. A machine that isn't used takes it only from the coordinator's machine. |
 | `--detach` | off | Queue it and print its id at once; `takt wait <id>` waits for it. |

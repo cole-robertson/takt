@@ -153,7 +153,7 @@ func refuseStatic(m model.Machine, j model.Job, n model.Needs, now time.Time) Re
 	if triedRecently(j, m, now) {
 		return Refusal{State: "already tried after infra failure"}
 	}
-	if r := refuseFeatures(m, n); r != (Refusal{}) {
+	if r := refuseFeatures(m, j, n); r != (Refusal{}) {
 		return r
 	}
 	if !fitsDocker(m, j, n) {
@@ -222,10 +222,19 @@ func PinnedFromCoordinator(m model.Machine, j model.Job) bool {
 	return j.PinMachine != "" && j.Submitter == "" && !j.Here && m.HasFeature("on:"+j.PinMachine)
 }
 
+// imageFeatures are features a container job's own image provides: its
+// browser runs inside the container, so the host's (or its absence) says
+// nothing about whether the job can run there. The worker checks the image
+// has one before running the job.
+var imageFeatures = map[string]bool{"browser": true, "chrome": true}
+
 // refuseFeatures says which of the features n asks for m lacks. A Mac that
 // runs jobs in VMs meets the macOS ones inside its VM, not on its host.
-func refuseFeatures(m model.Machine, n model.Needs) Refusal {
+func refuseFeatures(m model.Machine, j model.Job, n model.Needs) Refusal {
 	for _, req := range n.Features {
+		if j.Container != nil && !j.Here && imageFeatures[req] {
+			continue
+		}
 		if req == WindowsNative {
 			continue // a placement rule, not a feature (windowsPlacementRefusal)
 		}
@@ -249,9 +258,9 @@ func refuseFeatures(m model.Machine, n model.Needs) Refusal {
 }
 
 // FeaturesFit says whether m has, or is getting (an image still
-// downloading), every feature n asks for.
-func FeaturesFit(m model.Machine, n model.Needs) bool {
-	r := refuseFeatures(m, n)
+// downloading), every feature n asks for that j's host must provide.
+func FeaturesFit(m model.Machine, j model.Job, n model.Needs) bool {
+	r := refuseFeatures(m, j, n)
 	return r == Refusal{} || r.Busy
 }
 
@@ -381,7 +390,7 @@ func RunsKind(m model.Machine, j model.Job, n model.Needs) bool {
 		return false
 	case takesOnlyMacJobs(m) && !j.Here && j.Container == nil && (!asksForMac(n) || !m.HasFeature("macos-vm")):
 		return false // host work stays off a Mac; macOS jobs need its macOS image
-	case !FeaturesFit(m, n):
+	case !FeaturesFit(m, j, n):
 		return false
 	case IsWindowsVMJob(j) && !m.HasFeature("windows-vm") && !NativeWindows(m):
 		return false // a Windows job's own VM takes no other job

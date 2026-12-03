@@ -770,6 +770,10 @@ func runInContainer(ctx context.Context, req ExecRequest, repoRoot string, out i
 		}
 		return ExecResult{ExitCode: 1, FailReason: err.Error()}
 	}
+	if why := imageBrowserFailure(ctx, image, c.Source, req.Features, out); why != "" {
+		fmt.Fprintln(out, "takt:", why)
+		return ExecResult{ExitCode: 1, FailReason: why}
+	}
 
 	// Sidecars start once the image is ready, so they don't idle through a build.
 	if len(sidecars) > 0 {

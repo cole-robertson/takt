@@ -124,7 +124,10 @@ func TestFleetCapabilitiesAcrossAMixedFleet(t *testing.T) {
 			t.Errorf("%s: %+v", name, c)
 		}
 	}
-	if b := capNamed(t, fc, "browser"); availableNames(b) != "tower" || routeOn(b, "laptop") == nil {
+	// A container job's browser comes from its image, so every machine that
+	// runs containers takes it; one on the host needs the machine's own.
+	if b := capNamed(t, fc, "browser"); availableNames(b) != availableNames(any) || routeOn(b, "laptop") == nil ||
+		strings.Join(b.OnHost, ",") != "laptop,tower" {
 		t.Errorf("browser: %+v", b)
 	}
 	if arm := capNamed(t, fc, "arm64"); availableNames(arm) != "mini" || routeOn(arm, "old") == nil {
@@ -138,6 +141,7 @@ func TestFleetCapabilitiesAcrossAMixedFleet(t *testing.T) {
 		"possible:  tower: Windows VMs are off; run takt machine set tower --windows on\n",
 		"possible:  laptop: not used for jobs; run takt machine set laptop --jobs on",
 		"ultrabook (asleep, Takt wakes it)",
+		"on host:   laptop, tower\n",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("table lacks %q:\n%s", want, out)

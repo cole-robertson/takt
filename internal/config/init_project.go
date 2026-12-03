@@ -9,14 +9,14 @@ import (
 // InitProject says how Takt will run the project at repoRoot. Linux jobs run
 // in the project's own container, so there is nothing to generate: a project
 // with a devcontainer or root Dockerfile needs no config, and one without
-// gets told to add a Dockerfile (the tools only).
+// gets told to add a devcontainer (the tools only).
 // detected names what Takt found ("" for nothing).
 func InitProject(repoRoot, detected string) string {
 	name := filepath.Base(repoRoot)
 	if detected != "" {
 		return fmt.Sprintf("%s: Linux jobs run in the image from %s; name jobs and their secrets in takt.yml if you like", name, detected)
 	}
-	return fmt.Sprintf("%s: no Dockerfile or .devcontainer, so jobs run here (--here), in this checkout.\nAdd a root Dockerfile with the tools only (the checkout is mounted at run time) and Linux jobs run in it on any machine.", name)
+	return fmt.Sprintf("%s: no Dockerfile or .devcontainer, so jobs run here (--here), in this checkout.\nAdd a .devcontainer with the tools only (the checkout is mounted at run time) and Linux jobs run in it on any machine.", name)
 }
 
 // stub is the takt.yml `takt init` writes: everything optional, commented.

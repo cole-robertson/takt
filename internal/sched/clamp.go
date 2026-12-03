@@ -120,7 +120,7 @@ func MemMaxMB(m model.Machine, j model.Job) (mb int, why string) {
 // false when no known machine could run j at all.
 func MemLimit(machines []model.Machine, j model.Job) (limitMB int, on, why string, ok bool) {
 	for _, m := range machines {
-		if m.MemTotalMB <= 0 || !FeaturesFit(m, j.Needs) || !fitsDocker(m, j, model.Needs{}) {
+		if m.MemTotalMB <= 0 || !FeaturesFit(m, j, j.Needs) || !fitsDocker(m, j, model.Needs{}) {
 			continue
 		}
 		if usable, w := MemMaxMB(m, j); usable > limitMB || !ok {

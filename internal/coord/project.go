@@ -69,7 +69,7 @@ func ShipProject(ctx context.Context, cl *Client, machines []model.Machine, j *m
 		return nil, fmt.Errorf("a Windows job copies its git checkout into the VM, and %s is not in a git repository (git init there)", j.WorkDir)
 	}
 	if repoRoot == "" {
-		runHere(ctx, j, j.WorkDir+" is not in a git repository", "Run git init there, and add a Dockerfile with the project's tools, to run it on any machine.")
+		runHere(ctx, j, j.WorkDir+" is not in a git repository", "Run git init there, and add a .devcontainer with the project's tools, to run it on any machine.")
 		return nil, nil
 	}
 
@@ -83,7 +83,7 @@ func ShipProject(ctx context.Context, cl *Client, machines []model.Machine, j *m
 			return nil, err
 		}
 		if spec == nil {
-			runHere(ctx, j, filepath.Base(repoRoot)+" has no image (no .devcontainer, Dockerfile or takt.yml image)", "Add a Dockerfile with the project's tools to run it on any machine.")
+			runHere(ctx, j, filepath.Base(repoRoot)+" has no image (no .devcontainer, Dockerfile or takt.yml image)", "Add a .devcontainer with the project's tools (what its tests need, not its production image) to run it on any machine.")
 			return sealSecrets(ctx, cfg, repoRoot, machines, j), nil
 		}
 	}

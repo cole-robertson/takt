@@ -37,6 +37,9 @@ type FleetCapability struct {
 	// Unavailable says why no machine ever can; set only when Available and
 	// Possible are both empty.
 	Unavailable string `json:"unavailable,omitempty"`
+	// OnHost are the machines that have it themselves, for a job on the
+	// host (--here), where the job's image doesn't bring it (browser).
+	OnHost []string `json:"on_host,omitempty"`
 	// The most one job asking for it can have on any of those machines.
 	MaxCores    int `json:"max_cores,omitempty"`
 	MaxMemMB    int `json:"max_mem_mb,omitempty"`
@@ -82,7 +85,7 @@ var fleetFeatures = []fleetFeature{
 	{"arm64", "ARM64", "no ARM64 machine"},
 	{"docker", "a Docker engine", "no machine runs Docker"},
 	{"kvm", "KVM (/dev/kvm)", "no Linux machine with KVM"},
-	{"browser", "a headless browser (Chromium)", "no machine has a browser"},
+	{"browser", "a headless browser (Chromium): from the job's image on any machine that runs containers (Takt checks the image has one); for a job on the host (--here), the machine's own", "no machine runs container jobs or has a browser"},
 	{"cuda", "NVIDIA CUDA", "no machine has an NVIDIA GPU"},
 	{"nvenc", "NVIDIA video encoding", "no machine has an NVIDIA GPU"},
 	{"vaapi", "VA-API video encoding (Intel or AMD GPU)", "no machine has a GPU with VA-API"},
@@ -420,12 +423,30 @@ func Capabilities(machines []model.Machine) FleetCapabilities {
 	for _, f := range fleetFeatures {
 		fc := fleetCapability(machines, probeJob([]string{f.name}))
 		fc.Name, fc.About = f.name, f.about
+		if fromImage[f.name] {
+			fc.OnHost = machinesWith(machines, f.name)
+		}
 		if len(fc.Available)+len(fc.Possible) == 0 {
 			fc.Unavailable = f.never
 		}
 		out.Capabilities = append(out.Capabilities, fc)
 	}
 	return out
+}
+
+// fromImage are the capabilities a container job gets from its image, so
+// only a job on the host needs a machine that has them itself.
+var fromImage = map[string]bool{"browser": true}
+
+// machinesWith names the machines that have feature f themselves.
+func machinesWith(machines []model.Machine, f string) []string {
+	var names []string
+	for _, m := range machines {
+		if m.EphemeralJob == "" && m.HasFeature(f) {
+			names = append(names, machineLabelFor(m))
+		}
+	}
+	return names
 }
 
 // Capabilities says what the fleet can run, from the machines as stored.
@@ -490,8 +511,14 @@ func FormatCapabilities(fc FleetCapabilities) string {
 			b.WriteString(pad + s + "\n")
 			pad = strings.Repeat(" ", 15)
 		}
+		onHost := func() {
+			if len(c.OnHost) > 0 {
+				line("on host:   " + strings.Join(c.OnHost, ", "))
+			}
+		}
 		if c.Unavailable != "" {
 			line("unavailable: " + c.Unavailable)
+			onHost()
 			continue
 		}
 		if len(c.Available) > 0 {
@@ -511,6 +538,7 @@ func FormatCapabilities(fc FleetCapabilities) string {
 			}
 			line(s)
 		}
+		onHost()
 		if most := capSize(c); most != "" {
 			line("at most:   " + most)
 		}

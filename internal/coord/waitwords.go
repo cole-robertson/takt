@@ -82,7 +82,7 @@ func refusalWords(j model.Job, n model.Needs, machines []model.MachineStatus, us
 	var could, stopped []model.MachineStatus
 	for _, m := range machines {
 		isStopped := sched.StoppedFor(m.Machine, j)
-		if (!m.Online && !isStopped) || !sched.FeaturesFit(m.Machine, n) {
+		if (!m.Online && !isStopped) || !sched.FeaturesFit(m.Machine, j, n) {
 			continue
 		}
 		if slices.Contains(n.Features, sched.WindowsNative) && !sched.NativeWindows(m.Machine) {
@@ -129,7 +129,7 @@ func refusalWords(j model.Job, n model.Needs, machines []model.MachineStatus, us
 		// "waking" it or "no online machine".
 		var wontWake []string
 		for _, m := range machines {
-			if m.WontWake() && !m.Online && sched.FeaturesFit(m.Machine, n) {
+			if m.WontWake() && !m.Online && sched.FeaturesFit(m.Machine, j, n) {
 				wontWake = append(wontWake, machineLabelFor(m.Machine))
 			}
 		}

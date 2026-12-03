@@ -51,6 +51,6 @@ takt run test
 
 ## No image yet?
 
-A project with neither a devcontainer nor a Dockerfile runs `--here`: on the submitting machine, in the checkout as it is, and Takt says so. Add a Dockerfile with the project's tools to run it on any machine.
+A project with neither a devcontainer nor a Dockerfile runs `--here`: on the submitting machine, in the checkout as it is, and Takt says so. Add a `.devcontainer/` with the project's tools to run it on any machine. Takt uses a devcontainer before a root `Dockerfile`, so tools only tests need, such as a browser, belong there rather than in a production image.
 
 Next: [Run jobs from agents](/agents/).
