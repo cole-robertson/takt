@@ -2,6 +2,8 @@ package gitship
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -85,8 +87,8 @@ func BundleBase(repoRoot, sha string, haves []string) (known []string, empty boo
 // the machine's core count. By default pack-objects searches for deltas on
 // a thread per core, each with a window of unbounded size, and maps up to
 // gigabytes of packs: on a 24-core machine a 3 GB repository's full bundle
-// peaked at 1.4 GB (1.2 GB anonymous) per git, in the agent's session that
-// runs takt run. With these it peaks at 0.24 GB (0.21 GB anonymous) for
+// peaked at 1.4 GB (1.2 GB anonymous) per git, in the agent's session (takt
+// run) or the coordinator. With these it peaks at 0.24 GB (0.21 GB anonymous) for
 // the same 804 MB bundle, in 52 s instead of 35 s; a bundle of a few new
 // commits, the usual one, takes neither noticeably.
 var bundleMemory = []string{
@@ -111,8 +113,38 @@ func WriteBundle(repoRoot, ref, sha string, known []string, w io.Writer) error {
 		return err
 	}
 	defer func() { _ = runGitEnv(repoRoot, os.Environ(), "update-ref", "-d", ref) }()
-	args := append(append(append(ownRepoArgs(repoRoot), bundleMemory...), "bundle", "create", "-q", "-", ref), negate(known)...)
-	cmd := exec.Command("git", args...)
+	return writeBundle(context.Background(), repoRoot, []string{ref}, known, w)
+}
+
+// WriteStoreBundle streams a bundle of refs of one of Takt's own stores
+// (the coordinator's copy of a repository) to w as git writes it, leaving
+// out what the known commits reach, with git's memory bounded as for
+// WriteBundle. An error can come after part of the bundle was written.
+func WriteStoreBundle(ctx context.Context, store string, refs, known []string, w io.Writer) error {
+	for _, r := range refs {
+		if !ValidSnapRef.MatchString(r) {
+			return fmt.Errorf("bad snapshot ref %s", r)
+		}
+	}
+	return writeBundle(ctx, store, refs, known, w)
+}
+
+// CutOff says a bundle's git failed because its reader went away (a broken
+// pipe, or its context ended), not of its own accord: the reader's error is
+// then the one to report.
+func CutOff(err error) bool {
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		if ws, ok := exit.Sys().(interface{ Signaled() bool }); ok && ws.Signaled() {
+			return true // SIGPIPE, or killed as its context ended
+		}
+	}
+	return errors.Is(err, io.ErrClosedPipe) || errors.Is(err, context.Canceled) || strings.Contains(err.Error(), "broken pipe")
+}
+
+func writeBundle(ctx context.Context, dir string, refs, known []string, w io.Writer) error {
+	args := append(append(append(append(ownRepoArgs(dir), bundleMemory...), "bundle", "create", "-q", "-"), refs...), negate(known)...)
+	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Stdout = w
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr

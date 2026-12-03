@@ -665,7 +665,7 @@ func (c *Client) PushSnapshot(ctx context.Context, repoRoot, repoID, ref, sha st
 	_ = pr.CloseWithError(errors.New("the coordinator stopped reading the snapshot"))
 	gitErr := <-written
 	if err != nil {
-		if gitErr != nil {
+		if gitErr != nil && !gitship.CutOff(gitErr) {
 			return gitErr // git failing is what broke the request
 		}
 		return err

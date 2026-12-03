@@ -1,14 +1,14 @@
 package coord
 
 import (
-	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"strings"
 
+	"takt.now/takt/internal/gitship"
 	"takt.now/takt/internal/model"
 )
 
@@ -21,37 +21,60 @@ type SubmitRequest struct {
 // shipBundle sends the worker a git bundle of j's snapshot (and the default
 // branch beside it) from the coordinator's bare repo, into its mirror.
 func (c *Coordinator) shipBundle(ctx context.Context, m model.Machine, j model.Job) error {
-	bareRepo := filepath.Join(c.stateDir, "repos", j.RepoID+".git")
 	refs := []string{j.SnapshotRef}
 	if j.BaseRef != "" {
 		refs = append(refs, j.BaseRef)
 	}
-	bundleCmd := exec.CommandContext(ctx, "git", append([]string{"-c", "safe.directory=*", "-C", bareRepo, "bundle", "create", "-"}, refs...)...) // its own store, whoever owns its files (a moved state)
-	var bundleBuf, errBuf bytes.Buffer
-	bundleCmd.Stdout = &bundleBuf
-	bundleCmd.Stderr = &errBuf
-	if err := bundleCmd.Run(); err != nil {
-		return fmt.Errorf("create bundle: %w (%s)", err, strings.TrimSpace(errBuf.String()))
-	}
-
-	if err := c.remoteFor(m).ReceiveBundle(ctx, j.RepoID, &bundleBuf); err != nil {
-		return fmt.Errorf("unbundle on %s: %w", m.Name, err)
+	if err := c.shipRepo(ctx, m, j.RepoID, refs); err != nil {
+		return err
 	}
 	// Each repository it builds against (--with) goes to its own mirror there.
 	for _, w := range j.With {
-		bundleCmd := exec.CommandContext(ctx, "git", "-c", "safe.directory=*", "-C", filepath.Join(c.stateDir, "repos", w.RepoID+".git"), "bundle", "create", "-", w.SnapshotRef)
-		var buf, errBuf bytes.Buffer
-		bundleCmd.Stdout = &buf
-		bundleCmd.Stderr = &errBuf
-		if err := bundleCmd.Run(); err != nil {
-			return fmt.Errorf("create bundle of --with %s: %w (%s)", w.Path, err, strings.TrimSpace(errBuf.String()))
-		}
-		if err := c.remoteFor(m).ReceiveBundle(ctx, w.RepoID, &buf); err != nil {
-			return fmt.Errorf("unbundle --with %s on %s: %w", w.Path, m.Name, err)
+		if err := c.shipRepo(ctx, m, w.RepoID, []string{w.SnapshotRef}); err != nil {
+			return fmt.Errorf("--with %s: %w", w.Path, err)
 		}
 	}
 	return nil
 }
+
+// shipRepo sends refs of the coordinator's store of repoID to m's mirror.
+func (c *Coordinator) shipRepo(ctx context.Context, m model.Machine, repoID string, refs []string) error {
+	return c.streamBundle(ctx, repoID, refs, nil, func(bundle io.Reader) error {
+		if err := c.remoteFor(m).ReceiveBundle(ctx, repoID, bundle); err != nil {
+			return fmt.Errorf("unbundle on %s: %w", m.Name, err)
+		}
+		return nil
+	})
+}
+
+// streamBundle hands send a bundle of refs of the store of repoID, minus
+// what known reach, as git writes it: never whole in the coordinator's
+// memory, where a big repository's history is gigabytes. If git fails part
+// way, the stream breaks and the worker discards what it got; git's error
+// is the one returned.
+func (c *Coordinator) streamBundle(ctx context.Context, repoID string, refs, known []string, send func(io.Reader) error) error {
+	store := filepath.Join(c.stateDir, "repos", repoID+".git")
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	pr, pw := io.Pipe()
+	written := make(chan error, 1)
+	go func() {
+		err := shipBundleWriter(ctx, store, refs, known, pw)
+		_ = pw.CloseWithError(err)
+		written <- err
+	}()
+	err := send(pr)
+	_ = pr.CloseWithError(errors.New("the worker stopped reading the bundle"))
+	cancel() // git stops, if the worker stopped reading early
+	gitErr := <-written
+	if gitErr != nil && (err == nil || !gitship.CutOff(gitErr)) {
+		return fmt.Errorf("create bundle: %w", gitErr)
+	}
+	return err
+}
+
+// shipBundleWriter is gitship.WriteStoreBundle; tests make git fail.
+var shipBundleWriter = gitship.WriteStoreBundle
 
 // collectArtifacts gets j's declared artifact paths/globs from the worker's
 // job checkout and writes them into the submitter's WorkDir, or keeps them

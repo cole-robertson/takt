@@ -644,7 +644,13 @@ func receiveBundle(repoID string, stdin io.Reader) error {
 	if strings.ContainsAny(repoID, "/\\") || strings.HasPrefix(repoID, ".") {
 		return fmt.Errorf("bad repo id %q", repoID)
 	}
-	tmp, err := os.CreateTemp("", "takt-bundle-*")
+	// Beside the mirror, on the cache's disk: /tmp is often memory (tmpfs),
+	// and a big repository's bundle is gigabytes.
+	mirror := gitship.MirrorDir("", repoID)
+	if err := os.MkdirAll(filepath.Dir(mirror), 0o755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(mirror), "receive-*.bundle")
 	if err != nil {
 		return err
 	}
@@ -654,7 +660,7 @@ func receiveBundle(repoID string, stdin io.Reader) error {
 	if err != nil {
 		return err
 	}
-	return gitship.ReceiveBundle(gitship.MirrorDir("", repoID), tmp.Name())
+	return gitship.ReceiveBundle(mirror, tmp.Name())
 }
 
 // collectArtifacts writes a gzipped tar of the files matching patterns in
