@@ -244,6 +244,16 @@ func TestDashboardMobileNoHorizontalOverflow(t *testing.T) {
 			CreatedAt: now.Add(-time.Duration(7+i) * time.Minute),
 		})
 	}
+	// Jobs of projects with no image, which Takt made --here: they can run
+	// only on the coordinator's machine, and the queue says so once.
+	for i, p := range []string{"shop", "blog", "shop"} {
+		_ = c.store.SaveJob(model.Job{
+			ID: fmt.Sprintf("20261129-033000-q-noimage%d", i), Project: p, Kind: p + ": tests", RequestedBy: "Codex",
+			Command: "bin/rails test", WorkDir: "/home/dev/Code/" + p, Here: true, NoImage: true,
+			Priority: model.PriorityCheck, State: model.StateQueued,
+			Needs: model.Needs{Cores: 4, MemMB: 4096, Features: []string{"on:tower"}}, CreatedAt: now.Add(-time.Duration(4+i) * time.Minute),
+		})
+	}
 	// Takt's canary, pinned to gpu-box by the operator.
 	_ = c.store.SaveJob(model.Job{
 		ID: "20261129-033000-q-canary", Project: "takt", Kind: "takt: deploy canary", RequestedBy: "takt deploy",
@@ -484,10 +494,11 @@ document.getElementById('f').addEventListener('load', () => {
     // what is its own, in a few words.
     const q = fd.getElementById('q-list');
     const qRow = (id) => q.querySelector('[data-job-id="20261129-033000-' + id + '"]');
-    const rooms = [...q.querySelectorAll('.q-room')];
+    const rooms = [...q.querySelectorAll('.q-room:not(.q-image)')];
+    const images = [...q.querySelectorAll('.q-image')];
     const lines = [...q.querySelectorAll('.q-line')];
     res.queue = {
-      rooms: rooms.length, roomText: text(rooms[0]),
+      rooms: rooms.length, roomText: text(rooms[0]), images: images.map(text),
       sharedOwnWhy: ['q-s1', 'q-s2', 'q-s3'].filter(id => qRow(id) && shown(qRow(id).querySelector('.q-why'))).length,
       sharedWhyText: ['q-s1'].map(id => qRow(id) && qRow(id).querySelector('.q-why') ? qRow(id).querySelector('.q-why').textContent : '').join(),
       canary: qRow('q-canary') ? qRow('q-canary').innerText.replace(/\s+/g, ' ') : 'missing',
@@ -674,6 +685,7 @@ type layoutResult struct {
 	Queue   struct {
 		Rooms         int      `json:"rooms"`
 		RoomText      string   `json:"roomText"`
+		Images        []string `json:"images"`
 		SharedOwnWhy  int      `json:"sharedOwnWhy"`
 		SharedWhyText string   `json:"sharedWhyText"`
 		Named         string   `json:"named"`
@@ -837,15 +849,18 @@ func measure(t *testing.T, chromeBin, base, view string, width int, theme string
 		"a job waiting for the shared room says %q, want only what else stops it", q.SharedWhyText)
 	check(strings.Count(q.Canary, "gpu-box") == 1 && strings.Contains(q.Canary, "gpu-box full") && !strings.Contains(q.Canary, "cores free"),
 		"canary's row %q, want only \"gpu-box full\"", q.Canary)
+	// Jobs tied to one machine for lack of an image: one note for them all.
+	check(len(q.Images) == 1 && q.Images[0] == "3 jobs can run only on tower: shop and blog have no image. Add a .devcontainer to run them on every machine.",
+		"the no-image note %q", q.Images)
 	// The compact queue line leaves who asked to the details.
 	check((view == "compact" || strings.Contains(q.Worktree, "Claude · takt")) && !strings.Contains(q.Worktree, "agent-ad88") && !strings.Contains(q.Worktree, "pBZ"),
 		"worktree job %q, want Claude and the project takt, not the worktree or the pane", q.Worktree)
 	check(q.Q1Pills == "vaapi", "queued job's pills %q", q.Q1Pills)
 	check(strings.Contains(q.Named, "llmlib: full suite (all providers)"), "a job named with parentheses shows %q, want its name", q.Named)
 	if view == "compact" {
-		check(q.Lines == 5 && q.Items == 5 && len(q.TallLines) == 0, "compact queue: %d lines of %d jobs, taller than one line: %q", q.Lines, q.Items, q.TallLines)
+		check(q.Lines == 8 && q.Items == 8 && len(q.TallLines) == 0, "compact queue: %d lines of %d jobs, taller than one line: %q", q.Lines, q.Items, q.TallLines)
 	} else {
-		check(q.Lines == 0 && q.Items == 5, "full queue: %d rows, %d compact lines", q.Items, q.Lines)
+		check(q.Lines == 0 && q.Items == 8, "full queue: %d rows, %d compact lines", q.Items, q.Lines)
 	}
 	check(m.Log.JobPills == "cuda", "the failed job's pills in the log %q", m.Log.JobPills)
 	check(strings.Contains(m.Log.Event, "Windows image download failed") && strings.Contains(m.Log.Event, "gpu-box"), "machine event %q", m.Log.Event)

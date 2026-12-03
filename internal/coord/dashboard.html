@@ -685,6 +685,7 @@ header {
   overflow-wrap: anywhere;
 }
 .q-room-lbl { font-weight: 700; color: var(--text); }
+.q-room.q-image { background: var(--amber-soft); color: var(--text); }
 .q-room-part { white-space: normal; }
 /* Compact queue: one line per job. */
 .q-item.q-line { padding: 5px 9px 5px 8px; border-left: 4px solid var(--prio-c); border-radius: 7px; }
@@ -2438,6 +2439,24 @@ function besidesRoom(j, room) {
   if (!rest.length) return '';
   return rest[0] + (rest.length > 1 ? ` · ${rest.length - 1} more` : '');
 }
+// imageNotes says, once per machine, how many queued jobs can run only
+// there because their project has no image (Takt made them --here).
+function imageNotes(queued) {
+  const by = new Map();
+  queued.forEach(j => {
+    const on = j.no_image && ((j.needs && j.needs.features) || []).find(f => f.startsWith('on:'));
+    if (!on) return;
+    const m = on.slice(3);
+    if (!by.has(m)) by.set(m, { n: 0, projects: new Set() });
+    by.get(m).n++;
+    by.get(m).projects.add(j.project || 'a project');
+  });
+  return [...by].map(([m, { n, projects }]) => {
+    const ps = [...projects];
+    const names = ps.length > 1 ? ps.slice(0, -1).join(', ') + ' and ' + ps[ps.length - 1] : ps[0];
+    return `<div class="q-room q-image"><span class="q-room-lbl">${n} ${n === 1 ? 'job' : 'jobs'} can run only on ${esc(m)}:</span> ${esc(names)} ${ps.length === 1 ? 'has' : 'have'} no image. Add a .devcontainer to run ${n === 1 ? 'it' : 'them'} on every machine.</div>`;
+  }).join('');
+}
 function renderQueue(queued, nowMs) {
   const byRoom = new Map();
   queued.forEach(j => { if (j.wait_room) byRoom.set(j.wait_room, (byRoom.get(j.wait_room) || 0) + 1); });
@@ -2447,7 +2466,7 @@ function renderQueue(queued, nowMs) {
     ? `<div class="q-room"><span class="q-room-lbl">Waiting for room:</span> ${shared.split(' · ').map(p => `<span class="q-room-part">${esc(p)}</span>`).join(' · ')}</div>`
     : '';
   const compact = view === 'compact';
-  return sharedHTML + queued.map(j => {
+  return imageNotes(queued) + sharedHTML + queued.map(j => {
     const pcls = prioCls[j.priority] || 'p1';
     const cores = (j.needs && j.needs.cores) || 1;
     const mem = (j.needs && j.needs.mem_mb) || 512;
