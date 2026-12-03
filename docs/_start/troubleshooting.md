@@ -1,0 +1,54 @@
+---
+layout: default
+title: When something goes wrong
+nav_order: 5
+description: The usual problems with Takt, one per heading, each with the command that finds the cause and the fix.
+---
+
+# When something goes wrong
+
+Start with `takt status`. It lists every machine, what each still needs with the command that fixes it, and why each queued job waits.
+
+## A job stays queued
+
+`takt status` says why each job waits. `takt capabilities` says which machines could run it and what the others lack, with the command or setting that would change it.
+
+## My other machines sit idle
+
+The project has no image, so its jobs run only on the machine that sent them. Ask your agent to add a devcontainer. See [Project images](/images/).
+
+## Agents don't use Takt
+
+Start a new agent session: sessions that were open during the install don't have Takt's skill. If a new session still doesn't, run `takt skill install` and start another.
+
+## Codex ignores the hook
+
+Codex runs a hook only once you trust it. Open `/hooks` in Codex and trust `takt hook pre-tool`, then check with `takt hook check`. See [Trusting the hook in Codex](/agents/#trusting-the-hook-in-codex).
+
+## A machine says "needs setup"
+
+`takt status` and the dashboard show what it lacks and the command that fixes it. On Linux it's usually Docker: install it with buildx, as in [Linux notes](/install/#linux-notes).
+
+## A machine won't wake
+
+Wake-on-LAN must be on in its firmware and its network settings, and the dashboard says when it isn't. Packets don't cross routers, so an awake machine of the fleet must be on the same network. Cloud VMs can't be woken. See [Sleep and wake machines](/sleep-and-wake/).
+
+## "coordinator unreachable; running here"
+
+The coordinator's machine is off, asleep or out of reach. `takt run` then runs the job on this machine, under the same memory cap, so the work still gets done. Turn the coordinator's machine on, or check the network between the two.
+
+## A job was stopped at its memory cap
+
+Takt runs it again once with 1.5 times the memory, and remembers the size for next time. If that isn't enough, ask for more with `--mem`.
+
+## The coordinator runs another version
+
+Workers update themselves to the coordinator's build within a minute. When the CLI on a machine differs, update the coordinator: see [Update Takt](/install/#update-takt).
+
+## A disk fills up
+
+Takt removes what it keeps on its own schedule and leaves 15% of each disk free. See [What Takt keeps on a machine](/add-machines/#what-takt-keeps-on-a-machine). `TAKT_CACHE_DIR` moves the cache to a bigger disk.
+
+## Still stuck
+
+Open an [issue on GitHub](https://github.com/crmne/takt/issues) with `takt version` and the output of `takt status`.
