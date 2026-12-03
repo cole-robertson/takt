@@ -142,9 +142,9 @@ func newServer(client *coord.Client, started *build) *mcp.Server {
 			}
 		}
 		if j.State.Terminal() {
-			notes = append(notes, deliverArtifacts(ctx, client, j)...)
+			return withNotes(jsonResult(finishedAnswer(ctx, client, j)), notes), nil, nil
 		}
-		return withNotes(jsonResult(j), notes), nil, nil
+		return withNotes(jsonResult(pendingAnswer(ctx, client, j)), notes), nil, nil
 	})
 
 	mcp.AddTool(srv, &mcp.Tool{

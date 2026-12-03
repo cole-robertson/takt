@@ -41,7 +41,15 @@ func waitForJob(ctx context.Context, client *coord.Client, req *mcp.CallToolRequ
 		}
 		return nil, nil, err
 	}
-	logs, _ := client.Logs(ctx, in.JobID)
+	return jsonResult(finishedAnswer(ctx, client, j)), nil, nil
+}
+
+// finishedAnswer is what run and wait answer for a job that ended: what
+// the CLI prints (its state, exit code, machine, what it used, hints and
+// the end of its log), with its artifacts written to its checkout, never
+// the whole job record.
+func finishedAnswer(ctx context.Context, client *coord.Client, j model.Job) map[string]any {
+	logs, _ := client.Logs(ctx, j.ID)
 	out := map[string]any{
 		"job_id":        j.ID,
 		"state":         j.State,
@@ -59,7 +67,25 @@ func waitForJob(ctx context.Context, client *coord.Client, req *mcp.CallToolRequ
 	if a := deliverArtifacts(ctx, client, j); len(a) > 0 {
 		out["artifacts"] = a
 	}
-	return jsonResult(out), nil, nil
+	return out
+}
+
+// pendingAnswer is what run answers for a job still queued or running:
+// where it runs or why it waits, and to call wait for the result.
+func pendingAnswer(ctx context.Context, client *coord.Client, j model.Job) map[string]any {
+	if cur, ok := currentJob(ctx, client, j.ID); ok {
+		j = cur
+	}
+	out := map[string]any{
+		"job_id":   j.ID,
+		"state":    j.State,
+		"progress": progressLine(j, time.Now()),
+		"next":     "call wait with this job_id for the result",
+	}
+	if j.AttachedTo != "" && j.Reason != "" {
+		out["reason"] = j.Reason
+	}
+	return out
 }
 
 // stillRunning answers a wait that timed out: where the job is and the
