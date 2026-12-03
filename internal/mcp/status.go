@@ -5,9 +5,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
+	"takt.now/takt/internal/agentscope"
 	"takt.now/takt/internal/model"
 )
 
@@ -223,6 +225,15 @@ func clip(s string) string {
 
 func gb(mb int) string {
 	return fmt.Sprintf("%.1fG", float64(mb)/1024)
+}
+
+// sessionWarning is what the agent reads when the session this server
+// runs in is stalled at its memory cap (Linux only); "" otherwise.
+var sessionWarning = func() string {
+	if runtime.GOOS != "linux" {
+		return ""
+	}
+	return agentscope.OwnWarning("/sys/fs/cgroup", "/proc")
 }
 
 // sessionDir is the directory the agent session works in: the MCP

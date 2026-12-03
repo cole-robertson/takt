@@ -64,6 +64,14 @@ When it passes, run the git command with the hook skipped:
 
 A git command with `--no-verify` (or `-n` for `git commit`), or a hook that isn't there, isn't executable, or does only quick checks, runs as usual.
 
+On Linux, the hook also tells an agent when its own session is stalled at its memory cap: when the session's scope in `takt-agents.slice` is within 5% of its `MemoryHigh` (else `MemoryMax`) and its processes all waited for memory at least 20% of the last 10 seconds (memory PSI `full avg10`). The command still runs; the agent reads, beside it (and first in the MCP `status` answer):
+
+```text
+Takt: this session is at its memory cap (12.5G of 12G, 98% stalled), so everything in it, you included, runs slowly while the machine has memory to spare. The biggest processes here are: pid 41022 ruby bin/minitest-queue (3.1G); [...]. Move that work to `takt run` and stop them by their exact pid.
+```
+
+The list leaves out the agent and the hook's own shell. Below the cap, or outside a Takt scope, the hook says nothing.
+
 When a project keeps some commands in the session on purpose, say fast unit tests, it lists them in `takt.yml` under [`local`](/takt-yml/#commands-that-stay-local); the hook allows exactly those. Codex runs a new hook only once someone trusts it: it asks at its next start (or see `/hooks` in Codex). `takt uninstall` takes the hook out again and leaves the agents' other hooks alone.
 
 ## What an agent gets

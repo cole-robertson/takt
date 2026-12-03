@@ -121,4 +121,12 @@ func TestStatusToolAnswersASummary(t *testing.T) {
 	if isErr || !strings.Contains(text, `"name": "gpubox"`) {
 		t.Fatalf("status gpubox: %v\n%s", isErr, text)
 	}
+	// A session stalled at its own memory cap reads that first.
+	old := sessionWarning
+	sessionWarning = func() string { return "Takt: this session is at its memory cap (12.5G of 12G, 98% stalled)." }
+	t.Cleanup(func() { sessionWarning = old })
+	text, _ = callText(t, cs, "status", nil)
+	if !strings.HasPrefix(text, "Takt: this session is at its memory cap") || !strings.Contains(text, "kvmbox") {
+		t.Fatalf("status at the cap:\n%s", text)
+	}
 }

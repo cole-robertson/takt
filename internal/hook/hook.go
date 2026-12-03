@@ -11,8 +11,10 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
+	"takt.now/takt/internal/agentscope"
 	"takt.now/takt/internal/config"
 )
 
@@ -31,15 +33,30 @@ type output struct {
 	HookSpecificOutput hookOutput `json:"hookSpecificOutput"`
 }
 
+// hookOutput is Claude Code's and Codex's PreToolUse answer: a deny with
+// its reason, or, with no decision, context for the model while the
+// command goes on through the usual permission flow.
 type hookOutput struct {
 	HookEventName            string `json:"hookEventName"`
-	PermissionDecision       string `json:"permissionDecision"`
-	PermissionDecisionReason string `json:"permissionDecisionReason"`
+	PermissionDecision       string `json:"permissionDecision,omitempty"`
+	PermissionDecisionReason string `json:"permissionDecisionReason,omitempty"`
+	AdditionalContext        string `json:"additionalContext,omitempty"`
+}
+
+// sessionWarning is what the agent reads when its own session is stalled
+// at its memory cap (Linux, in a takt-agents.slice scope); "" otherwise.
+var sessionWarning = func() string {
+	if runtime.GOOS != "linux" {
+		return ""
+	}
+	return agentscope.OwnWarning("/sys/fs/cgroup", "/proc")
 }
 
 // PreTool reads one PreToolUse event from r and, when its command starts
-// heavy work, writes a deny with the reason to w. It writes nothing (the
-// command runs as usual) for anything else, and when anything fails.
+// heavy work, writes a deny with the reason to w. When the session it runs
+// in is stalled at its memory cap, it says so: in the deny's reason, else
+// as context beside a command that runs. It writes nothing (the command
+// runs as usual) for anything else, and when anything fails.
 func PreTool(r io.Reader, w io.Writer, getenv func(string) string) {
 	defer func() { _ = recover() }() // a broken hook never stops the agent
 	if getenv("TAKT_JOB_ID") != "" {
@@ -56,28 +73,43 @@ func PreTool(r io.Reader, w io.Writer, getenv func(string) string) {
 	if in.HookEventName != "" && in.HookEventName != "PreToolUse" {
 		return
 	}
-	command := commandText(in.ToolInput.Command)
-	if command == "" {
+	warning := sessionWarning()
+	f, project := deniedCommand(commandText(in.ToolInput.Command), in.Cwd)
+	var out output
+	switch {
+	case f != nil:
+		reason := Reason(f, project)
+		if warning != "" {
+			reason += "\n\n" + warning
+		}
+		out = output{hookOutput{HookEventName: "PreToolUse", PermissionDecision: "deny", PermissionDecisionReason: reason}}
+	case warning != "":
+		out = output{hookOutput{HookEventName: "PreToolUse", AdditionalContext: warning}}
+	default:
 		return
+	}
+	_ = json.NewEncoder(w).Encode(out)
+}
+
+// deniedCommand is what in command starts heavy work in the session, and
+// the project it is a job of; nil when it may run.
+func deniedCommand(command, cwd string) (*Finding, string) {
+	if command == "" {
+		return nil, ""
 	}
 	// Heavy at all? Then whose: cd ~/Code/other && go test is the other
 	// project's job, named after it, and its takt.yml local: decides what
 	// stays here.
-	heavy := CheckIn(command, nil, in.Cwd)
+	heavy := CheckIn(command, nil, cwd)
 	if heavy == nil {
-		return
+		return nil, ""
 	}
-	dir := in.Cwd
+	dir := cwd
 	if heavy.At != "" && inRepository(heavy.At) {
 		dir = heavy.At
 	}
 	project, local := projectAt(dir)
-	f := CheckIn(command, local, in.Cwd)
-	if f == nil {
-		return
-	}
-	out := output{hookOutput{HookEventName: "PreToolUse", PermissionDecision: "deny", PermissionDecisionReason: Reason(f, project)}}
-	_ = json.NewEncoder(w).Encode(out)
+	return CheckIn(command, local, cwd), project
 }
 
 // commandText takes the command as a string, or as Codex's argv list.

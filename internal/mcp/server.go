@@ -186,6 +186,11 @@ func newServer(client *coord.Client, started *build) *mcp.Server {
 			text, err = jobDetails(st, in.JobID)
 		default:
 			text = statusSummary(st, sessionDir(), in.Limit, time.Now())
+			// The MCP server runs in the agent's session: when that session
+			// is stalled at its own memory cap, say so first.
+			if w := sessionWarning(); w != "" {
+				text = w + "\n\n" + text
+			}
 		}
 		if err != nil {
 			return nil, nil, err
