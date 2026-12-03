@@ -1,6 +1,17 @@
 {
-  "description": "Send heavy shell commands (tests, builds, browsers, servers, renders, evals) to Takt instead of running them in the session",
+  "description": "Send heavy shell commands (tests, builds, browsers, servers, renders, evals) to Takt instead of running them in the session, and protect each session as it starts",
   "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "takt hook session-start",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
     "PreToolUse": [
       {
         "matcher": "Bash",

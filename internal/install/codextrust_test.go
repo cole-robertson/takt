@@ -40,18 +40,23 @@ func TestCodexHookTrust(t *testing.T) {
 	state := func(key, body string) string {
 		return "[hooks.state.\"" + key + "\"]\n" + body + "\n"
 	}
+	// Takt's session hook is the first SessionStart group: the person has
+	// none.
+	session := state(hooksPath+":session_start:0:0", `trusted_hash = "sha256:cc"`)
 	for _, c := range []struct {
 		name, config string
 		want         CodexTrust
 	}{
 		{"the person's hook trusted, not Takt's",
 			"model = \"x\"\n" + state(hooksPath+":pre_tool_use:0:0", `trusted_hash = "sha256:aa"`), CodexUntrusted},
-		{"Takt's hook trusted",
-			"# mine\n" + state(hooksPath+":pre_tool_use:1:0", `trusted_hash = "sha256:bb"`), CodexTrusted},
+		{"Takt's hooks trusted",
+			"# mine\n" + state(hooksPath+":pre_tool_use:1:0", `trusted_hash = "sha256:bb"`) + session, CodexTrusted},
+		{"only Takt's pre-tool hook trusted",
+			state(hooksPath+":pre_tool_use:1:0", `trusted_hash = "sha256:bb"`), CodexUntrusted},
 		{"the same index in another hooks.json",
-			state("/elsewhere/.codex/hooks.json:pre_tool_use:1:0", `trusted_hash = "sha256:bb"`), CodexUntrusted},
+			state("/elsewhere/.codex/hooks.json:pre_tool_use:1:0", `trusted_hash = "sha256:bb"`) + session, CodexUntrusted},
 		{"Takt's hook turned off",
-			state(hooksPath+":pre_tool_use:1:0", "enabled = false\ntrusted_hash = \"sha256:bb\""), CodexDisabled},
+			state(hooksPath+":pre_tool_use:1:0", "enabled = false\ntrusted_hash = \"sha256:bb\"") + session, CodexDisabled},
 		{"a config.toml Takt can't read", "this isn't toml [", CodexTrustUnknown},
 	} {
 		if err := os.WriteFile(configPath, []byte(c.config), 0o644); err != nil {
@@ -71,24 +76,25 @@ func TestInstallHooksTellsHowToTrustInCodex(t *testing.T) {
 	if len(written) != 1 || written[0] != hooksPath {
 		t.Fatalf("written %v", written)
 	}
-	if len(notes) != 1 || !strings.Contains(notes[0], "only once you trust it") || !strings.Contains(notes[0], "/hooks") {
+	if len(notes) != 1 || !strings.Contains(notes[0], "only once you trust them") || !strings.Contains(notes[0], "/hooks") {
 		t.Fatalf("notes %q", notes)
 	}
 	if b, err := os.ReadFile(configPath); err == nil {
 		t.Fatalf("Takt wrote Codex's config.toml: %s", b)
 	}
-	if lines, ok := HookCheck(home); ok || len(lines) != 1 || !strings.Contains(lines[0], "hasn't trusted it") {
+	if lines, ok := HookCheck(home); ok || len(lines) != 1 || !strings.Contains(lines[0], "hasn't trusted them") {
 		t.Fatalf("check: %v %q", ok, lines)
 	}
 
-	trusted := "[hooks.state.\"" + hooksPath + ":pre_tool_use:1:0\"]\ntrusted_hash = \"sha256:bb\"\n"
+	trusted := "[hooks.state.\"" + hooksPath + ":pre_tool_use:1:0\"]\ntrusted_hash = \"sha256:bb\"\n" +
+		"[hooks.state.\"" + hooksPath + ":session_start:0:0\"]\ntrusted_hash = \"sha256:cc\"\n"
 	if err := os.WriteFile(configPath, []byte(trusted), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if _, notes := InstallHooks(home, "/usr/bin/takt", []string{"codex"}); len(notes) != 0 {
 		t.Fatalf("trusted and unchanged, yet: %q", notes)
 	}
-	if lines, ok := HookCheck(home); !ok || len(lines) != 1 || !strings.Contains(lines[0], "Codex trusts it") {
+	if lines, ok := HookCheck(home); !ok || len(lines) != 1 || !strings.Contains(lines[0], "Codex trusts them") {
 		t.Fatalf("check: %v %q", ok, lines)
 	}
 	// Takt moved: the hook's command changed, so Codex asks again.

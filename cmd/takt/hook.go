@@ -1,12 +1,18 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
+	"runtime"
 	"strings"
+	"time"
 
+	"takt.now/takt/internal/coord"
 	"takt.now/takt/internal/hook"
 	"takt.now/takt/internal/install"
+	"takt.now/takt/internal/model"
+	"takt.now/takt/internal/protect"
 )
 
 // fromHookLine is the first line of a job Takt's agent hook moved out of
@@ -31,11 +37,50 @@ func runHook(args []string) {
 		hook.PreTool(os.Stdin, os.Stdout, os.Getenv)
 		return
 	}
+	if len(args) == 1 && args[0] == "session-start" {
+		hook.SessionStart(os.Stdin, os.Stdout, os.Getenv, hook.Session{Protect: protectSession, Fleet: fleetReadiness})
+		return
+	}
 	if len(args) == 1 && args[0] == "check" {
 		runHookCheck()
 		return
 	}
-	fmt.Fprintln(os.Stderr, "usage: takt hook pre-tool (Claude Code and Codex run it before each shell command) | takt hook check")
+	fmt.Fprintln(os.Stderr, "usage: takt hook pre-tool | takt hook session-start (Claude Code and Codex run these) | takt hook check")
+}
+
+// protectSession is takt protect --self for the session hook: it moves
+// the agent that runs the hook into takt-agents.slice.
+func protectSession() (protected, supported bool, note string) {
+	if runtime.GOOS != "linux" || !protect.HasSystemdUser() {
+		return false, false, ""
+	}
+	res, err := protect.ProtectSelf(os.Getppid())
+	if err != nil {
+		return false, true, err.Error()
+	}
+	return res.Protected, true, res.Message
+}
+
+// fleetReadiness counts the fleet's machines that are ready for jobs, and
+// those asleep, which Takt wakes when work needs them. It waits at most
+// a few seconds: the hook runs before the session starts.
+func fleetReadiness() (hook.Fleet, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	st, err := coord.NewClient(os.Getenv("TAKT_STATE_DIR")).Status(ctx)
+	if err != nil {
+		return hook.Fleet{}, err
+	}
+	f := hook.Fleet{Total: len(st.Machines)}
+	for _, m := range st.Machines {
+		switch m.State {
+		case model.StateReady:
+			f.Ready++
+		case model.StateAsleep:
+			f.Asleep++
+		}
+	}
+	return f, nil
 }
 
 // takt hook check says, for each agent here that runs hooks, whether

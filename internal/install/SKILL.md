@@ -12,7 +12,7 @@ Takt runs heavy work on whichever of your machines fits, and tells you when it i
 
 ## First: make sure the project has an image
 
-Before you run any work, check that the project has an image: a `.devcontainer/`, a root `Dockerfile`, or `image:` in `takt.yml`. **Without one, Takt can run the project's jobs only on the machine you are on, and the person's other machines sit idle.** `takt run` and the hook say so when it happens. If the project has none, create one before anything else:
+A project's image is a `.devcontainer/`, a root `Dockerfile`, or `image:` in `takt.yml`. **Without one, Takt can run the project's jobs only on the machine you are on, and the person's other machines sit idle.** Takt's session hook says at the start of each session whether the project has one, and `takt run` and the pre-tool hook say so when a job runs without one. Without the session hook, check yourself before you run any work. If the project has none, create one before anything else:
 
 - `.devcontainer/devcontainer.json` with `{ "build": { "dockerfile": "Dockerfile" } }`, and `.devcontainer/Dockerfile` with the project's build and test tools: its toolchain, system libraries, and the browsers and linters its tests use. Tools only: the checkout is mounted at run time.
 - Make it build on both amd64 and arm64: multi-arch base images, and downloads picked by architecture (`ARG TARGETARCH`, or `uname -m`), never a hardcoded `x86_64` or `amd64` URL.
@@ -21,7 +21,7 @@ Before you run any work, check that the project has an image: a `.devcontainer/`
 
 Keep `--here` only for jobs that truly need this machine: its display, its GPU, its running services or the devices plugged into it.
 
-At the start of a session run `takt protect --self` (or the MCP `protect` tool), so a runaway job is stopped before your session is.
+Takt's session hook (Claude Code, Codex) protects your session when it starts, so a runaway job is stopped before your session is. Without the hook, run `takt protect --self` (or the MCP `protect` tool) at the start of a session.
 
 ## Send heavy work to Takt, never run it in your session
 
@@ -34,7 +34,7 @@ takt run --name "ZapFast: clippy" -- cargo clippy --workspace --locked
 
 In your session: reading, searching, git, and a command that starts nothing else and ends in seconds. Everything else goes through Takt, however few files it names: any test runner (one file of `bin/rails test`, `rspec`, `cargo test`, `pytest`, `go test` included), a compiler or bundler, a container build, and anything that starts a browser, an app server, a database, an emulator or parallel workers. A project or a brief that says some tests may run in your session means unit tests that start none of these; system, browser and integration tests always go through Takt. If you are unsure, it is heavy.
 
-Takt's hook enforces this: a heavy command you run directly is moved into a Takt job automatically (the line becomes `takt run ... -- <your command>`, the rest of it unchanged, and its first output line says so), and a `git commit` or `git push` whose repository hook runs a test suite becomes those checks as a Takt job, then the commit or push with the hook skipped. Run `takt run` yourself when you want control: a name, a size, `--detach`. Where the hook can't rewrite a line (inside `bash -c`, over ssh, a sleep loop), it refuses it and tells you the `takt run` line to use: run that. A project lists what may stay in the session in `takt.yml` under `local:`. When Takt says your session is at its memory cap, everything you run is slowed down: move the processes it names to `takt run` and stop them by their exact pid.
+Takt's pre-tool hook enforces this: a heavy command you run directly is moved into a Takt job automatically (the line becomes `takt run ... -- <your command>`, the rest of it unchanged, and its first output line says so), and a `git commit` or `git push` whose repository hook runs a test suite becomes those checks as a Takt job, then the commit or push with the hook skipped. Run `takt run` yourself when you want control: a name, a size, `--detach`. Where the hook can't rewrite a line (inside `bash -c`, over ssh, a sleep loop), it refuses it and tells you the `takt run` line to use: run that. A project lists what may stay in the session in `takt.yml` under `local:`. When Takt says your session is at its memory cap, everything you run is slowed down: move the processes it names to `takt run` and stop them by their exact pid.
 
 Leave out `--mem` and `--cores`: Takt sizes jobs from history, and every result says what the job used next to what it asked. Give a size only when a job was killed at its cap.
 

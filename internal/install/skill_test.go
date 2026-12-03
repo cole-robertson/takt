@@ -95,4 +95,7 @@ func TestClaudePluginRegistersTheHook(t *testing.T) {
 	if got := preToolCommands(t, p); len(got) != 1 || got[0] != "Bash: takt hook pre-tool" {
 		t.Fatalf("plugin hooks: %q", got)
 	}
+	if got := sessionCommands(t, p); len(got) != 1 || got[0] != ": takt hook session-start" {
+		t.Fatalf("plugin session hooks: %q", got)
+	}
 }

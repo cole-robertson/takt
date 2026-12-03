@@ -29,14 +29,31 @@ const (
 	CodexDisabled                       // the person turned the hook off in Codex
 )
 
-// CodexTrustHow is how the person trusts Takt's hook in Codex.
-const CodexTrustHow = `start codex and choose "Trust all and continue" when it says hooks need review, or trust "takt hook pre-tool" in /hooks`
+// CodexTrustHow is how the person trusts Takt's hooks in Codex.
+const CodexTrustHow = `start codex and choose "Trust all and continue" when it says hooks need review, or trust "takt hook pre-tool" and "takt hook session-start" in /hooks`
 
-// codexHookTrust reads Codex's hooks.json and config.toml under home and
-// says whether Codex trusts Takt's hook. A trust Codex recorded for an
-// older form of the hook (Takt moved, so its command changed) still reads
-// as trusted: telling the two apart needs Codex's own hash.
+// codexHookTrust says whether Codex runs Takt's hooks, from Codex's
+// hooks.json and config.toml under home: CodexNoHook when none of them is
+// there, else the least trusted of those that are.
 func codexHookTrust(home string) CodexTrust {
+	worst := CodexNoHook
+	rank := map[CodexTrust]int{CodexNoHook: 0, CodexTrusted: 1, CodexTrustUnknown: 2, CodexUntrusted: 3, CodexDisabled: 4}
+	for _, th := range taktHooks {
+		if t := codexHookTrustFor(home, th); rank[t] > rank[worst] {
+			worst = t
+		}
+	}
+	return worst
+}
+
+// codexEvent is Codex's name for a hook event in its trust keys.
+var codexEvent = map[string]string{"PreToolUse": "pre_tool_use", "SessionStart": "session_start"}
+
+// codexHookTrustFor reads Codex's hooks.json and config.toml under home
+// and says whether Codex trusts Takt's hook th. A trust Codex recorded
+// for an older form of the hook (Takt moved, so its command changed)
+// still reads as trusted: telling the two apart needs Codex's own hash.
+func codexHookTrustFor(home string, th taktHook) CodexTrust {
 	hooksPath := filepath.Join(home, ".codex", "hooks.json")
 	b, err := os.ReadFile(hooksPath)
 	if os.IsNotExist(err) {
@@ -45,21 +62,19 @@ func codexHookTrust(home string) CodexTrust {
 		return CodexTrustUnknown
 	}
 	var doc struct {
-		Hooks struct {
-			PreToolUse []struct {
-				Hooks []struct {
-					Command string `json:"command"`
-				} `json:"hooks"`
-			} `json:"PreToolUse"`
+		Hooks map[string][]struct {
+			Hooks []struct {
+				Command string `json:"command"`
+			} `json:"hooks"`
 		} `json:"hooks"`
 	}
 	if err := json.Unmarshal(b, &doc); err != nil {
 		return CodexTrustUnknown
 	}
 	group, handler := -1, -1
-	for g, grp := range doc.Hooks.PreToolUse {
+	for g, grp := range doc.Hooks[th.event] {
 		for h, hk := range grp.Hooks {
-			if group < 0 && isTaktHook(hk.Command) {
+			if group < 0 && hookProgram(hk.Command, th.args) != "" {
 				group, handler = g, h
 			}
 		}
@@ -82,7 +97,7 @@ func codexHookTrust(home string) CodexTrust {
 		}
 		return CodexTrustUnknown
 	}
-	suffix := fmt.Sprintf(":pre_tool_use:%d:%d", group, handler)
+	suffix := fmt.Sprintf(":%s:%d:%d", codexEvent[th.event], group, handler)
 	for key, st := range conf.Hooks.State {
 		src, ok := strings.CutSuffix(key, suffix)
 		if !ok || !samePath(src, hooksPath) {
@@ -115,11 +130,11 @@ func samePath(a, b string) bool {
 func codexTrustNote(home string, changed bool) string {
 	switch t := codexHookTrust(home); {
 	case t == CodexDisabled:
-		return "Codex: Takt's hook is turned off in Codex, so Codex doesn't run it; turn it on again in /hooks"
+		return "Codex: Takt's hooks are turned off in Codex, so Codex doesn't run them; turn them on again in /hooks"
 	case t == CodexTrusted && !changed, t == CodexNoHook:
 		return ""
 	}
-	return "Codex: Codex runs Takt's hook only once you trust it: " + CodexTrustHow + " (until then Codex skips it, codex exec included)"
+	return "Codex: Codex runs Takt's hooks only once you trust them: " + CodexTrustHow + " (until then Codex skips them, codex exec included)"
 }
 
 // HookCheck says, for each agent here that runs hooks, whether Takt's hook
@@ -133,44 +148,32 @@ func HookCheck(home string) (lines []string, ok bool) {
 		p := filepath.Join(home, a.hooks)
 		if !hasTaktHook(p) {
 			ok = false
-			lines = append(lines, a.name+": Takt's hook isn't in "+p+" (takt skill install --agents "+a.key+" adds it)")
+			lines = append(lines, a.name+": Takt's hooks aren't both in "+p+" (takt skill install --agents "+a.key+" adds them)")
 			continue
 		}
 		if a.key != "codex" {
-			lines = append(lines, a.name+": Takt's hook is in "+p)
+			lines = append(lines, a.name+": Takt's hooks are in "+p)
 			continue
 		}
 		switch codexHookTrust(home) {
 		case CodexTrusted:
-			lines = append(lines, a.name+": Takt's hook is in "+p+" and Codex trusts it (if Codex says it changed, trust it again in /hooks)")
+			lines = append(lines, a.name+": Takt's hooks are in "+p+" and Codex trusts them (if Codex says they changed, trust them again in /hooks)")
 		case CodexDisabled:
 			ok = false
-			lines = append(lines, a.name+": Takt's hook is in "+p+" but turned off in Codex; turn it on again in /hooks")
+			lines = append(lines, a.name+": Takt's hooks are in "+p+" but turned off in Codex; turn them on again in /hooks")
 		case CodexUntrusted:
 			ok = false
-			lines = append(lines, a.name+": Takt's hook is in "+p+" but Codex hasn't trusted it, so it doesn't run: "+CodexTrustHow)
+			lines = append(lines, a.name+": Takt's hooks are in "+p+" but Codex hasn't trusted them, so they don't run: "+CodexTrustHow)
 		default:
-			lines = append(lines, a.name+": Takt's hook is in "+p+"; Takt can't read Codex's config.toml to tell whether Codex trusts it (see /hooks in Codex)")
+			lines = append(lines, a.name+": Takt's hooks are in "+p+"; Takt can't read Codex's config.toml to tell whether Codex trusts them (see /hooks in Codex)")
 		}
 	}
 	return lines, ok
 }
 
-// hasTaktHook says whether the settings file at path holds Takt's hook.
+// hasTaktHook says whether the settings file at path holds both of
+// Takt's hooks.
 func hasTaktHook(path string) bool {
-	found := false
-	_, _ = editHooks(path, func(pre []any) ([]any, bool) {
-		for _, g := range pre {
-			group, _ := g.(map[string]any)
-			hooks, _ := group["hooks"].([]any)
-			for _, h := range hooks {
-				entry, _ := h.(map[string]any)
-				if c, _ := entry["command"].(string); entry != nil && isTaktHook(c) {
-					found = true
-				}
-			}
-		}
-		return pre, false
-	})
-	return found
+	progs, err := taktHookPrograms(path)
+	return err == nil && len(progs) == len(taktHooks)
 }

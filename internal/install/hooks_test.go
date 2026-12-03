@@ -20,6 +20,16 @@ const theirSettings = `{
 
 func preToolCommands(t *testing.T, path string) []string {
 	t.Helper()
+	return hookCommands(t, path, "PreToolUse")
+}
+
+func sessionCommands(t *testing.T, path string) []string {
+	t.Helper()
+	return hookCommands(t, path, "SessionStart")
+}
+
+func hookCommands(t *testing.T, path, event string) []string {
+	t.Helper()
 	b, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -36,7 +46,7 @@ func preToolCommands(t *testing.T, path string) []string {
 		t.Fatalf("%v: %s", err, b)
 	}
 	var out []string
-	for _, g := range doc.Hooks["PreToolUse"] {
+	for _, g := range doc.Hooks[event] {
 		for _, h := range g.Hooks {
 			out = append(out, g.Matcher+": "+h.Command)
 		}
@@ -55,6 +65,11 @@ func TestAddHookMergesOnceAndRemoves(t *testing.T) {
 	got := preToolCommands(t, p)
 	if len(got) != 2 || got[0] != "Bash: my-guard" || got[1] != "Bash: /usr/bin/takt hook pre-tool" {
 		t.Fatalf("after add: %q", got)
+	}
+	// The session hook goes beside the person's own, with no matcher: it
+	// runs for every session, new or resumed.
+	if got := sessionCommands(t, p); len(got) != 2 || got[1] != ": /usr/bin/takt hook session-start" {
+		t.Fatalf("session hooks after add: %q", got)
 	}
 	first, _ := os.ReadFile(p)
 	if !strings.Contains(string(first), `"model": "opus"`) || !strings.Contains(string(first), "herdr session && echo ok > /dev/null") {
@@ -78,12 +93,21 @@ func TestAddHookMergesOnceAndRemoves(t *testing.T) {
 	if got := preToolCommands(t, p); len(got) != 2 || got[1] != `Bash: "/opt/my tools/takt" hook pre-tool` {
 		t.Fatalf("after move: %q", got)
 	}
+	if got := sessionCommands(t, p); len(got) != 2 || got[1] != `: "/opt/my tools/takt" hook session-start` {
+		t.Fatalf("session hooks after move: %q", got)
+	}
+	if progs, err := taktHookPrograms(p); err != nil || progs[preToolHook] != "/opt/my tools/takt" || progs[sessionStartHook] != "/opt/my tools/takt" {
+		t.Fatalf("programs %v %v", progs, err)
+	}
 
 	if removed, err := RemoveHook(p); err != nil || !removed {
 		t.Fatalf("remove: %v %v", removed, err)
 	}
 	if got := preToolCommands(t, p); len(got) != 1 || got[0] != "Bash: my-guard" {
 		t.Fatalf("after remove: %q", got)
+	}
+	if got := sessionCommands(t, p); len(got) != 1 || got[0] != ": herdr session && echo ok > /dev/null" {
+		t.Fatalf("session hooks after remove: %q", got)
 	}
 	if removed, _ := RemoveHook(p); removed {
 		t.Error("removed twice")

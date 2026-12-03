@@ -136,6 +136,33 @@ func TestSetupAgentsAndRemoveThem(t *testing.T) {
 	}
 }
 
+// An install from before the session hook has only the pre-tool hook: an
+// update adds the session hook, running the same takt.
+func TestRefreshAddsTheSessionHook(t *testing.T) {
+	home, _ := agentsHome(t)
+	settings := filepath.Join(home, ".claude", "settings.json")
+	old := `{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"/opt/takt hook pre-tool"}]}]}}`
+	if err := os.MkdirAll(filepath.Dir(settings), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(settings, []byte(old), 0o644)
+	RefreshSkills(home)
+	if got := sessionCommands(t, settings); len(got) != 1 || got[0] != ": /opt/takt hook session-start" {
+		t.Fatalf("session hooks: %q", got)
+	}
+	if got := preToolCommands(t, settings); len(got) != 1 || got[0] != "Bash: /opt/takt hook pre-tool" {
+		t.Fatalf("pre-tool hooks: %q", got)
+	}
+	// No Takt hook at all: an update adds none.
+	other := filepath.Join(home, ".codex", "hooks.json")
+	_ = os.MkdirAll(filepath.Dir(other), 0o755)
+	_ = os.WriteFile(other, []byte(`{"hooks":{}}`), 0o644)
+	RefreshSkills(home)
+	if b, _ := os.ReadFile(other); string(b) != `{"hooks":{}}` {
+		t.Fatalf("added hooks no one asked for: %s", b)
+	}
+}
+
 // A takt server the person registered is theirs: Takt neither adds a
 // second nor removes it.
 func TestSetupAgentsLeavesThePersonsServer(t *testing.T) {

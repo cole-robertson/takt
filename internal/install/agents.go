@@ -363,5 +363,23 @@ func RefreshSkills(home string) int {
 			n++
 		}
 	}
+	refreshHooks(home)
 	return n
+}
+
+// refreshHooks gives an agent that has Takt's pre-tool hook, from a Takt
+// older than the session hook, the session hook too, running the same
+// takt.
+func refreshHooks(home string) {
+	for _, a := range codingAgents {
+		if a.hooks == "" {
+			continue
+		}
+		p := filepath.Join(home, a.hooks)
+		progs, err := taktHookPrograms(p)
+		if err != nil || progs[preToolHook] == "" || progs[sessionStartHook] != "" {
+			continue
+		}
+		_, _ = AddHook(p, progs[preToolHook])
+	}
 }
