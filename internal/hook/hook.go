@@ -277,7 +277,7 @@ func MovedNotice(f *Finding) string {
 	if f.GitHook != "" {
 		what = "the " + f.GitHook + " checks"
 	}
-	return "echo " + shellWord("takt: the Takt hook moved "+what+" into a Takt job; its output and exit code come back here when it ends (a first run may take a few minutes to build the project image). Wait for it, do not stop or rerun it: takt status lists it.") + " >&2; "
+	return "echo " + shellWord("takt: the Takt hook moved "+what+" into a Takt job, which runs the working tree as it is now, uncommitted changes included. Its output and exit code come back here when it ends (a first run may take a few minutes to build the project image). Wait for it, do not stop or rerun it: takt status lists it.") + " >&2; "
 }
 
 // movedContext is the same notice for the agent's context, where the
@@ -287,7 +287,7 @@ func movedContext(f *Finding) string {
 	if f.GitHook != "" {
 		what = "the git " + f.GitHook + " hook's checks"
 	}
-	return "Takt: the Takt hook moved " + what + " into a Takt job, which runs on whichever machine has room. Its output and exit code come back as usual when it ends; output piped through tail or head shows nothing until then, and a first run may spend a few minutes building the project's image. It isn't stuck: wait for it, and don't stop it or run it again. `takt status` lists it, and `takt logs <id>` shows its log so far."
+	return "Takt: the Takt hook moved " + what + " into a Takt job, which runs on whichever machine has room, on the working tree as it is now, uncommitted changes included. Its output and exit code come back as usual when it ends; output piped through tail or head shows nothing until then, and a first run may spend a few minutes building the project's image. It isn't stuck: wait for it, and don't stop it or run it again. `takt status` lists it, and `takt logs <id>` shows its log so far."
 }
 
 // Suggest is the takt run line for f.
