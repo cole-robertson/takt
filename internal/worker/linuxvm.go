@@ -33,12 +33,30 @@ import (
 // LinuxVMImage is the Tart image the Linux VM starts from.
 var LinuxVMImage = "ghcr.io/cirruslabs/ubuntu:latest"
 
-// The VM's size is what the Mac offers Linux jobs.
-var (
-	LinuxVMCPUs   = 6
-	LinuxVMMemMB  = 8192
-	LinuxVMDiskGB = 120
-)
+// LinuxVMDiskGB is the VM's disk; it grows when it fills (growLinuxVMDisk).
+var LinuxVMDiskGB = 120
+
+// The VM is what the Mac offers Linux jobs: all of it but what macOS keeps
+// (SharedVMSize). macOS commits a VM's memory only as the guest uses it, an
+// idle virtual CPU costs nothing, and the VM stops when Linux work does, so
+// a VM this size takes from the Mac what its jobs use, not what it could.
+var LinuxVMCPUs, LinuxVMMemMB = macLinuxVMSize()
+
+func macLinuxVMSize() (cpus, memMB int) {
+	total, ok := sysctlMemSize()
+	if !ok {
+		return 6, 8192 // not a Mac, or unreadable: the size it used to have
+	}
+	return SharedVMSize(int(total>>20), runtime.NumCPU())
+}
+
+// SharedVMSize is the size of a VM that runs many jobs on a machine of
+// totalMB and cpus: everything but what the host keeps for itself, at
+// least 4 GB or a quarter of its memory, and 2 cores.
+func SharedVMSize(totalMB, cpus int) (vmCPUs, vmMemMB int) {
+	keep := max(4096, totalMB/4)
+	return max(cpus-2, 1), max(totalMB-keep, 2048)
+}
 
 const (
 	linuxVMAgent = "now.takt.linuxvm"
@@ -128,11 +146,16 @@ func ensureLinuxVMRunning(ctx context.Context, out io.Writer, canary bool) error
 		if _, err := tart(ctx, "clone", LinuxVMImage, LinuxVMName); err != nil {
 			return err
 		}
-		if _, err := tart(ctx, "set", LinuxVMName, "--cpu", fmt.Sprint(LinuxVMCPUs), "--memory", fmt.Sprint(LinuxVMMemMB), "--disk-size", fmt.Sprint(LinuxVMDiskGB)); err != nil {
+		if _, err := tart(ctx, "set", LinuxVMName, "--disk-size", fmt.Sprint(LinuxVMDiskGB)); err != nil {
 			return err
 		}
 	}
 	if !linuxVMAnswers(ctx) {
+		// Sized at every boot, so a VM made smaller by an older Takt, or
+		// on a Mac since upgraded, gets the Mac's size as it is now.
+		if _, err := tart(ctx, "set", LinuxVMName, "--cpu", fmt.Sprint(LinuxVMCPUs), "--memory", fmt.Sprint(LinuxVMMemMB)); err != nil {
+			return err
+		}
 		growLinuxVMDisk(ctx, out)
 		if err := bootLinuxVM(ctx, out); err != nil {
 			return err
