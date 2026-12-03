@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -70,7 +71,8 @@ func TestWaitTimesOutWithProgress(t *testing.T) {
 		t.Errorf("ended: %v %s", isErr, text)
 	}
 
-	if text, isErr := callText(t, cs, "wait", map[string]any{"job_id": ""}); !isErr || !strings.Contains(text, "give job_id") {
+	// Without a job_id and with no job of its own, wait says so.
+	if text, isErr := callText(t, cs, "wait", map[string]any{}); !isErr || !strings.Contains(text, "no job_id given") || !strings.Contains(text, `{"job_id": "<id>"}`) {
 		t.Errorf("no job_id: %q %v", text, isErr)
 	}
 
@@ -82,5 +84,43 @@ func TestWaitTimesOutWithProgress(t *testing.T) {
 		if tool.Name == "run" && !strings.Contains(tool.Description, "nothing tells you when it finishes, so call wait") {
 			t.Errorf("run says how to get the result: %s", tool.Description)
 		}
+	}
+}
+
+// wait without a job_id (a client that deferred its schema sends {})
+// waits for the caller's newest job, and says which it picked.
+func TestWaitWithoutJobIDWaitsForTheNewest(t *testing.T) {
+	cs, c := agentSession(t)
+	dir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	submit := func(kind string) model.Job {
+		j, err := c.Submit(model.Job{Command: "true", WorkDir: dir, RepoID: "stuck", SnapshotRef: "refs/takt/stuck", Kind: kind, Detached: true,
+			Needs: model.Needs{Cores: 1, MemMB: 128, Features: []string{"browser"}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return j
+	}
+	submit("older")
+	time.Sleep(10 * time.Millisecond)
+	newest := submit("newest")
+	text, isErr := callText(t, cs, "wait", map[string]any{"timeout_seconds": 1})
+	if isErr || !strings.Contains(text, `"job_id": "`+newest.ID) || !strings.Contains(text, "no job_id given, so this waited for your newest job, "+newest.ID) {
+		t.Errorf("wait {}: %v %s", isErr, text)
+	}
+}
+
+// A session's own run comes before anything status lists.
+func TestSessionNewestRun(t *testing.T) {
+	var s session
+	if s.newestRun() != "" {
+		t.Fatal("a new session ran nothing")
+	}
+	s.ran("a")
+	s.ran("b")
+	if got := s.newestRun(); got != "b" {
+		t.Errorf("newest run: %q", got)
 	}
 }

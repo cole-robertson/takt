@@ -39,7 +39,7 @@ type SubmitInput struct {
 }
 
 type WaitInput struct {
-	JobID          string `json:"job_id" jsonschema:"The job_id run returned"`
+	JobID          string `json:"job_id,omitempty" jsonschema:"The job_id run returned. Left out, wait waits for this session's newest job and says which"`
 	TimeoutSeconds int    `json:"timeout_seconds,omitempty" jsonschema:"How long to wait before answering that the job still runs (default 540, at most 1500); then call wait again"`
 }
 
@@ -103,6 +103,7 @@ func newServer(client *coord.Client, started *build) *mcp.Server {
 		Version: model.BuildVersion,
 	}, nil)
 	srv.AddReceivingMiddleware(versionMiddleware(client))
+	sess := &session{}
 
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "run",
@@ -135,6 +136,7 @@ func newServer(client *coord.Client, started *build) *mcp.Server {
 			res := &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: err.Error()}}}
 			return withNotes(res, notes), nil, nil
 		}
+		sess.ran(j.ID)
 		// Short-command fast path: wait up to 10s inline to save an agent turn.
 		if !j.State.Terminal() {
 			wctx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -152,12 +154,23 @@ func newServer(client *coord.Client, started *build) *mcp.Server {
 
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "wait",
-		Description: "Wait for a job to finish and return its state, exit code, machine, what it used, and the last lines of its log. It waits up to timeout_seconds (default 540) and sends progress notifications meanwhile; a job still running then is answered with state running and its progress: call wait again. " + queueNeverVetoes,
+		Description: "Wait for a job to finish and return its state, exit code, machine, what it used, and the last lines of its log. Give the job_id run returned; without one it waits for this session's newest job. It waits up to timeout_seconds (default 540) and sends progress notifications meanwhile; a job still running then is answered with state running and its progress: call wait again. " + queueNeverVetoes,
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in WaitInput) (*mcp.CallToolResult, any, error) {
-		if in.JobID == "" {
-			return nil, nil, errors.New("give job_id: the id run returned")
+		if in.JobID != "" {
+			return waitForJob(ctx, client, req, in)
 		}
-		return waitForJob(ctx, client, req, in)
+		// No job_id: an agent whose client deferred the tool's schema
+		// sends {}. Wait for its newest job, and say which.
+		id, picked, err := newestJob(ctx, client, sess, caller(client))
+		if err != nil {
+			return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: err.Error()}}}, nil, nil
+		}
+		in.JobID = id
+		res, out, err := waitForJob(ctx, client, req, in)
+		if res != nil {
+			res.Content = append(res.Content, &mcp.TextContent{Text: "takt: no job_id given, so this waited for " + picked + ". Give job_id to wait for another."})
+		}
+		return res, out, err
 	})
 
 	mcp.AddTool(srv, &mcp.Tool{
