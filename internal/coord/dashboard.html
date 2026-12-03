@@ -1032,6 +1032,26 @@ a.ny-link:hover { text-decoration-color: var(--muted); }
   .needs-you { flex-direction: column; align-items: flex-start; }
   .ny-item + .ny-item::before { display: none; }
 }
+/* A new fleet's first steps: each ticks itself off as it happens. */
+.first-run {
+  margin: 0 0 20px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  font: 400 13.5px/1.5 "Inter", sans-serif;
+}
+.first-run[hidden] { display: none; }
+.fr-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 8px; }
+.fr-title { font-weight: 600; }
+.fr-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.fr-step { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 2px 8px; align-items: baseline; }
+.fr-tick { width: 18px; height: 18px; border-radius: 50%; border: 1px solid var(--line); display: inline-flex; align-items: center; justify-content: center; font: 600 11px/1 "Inter", sans-serif; color: var(--muted); align-self: center; }
+.fr-step.done .fr-tick { background: var(--green-soft); border-color: transparent; color: var(--green); }
+.fr-step.done .fr-text { color: var(--muted); }
+.fr-text { min-width: 0; overflow-wrap: anywhere; }
+.fr-text code { font: 500 12px/1.4 "JetBrains Mono", monospace; background: var(--track); padding: 1px 5px; border-radius: 4px; }
+.fr-text .wake-btn { margin-left: 6px; vertical-align: 1px; }
 </style>
 </head>
 <body>
@@ -1064,6 +1084,8 @@ a.ny-link:hover { text-decoration-color: var(--muted); }
     <span id="summary-left">Loading fleet...</span>
     <span id="summary-right"></span>
   </div>
+
+  <section class="first-run" id="first-run" aria-label="Getting started" hidden></section>
 
   <div class="board" id="board">
     <div class="lanes" id="lanes"></div>
@@ -2845,6 +2867,44 @@ document.addEventListener('click', (e) => {
   setTimeout(() => it.classList.remove('ny-flash'), 1700);
 }, true);
 
+// A new fleet (one machine, or no job yet) opens with its first steps, each
+// ticked off as it happens: a first job, a second machine, a job from an
+// agent. The panel goes once all three are done, or when hidden.
+const agentHarnesses = new Set(['Claude Code', 'Codex', 'Antigravity', 'Cursor', 'Gemini']);
+const firstRunKey = 'takt.firstRunHidden';
+let firstRunHidden = false;
+try { firstRunHidden = localStorage.getItem(firstRunKey) === '1'; } catch (_) {}
+function renderFirstRun(st, machines) {
+  const jobs = [].concat(st.running || [], st.queued || [], st.recent || []);
+  const steps = [
+    { done: jobs.length > 0, html: `Run a first job: <code>takt run -- echo hello</code> <button class="wake-btn fr-copy" type="button" data-text="takt run -- echo hello">Copy</button>` },
+    { done: machines.length > 1, html: `Add a machine: <code>takt join &lt;host&gt;</code> from here, or run the installer there` },
+    { done: jobs.some(j => agentHarnesses.has(requester(j).name)), html: `Start a new agent session. It already knows Takt.` },
+  ];
+  const young = machines.length <= 1 || !jobs.length;
+  const show = !firstRunHidden && young && steps.some(s => !s.done) && machines.length > 0;
+  const el = document.getElementById('first-run');
+  el.hidden = !show;
+  if (!show) { setHTML(el, ''); return; }
+  const home = machines.find(m => m.coordinator) || machines[0];
+  setHTML(el, `<div class="fr-head"><span class="fr-title">Your fleet is running on ${esc(home.name)}.</span><button class="wake-btn fr-hide" type="button">Hide</button></div>
+    <ol class="fr-steps">${steps.map((s, i) => `<li class="fr-step${s.done ? ' done' : ''}" data-step="${i + 1}"><span class="fr-tick" aria-label="${s.done ? 'done' : 'to do'}">${s.done ? '✓' : i + 1}</span><span class="fr-text">${s.html}</span></li>`).join('')}</ol>`);
+}
+document.addEventListener('click', async (e) => {
+  const hide = e.target.closest && e.target.closest('.fr-hide');
+  if (hide) {
+    firstRunHidden = true;
+    try { localStorage.setItem(firstRunKey, '1'); } catch (_) {}
+    if (lastStatus) render(lastStatus);
+    return;
+  }
+  const b = e.target.closest && e.target.closest('.fr-copy');
+  if (!b) return;
+  let ok = false;
+  try { if (navigator.clipboard) { await navigator.clipboard.writeText(b.dataset.text); ok = true; } } catch (_) {}
+  b.textContent = ok ? 'Copied' : 'Select it to copy';
+  setTimeout(() => { b.textContent = 'Copy'; }, 2000);
+});
 document.addEventListener('click', async (e) => {
   const b = e.target.closest('button[data-pair]');
   if (!b) return;
@@ -2867,6 +2927,7 @@ function render(st) {
   shownOrder = machines.map(m => m.name);
   const nowMs = Date.now();
   renderNeedsYou(st, machines);
+  renderFirstRun(st, machines);
 
   document.getElementById('summary-left').innerHTML =
     `<strong>${running.length}</strong> running · <strong>${queued.length}</strong> queued`;
