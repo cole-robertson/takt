@@ -61,7 +61,7 @@ func PreTool(r io.Reader, w io.Writer, getenv func(string) string) {
 		return
 	}
 	project, local := projectAt(in.Cwd)
-	f := Check(command, local)
+	f := CheckIn(command, local, in.Cwd)
 	if f == nil {
 		return
 	}

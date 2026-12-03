@@ -21,6 +21,7 @@ type command struct {
 	src      string
 	words    []word
 	heredocs []string
+	out      string // the file its output goes to (> file), "" for none
 }
 
 // raw is the command as typed from its i-th word to its last.
@@ -113,10 +114,19 @@ func parse(src string) []command {
 			strip = append(strip, dash)
 		case c == '<' || c == '>':
 			i++
+			dup := false // >&2: a descriptor, not a file
 			for i < len(src) && (src[i] == '>' || src[i] == '&' || src[i] == '|') {
+				dup = dup || src[i] == '&'
 				i++
 			}
-			i = skipRedirectTarget(src, i)
+			for i < len(src) && (src[i] == ' ' || src[i] == '\t') {
+				i++
+			}
+			w, next := readWord(src, i)
+			if c == '>' && !dup {
+				cur.out = w.text // cat > run.sh <<EOF writes the heredoc there
+			}
+			i = next
 		default:
 			// A file-descriptor redirection like 2>&1 or 2>/dev/null.
 			if c >= '0' && c <= '9' && i+1 < len(src) && (src[i+1] == '>' || src[i+1] == '<') {

@@ -19,15 +19,35 @@ type Finding struct {
 // Check returns the first command in src that starts heavy work, or nil.
 // local are the project's takt.yml local: patterns, which stay allowed.
 func Check(src string, local []string) *Finding {
-	return check(src, local, "", 0)
+	return CheckIn(src, local, "")
 }
 
-func check(src string, local []string, over string, depth int) *Finding {
+// CheckIn is Check for a command run in dir: the scripts it runs by a
+// relative path are read from there.
+func CheckIn(src string, local []string, dir string) *Finding {
+	k := &checker{local: local, dir: dir, vars: map[string]string{}, written: map[string]string{}}
+	return k.check(src, "", 0)
+}
+
+// checker reads one command line in order: where it is (cd), the
+// variables it set, and the files it wrote from heredocs, so a script it
+// runs later is read as the script it will be.
+type checker struct {
+	local   []string
+	dir     string            // where relative paths are, "" when unknown
+	vars    map[string]string // NAME=value set earlier in the line
+	written map[string]string // files written from a heredoc earlier in the line
+}
+
+func (k *checker) check(src string, over string, depth int) *Finding {
 	if depth > 4 {
 		return nil
 	}
 	for _, c := range parse(src) {
-		if f := checkCommand(c, local, over, depth); f != nil {
+		if over == "" {
+			k.note(c)
+		}
+		if f := k.checkCommand(c, over, depth); f != nil {
 			return f
 		}
 	}
@@ -46,7 +66,7 @@ var wrappers = map[string]string{
 	"caffeinate": "-t -w", "xvfb-run": "-n -s -f -e -p --server-args --server-num", "unbuffer": "",
 	"systemd-run":     "-p -u -E --unit --property --setenv --slice --working-directory -M --machine --description",
 	"systemd-inhibit": "--what --who --why --mode", "xargs": "-a -d -E -I -L -n -P -s --max-args --max-procs",
-	"dbus-run-session": "", "watch": "-n -d",
+	"dbus-run-session": "", "watch": "-n -d", "setsid": "",
 }
 
 // runners maps a program whose first word (or words) runs a command.
@@ -59,7 +79,7 @@ var runners = map[string][]string{
 }
 
 // detach are wrappers a takt run line leaves out.
-var detach = map[string]bool{"nohup": true, "time": true, "exec": true, "command": true, "builtin": true}
+var detach = map[string]bool{"nohup": true, "time": true, "exec": true, "command": true, "builtin": true, "setsid": true}
 
 var shells = map[string]bool{"sh": true, "bash": true, "zsh": true, "dash": true, "ksh": true, "fish": true}
 
@@ -67,7 +87,7 @@ var sshOptsWithValue = "-B -b -c -D -E -e -F -I -i -J -L -l -m -O -o -P -p -Q -R
 
 var assignment = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
 
-func checkCommand(c command, local []string, over string, depth int) *Finding {
+func (k *checker) checkCommand(c command, over string, depth int) *Finding {
 	w := c.texts()
 	i := 0
 	var env []string
@@ -106,16 +126,22 @@ func checkCommand(c command, local []string, over string, depth int) *Finding {
 			}
 			script, ok := shellScript(w, i+1)
 			if ok {
-				return check(script, local, over, depth+1)
+				return k.check(script, over, depth+1)
 			}
 			if i+1 >= len(w) || strings.HasPrefix(w[i+1], "-") { // bash -s / bash <<EOF: reads the heredoc
 				for _, h := range c.heredocs {
-					if f := check(h, local, over, depth+1); f != nil {
+					if f := k.check(h, over, depth+1); f != nil {
 						return f
 					}
 				}
 			}
-			return nil // bash script.sh: Takt can't see inside it
+			// bash script.sh: what the script runs.
+			if file := first(w[skipOptions(w, i+1, "-o -O --rcfile --init-file"):]); file != "" && over == "" {
+				if kind, what := k.scriptKind(file, "sh", depth); kind != "" {
+					return &Finding{Kind: kind, Run: c.raw(start), Env: env, What: what}
+				}
+			}
+			return nil
 		case prog == "ssh" || prog == "autossh":
 			j := skipOptions(w, i+1, sshOptsWithValue)
 			if j >= len(w) {
@@ -125,23 +151,27 @@ func checkCommand(c command, local []string, over string, depth int) *Finding {
 			if j+1 < len(w) {
 				// ssh joins its words with spaces for the remote shell; read
 				// them as typed too, for quotes meant for the remote side.
-				if f := check(strings.Join(w[j+1:], " "), local, hostOf(host), depth+1); f != nil {
+				if f := k.check(strings.Join(w[j+1:], " "), hostOf(host), depth+1); f != nil {
 					return f
 				}
-				return check(c.raw(j+1), local, hostOf(host), depth+1)
+				return k.check(c.raw(j+1), hostOf(host), depth+1)
 			}
 			for _, h := range c.heredocs {
-				if f := check(h, local, hostOf(host), depth+1); f != nil {
+				if f := k.check(h, hostOf(host), depth+1); f != nil {
 					return f
 				}
 			}
 			return nil
 		default:
 			kind, what := classify(prog, w[i+1:])
+			if kind == "" && over == "" {
+				// A script it runs: ./shots.sh, node shot.mjs, python3 render.py.
+				kind, what = k.scriptOf(prog, w[i], w[i+1:], depth)
+			}
 			if kind == "" {
 				return nil
 			}
-			if over == "" && (allowedLocally(w[i:], local) || allowedLocally(w[start:], local)) {
+			if over == "" && (allowedLocally(w[i:], k.local) || allowedLocally(w[start:], k.local)) {
 				return nil
 			}
 			return &Finding{Kind: kind, Run: c.raw(start), Env: env, What: what, Over: over}
