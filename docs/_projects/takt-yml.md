@@ -58,7 +58,7 @@ Over MCP, `run` takes `job` instead of `command`: `{"job": "test", "work_dir": "
 | `windows` | What the project's Windows jobs need. See [Windows jobs](#windows-jobs). |
 | `with` | Other local git repositories every job builds against, one or a list, relative to `takt.yml`'s folder or absolute. See [Build against another local repository](#build-against-another-local-repository). |
 | `local` | Commands the agents' hook lets run in the agent's session, one or a list. See [Commands that stay local](#commands-that-stay-local). |
-| `hook` | What the agents' hook does with heavy work started in an agent's session: `rewrite` (the default) runs it as a Takt job in place, `deny` refuses it with the `takt run` line to use. `TAKT_HOOK=deny` in the environment does the same for every project. See [the hook](/agents/#the-hook). |
+| `hook` | What the agents' hook does with heavy work started in an agent's session: `rewrite` (the default) runs it as a Takt job in place, `deny` refuses it with the `takt run` line to use. `TAKT_HOOK=deny` in the environment does the same for every project. See [the hook](/hook/). |
 | `jobs` | Named jobs: a command (`lint: bin/rubocop`) or the keys below. |
 
 ## Job keys
@@ -123,7 +123,7 @@ How they travel and who can read them: [Keep secrets](/secrets/).
 
 ## Commands that stay local
 
-[The agents' hook](/agents/#the-hook) keeps a coding agent from starting a test runner, a build, a container, a browser, a server, a render or an eval in its own session: it moves the command into a Takt job (or, with `hook: deny`, refuses it with the `takt run` line to use). `local` lists what this project lets run in the session anyway:
+[The agents' hook](/hook/) keeps a coding agent from starting a test runner, a build, a container, a browser, a server, a render or an eval in its own session: it moves the command into a Takt job (or, with `hook: deny`, refuses it with the `takt run` line to use). `local` lists what this project lets run in the session anyway:
 
 ```yaml
 local:

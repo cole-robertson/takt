@@ -53,4 +53,4 @@ takt run test
 
 A project with neither a devcontainer nor a Dockerfile runs `--here`: on the machine that sent the job, in the checkout as it is, and Takt says so. See [Project images](/images/).
 
-Next: [Run jobs from agents](/agents/).
+Next: [Use Takt with agents](/agents/).
