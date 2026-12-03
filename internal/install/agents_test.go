@@ -68,7 +68,7 @@ func TestSetupAgentsAndRemoveThem(t *testing.T) {
 		t.Fatalf("summary: %s (%v)", got, res.Notes)
 	}
 	for _, rel := range []string{".claude/skills/takt", ".codex/skills/takt", ".cursor/skills/takt", ".agents/skills/takt", ".gemini/config/skills/takt"} {
-		if b, err := os.ReadFile(filepath.Join(home, rel, "SKILL.md")); err != nil || string(b) != EmbeddedSkillMarkdown {
+		if b, err := os.ReadFile(filepath.Join(home, rel, "SKILL.md")); err != nil || string(b) != SkillMarkdown() {
 			t.Errorf("%s: %v", rel, err)
 		}
 	}

@@ -155,7 +155,7 @@ func SetupAgents(home, takt string) (AgentSetup, error) {
 		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 			return out, err
 		}
-		if err := os.WriteFile(dst, []byte(EmbeddedSkillMarkdown), 0o644); err != nil {
+		if err := os.WriteFile(dst, []byte(SkillMarkdown()), 0o644); err != nil {
 			return out, err
 		}
 		if !slices.Contains(rec.Skills, dst) {
@@ -356,10 +356,10 @@ func RefreshSkills(home string) int {
 	for _, a := range codingAgents {
 		p := filepath.Join(home, a.skill, "SKILL.md")
 		b, err := os.ReadFile(p)
-		if err != nil || string(b) == EmbeddedSkillMarkdown {
+		if err != nil || string(b) == SkillMarkdown() {
 			continue
 		}
-		if os.WriteFile(p, []byte(EmbeddedSkillMarkdown), 0o644) == nil {
+		if os.WriteFile(p, []byte(SkillMarkdown()), 0o644) == nil {
 			n++
 		}
 	}

@@ -1,11 +1,47 @@
 package install
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"takt.now/takt/internal/model"
 )
+
+// The installed skill says which Takt wrote it: this build's version, not
+// a number of its own, and nothing else changes.
+func TestSkillCarriesTaktsVersion(t *testing.T) {
+	old := model.BuildVersion
+	model.BuildVersion = "9.8.7-test"
+	t.Cleanup(func() { model.BuildVersion = old })
+	name, version := skillMeta(SkillMarkdown())
+	if name != "takt" || version != "9.8.7-test" {
+		t.Fatalf("installed skill: name %q version %q", name, version)
+	}
+	_, repo := skillMeta(EmbeddedSkillMarkdown)
+	want := strings.Replace(EmbeddedSkillMarkdown, `version: "`+repo+`"`, `version: "9.8.7-test"`, 1)
+	if SkillMarkdown() != want {
+		t.Fatal("stamping the version changed more than its line")
+	}
+}
+
+// The skill in the repository carries the Claude Code plugin's version,
+// so the plugin and the skill it ships agree.
+func TestRepoSkillVersionIsThePlugins(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("..", "..", "plugins", "claude-code", ".claude-plugin", "plugin.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var plugin struct{ Version string }
+	if err := json.Unmarshal(b, &plugin); err != nil {
+		t.Fatal(err)
+	}
+	if _, v := skillMeta(EmbeddedSkillMarkdown); v == "" || v != plugin.Version {
+		t.Fatalf("SKILL.md says version %q, the plugin %q", v, plugin.Version)
+	}
+}
 
 func TestInstallSkillTargets(t *testing.T) {
 	home := t.TempDir()
@@ -21,7 +57,7 @@ func TestInstallSkillTargets(t *testing.T) {
 		if err != nil {
 			t.Fatalf("read %s: %v", p, err)
 		}
-		if string(b) != EmbeddedSkillMarkdown {
+		if string(b) != SkillMarkdown() {
 			t.Fatalf("content mismatch in %s", p)
 		}
 		if !strings.Contains(string(b), "--artifact") || !strings.Contains(string(b), "--env") {

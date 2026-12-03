@@ -1370,7 +1370,7 @@ func runSkill(args []string) {
 	}
 	switch args[0] {
 	case "print":
-		fmt.Print(install.EmbeddedSkillMarkdown)
+		fmt.Print(install.SkillMarkdown())
 	case "install":
 		fs := flag.NewFlagSet("skill install", flag.ExitOnError)
 		agents := fs.String("agents", "all", "Comma-separated agents: claude, codex, cursor, antigravity, agents, or all")

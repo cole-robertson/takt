@@ -3,7 +3,7 @@ name: takt
 description: Use before running any test (even one file), build, browser, server, render or eval. Takt runs them across your machines instead of in the agent session.
 license: AGPL-3.0-only
 metadata:
-  version: "0.6.0"
+  version: "0.1.0"
 ---
 
 # Work with Takt
