@@ -62,7 +62,7 @@ func logsUntil(ctx context.Context, client *coord.Client, req *mcp.CallToolReque
 	}
 	if !res.Matched {
 		if logs, err := client.Logs(ctx, in.JobID); err == nil && logs != "" {
-			out["log_tail"] = tailLines(logs, 20)
+			out["log_tail"] = jobTail(logs, 20, 20)
 		}
 	}
 	return jsonResult(out), nil, nil

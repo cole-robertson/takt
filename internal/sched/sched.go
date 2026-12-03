@@ -543,10 +543,17 @@ func Plan(snap Snapshot) []Action {
 		// Preferring native never makes a job wait or overcommit: a VM
 		// host with room now takes it.
 		warm := snap.WarmImages[j.BuiltImageRepo()]
+		// A job shorter than building its image takes (a test suite of a
+		// minute, against minutes of apt and bundle on a machine without
+		// the image) goes where the image is ready before anything else.
+		short := len(warm) > 0 && shorterThanABuild(j, snap.History)
 		better := func(a, b cand) bool {
 			ao, bo := overcommits(a.m, used[a.m.Name], a.grantedCores), overcommits(b.m, used[b.m.Name], b.grantedCores)
 			if ao != bo {
 				return !ao
+			}
+			if aw, bw := warm[a.m.Name], warm[b.m.Name]; short && aw != bw {
+				return aw
 			}
 			if av, bv := inAvoidableVM(a.m, j), inAvoidableVM(b.m, j); av != bv {
 				return !av
@@ -571,7 +578,29 @@ func Plan(snap Snapshot) []Action {
 			}
 		}
 
-		// 3. Overcommitting an awake machine while one that fits outright
+		// 3. A short job whose only room now is on machines without its
+		// image waits a while for one that has it: building the image
+		// would take longer than waiting, and longer than the job. It
+		// waits no longer than a build would take, then builds.
+		if short && !warm[best.m.Name] {
+			// One with the image that would overcommit its cores still
+			// beats a build: CPU is a weight.
+			found := false
+			for _, c := range candidates {
+				if warm[c.m.Name] && (!found || better(c, best)) {
+					best, found = c, true
+				}
+			}
+		}
+		if short && !j.Here && !warm[best.m.Name] && now.Sub(j.CreatedAt) < ImageBuildWait {
+			if w := warmBusyMachine(snap.Machines, j, n, warm, now); w != "" {
+				actions = append(actions, Action{Kind: ActionWait, JobID: j.ID,
+					Reason: fmt.Sprintf("waits up to %s for %s, which has its image ready: building it on %s would take longer than the job runs", fmtWait(ImageBuildWait), w, best.m.Name)})
+				continue
+			}
+		}
+
+		// 4. Overcommitting an awake machine while one that fits outright
 		// sleeps: wake that one and hold the job for it, until the wake
 		// deadline passes. A --here job runs here and never waits for it.
 		if !j.Here && overcommits(best.m, used[best.m.Name], best.grantedCores) {

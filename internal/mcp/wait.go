@@ -56,7 +56,7 @@ func finishedAnswer(ctx context.Context, client *coord.Client, j model.Job) map[
 		"exit_code":     j.ExitCode,
 		"machine":       j.Where(),
 		"usage_summary": j.UsageSummary(),
-		"log_tail":      tailLines(logs, 60),
+		"log_tail":      jobTail(logs, 60, 60),
 	}
 	if j.Reason != "" {
 		out["reason"] = j.Reason
@@ -104,7 +104,7 @@ func stillRunning(ctx context.Context, client *coord.Client, id string, waited t
 		out["progress"] = progressLine(j, time.Now())
 	}
 	if logs, err := client.Logs(ctx, id); err == nil && logs != "" {
-		out["log_tail"] = tailLines(logs, 15)
+		out["log_tail"] = jobTail(logs, 15, 5)
 	}
 	return jsonResult(out)
 }

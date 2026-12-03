@@ -64,6 +64,8 @@ Among feasible machines, Takt picks one by these keys, in order:
 3. **Not the coordinator's machine**, where someone is most likely working.
 4. **Image locality.** A machine that already holds the project's newest image (no pull, no build).
 
+Building a project's image on a machine that hasn't it takes minutes (a Mac's Linux VM or WSL 2 spends them on apt and bundle), longer than many test suites run. So for a job whose history says it runs for less than 3 minutes, image locality comes right after overcommit, before the spread score, and a machine with the image that would overcommit still beats one without it. When only machines without its image have room, such a job waits up to 3 minutes for one that has it (*waits up to 3 minutes for build-box, which has its image ready: building it on mac-mini would take longer than the job runs*), then builds where there is room. A job with no history, or a longer one, is placed by room as above.
+
 A Windows job prefers a joined Windows machine with room over a VM, since it starts at once.
 
 ## Wake-on-demand
