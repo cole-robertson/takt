@@ -309,10 +309,95 @@ func buildImage(ctx context.Context, repoRoot, repoID string, c *model.Container
 		args = append(args, "--build-arg", k+"="+c.BuildArgs[k])
 	}
 	args = append(args, filepath.Join(repoRoot, c.Context))
-	if err := dockerStream(ctx, out, args...); err != nil {
+	// The build's progress is kept back: an agent reading the job's
+	// output through `| tail` saw only BuildKit's last lines, even when
+	// every step came from the cache. One line says the image is ready;
+	// a failed build prints everything.
+	log := &buildLog{}
+	start := time.Now()
+	if err := dockerStream(ctx, log, args...); err != nil {
+		_, _ = out.Write(log.Bytes())
 		return fmt.Errorf("build %s: %w", c.Dockerfile, err)
 	}
+	fmt.Fprintf(out, "takt: image ready (%s, %s)\n", log.summary(), time.Since(start).Round(100*time.Millisecond))
 	return nil
+}
+
+// buildLogMax bounds how much of a build's output is kept for a failure:
+// its end, where the error is.
+const buildLogMax = 1 << 20
+
+// buildLog holds a build's plain progress output, its last buildLogMax
+// bytes, and counts its steps.
+type buildLog struct {
+	buf     []byte
+	cut     bool
+	partial []byte
+	steps   map[string]bool
+	cached  map[string]bool
+}
+
+func (b *buildLog) Write(p []byte) (int, error) {
+	b.buf = append(b.buf, p...)
+	if len(b.buf) > buildLogMax {
+		b.buf = append([]byte(nil), b.buf[len(b.buf)-buildLogMax:]...)
+		b.cut = true
+	}
+	b.partial = append(b.partial, p...)
+	for {
+		i := bytes.IndexByte(b.partial, '\n')
+		if i < 0 {
+			break
+		}
+		b.line(string(b.partial[:i]))
+		b.partial = b.partial[i+1:]
+	}
+	return len(p), nil
+}
+
+// line counts a BuildKit plain progress line: "#7 [2/5] RUN ..." starts a
+// step of the Dockerfile, "#7 CACHED" says it came from the cache.
+func (b *buildLog) line(l string) {
+	id, rest, ok := strings.Cut(strings.TrimSpace(l), " ")
+	if !ok || len(id) < 2 || id[0] != '#' {
+		return
+	}
+	if b.steps == nil {
+		b.steps, b.cached = map[string]bool{}, map[string]bool{}
+	}
+	if strings.HasPrefix(rest, "[") && strings.Contains(rest, "] ") && !strings.HasPrefix(rest, "[internal]") {
+		b.steps[id] = true
+	}
+	if rest == "CACHED" {
+		b.cached[id] = true
+	}
+}
+
+// Bytes is the output kept for a failed build.
+func (b *buildLog) Bytes() []byte {
+	if b.cut {
+		return append([]byte("takt: (the build's output is cut to its last 1 MB)\n"), b.buf...)
+	}
+	return b.buf
+}
+
+// summary says how many of the Dockerfile's steps ran or came from the cache.
+func (b *buildLog) summary() string {
+	n, cached := len(b.steps), 0
+	for id := range b.steps {
+		if b.cached[id] {
+			cached++
+		}
+	}
+	switch {
+	case n == 0:
+		return "built"
+	case cached == n:
+		return fmt.Sprintf("all %d steps cached", n)
+	case cached == 0:
+		return fmt.Sprintf("built %d steps", n)
+	}
+	return fmt.Sprintf("built %d of %d steps, %d cached", n-cached, n, cached)
 }
 
 // pruneImages keeps the three newest images of a repo.
