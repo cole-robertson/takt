@@ -134,6 +134,9 @@ func Reason(f *Finding, project string) string {
 	if f.Poll {
 		return pollReason(f)
 	}
+	if f.GitHook != "" {
+		return gitHookReason(f, project)
+	}
 	var b strings.Builder
 	if f.Over != "" {
 		b.WriteString("Takt: this starts " + f.Kind + " on " + f.Over + " over ssh, where the scheduler can't see it. ")
@@ -151,6 +154,20 @@ func Reason(f *Finding, project string) string {
 	}
 	b.WriteString("If it may run longer than your shell tool's timeout, start it as a background command and wait for its notification, never a sleep loop. ")
 	b.WriteString("If this project keeps such a command local on purpose, it lists it under local: in takt.yml.")
+	return b.String()
+}
+
+// gitHookReason says that a git command's hook starts heavy work: run
+// what the hook runs as a Takt job, then the git command without it.
+func gitHookReason(f *Finding, project string) string {
+	var b strings.Builder
+	b.WriteString("Takt: this git command runs the repository's " + f.GitHook + " hook, which starts " + f.Kind + " in your session (" + strings.TrimSpace(f.Run) + "). ")
+	b.WriteString("Run the same checks as a Takt job:\n\n")
+	b.WriteString("  " + Suggest(f, project) + "\n\n")
+	b.WriteString("When it passes, run the git command with the hook skipped:\n\n")
+	b.WriteString("  " + f.GitRetry + "\n\n")
+	b.WriteString("The hook's quick checks (linters, formatters) can run in your session first. ")
+	b.WriteString("If this project keeps the hook in the session on purpose, it lists its command, or the git command, under local: in takt.yml.")
 	return b.String()
 }
 

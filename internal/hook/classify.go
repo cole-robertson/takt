@@ -32,6 +32,11 @@ type Finding struct {
 	JobID   string
 	ForLine bool
 	Line    string
+	// GitHook is set when a git command (commit, push...) runs a
+	// repository hook that starts Kind: the hook's name, pre-commit.
+	// GitRetry is the same git command with the hook skipped.
+	GitHook  string
+	GitRetry string
 }
 
 // Check returns the first command in src that starts heavy work, or nil.
@@ -137,6 +142,11 @@ func (k *checker) checkCommand(c command, over string, depth int) *Finding {
 			i++
 		case prog == "takt":
 			return nil // already through Takt
+		case prog == "git":
+			if over != "" || allowedLocally(w[i:], k.local) {
+				return nil
+			}
+			return k.gitHooks(c, i, start, env, depth)
 		case hasKey(wrappers, prog):
 			leading = false
 			i = skipOptions(w, i+1, wrappers[prog])
@@ -409,7 +419,8 @@ func classify(prog string, args []string) (kind, what string) {
 			return named(kindEval)
 		}
 	case "rspec", "pytest", "py.test", "tox", "nox", "phpunit", "pest", "jest", "mocha", "ava", "karma",
-		"gotestsum", "ctest", "cucumber", "behave", "minitest", "testrb", "busted", "bats":
+		"gotestsum", "ctest", "cucumber", "behave", "minitest", "testrb", "busted", "bats",
+		"rspec-queue", "minitest-queue", "testunit-queue", "cucumber-queue": // test-queue
 		return tests()
 	case "ruby":
 		for _, a := range positional(args) {

@@ -50,6 +50,20 @@ Takt: this starts a test runner in your session. [...] Run it as:
 
 It looks through `&&`, pipes, `bash -c '...'`, heredocs, `bundle exec`, `npx`, `uv run`, `timeout`, `nohup`, `setsid` and the like. It reads the scripts a command runs (`bash shots.sh`, `./watch.sh`, and ones written from a heredoc earlier in the same command) when they are local and under 64 KB: a shell script by the same rules, a `node` or `python3` script as a browser when it launches one through Playwright, Puppeteer or Selenium. A script that sends its work to Takt itself (`takt run` inside) runs. A sleep loop that waits on a Takt job (`takt logs <id>`, `takt status` with a job id, or a grep for its `takt:` result line) is denied too, with `takt wait <id>` to run instead; one that greps `takt logs <id>` for a line, such as a dev server's ready line, gets `takt logs <id> --until '<regex>'` with its pattern filled in. A command inside a Takt job (`TAKT_JOB_ID` set) is the job's own work and runs. The hook fails open: if it can't read the event, it lets the command run.
 
+A git command that runs a repository hook (`git commit`, `git merge`, `git rebase --continue`, `git am`, `git push`) is checked for what the hook runs: the hook file in `core.hooksPath` or the repository's `.git/hooks` (a worktree's included), and the commands of the hook manager it hands over to (Lefthook, Overcommit, Husky, and the local hooks of the pre-commit framework). When the hook would start a test suite or a build in the session, the hook denies the git command and gives two lines: the same checks as a Takt job, then the git command with the hook skipped:
+
+```text
+Takt: this git command runs the repository's pre-commit hook, which starts a test runner in your session (bin/rails test). [...]
+
+  takt run --name "chatwithwork: pre-commit checks" -- bin/rails test
+
+When it passes, run the git command with the hook skipped:
+
+  git commit --no-verify -m "Fix upload limit"
+```
+
+A git command with `--no-verify` (or `-n` for `git commit`), or a hook that isn't there, isn't executable, or does only quick checks, runs as usual.
+
 When a project keeps some commands in the session on purpose, say fast unit tests, it lists them in `takt.yml` under [`local`](/takt-yml/#commands-that-stay-local); the hook allows exactly those. Codex runs a new hook only once someone trusts it: it asks at its next start (or see `/hooks` in Codex). `takt uninstall` takes the hook out again and leaves the agents' other hooks alone.
 
 ## What an agent gets
