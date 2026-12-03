@@ -3,8 +3,8 @@ layout: home
 title: Takt
 markdown_styles: false
 seo:
-  title: "Takt: the job scheduler for coding agents like Claude Code and Codex"
-description: "Claude Code and Codex subagents run builds and tests all at once and overwhelm your computer. Takt queues their jobs, protects the machine you're using, and runs the work on your Mac mini, home server or a rented VPS."
+  title: "Takt: build your software factory on every computer you own"
+description: "Coding agents aren't the bottleneck. What they run is. Takt runs your Claude Code and Codex agents' builds and tests on every computer you own, so the only limit left is how many you have."
 permalink: /
 ---
 
