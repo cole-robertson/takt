@@ -408,6 +408,16 @@ document.getElementById('f').addEventListener('load', () => {
           && !/setup-interactive/.test(s.textContent);
       })(),
       stats: gpuStats ? text(gpuStats) : 'missing',
+      // A card: its CPU and memory bars with plain labels; the figures and
+      // their history only behind its Stats button.
+      card: (() => {
+        const lane = (n) => fd.querySelector('.lane[data-machine="' + n + '"]');
+        const btn = (n) => lane(n) && lane(n).querySelector('.lane-head .stats-btn');
+        const lbls = (n) => lane(n) ? [...lane(n).querySelectorAll('.alloc .alloc-lbl')].map(e => e.textContent).join(',') : 'missing';
+        return { gpuBtn: btn('gpu-box') ? btn('gpu-box').textContent : 'missing', laptopBtn: btn('laptop') ? btn('laptop').textContent : 'missing',
+          laptopStats: shown(lane('laptop') && lane('laptop').querySelector('.lane-stats')), gpuLbls: lbls('gpu-box'),
+          stacked: fd.querySelectorAll('.oma-stack').length, gpuCap: lane('gpu-box') ? text(lane('gpu-box').querySelector('.alloc')) : 'missing' };
+      })(),
       statesOK: !!scope('mac-studio').querySelector('.dot.warn') && /45%%/.test(scope('mac-studio').textContent)
         && /needs setup|Docker/.test(scope('laptop').textContent)
         && !!scope('nuc').querySelector('.dot.asleep')
@@ -694,7 +704,12 @@ type layoutResult struct {
 	VMOK      bool   `json:"vmOK"`
 	VMDiskOK  bool   `json:"vmDiskOK"`
 	Stats     string `json:"stats"`
-	Needs     struct {
+	Card      struct {
+		GPUBtn, LaptopBtn, GPULbls, GPUCap string
+		LaptopStats                        bool
+		Stacked                            int
+	} `json:"card"`
+	Needs struct {
 		Shown, UnderHeader, Fix bool
 		Items                   []string
 		Approve                 string
@@ -871,7 +886,12 @@ func measure(t *testing.T, chromeBin, base, view string, width int, theme string
 		for _, gone := range []string{" ld ", "PSI", " res", "/12c", "▴", "▾"} {
 			check(!strings.Contains(s, gone), "gpu-box's stats strip %q still says %q", s, gone)
 		}
-		check(strings.HasSuffix(s, "Hide"), "the open stats strip's toggle: %q", s)
+		// The card shows its bars with plain labels and how full it is; its
+		// figures and their history only once its Stats button is pressed.
+		cd := m.Card
+		check(cd.GPUBtn == "Hide stats" && cd.LaptopBtn == "Stats" && !cd.LaptopStats, "Stats buttons %q and %q, laptop strip shown %v: want gpu-box open, laptop closed", cd.GPUBtn, cd.LaptopBtn, cd.LaptopStats)
+		check(cd.GPULbls == "CPU,Memory" && cd.Stacked == 0, "gpu-box bar labels %q, %d labels written downwards", cd.GPULbls, cd.Stacked)
+		check(strings.Contains(cd.GPUCap, "10 of 12 cores reserved · 90% busy") && strings.Contains(cd.GPUCap, "of 32G reserved · 23.4G free"), "gpu-box bars say %q", cd.GPUCap)
 		check(m.StaleOK, "offline mac-builder still shows its last-known figures")
 	} else {
 		check(m.RunningLists == 0, "compact view still has a separate Running list")
