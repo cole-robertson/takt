@@ -37,7 +37,7 @@ On every OS, jobs run inside hard limits, so they can't take the memory your ses
 | Where | Memory | CPU |
 | :--- | :--- | :--- |
 | Linux, container job | Docker `--memory`, with swap capped at the same value | `--cpu-shares` from its cores and priority |
-| Linux, `--here` job | a systemd scope in `takt-jobs.slice` with `MemoryMax` and `MemorySwapMax` | `CPUWeight` from its cores and priority |
+| Linux, `--here` job | a systemd scope in `takt-jobs.slice` with `MemoryMax`, and `MemorySwapMax=0` so it can't swap beyond its cap | `CPUWeight` from its cores and priority |
 | Mac, macOS job | the VM's size: the job's memory and cores (at least 4 GB and 2) | the VM's cores |
 | Mac, container job | `--memory`, inside the Linux VM's fixed size | `--cpu-shares` |
 | Windows, native job | the Job Object's memory limit | the lowest weight in Interactive mode |

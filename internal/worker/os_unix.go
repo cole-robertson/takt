@@ -201,7 +201,10 @@ func scopeArgs(req ExecRequest, unit string) []string {
 		"-p", fmt.Sprintf("CPUWeight=%d", weight),
 	}
 	if req.MemMB > 0 {
-		args = append(args, "-p", fmt.Sprintf("MemoryMax=%dM", req.MemMB), "-p", fmt.Sprintf("MemorySwapMax=%dM", req.MemMB))
+		// No swap beyond the cap, as a container job's --memory-swap equal
+		// to --memory: swap here is often zram, RAM by another name, and a
+		// job allowed as much swap as its cap could hold twice what it asked.
+		args = append(args, "-p", fmt.Sprintf("MemoryMax=%dM", req.MemMB), "-p", "MemorySwapMax=0")
 		// systemd stops a whole scope when the kernel kills one of its
 		// processes (DefaultOOMPolicy=stop): the job's runner then fails
 		// on the SIGTERM and could never pass. The job goes on instead, and

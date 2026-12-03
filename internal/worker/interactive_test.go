@@ -28,7 +28,7 @@ func TestScopeArgsLeaveInteractiveModeToTheJobsSlice(t *testing.T) {
 	req := ExecRequest{JobID: "j", Command: "make test", Cores: 4, MemMB: 2048, Priority: model.PriorityCheck}
 	got := scopeArgs(req, "takt-j-r1")
 	want := []string{"--user", "--scope", "--quiet", "--collect", "--slice=takt-jobs.slice", "--unit=takt-j-r1",
-		"-p", "CPUWeight=400", "-p", "MemoryMax=2048M", "-p", "MemorySwapMax=2048M", "--", "sh", "-c", "make test"}
+		"-p", "CPUWeight=400", "-p", "MemoryMax=2048M", "-p", "MemorySwapMax=0", "--", "sh", "-c", "make test"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("plain scope %q", got)
 	}
@@ -36,7 +36,7 @@ func TestScopeArgsLeaveInteractiveModeToTheJobsSlice(t *testing.T) {
 	req.Interactive = true
 	got = scopeArgs(req, "takt-j-r1")
 	want = []string{"--user", "--scope", "--quiet", "--collect", "--slice=takt-jobs.slice", "--unit=takt-j-r1",
-		"-p", "CPUWeight=400", "-p", "MemoryMax=2048M", "-p", "MemorySwapMax=2048M",
+		"-p", "CPUWeight=400", "-p", "MemoryMax=2048M", "-p", "MemorySwapMax=0",
 		"--", "nice", "-n", "19", "sh", "-c", "make test"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("Interactive scope %q", got)
@@ -50,7 +50,7 @@ func TestScopeArgsKeepAJobGoingAfterAnOOMKill(t *testing.T) {
 	systemdVersion = func() int { return 262 }
 	defer func() { systemdVersion = old }()
 	got := strings.Join(scopeArgs(ExecRequest{JobID: "j", Command: "make test", Cores: 4, MemMB: 2048}, "takt-j-r1"), " ")
-	if !strings.Contains(got, "-p MemorySwapMax=2048M -p OOMPolicy=continue --") {
+	if !strings.Contains(got, "-p MemorySwapMax=0 -p OOMPolicy=continue --") {
 		t.Fatalf("scope %q", got)
 	}
 	if got := strings.Join(scopeArgs(ExecRequest{JobID: "j", Command: "make test", Cores: 4}, "takt-j-r1"), " "); strings.Contains(got, "OOMPolicy") {
