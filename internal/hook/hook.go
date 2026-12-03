@@ -131,6 +131,9 @@ func inRepository(dir string) bool {
 // Reason is what the agent reads: why the command didn't run, and the
 // exact command that runs it through Takt.
 func Reason(f *Finding, project string) string {
+	if f.Poll {
+		return pollReason(f)
+	}
 	var b strings.Builder
 	if f.Over != "" {
 		b.WriteString("Takt: this starts " + f.Kind + " on " + f.Over + " over ssh, where the scheduler can't see it. ")

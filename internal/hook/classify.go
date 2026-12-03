@@ -23,6 +23,10 @@ type Finding struct {
 	// At is that directory resolved, "" when Takt couldn't follow the cd:
 	// the job's project is the repository there.
 	At string
+	// Poll is set for a sleep loop that waits on a Takt job (Kind is
+	// kindPoll); JobID is the job it waits on, when it names one.
+	Poll  bool
+	JobID string
 }
 
 // Check returns the first command in src that starts heavy work, or nil.
@@ -55,7 +59,11 @@ func (k *checker) check(src string, over string, depth int) *Finding {
 	if depth > 4 {
 		return nil
 	}
-	for _, c := range parse(src) {
+	cmds := parse(src)
+	if f := pollLoop(cmds); f != nil {
+		return f
+	}
+	for _, c := range cmds {
 		if over == "" {
 			k.note(c)
 		}
