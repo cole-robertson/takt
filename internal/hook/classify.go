@@ -101,6 +101,9 @@ func checkCommand(c command, local []string, over string, depth int) *Finding {
 			leading = false
 			i = skipRunner(w, i)
 		case shells[prog]:
+			if shellSyntaxCheck(w, i+1) {
+				return nil // bash -n: reads the script, runs none of it
+			}
 			script, ok := shellScript(w, i+1)
 			if ok {
 				return check(script, local, over, depth+1)
@@ -318,7 +321,7 @@ func scriptKind(s string) string {
 // when it is light.
 func classify(prog string, args []string) (kind, what string) {
 	sub := first(args)
-	if asksForHelp(args) || sub == "help" || sub == "version" {
+	if asksForHelp(args) || sub == "help" || sub == "version" || syntaxCheck(prog, args) {
 		return "", ""
 	}
 	named := func(k string) (string, string) { return k, prog + " " + sub }
@@ -626,6 +629,47 @@ func classify(prog string, args []string) (kind, what string) {
 		}
 	}
 	return "", ""
+}
+
+// syntaxCheck says whether prog with args only checks a file's syntax
+// (ruby -c, node --check, python -m py_compile), which runs none of it.
+func syntaxCheck(prog string, args []string) bool {
+	for i, a := range args {
+		if !strings.HasPrefix(a, "-") {
+			if prog == "ruby" || strings.HasPrefix(prog, "node") {
+				return false // the script and its own arguments from here
+			}
+			continue
+		}
+		switch prog {
+		case "ruby":
+			if rubyCheckFlag.MatchString(a) {
+				return true // -c, -wc, -cw
+			}
+		case "node", "deno", "bun":
+			if a == "--check" || a == "-c" {
+				return true
+			}
+		case "python", "python3":
+			if a == "-m" && i+1 < len(args) && (args[i+1] == "py_compile" || args[i+1] == "compileall") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+var rubyCheckFlag = regexp.MustCompile(`^-[wvd]*c[wvd]*$`)
+
+// shellSyntaxCheck says whether a shell's options are -n (read the script,
+// run none of it).
+func shellSyntaxCheck(w []string, i int) bool {
+	for ; i < len(w) && strings.HasPrefix(w[i], "-") && !strings.HasPrefix(w[i], "--"); i++ {
+		if strings.Contains(w[i], "n") && !strings.Contains(w[i], "c") {
+			return true
+		}
+	}
+	return false
 }
 
 func isNumber(s string) bool {

@@ -273,3 +273,24 @@ func TestANSICQuoting(t *testing.T) {
 		t.Fatalf("words %q", w)
 	}
 }
+
+// A syntax check runs none of the file: ruby -c of a spec isn't a test.
+func TestSyntaxChecksStayInTheSession(t *testing.T) {
+	for _, cmd := range []string{
+		`ruby -c spec/x_spec.rb`,
+		`$(mise where ruby)/bin/ruby -wc test/models/user_test.rb`,
+		`node --check e2e/shoot.mjs`,
+		`python3 -m py_compile tests/test_api.py`,
+		`bash -n script/check`,
+		`sh -n bin/ci`,
+	} {
+		if f := Check(cmd, nil); f != nil {
+			t.Errorf("%q: denied as %s", cmd, f.Kind)
+		}
+	}
+	for _, cmd := range []string{`ruby -Itest test/models/user_test.rb`, `ruby test/x_test.rb -c`, `bash -c 'cargo test'`} {
+		if Check(cmd, nil) == nil {
+			t.Errorf("%q: allowed", cmd)
+		}
+	}
+}
