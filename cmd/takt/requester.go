@@ -5,6 +5,8 @@ import (
 	"os"
 	"strconv"
 	"strings"
+
+	"takt.now/takt/internal/model"
 )
 
 // agents are the coding agents Takt names on the dashboard: the environment
@@ -35,10 +37,7 @@ func requester() string {
 	if who == "" {
 		who = "cli"
 	}
-	if s := os.Getenv("TAKT_SESSION"); s != "" {
-		return fmt.Sprintf("%s (%s)", who, s)
-	}
-	return who
+	return model.RequestedWithSession(who, os.Getenv("TAKT_SESSION"))
 }
 
 func agentFromEnv() string {

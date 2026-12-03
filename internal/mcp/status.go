@@ -3,8 +3,6 @@ package mcpserver
 import (
 	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
@@ -26,14 +24,16 @@ const (
 	statusMaxLimit     = 50
 	statusMaxMachines  = 40
 	statusLineMax      = 160
+	statusOwnEnded     = 5 // the caller's ended jobs listed, newest first
 )
 
 // statusSummary is the status tool's answer without arguments: a line per
-// machine with its state and free room, the counts, this session's jobs
-// (those from its directory) and the first others, a few kilobytes even on
-// a busy fleet. The whole status runs to hundreds of kilobytes, more than
+// machine with its state and free room, the counts, the caller's own jobs
+// (running, queued and recent ones from its checkout or session) and the
+// first others, without their command lines: a few kilobytes even on a
+// busy fleet. The whole status runs to hundreds of kilobytes, more than
 // an agent's tool result may hold.
-func statusSummary(st model.StatusSummary, dir string, limit int, now time.Time) string {
+func statusSummary(st model.StatusSummary, caller model.Caller, limit int, now time.Time) string {
 	if limit <= 0 {
 		limit = statusDefaultLimit
 	}
@@ -49,7 +49,26 @@ func statusSummary(st model.StatusSummary, dir string, limit int, now time.Time)
 	if st.CoordinatorVersion != "" {
 		fmt.Fprintf(&b, " Coordinator takt %s.", st.CoordinatorVersion)
 	}
-	b.WriteString("\n\nMachines:\n")
+	if mine := caller.Mine(st); len(mine) > 0 {
+		fmt.Fprintf(&b, "\n\nYour jobs (from %s), newest first:\n", caller.Dir)
+		ended := 0
+		for i, j := range mine {
+			if j.State.Terminal() {
+				if ended == statusOwnEnded {
+					break
+				}
+				ended++
+			}
+			if i == statusMaxLimit {
+				fmt.Fprintf(&b, "- and %d more\n", len(mine)-i)
+				break
+			}
+			b.WriteString("- " + clip(model.JobLine(j, true, now)) + "\n")
+		}
+	} else {
+		fmt.Fprintf(&b, "\n\nYour jobs (from %s): none running, queued or recent.\n", caller.Dir)
+	}
+	b.WriteString("\nMachines:\n")
 	for i, m := range st.Machines {
 		if i == statusMaxMachines {
 			fmt.Fprintf(&b, "- and %d more\n", len(st.Machines)-i)
@@ -58,29 +77,15 @@ func statusSummary(st model.StatusSummary, dir string, limit int, now time.Time)
 		b.WriteString("- " + clip(machineLine(m)) + "\n")
 	}
 
-	var mine, running, queued []model.Job
+	var running, queued []model.Job
 	for _, j := range st.Running {
-		if fromDir(j, dir) {
-			mine = append(mine, j)
-		} else {
+		if !caller.Owns(j) {
 			running = append(running, j)
 		}
 	}
 	for _, j := range st.Queued {
-		if fromDir(j, dir) {
-			mine = append(mine, j)
-		} else {
+		if !caller.Owns(j) {
 			queued = append(queued, j)
-		}
-	}
-	if len(mine) > 0 {
-		fmt.Fprintf(&b, "\nThis session's jobs (from %s):\n", dir)
-		for i, j := range mine {
-			if i == statusMaxLimit {
-				fmt.Fprintf(&b, "- and %d more\n", len(mine)-i)
-				break
-			}
-			b.WriteString("- " + clip(jobLine(j, now)) + "\n")
 		}
 	}
 	section := func(title string, jobs []model.Job) {
@@ -96,7 +101,7 @@ func statusSummary(st model.StatusSummary, dir string, limit int, now time.Time)
 			if i == limit {
 				break
 			}
-			b.WriteString("- " + clip(jobLine(j, now)) + "\n")
+			b.WriteString("- " + clip(model.JobLine(j, false, now)) + "\n")
 		}
 	}
 	section("Other running jobs", running)
@@ -141,41 +146,8 @@ func machineLine(m model.MachineStatus) string {
 	return line
 }
 
-// jobLine is a job in one line: id, name, state and where it runs or why
-// it waits.
-func jobLine(j model.Job, now time.Time) string {
-	name := j.Kind
-	if name == "" {
-		name = j.Command
-	}
-	line := fmt.Sprintf("%s %q %s", j.ID, name, j.State)
-	switch {
-	case j.State == model.StateRunning:
-		line += " on " + j.Where()
-		if !j.StartedAt.IsZero() {
-			line += " for " + now.Sub(j.StartedAt).Round(time.Second).String()
-		}
-	case j.State == model.StateQueued:
-		line += " " + j.Priority.String()
-		if j.WaitReason != "" {
-			line += ": " + j.WaitReason
-		}
-	}
-	return line
-}
-
-// fromDir says whether j was submitted from dir or a directory in it (a
-// worktree of the session's checkout).
-func fromDir(j model.Job, dir string) bool {
-	if dir == "" || j.WorkDir == "" {
-		return false
-	}
-	rel, err := filepath.Rel(dir, j.WorkDir)
-	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
-}
-
 // machineDetails is one machine's full status and the jobs on it.
-func machineDetails(st model.StatusSummary, name string, now time.Time) (string, error) {
+func machineDetails(st model.StatusSummary, caller model.Caller, name string, now time.Time) (string, error) {
 	for _, m := range st.Machines {
 		if m.Name != name {
 			continue
@@ -185,7 +157,7 @@ func machineDetails(st model.StatusSummary, name string, now time.Time) (string,
 		var jobs []string
 		for _, j := range st.Running {
 			if j.Machine == name {
-				jobs = append(jobs, "- "+clip(jobLine(j, now)))
+				jobs = append(jobs, "- "+clip(model.JobLine(j, caller.Owns(j), now)))
 			}
 		}
 		if len(jobs) > 0 {
@@ -201,11 +173,15 @@ func machineDetails(st model.StatusSummary, name string, now time.Time) (string,
 }
 
 // jobDetails is one job's full record, from the running, queued and recent
-// jobs status knows.
-func jobDetails(st model.StatusSummary, id string) (string, error) {
+// jobs status knows; another's job comes without its command line and
+// environment.
+func jobDetails(st model.StatusSummary, caller model.Caller, id string) (string, error) {
 	for _, list := range [][]model.Job{st.Running, st.Queued, st.Recent} {
 		for _, j := range list {
 			if j.ID == id {
+				if !caller.Owns(j) {
+					j = j.Private()
+				}
 				b, _ := json.MarshalIndent(j, "", "  ")
 				return string(b), nil
 			}
@@ -234,11 +210,4 @@ var sessionWarning = func() string {
 		return ""
 	}
 	return agentscope.OwnWarning("/sys/fs/cgroup", "/proc")
-}
-
-// sessionDir is the directory the agent session works in: the MCP
-// server's own, which the agent started it in.
-func sessionDir() string {
-	dir, _ := os.Getwd()
-	return dir
 }

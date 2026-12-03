@@ -22,9 +22,13 @@ takt logs <id>                 # print a job's log
 takt logs <id> -f              # follow it until the job ends; exit with its code
 takt logs <id> --until '<re>'  # wait until a line of its log matches, then print it
 takt cancel <id>               # cancel a job: TERM, then KILL 10 s later
-takt status [--json]           # machines, and running and queued jobs
+takt status [--json]           # your jobs first, then machines and everyone's queue
 takt capabilities [--json]     # what jobs can ask for, and where it runs
 ```
+
+`takt run` first prints the job's id on stderr, as soon as the coordinator has it: `takt: job <id> queued (<name>); waiting here. Elsewhere: takt wait <id>, or takt logs <id> --until <regex>`. `takt run --detach` prints `<id> <state>` on stdout, as before, and the same line with how to wait on stderr. An agent that started a job waits for it with `takt wait <id>`, never by reading its harness's output file or searching `takt status`.
+
+`takt status` lists your own jobs first, newest first: those running and queued, and the last five that ended, from your checkout (the git top level of the directory you run it in, on this machine) or, when `TAKT_SESSION` is set, from that session. Everyone else's jobs show by name, project and state, never by their command line. `takt status --json` is the whole status, unchanged.
 
 `takt logs <id> --follow` (`-f`) prints the log as the job writes it and exits when the job ends, with its exit code (0 for a job that was over already: it prints the log and exits). `takt logs <id> --until '<regex>'` waits for a line partway through a running job, such as a dev server's ready line: it prints the first line that matches and exits 0, while the job runs on. If the job ends first, it says so with how the job ended and the end of its log, and exits 1. With `-f` too, it prints every line up to the match. To wait for a ready line, use `--until`, never a loop of `takt logs` and `sleep`.
 

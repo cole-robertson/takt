@@ -114,6 +114,7 @@ func newServer(client *coord.Client, started *build) *mcp.Server {
 				requester = params.ClientInfo.Name
 			}
 		}
+		requester = model.RequestedWithSession(requester, os.Getenv("TAKT_SESSION"))
 		var j model.Job
 		var notes []string
 		var err error
@@ -172,7 +173,7 @@ func newServer(client *coord.Client, started *build) *mcp.Server {
 
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "status",
-		Description: "Show a short summary of the Takt fleet: one line per machine (state, free cores and memory, running jobs), the running and queued counts, this session's jobs (those from its directory) with why each waits, and the first other jobs (limit sets how many). Give machine or job_id for the full details of one. To wait for a job, use wait, never status in a loop. A machine whose state is \"stopped\" was taken out of use by a person: it runs nothing, and jobs only it can run wait; never use it again yourself unless asked. " + queueNeverVetoes,
+		Description: "Show a short summary of the Takt fleet: your own jobs first (running, queued and recently ended ones from this session's checkout) with why each waits, one line per machine (state, free cores and memory, running jobs), the running and queued counts, and the first other jobs by name and project (limit sets how many). Give machine or job_id for the full details of one. To wait for a job, use wait, never status in a loop. A machine whose state is \"stopped\" was taken out of use by a person: it runs nothing, and jobs only it can run wait; never use it again yourself unless asked. " + queueNeverVetoes,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in StatusInput) (*mcp.CallToolResult, any, error) {
 		st, err := client.Status(ctx)
 		if err != nil {
@@ -181,11 +182,11 @@ func newServer(client *coord.Client, started *build) *mcp.Server {
 		text := ""
 		switch {
 		case in.Machine != "":
-			text, err = machineDetails(st, in.Machine, time.Now())
+			text, err = machineDetails(st, caller(client), in.Machine, time.Now())
 		case in.JobID != "":
-			text, err = jobDetails(st, in.JobID)
+			text, err = jobDetails(st, caller(client), in.JobID)
 		default:
-			text = statusSummary(st, sessionDir(), in.Limit, time.Now())
+			text = statusSummary(st, caller(client), in.Limit, time.Now())
 			// The MCP server runs in the agent's session: when that session
 			// is stalled at its own memory cap, say so first.
 			if w := sessionWarning(); w != "" {
@@ -298,6 +299,13 @@ func newServer(client *coord.Client, started *build) *mcp.Server {
 	})
 
 	return srv
+}
+
+// caller is the agent session this server serves: its checkout (the
+// directory it was started in) and TAKT_SESSION.
+func caller(client *coord.Client) model.Caller {
+	dir, _ := os.Getwd()
+	return client.Caller(dir)
 }
 
 func jsonResult(v any) *mcp.CallToolResult {

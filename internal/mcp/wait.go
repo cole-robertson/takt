@@ -162,5 +162,5 @@ func currentJob(ctx context.Context, client *coord.Client, id string) (model.Job
 // progressLine says where a job is: running on a machine for how long, or
 // queued and why.
 func progressLine(j model.Job, now time.Time) string {
-	return clip(jobLine(j, now))
+	return clip(model.JobLine(j, true, now))
 }

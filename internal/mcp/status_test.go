@@ -32,7 +32,7 @@ func busyFleet(now time.Time) model.StatusSummary {
 		st.Machines = append(st.Machines, m)
 	}
 	job := func(i int, state model.JobState, dir string) model.Job {
-		return model.Job{ID: fmt.Sprintf("20261202-000000-%08x", i), Kind: fmt.Sprintf("job %d", i), Command: "bash -lc " + long,
+		return model.Job{ID: fmt.Sprintf("20261202-000000-%08x", i), Kind: fmt.Sprintf("job %d", i), Command: "bash -lc " + long, Project: "other",
 			WorkDir: dir, Env: []string{"A=" + long, "B=" + long}, State: state, Machine: fmt.Sprintf("box%02d", i%60),
 			StartedAt: now.Add(-time.Duration(i) * time.Second), WaitReason: "waits for room: " + long, Priority: model.PriorityCheck}
 	}
@@ -56,6 +56,9 @@ func busyFleet(now time.Time) model.StatusSummary {
 	return st
 }
 
+// mine is the caller busyFleet's jobs from /work/mine belong to.
+var mine = model.Caller{Dir: "/work/mine"}
+
 func TestStatusSummaryStaysSmallOnABusyFleet(t *testing.T) {
 	now := time.Now()
 	st := busyFleet(now)
@@ -63,7 +66,7 @@ func TestStatusSummaryStaysSmallOnABusyFleet(t *testing.T) {
 	if len(full) < 500_000 {
 		t.Fatalf("the synthetic fleet should be big: %d bytes", len(full))
 	}
-	text := statusSummary(st, "/work/mine", 0, now)
+	text := statusSummary(st, mine, 0, now)
 	if len(text) > 10_000 {
 		t.Fatalf("summary is %d chars:\n%s", len(text), text)
 	}
@@ -73,7 +76,7 @@ func TestStatusSummaryStaysSmallOnABusyFleet(t *testing.T) {
 		"box11: stopped",
 		"box07: getting ready, linux/amd64, free 16 of 24 cores, 29.3G of 60.0G, 5 running; Windows image: xxx",
 		"- and 20 more",
-		"This session's jobs (from /work/mine):",
+		"Your jobs (from /work/mine), newest first:",
 		"20261202-000000-00000000 \"job 0\" running on box00",
 		"20261202-000000-000003e8 \"job 1000\" queued P1: waits for room",
 		"Other running jobs (10 of 297)",
@@ -87,7 +90,16 @@ func TestStatusSummaryStaysSmallOnABusyFleet(t *testing.T) {
 	if strings.Contains(text, "A="+strings.Repeat("x", 10)) {
 		t.Error("the summary carries job environments")
 	}
-	if bigger := statusSummary(st, "/work/mine", 1000, now); len(bigger) > 20_000 {
+	if strings.Contains(text, "bash -lc") {
+		t.Error("the summary carries command lines")
+	}
+	if strings.Index(text, "Your jobs") > strings.Index(text, "Machines:") {
+		t.Errorf("the caller's jobs aren't first:\n%s", text)
+	}
+	if !strings.Contains(text, `"job 10" (other) running`) {
+		t.Errorf("another's job lacks its project:\n%s", text)
+	}
+	if bigger := statusSummary(st, mine, 1000, now); len(bigger) > 20_000 {
 		t.Errorf("limit is capped, still %d chars", len(bigger))
 	}
 }
@@ -95,18 +107,23 @@ func TestStatusSummaryStaysSmallOnABusyFleet(t *testing.T) {
 func TestStatusDetails(t *testing.T) {
 	now := time.Now()
 	st := busyFleet(now)
-	text, err := machineDetails(st, "box07", now)
+	text, err := machineDetails(st, mine, "box07", now)
 	if err != nil || !strings.Contains(text, `"name": "box07"`) || !strings.Contains(text, "Running there:") {
 		t.Fatalf("box07: %v\n%s", err, text)
 	}
-	if _, err := machineDetails(st, "nowhere", now); err == nil || !strings.Contains(err.Error(), "box00") {
+	if _, err := machineDetails(st, mine, "nowhere", now); err == nil || !strings.Contains(err.Error(), "box00") {
 		t.Errorf("unknown machine: %v", err)
 	}
-	text, err = jobDetails(st, "20261202-000000-000003e8")
-	if err != nil || !strings.Contains(text, `"wait_reason"`) {
-		t.Fatalf("job: %v\n%s", err, text)
+	text, err = jobDetails(st, mine, "20261202-000000-000003e8")
+	if err != nil || !strings.Contains(text, `"wait_reason"`) || !strings.Contains(text, "bash -lc") {
+		t.Fatalf("own job: %v\n%s", err, text)
 	}
-	if _, err := jobDetails(st, "nope"); err == nil {
+	// Another's job comes without its command line and environment.
+	text, err = jobDetails(st, mine, "20261202-000000-000003e9")
+	if err != nil || !strings.Contains(text, `"kind": "job 1001"`) || strings.Contains(text, "bash -lc") || strings.Contains(text, "A=x") {
+		t.Fatalf("another's job: %v\n%s", err, text)
+	}
+	if _, err := jobDetails(st, mine, "nope"); err == nil {
 		t.Error("unknown job")
 	}
 }

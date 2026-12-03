@@ -886,8 +886,13 @@ func runSubmit(stateDir string, args []string, block bool) {
 		}
 		fatal(err)
 	}
+	// The job's id before anything else: an agent that ran this in the
+	// background reads it from its output, and waits with it. A command
+	// the hook moved here says so, with the id, instead.
 	if *fromHook != "" {
 		fmt.Fprintln(os.Stderr, fromHookLine(*fromHook, j.ID))
+	} else {
+		fmt.Fprintln(os.Stderr, submittedLine(j, block))
 	}
 	if j.AttachedTo != "" {
 		// It runs nothing of its own: say whose run it shares, so its
@@ -930,6 +935,20 @@ func runSubmit(stateDir string, args []string, block bool) {
 		}
 		os.Exit(1)
 	}
+}
+
+// submittedLine is what takt run says first, on stderr, once its job is
+// in: its id and how to wait for it from elsewhere. A detached submit's
+// stdout stays "<id> <state>" for scripts.
+func submittedLine(j model.Job, block bool) string {
+	line := fmt.Sprintf("takt: job %s %s", j.ID, j.State)
+	if j.Kind != "" {
+		line += fmt.Sprintf(" (%s)", j.Kind)
+	}
+	if block {
+		return line + fmt.Sprintf("; waiting here. Elsewhere: takt wait %s, or takt logs %s --until <regex>", j.ID, j.ID)
+	}
+	return line + fmt.Sprintf("; takt wait %s for its result, or takt logs %s --until <regex>", j.ID, j.ID)
 }
 
 // deliverArtifacts writes the artifacts the coordinator kept for j into
@@ -1154,7 +1173,8 @@ func runStatus(stateDir string, args []string) {
 	asJSON := fs.Bool("json", false, "Output JSON")
 	_ = fs.Parse(args)
 
-	st, err := coord.NewClient(stateDir).Status(context.Background())
+	client := coord.NewClient(stateDir)
+	st, err := client.Status(context.Background())
 	if err != nil {
 		fatal(err)
 	}
@@ -1172,23 +1192,54 @@ func runStatus(stateDir string, args []string) {
 		}
 		fmt.Fprintf(os.Stderr, "takt: the coordinator runs %s, this is %s; restart it with takt drain && %s\n", st.CoordinatorVersion, model.BuildVersion, restart)
 	}
-	fmt.Printf("Machines (%d):\n", len(st.Machines))
+	cwd, _ := os.Getwd()
+	writeStatus(os.Stdout, st, client.Caller(cwd), time.Now())
+}
+
+// statusOwnEnded is how many of the caller's ended jobs takt status lists.
+const statusOwnEnded = 5
+
+// writeStatus is takt status after its version line: the caller's own
+// jobs first (running, queued, and the last that ended), then the
+// machines, then everyone else's jobs by name and project, never their
+// command lines.
+func writeStatus(w io.Writer, st model.StatusSummary, caller model.Caller, now time.Time) {
+	mine := caller.Mine(st)
+	if len(mine) == 0 {
+		fmt.Fprintf(w, "Your jobs (from %s): none running, queued or recent\n", caller.Dir)
+	} else {
+		fmt.Fprintf(w, "Your jobs (from %s), newest first; takt wait <id> waits for one:\n", caller.Dir)
+		ended := 0
+		for _, j := range mine {
+			if j.State.Terminal() {
+				if ended == statusOwnEnded {
+					break
+				}
+				ended++
+			}
+			fmt.Fprintf(w, "  %s\n", model.JobLine(j, true, now))
+		}
+	}
+	fmt.Fprintf(w, "\nMachines (%d):\n", len(st.Machines))
 	for _, m := range st.Machines {
 		label := displayMachineName(m.Machine)
 		state := machineStateLine(m.Machine)
-		fmt.Printf("  %-18s %-20s %s/%-5s cores=%d/%d  mem_res=%dMB  mem_avail=%dMB  running=%d\n",
+		fmt.Fprintf(w, "  %-18s %-20s %s/%-5s cores=%d/%d  mem_res=%dMB  mem_avail=%dMB  running=%d\n",
 			label, state, m.OS, m.Arch, m.ReservedCores, m.Cores, m.ReservedMemMB, m.MemAvailMB, m.RunningJobs)
 		for _, r := range m.Readiness {
 			line := "      · " + r.What + ": " + r.Detail
 			if r.Fix != "" {
 				line += " (fix: " + r.Fix + ")"
 			}
-			fmt.Println(line)
+			fmt.Fprintln(w, line)
 		}
 	}
-	fmt.Printf("\nRunning (%d), Queued (%d), Dedupe hits (24h): %d\n",
+	fmt.Fprintf(w, "\nRunning (%d), Queued (%d), Dedupe hits (24h): %d\n",
 		len(st.Running), len(st.Queued), st.DedupeHits)
 	for _, q := range st.Queued {
+		if caller.Owns(q) {
+			continue
+		}
 		reason := q.WaitReason
 		if reason == "" {
 			reason = "waiting"
@@ -1197,27 +1248,27 @@ func runStatus(stateDir string, args []string) {
 		if q.Needs.Cores > 0 || q.Needs.MemMB > 0 {
 			size = fmt.Sprintf("%dc/%dMB", q.Needs.Cores, q.Needs.MemMB)
 		}
-		fmt.Printf("  queued %-24s %-16s %s  (%s)\n", q.ID, q.Kind, size, reason)
+		fmt.Fprintf(w, "  queued %-24s %-16s %-12s %s  (%s)\n", q.ID, q.Kind, q.Project, size, reason)
 	}
 	var here []model.Job
 	for _, r := range st.Running {
-		if r.Here {
+		if r.Here && !caller.Owns(r) {
 			here = append(here, r)
 		}
 	}
 	if len(here) > 0 {
-		fmt.Printf("Here (%d): run on this machine in their checkout, never moved\n", len(here))
+		fmt.Fprintf(w, "Here (%d): run on this machine in their checkout, never moved\n", len(here))
 		for _, h := range here {
-			fmt.Printf("  here   %-24s %s\n", h.ID, h.Kind)
+			fmt.Fprintf(w, "  here   %-24s %-16s %s\n", h.ID, h.Kind, h.Project)
 		}
 	}
-	fmt.Printf("Submit-to-result (24h): median %.1fs, p90 %.1fs\n", st.MedianSubmitSec, st.P90SubmitSec)
+	fmt.Fprintf(w, "Submit-to-result (24h): median %.1fs, p90 %.1fs\n", st.MedianSubmitSec, st.P90SubmitSec)
 	if len(st.WasteHours) > 0 {
-		fmt.Printf("Wasted machine-hours (24h):")
+		fmt.Fprintf(w, "Wasted machine-hours (24h):")
 		for k, v := range st.WasteHours {
-			fmt.Printf(" %s=%.2fh", k, v)
+			fmt.Fprintf(w, " %s=%.2fh", k, v)
 		}
-		fmt.Println()
+		fmt.Fprintln(w)
 	}
 }
 
