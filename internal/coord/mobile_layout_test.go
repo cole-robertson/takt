@@ -32,7 +32,8 @@ import (
 //     where the machine can't have them; a toggle asks the coordinator,
 //     Escape and a click outside close it
 //   - the stats strip's CPU as usage and "load", memory as "% · free" and
-//     "pressure", without reservations, and a Stats toggle without a glyph
+//     "pressure", with an agent session stalled at its own cap named
+//     beside it, without reservations, and a Stats toggle without a glyph
 //   - one way to show a job in running rows, the queue and the event log:
 //     priority, name, the harness's short name and project, its size, time
 //     and its features as pills; a click (or Enter) opens its details with
@@ -69,6 +70,9 @@ func TestDashboardMobileNoHorizontalOverflow(t *testing.T) {
 		Docker: &model.DockerEngine{Platform: "linux/amd64", CPUs: 12, MemMB: 31736, Compose: true},
 		Power:  &power.Info{Wakeable: true, CanSuspend: true, MAC: "30:c5:99:a8:ed:44", Broadcast: "192.168.1.255"}, AutoSleep: true,
 		WindowsVMs: &windowsOn, // a KVM host with Windows VMs on: its menu shows them pressed
+		// An agent session stalled at its own 12G cap: the strip says the
+		// pressure is that session's, not the machine's.
+		SessionsAtCap: []model.SessionPressure{{Agent: "claude", Project: "webapp", MemMB: 12800, CapMB: 12288, PSIFull: 98.2}},
 		// Two cards: the NVIDIA module as before, and an AMD one with its
 		// capabilities as tags (Polaris: no rocm).
 		GPUs: []model.GPU{
@@ -783,6 +787,7 @@ func measure(t *testing.T, chromeBin, base, view string, width int, theme string
 		s := m.Stats
 		check(strings.Contains(s, "load 5.4") && strings.Contains(s, "pressure 0.1%") && strings.Contains(s, "· 23.4G free"),
 			"gpu-box's stats strip %q doesn't say load, pressure and free memory", s)
+		check(strings.Contains(s, "pressure 0.1% · webapp session at its 12G cap"), "gpu-box's stats strip %q doesn't say the session at its cap", s)
 		for _, gone := range []string{" ld ", "PSI", " res", "/12c", "▴", "▾"} {
 			check(!strings.Contains(s, gone), "gpu-box's stats strip %q still says %q", s, gone)
 		}

@@ -6,6 +6,9 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"takt.now/takt/internal/agentscope"
+	"takt.now/takt/internal/model"
 )
 
 // A job stalled at its own memory cap shows in the machine's memory
@@ -15,6 +18,54 @@ import (
 // Takt refused every other job there. So the machine's pressure, the one
 // admission goes by, is read from the cgroups outside Takt's job slices,
 // and the jobs' own is kept beside it.
+
+// sessionsAtCap are the agent sessions under root stalled at their own
+// memory cap, and their cgroup folders. A session's project is the folder
+// its agent works in, read from procRoot, when the worker may read it (a
+// worker running as its own account can't see another user's).
+func sessionsAtCap(root, procRoot string) ([]model.SessionPressure, []string) {
+	var out []model.SessionPressure
+	var dirs []string
+	for _, p := range agentscope.List(root) {
+		if !p.AtCap() {
+			continue
+		}
+		out = append(out, model.SessionPressure{
+			Agent: p.Agent, Project: sessionProject(procRoot, p.PID),
+			MemMB: int(p.Current >> 20), CapMB: int(p.Cap() >> 20), PSIFull: p.Full,
+		})
+		dirs = append(dirs, p.Dir)
+	}
+	return out, dirs
+}
+
+// sessionProject names the folder pid works in: the repository it is in
+// (a git worktree by its repository), else the folder itself.
+func sessionProject(procRoot string, pid int) string {
+	cwd, err := os.Readlink(filepath.Join(procRoot, strconv.Itoa(pid), "cwd"))
+	if err != nil || !filepath.IsAbs(cwd) {
+		return ""
+	}
+	for dir, i := cwd, 0; i < 12; dir, i = filepath.Dir(dir), i+1 {
+		st, err := os.Stat(filepath.Join(dir, ".git"))
+		if err == nil && st.IsDir() {
+			return filepath.Base(dir)
+		}
+		if err == nil {
+			b, _ := os.ReadFile(filepath.Join(dir, ".git"))
+			if gitdir, ok := strings.CutPrefix(strings.TrimSpace(string(b)), "gitdir: "); ok {
+				if i := strings.Index(filepath.ToSlash(gitdir), "/.git/"); i > 0 {
+					return filepath.Base(gitdir[:i])
+				}
+			}
+			return filepath.Base(dir)
+		}
+		if filepath.Dir(dir) == dir {
+			break
+		}
+	}
+	return filepath.Base(cwd)
+}
 
 // readPSI reads a PSI file's "some" line: the share of the last 10 and 60
 // seconds in which some task waited (ok false when it can't be read).
@@ -86,14 +137,16 @@ func jobPressureDirs(root string) []string {
 // add up across cgroups (two stalled at once are one stalled second for
 // the machine), so each side is the most any of its cgroups reads: the
 // cgroups beside the job ones, descending only into those that hold a
-// job one. host bounds the outside figure. ok is false when there is no
-// cgroup v2 tree with pressure to read; then host is all there is.
-func splitMemPressure(root string, host float64) (outside, jobs float64, ok bool) {
+// job one. sessions are agent session scopes stalled at their own cap:
+// like a job's, their stall is neither the machine's nor a job's, so it
+// is left out. host bounds the outside figure. ok is false when there is
+// no cgroup v2 tree with pressure to read; then host is all there is.
+func splitMemPressure(root string, host float64, sessions ...string) (outside, jobs float64, ok bool) {
 	if _, err := os.Stat(filepath.Join(root, "cgroup.controllers")); err != nil {
 		return host, 0, false
 	}
 	jobDirs := jobPressureDirs(root)
-	if len(jobDirs) == 0 {
+	if len(jobDirs) == 0 && len(sessions) == 0 {
 		return host, 0, true
 	}
 	isJob := func(dir string) bool {
@@ -104,9 +157,17 @@ func splitMemPressure(root string, host float64) (outside, jobs float64, ok bool
 		}
 		return false
 	}
+	isSession := func(dir string) bool {
+		for _, s := range sessions {
+			if dir == filepath.Clean(s) {
+				return true
+			}
+		}
+		return false
+	}
 	holdsJob := func(dir string) bool {
-		for _, j := range jobDirs {
-			if strings.HasPrefix(j, dir+"/") {
+		for _, j := range append(append([]string(nil), jobDirs...), sessions...) {
+			if strings.HasPrefix(filepath.Clean(j), dir+"/") {
 				return true
 			}
 		}
@@ -124,6 +185,7 @@ func splitMemPressure(root string, host float64) (outside, jobs float64, ok bool
 			}
 			child := filepath.Join(dir, e.Name())
 			switch {
+			case isSession(child):
 			case isJob(child):
 				if v, _, found := readPSI(filepath.Join(child, "memory.pressure")); found && v > jobs {
 					jobs = v

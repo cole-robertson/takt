@@ -146,7 +146,7 @@ func Probe(name string, freshPower bool) model.Machine {
 	}
 	_, m.SystemService = paths.SystemInstall()
 	m.MemTotalMB, m.MemAvailMB, m.MemPSI = probeMemory()
-	m.MemPSI, m.MemPSIJobs = machineMemPressure(m.MemPSI)
+	m.MemPSI, m.MemPSIJobs, m.SessionsAtCap = machineMemPressure(m.MemPSI)
 	m.FreeDiskGB, _ = homeDiskGB()
 	gpus := probeHostGPUs()
 	m.GPUs = publicGPUs(gpus)

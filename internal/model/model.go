@@ -171,18 +171,22 @@ type Machine struct {
 	// jobs: what admission goes by. A job stalled at its own cap counts
 	// toward the host's figure too, but leaves the machine's memory free
 	// for others; MemPSIJobs is the jobs' own (the most any job cgroup reads).
-	MemPSI       float64           `json:"mem_psi"`
-	MemPSIJobs   float64           `json:"mem_psi_jobs,omitempty"`
-	GPUs         []GPU             `json:"gpus,omitempty"`
-	FreeDiskGB   int               `json:"free_disk_gb"`
-	Features     []string          `json:"features,omitempty"`
-	Telemetry    *MachineTelemetry `json:"telemetry,omitempty"`
-	History      []TelemetryPoint  `json:"history,omitempty"`
-	PubKey       string            `json:"pub_key,omitempty"` // Base64 NaCl X25519 public key for sealed Takt secrets
-	Online       bool              `json:"online"`
-	OfflineSince time.Time         `json:"offline_since,omitempty"`
-	LastProbeAt  time.Time         `json:"last_probe_at"`
-	Docker       *DockerEngine     `json:"docker,omitempty"` // Reachable Docker daemon, if any
+	MemPSI     float64 `json:"mem_psi"`
+	MemPSIJobs float64 `json:"mem_psi_jobs,omitempty"`
+	// SessionsAtCap are the coding agent sessions here stalled at their own
+	// memory cap (Linux, in takt-agents.slice). Their stall is left out of
+	// MemPSI like a job's: it slows that session, not the machine.
+	SessionsAtCap []SessionPressure `json:"sessions_at_cap,omitempty"`
+	GPUs          []GPU             `json:"gpus,omitempty"`
+	FreeDiskGB    int               `json:"free_disk_gb"`
+	Features      []string          `json:"features,omitempty"`
+	Telemetry     *MachineTelemetry `json:"telemetry,omitempty"`
+	History       []TelemetryPoint  `json:"history,omitempty"`
+	PubKey        string            `json:"pub_key,omitempty"` // Base64 NaCl X25519 public key for sealed Takt secrets
+	Online        bool              `json:"online"`
+	OfflineSince  time.Time         `json:"offline_since,omitempty"`
+	LastProbeAt   time.Time         `json:"last_probe_at"`
+	Docker        *DockerEngine     `json:"docker,omitempty"` // Reachable Docker daemon, if any
 
 	// InteractiveApplied is the Interactive mode its worker last applied to the jobs
 	// running there (nil: not yet, or a worker too old to apply it live).
@@ -191,6 +195,15 @@ type Machine struct {
 	// LastSleep is what its worker saw the last time it asked the OS to
 	// sleep (nil: never, or a worker too old to say).
 	LastSleep *SleepAttempt `json:"last_sleep,omitempty"`
+}
+
+// SessionPressure is an agent session stalled at its own memory cap.
+type SessionPressure struct {
+	Agent   string  `json:"agent"`             // the agent its scope is named after: claude, codex
+	Project string  `json:"project,omitempty"` // the folder it works in, by name, when the worker can read it
+	MemMB   int     `json:"mem_mb"`            // what it uses
+	CapMB   int     `json:"cap_mb"`            // its MemoryHigh, else MemoryMax
+	PSIFull float64 `json:"psi_full"`          // memory PSI full avg10: all of it waited
 }
 
 // SleepAttempt is a worker's last call to put its machine to sleep.

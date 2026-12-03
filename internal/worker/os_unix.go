@@ -100,10 +100,12 @@ func probeMemory() (totalMB, availMB int, psi float64) {
 }
 
 // machineMemPressure is the memory pressure admission goes by (outside
-// Takt's jobs) and the jobs' own, from the host's PSI.
-func machineMemPressure(host float64) (outside, jobs float64) {
-	outside, jobs, _ = splitMemPressure(cgroupRoot, host)
-	return outside, jobs
+// Takt's jobs and the agent sessions stalled at their own cap), the jobs'
+// own, and those sessions, from the host's PSI.
+func machineMemPressure(host float64) (outside, jobs float64, sessions []model.SessionPressure) {
+	sessions, dirs := sessionsAtCap(cgroupRoot, "/proc")
+	outside, jobs, _ = splitMemPressure(cgroupRoot, host, dirs...)
+	return outside, jobs, sessions
 }
 
 func parseDarwinMemoryPressurePct(out string) int {

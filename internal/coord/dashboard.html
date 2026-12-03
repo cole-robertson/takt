@@ -1794,13 +1794,26 @@ function netKnown(t) { return !!t.net_known || (t.net_rx_bps || 0) > 0 || (t.net
 function memPressure(m) {
   const t = m.telemetry || {};
   if (m.os === 'linux') {
-    // mem_psi is the machine's own, outside Takt's jobs (what admission
-    // goes by); mem_psi_jobs is a job stalled at its own memory cap.
+    // mem_psi is the machine's own, outside Takt's jobs and the agent
+    // sessions stalled at their own cap (what admission goes by);
+    // mem_psi_jobs is a job stalled at its own memory cap, and
+    // sessions_at_cap the sessions, by project.
     const v = m.mem_psi || 0, jobs = m.mem_psi_jobs || 0;
+    const sessions = m.sessions_at_cap || [];
     const jobsText = jobs >= 1 ? ` · jobs ${jobs.toFixed(0)}%` : '';
-    const cls = v >= 10 ? 'hot' : ((v >= 4 || jobs >= 20) ? 'warn' : '');
+    const cls = v >= 10 ? 'hot' : ((v >= 4 || jobs >= 20 || sessions.length) ? 'warn' : '');
     const jobsTip = jobs >= 1 ? `; jobs ${jobs.toFixed(1)}% (a job waiting for memory at its own cap: it slows that job, not this machine)` : '';
-    return { text: `pressure ${v.toFixed(1)}%${jobsText}`, cls, tip: `pressure ${v.toFixed(1)}% outside Takt's jobs (time some tasks waited for memory)${jobsTip}` };
+    const who = s => s.project || s.agent || 'agent';
+    let sessText = '', sessTip = '';
+    if (sessions.length === 1) {
+      sessText = ` · ${who(sessions[0])} session at its ${fmtMem(sessions[0].cap_mb)} cap`;
+    } else if (sessions.length > 1) {
+      sessText = ` · ${sessions.length} sessions at their caps`;
+    }
+    if (sessions.length) {
+      sessTip = '; ' + sessions.map(s => `${who(s)} session (${s.agent || 'agent'}) at its own ${fmtMem(s.cap_mb)} cap, ${fmtMem(s.mem_mb)} used, ${(s.psi_full || 0).toFixed(0)}% stalled`).join('; ') + ' (it slows that session, not this machine)';
+    }
+    return { text: `pressure ${v.toFixed(1)}%${jobsText}${sessText}`, cls, tip: `pressure ${v.toFixed(1)}% outside Takt's jobs and sessions at their cap (time some tasks waited for memory)${jobsTip}${sessTip}` };
   }
   if (!t.mem_pressure) return null;
   return {

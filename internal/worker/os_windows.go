@@ -117,7 +117,9 @@ func Exec(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 func hasSystemdUser() bool { return false }
 
 // machineMemPressure: Windows has no PSI to split.
-func machineMemPressure(host float64) (outside, jobs float64) { return host, 0 }
+func machineMemPressure(host float64) (outside, jobs float64, sessions []model.SessionPressure) {
+	return host, 0, nil
+}
 
 // hereRefused says why a --here job in dir can't run, on a system install:
 // its worker is a service of Takt's own account, which can't act as the
