@@ -17,6 +17,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"takt.now/takt/internal/filelock"
 	"takt.now/takt/internal/gitship"
 	"takt.now/takt/internal/link"
 	"takt.now/takt/internal/model"
@@ -595,6 +596,17 @@ func (c *Client) StreamLogs(ctx context.Context, jobID string, w io.Writer) erro
 // writeBundle is gitship.WriteBundle; tests make git fail part way.
 var writeBundle = gitship.WriteBundle
 
+// snapshotLockDir holds the locks that make this person's pushes of one
+// repository take turns: in their own cache directory, which they can
+// write on a system install too.
+var snapshotLockDir = func() string {
+	dir, err := os.UserCacheDir()
+	if err != nil {
+		dir = os.TempDir()
+	}
+	return filepath.Join(dir, "takt", "snapshot-locks")
+}
+
 // PushSnapshot puts commit sha of the repository at repoRoot into the
 // coordinator's copy of repoID at ref, for workers to fetch. On the
 // coordinator's machine that is a git push into its bare repository; from
@@ -606,12 +618,20 @@ func (c *Client) PushSnapshot(ctx context.Context, repoRoot, repoID, ref, sha st
 	if !c.Remote() && ownsState(c.stateDir) {
 		return gitship.PushSnapshot(repoRoot, filepath.Join(c.stateDir, "repos", repoID+".git"), ref, sha)
 	}
+	if !gitship.ValidSnapRef.MatchString(ref) || !gitship.ValidRepoID.MatchString(repoID) {
+		return fmt.Errorf("bad snapshot %s %s of %s", ref, sha, repoID)
+	}
+	// One push of a repository at a time from this machine: agents start
+	// several jobs of one repository at once (one per worktree), and each
+	// would pack the same new objects. The next one asks what the
+	// coordinator has once the one before it is done, and usually finds its
+	// commits there already.
+	if unlock, err := filelock.Lock(filepath.Join(snapshotLockDir(), repoID+".lock")); err == nil {
+		defer unlock()
+	}
 	var haves []string
 	if err := c.doJSON(ctx, "GET", "/repos/"+url.PathEscape(repoID)+"/haves", nil, &haves); err != nil {
 		return err
-	}
-	if !gitship.ValidSnapRef.MatchString(ref) {
-		return fmt.Errorf("bad snapshot %s %s", ref, sha)
 	}
 	known, empty, err := gitship.BundleBase(repoRoot, sha, haves)
 	if err != nil {

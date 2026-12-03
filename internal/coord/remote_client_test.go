@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"takt.now/takt/internal/filelock"
 	"takt.now/takt/internal/gitship"
 	"takt.now/takt/internal/link"
 	"takt.now/takt/internal/model"
@@ -338,6 +339,66 @@ func TestASnapshotBundleStreamsAndABrokenOneIsDiscarded(t *testing.T) {
 	}
 	if out, err := exec.Command("git", "-C", filepath.Join(c.stateDir, "repos", id+".git"), "rev-parse", "--verify", "--quiet", "refs/takt/snap-1").Output(); err == nil {
 		t.Fatalf("the coordinator took a partial bundle: %s", out)
+	}
+}
+
+// Pushes of one repository from one machine take turns, and the next asks
+// what the coordinator has only once the one before it is done: it then
+// usually finds its commits there and packs nothing.
+func TestPushesOfOneRepositoryTakeTurns(t *testing.T) {
+	t.Setenv("GIT_CONFIG_PARAMETERS", "'gc.auto=0' 'maintenance.auto=false'")
+	c, cfg := remoteFleet(t)
+	cl := NewRemoteClient(cfg)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	locks := t.TempDir()
+	origDir := snapshotLockDir
+	snapshotLockDir = func() string { return locks }
+	t.Cleanup(func() { snapshotLockDir = origDir })
+	repo := t.TempDir()
+	for _, args := range [][]string{{"init", "-q"}, {"commit", "-q", "--allow-empty", "-m", "one"}} {
+		if out, err := exec.Command("git", append([]string{"-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	out, _ := exec.Command("git", "-C", repo, "rev-parse", "HEAD").Output()
+	sha := strings.TrimSpace(string(out))
+	id := gitship.RepoID(repo)
+	bundled := make(chan struct{}, 1)
+	orig := writeBundle
+	writeBundle = func(repoRoot, ref, sha string, known []string, w io.Writer) error {
+		bundled <- struct{}{}
+		return orig(repoRoot, ref, sha, known, w)
+	}
+	t.Cleanup(func() { writeBundle = orig })
+
+	// Another takt run of the repository is pushing.
+	unlock, err := filelock.Lock(filepath.Join(locks, id+".lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- cl.PushSnapshot(ctx, repo, id, "refs/takt/snap-2", sha) }()
+	select {
+	case err := <-done:
+		t.Fatalf("pushed while another push held the repository: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	// What that push sent, the coordinator now has.
+	if err := gitship.PushSnapshot(repo, filepath.Join(c.stateDir, "repos", id+".git"), "refs/takt/snap-1", sha); err != nil {
+		t.Fatal(err)
+	}
+	unlock()
+	if err := <-done; err != nil {
+		t.Fatalf("the waiting push: %v", err)
+	}
+	select {
+	case <-bundled:
+		t.Fatal("the waiting push bundled commits the coordinator had by then")
+	default:
+	}
+	if out, err := exec.Command("git", "-C", filepath.Join(c.stateDir, "repos", id+".git"), "rev-parse", "refs/takt/snap-2").Output(); err != nil || strings.TrimSpace(string(out)) != sha {
+		t.Fatalf("the coordinator's snap-2 is %q (%v)", out, err)
 	}
 }
 
