@@ -856,16 +856,20 @@ func runInContainer(ctx context.Context, req ExecRequest, repoRoot string, out i
 		case <-runCtx.Done():
 		}
 	}()
-	// The kernel may kill some of the job's processes at its cap while the
-	// rest go on: say so in its log as it happens (Docker's OOMKilled tells
-	// only of the container's own process).
+	// The kernel kills a process at the job's cap: say so in its log as it
+	// happens (Docker's OOMKilled tells only of the container's own
+	// process), and stop the whole container at once rather than let the
+	// kernel kill its processes one at a time. Docker has no way to set the
+	// container's memory.oom.group, and its cgroup is root's, so the worker
+	// kills the container's init, which takes every process with it.
 	// A job stuck at its cap with nothing killed is stopped too (capstall.go).
-	stall := newCapStall(req, func() {
+	killContainer := func() {
 		kctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		_, _ = docker(kctx, "kill", id)
-	})
-	ooms := watchMemCap(func() string { return cgroupDirFor(id) }, req.MemMB, out, stall)
+	}
+	stall := newCapStall(req, killContainer)
+	ooms := watchMemCap(func() string { return cgroupDirFor(id) }, req.MemMB, out, stall, killContainer)
 	runErr := dockerStream(context.Background(), out, "start", "-a", id)
 	stopKill()
 	kills := ooms.stop(readOOMKills(cgroupDirFor(id)))

@@ -22,8 +22,11 @@ import (
 
 // oomPollInterval is how often a running job's memory.events is read.
 // A cgroup is removed as soon as its last process exits, so this is also
-// how late a kill just before the end can be seen.
-var oomPollInterval = 500 * time.Millisecond
+// how late a kill just before the end can be seen. It is short: the first
+// kill stops the whole job (watchMemCap's kill), and until then the kernel
+// may go on killing its processes one at a time, hundreds a second when a
+// browser suite fills its cap.
+var oomPollInterval = 100 * time.Millisecond
 
 // readOOMKills is how many processes in the cgroup at dir the kernel has
 // killed at a memory limit, from its memory.events (0 when unreadable).
@@ -70,19 +73,30 @@ type oomWatch struct {
 	done  chan struct{}
 	wg    sync.WaitGroup
 	stall *capStall
+	kill  func() // stops the whole job at its first kill (nil: none)
+	fired bool
 }
 
 // watchOOMKills reads the count from the cgroup dir() names, every
 // oomPollInterval until stop. dir may return "" until the cgroup exists.
 func watchOOMKills(dir func() string, memMB int, out io.Writer) *oomWatch {
-	return watchMemCap(dir, memMB, out, nil)
+	return watchMemCap(dir, memMB, out, nil, nil)
 }
 
 // watchMemCap is watchOOMKills that also watches for the job being stuck
 // at its cap (stall; nil for none) and stops it when it is. While it
 // runs, the job's cgroup counts as a job's in the machine's pressure.
-func watchMemCap(dir func() string, memMB int, out io.Writer, stall *capStall) *oomWatch {
-	w := &oomWatch{memMB: memMB, out: out, done: make(chan struct{}), stall: stall}
+//
+// kill, when not nil, stops the whole job as soon as the kernel kills one
+// of its processes at the cap. The kernel kills one process at a time and
+// the job's runner starts new ones (a browser its renderers, a test runner
+// its workers), so a job left running at its cap had hundreds killed in
+// seconds, the machine's load climbing with them. A job missing a process
+// can't be trusted to pass anyway: it ends as a cap hit, retried with more
+// memory. Where the cgroup itself kills the whole group at once
+// (memory.oom.group), kill only makes sure.
+func watchMemCap(dir func() string, memMB int, out io.Writer, stall *capStall, kill func()) *oomWatch {
+	w := &oomWatch{memMB: memMB, out: out, done: make(chan struct{}), stall: stall, kill: kill}
 	w.wg.Add(1)
 	go func() {
 		defer w.wg.Done()
@@ -120,21 +134,37 @@ func (w *oomWatch) stuck() bool {
 // job's log when it grew.
 func (w *oomWatch) observe(kills int) {
 	w.mu.Lock()
-	defer w.mu.Unlock()
 	if kills <= w.kills {
+		w.mu.Unlock()
 		return
 	}
 	w.kills = kills
 	if w.out != nil {
 		fmt.Fprintf(w.out, "\ntakt: %s\n", oomKillsSentence(kills, w.memMB))
 	}
+	var kill func()
+	if w.kill != nil && !w.fired {
+		w.fired = true
+		kill = w.kill
+		if w.out != nil {
+			fmt.Fprintln(w.out, "takt: stopping the whole job at its memory cap")
+		}
+	}
+	w.mu.Unlock()
+	if kill != nil {
+		kill()
+	}
 }
 
 // stop ends the watch, takes a last reading (the cgroup may already be
-// gone; then the count stands as last read), and returns the count.
+// gone; then the count stands as last read), and returns the count. The
+// job has ended by then: nothing is left to stop.
 func (w *oomWatch) stop(last int) int {
 	close(w.done)
 	w.wg.Wait()
+	w.mu.Lock()
+	w.kill = nil
+	w.mu.Unlock()
 	w.observe(last)
 	w.mu.Lock()
 	defer w.mu.Unlock()

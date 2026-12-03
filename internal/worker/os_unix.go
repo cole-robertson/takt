@@ -205,12 +205,14 @@ func scopeArgs(req ExecRequest, unit string) []string {
 		// to --memory: swap here is often zram, RAM by another name, and a
 		// job allowed as much swap as its cap could hold twice what it asked.
 		args = append(args, "-p", fmt.Sprintf("MemoryMax=%dM", req.MemMB), "-p", "MemorySwapMax=0")
-		// systemd stops a whole scope when the kernel kills one of its
-		// processes (DefaultOOMPolicy=stop): the job's runner then fails
-		// on the SIGTERM and could never pass. The job goes on instead, and
-		// Takt counts the kills (settleOOMKills). Scopes take it from 253.
+		// At its cap the kernel kills the whole scope at once
+		// (OOMPolicy=kill sets its memory.oom.group), rather than one
+		// process at a time while the job's runner starts new ones: a
+		// browser suite at its cap had hundreds killed in seconds. Takt
+		// reports it as a cap hit (settleOOMKills). Scopes take it from
+		// 253; on older systemd Exec sets memory.oom.group itself.
 		if systemdVersion() >= 253 {
-			args = append(args, "-p", "OOMPolicy=continue")
+			args = append(args, "-p", "OOMPolicy=kill")
 		}
 	}
 	var argv []string
@@ -329,14 +331,19 @@ func Exec(ctx context.Context, req ExecRequest, out io.Writer) (result ExecResul
 		cg = scopeCgroup(unit)
 	}
 	cg = jobCgroupDir(unit, cg)
+	if scoped && req.MemMB > 0 {
+		setOOMGroup(cg)
+	}
 	// A job stuck at its cap with nothing killed is stopped too
-	// (capstall.go): the whole scope at once, else its process group.
-	stall := newCapStall(req, func() {
-		if os.WriteFile(filepath.Join(cg, "cgroup.kill"), []byte("1"), 0) != nil {
+	// (capstall.go), and so is one the kernel killed a process of: the
+	// whole scope at once, else its process group.
+	killJob := func() {
+		if cg == "" || writeExisting(filepath.Join(cg, "cgroup.kill"), "1") != nil {
 			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 		}
-	})
-	ooms := watchMemCap(func() string { return cg }, req.MemMB, out, stall)
+	}
+	stall := newCapStall(req, killJob)
+	ooms := watchMemCap(func() string { return cg }, req.MemMB, out, stall, killJob)
 	// Without a scope, nothing else caps it: the worker watches its
 	// processes' memory itself (treecap.go).
 	var tree *treeCap
@@ -444,6 +451,31 @@ func Exec(ctx context.Context, req ExecRequest, out io.Writer) (result ExecResul
 	res.ExitCode = 1
 	res.InfraError = err.Error()
 	return res
+}
+
+// setOOMGroup has the kernel kill every process in the cgroup at dir at
+// once when it reaches its cap (memory.oom.group). systemd 253 and later
+// set it for a scope with OOMPolicy=kill; this covers older ones. The
+// scope is in the worker's own user manager, so the file is the worker's.
+// Best effort: the first kill stops the job anyway (watchMemCap).
+func setOOMGroup(dir string) {
+	if dir != "" {
+		_ = writeExisting(filepath.Join(dir, "memory.oom.group"), "1")
+	}
+}
+
+// writeExisting writes s to the file at p, which must exist: a cgroup's
+// control files are never created, and a fake cgroup in a test has none.
+func writeExisting(p, s string) error {
+	f, err := os.OpenFile(p, os.O_WRONLY, 0)
+	if err != nil {
+		return err
+	}
+	_, err = f.WriteString(s)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	return err
 }
 
 // systemdScopes says whether jobs here run in systemd scopes; tests replace it.

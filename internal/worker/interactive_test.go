@@ -43,14 +43,14 @@ func TestScopeArgsLeaveInteractiveModeToTheJobsSlice(t *testing.T) {
 	}
 }
 
-// A process killed at the cap leaves the rest of the job running, where
-// systemd can say so (253 on): otherwise it stops the whole scope.
-func TestScopeArgsKeepAJobGoingAfterAnOOMKill(t *testing.T) {
+// At its cap the kernel kills the whole scope at once, where systemd can
+// say so (253 on; Exec sets memory.oom.group itself on older ones).
+func TestScopeArgsKillTheWholeScopeAtItsCap(t *testing.T) {
 	old := systemdVersion
 	systemdVersion = func() int { return 262 }
 	defer func() { systemdVersion = old }()
 	got := strings.Join(scopeArgs(ExecRequest{JobID: "j", Command: "make test", Cores: 4, MemMB: 2048}, "takt-j-r1"), " ")
-	if !strings.Contains(got, "-p MemorySwapMax=0 -p OOMPolicy=continue --") {
+	if !strings.Contains(got, "-p MemorySwapMax=0 -p OOMPolicy=kill --") {
 		t.Fatalf("scope %q", got)
 	}
 	if got := strings.Join(scopeArgs(ExecRequest{JobID: "j", Command: "make test", Cores: 4}, "takt-j-r1"), " "); strings.Contains(got, "OOMPolicy") {

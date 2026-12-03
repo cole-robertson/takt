@@ -45,7 +45,7 @@ func TestVMContainerCgroupsAreWatchedForKillsAndStalls(t *testing.T) {
 			var out bytes.Buffer
 			log := &lockedWriter{w: &out}
 			stall := newCapStall(ExecRequest{MemMB: 2048, MemOrigin: MemAsked}, func() { killed.Add(1) })
-			w := watchMemCap(func() string { return cgroupDirFor(id) }, 2048, log, stall)
+			w := watchMemCap(func() string { return cgroupDirFor(id) }, 2048, log, stall, nil)
 			deadline := time.Now().Add(5 * time.Second)
 			var n int64
 			for killed.Load() == 0 { // a test worker killed at the cap, and the rest thrash there

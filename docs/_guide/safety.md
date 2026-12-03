@@ -45,6 +45,8 @@ On every OS, jobs run inside hard limits, so they can't take the memory your ses
 | Windows, container job | `--memory`, inside what WSL gives its VM | `--cpu-shares` |
 | Mac, `--here` job | none: there is no systemd on a Mac, and the job says so | none |
 
+On Linux a job that reaches its cap is stopped whole, not a process at a time: a `--here` job's scope has `OOMPolicy=kill` (its `memory.oom.group` on systemd older than 253), and the worker kills a container job's container at the first process the kernel kills in it. The job ends as a cap hit and runs again once with more memory.
+
 On Linux, agent sessions get more: `takt agent` and `takt protect --self` put them in `takt-agents.slice` with a `MemoryLow` guarantee, jobs run in slices that systemd-oomd stops first, and the parent `takt.slice` is capped at about 90% of memory. macOS and Windows have no equivalent mechanism, so there the protection is the jobs' hard limits. [Interactive mode](/sleep-and-wake/#interactive-mode) keeps cores and memory free for whoever is at the keyboard.
 
 ## How machines join and talk

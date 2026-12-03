@@ -140,7 +140,7 @@ func TestWatchMemCapStopsAJobStuckAtItsCap(t *testing.T) {
 	var out bytes.Buffer
 	log := &lockedWriter{w: &out}
 	s := newCapStall(ExecRequest{MemMB: 2048, MemOrigin: MemDefault}, func() { killed.Add(1) })
-	w := watchMemCap(func() string { return dir }, 2048, log, s)
+	w := watchMemCap(func() string { return dir }, 2048, log, s, nil)
 	// While it runs, its cgroup is a job's in the machine's pressure.
 	deadline := time.Now().Add(5 * time.Second)
 	for {
@@ -183,7 +183,7 @@ func TestWatchMemCapLeavesAJobAtEaseAlone(t *testing.T) {
 	writePSI(t, dir, 2, 1)
 	writeMaxEvents(t, dir, 5)
 	var killed atomic.Int32
-	w := watchMemCap(func() string { return dir }, 2048, nil, newCapStall(ExecRequest{MemMB: 2048}, func() { killed.Add(1) }))
+	w := watchMemCap(func() string { return dir }, 2048, nil, newCapStall(ExecRequest{MemMB: 2048}, func() { killed.Add(1) }), nil)
 	time.Sleep(150 * time.Millisecond)
 	w.stop(0)
 	if w.stuck() || killed.Load() != 0 {

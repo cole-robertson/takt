@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -138,30 +139,95 @@ func execWithFakeCgroup(t *testing.T, dir, command string) (ExecResult, string) 
 	return res, out.String()
 }
 
-func TestExecFailingWithPartialOOMKillsIsACapHit(t *testing.T) {
+func TestExecStopsTheWholeJobAtItsFirstOOMKill(t *testing.T) {
 	dir := fakeCgroup(t, filepath.Join(t.TempDir(), "takt-oom-test-r0.scope"), 0)
-	// Two test workers are killed at the cap; the runner goes on and fails.
-	cmd := fmt.Sprintf(`echo "oom_kill 2" > %s/memory.events; sleep 0.3; echo "2 failures"; exit 1`, dir)
+	// Two test workers are killed at the cap; the runner would go on (and
+	// start more for the kernel to kill), and is stopped with them.
+	cmd := fmt.Sprintf(`echo "oom_kill 2" > %s/memory.events; sleep 5; echo "2 failures"; exit 1`, dir)
+	start := time.Now()
 	res, out := execWithFakeCgroup(t, dir, cmd)
 	if res.ExitCode != 137 || res.FailReason != "killed: memory cap 4G reached (2 processes killed)" || res.OOMKills != 2 || res.InfraError != "" {
 		t.Fatalf("got %+v: %s", res, out)
 	}
+	if time.Since(start) > 4*time.Second || strings.Contains(out, "2 failures") {
+		t.Fatalf("the job went on after the kill: %q", out)
+	}
 	said := strings.Index(out, "takt: 2 processes in this job were killed at its memory cap (4G)")
-	failures := strings.Index(out, "2 failures")
-	if said < 0 || failures < 0 || said > failures {
+	stopping := strings.Index(out, "takt: stopping the whole job at its memory cap")
+	if said < 0 || stopping < said {
 		t.Fatalf("the kills weren't said as they happened: %q", out)
 	}
 }
 
-func TestExecPassingWithPartialOOMKillsStaysPassed(t *testing.T) {
+// Even a job that would have passed is stopped: with a process missing,
+// its result can't be trusted.
+func TestExecDoesNotLetAJobPassAfterAnOOMKill(t *testing.T) {
 	dir := fakeCgroup(t, filepath.Join(t.TempDir(), "takt-oom-test-r0.scope"), 0)
-	cmd := fmt.Sprintf(`echo "oom_kill 1" > %s/memory.events; sleep 0.3; exit 0`, dir)
+	cmd := fmt.Sprintf(`echo "oom_kill 1" > %s/memory.events; sleep 5; exit 0`, dir)
 	res, out := execWithFakeCgroup(t, dir, cmd)
-	if res.ExitCode != 0 || res.FailReason != "" || res.InfraError != "" || res.OOMKills != 1 {
+	if res.ExitCode != 137 || res.OOMKills != 1 || !strings.HasPrefix(res.FailReason, "killed: memory cap 4G reached") {
 		t.Fatalf("got %+v: %s", res, out)
 	}
-	if !strings.Contains(out, "takt: 1 process in this job was killed at its memory cap (4G)") {
-		t.Fatalf("log: %q", out)
+}
+
+func TestOOMWatchStopsTheJobOnceAtTheFirstKill(t *testing.T) {
+	fastOOMPoll(t)
+	dir := fakeCgroup(t, t.TempDir(), 0)
+	var mu sync.Mutex
+	stops := 0
+	w := watchMemCap(func() string { return dir }, 2048, nil, nil, func() { mu.Lock(); stops++; mu.Unlock() })
+	time.Sleep(50 * time.Millisecond)
+	mu.Lock()
+	if stops != 0 {
+		t.Fatalf("stopped with no kill")
+	}
+	mu.Unlock()
+	writeOOMEvents(t, dir, 1)
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		mu.Lock()
+		n := stops
+		mu.Unlock()
+		if n == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("not stopped at the first kill")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	writeOOMEvents(t, dir, 7) // the kernel goes on until the stop lands
+	time.Sleep(50 * time.Millisecond)
+	if got := w.stop(9); got != 9 {
+		t.Fatalf("stop says %d kills", got)
+	}
+	if stops != 1 {
+		t.Fatalf("stopped %d times", stops)
+	}
+}
+
+// A job that ended before its kill was read isn't stopped again.
+func TestOOMWatchStopsNothingAfterTheJobEnded(t *testing.T) {
+	dir := fakeCgroup(t, t.TempDir(), 0)
+	stopped := false
+	w := watchMemCap(func() string { return dir }, 2048, nil, nil, func() { stopped = true })
+	if got := w.stop(3); got != 3 || stopped {
+		t.Fatalf("got %d kills, stopped %v", got, stopped)
+	}
+}
+
+func TestSetOOMGroupWritesOnlyAnExistingFile(t *testing.T) {
+	dir := t.TempDir()
+	setOOMGroup(dir) // a fake cgroup without the file: nothing is created
+	if _, err := os.Stat(filepath.Join(dir, "memory.oom.group")); !os.IsNotExist(err) {
+		t.Fatalf("created memory.oom.group: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "memory.oom.group"), []byte("0"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	setOOMGroup(dir)
+	if b, _ := os.ReadFile(filepath.Join(dir, "memory.oom.group")); string(b) != "1" {
+		t.Fatalf("memory.oom.group = %q", b)
 	}
 }
 
@@ -201,8 +267,8 @@ func TestCgroupDirForFindsAContainerInTaktSlice(t *testing.T) {
 	}
 }
 
-// A real --here job under systemd: a child is killed at the scope's cap,
-// and the job goes on. A real kill alarms whoever sits at the machine (the
+// A real --here job under systemd: a child reaches the scope's cap, and
+// the whole job is stopped as a cap hit. A real kill alarms whoever sits at the machine (the
 // desktop says an app was closed), so it runs only when asked for.
 func TestExecSeesAChildKilledAtTheScopesCap(t *testing.T) {
 	if os.Getenv("TAKT_REAL_OOM_TEST") == "" {
@@ -227,12 +293,10 @@ func TestExecSeesAChildKilledAtTheScopesCap(t *testing.T) {
 		}, &out)
 		return res, out.String()
 	}
-	res, out := run(1)
-	if res.OOMKills < 1 || !strings.HasPrefix(res.FailReason, "killed: memory cap 64M reached") || !strings.Contains(out, "killed at its memory cap (64M)") {
-		t.Fatalf("failed job: %+v: %s", res, out)
-	}
-	res, out = run(0)
-	if res.ExitCode != 0 || res.OOMKills < 1 || res.FailReason != "" {
-		t.Fatalf("passed job: %+v: %s", res, out)
+	for _, exit := range []int{1, 0} {
+		res, out := run(exit)
+		if res.ExitCode != 137 || !strings.HasPrefix(res.FailReason, "killed: memory cap 64M reached") || strings.Contains(out, "survived") {
+			t.Fatalf("job exiting %d: %+v: %s", exit, res, out)
+		}
 	}
 }

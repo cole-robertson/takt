@@ -97,7 +97,7 @@ Cores work the same way, with one more rule: since CPU is a weight, a job that u
 
 ## Rescheduling
 
-- **Memory cap.** A job killed at its cap is requeued once with 1.5x the memory it reached (bounded by the biggest machine), and placed again.
+- **Memory cap.** A job killed at its cap is requeued once with 1.5x the memory it reached (bounded by the biggest machine), and placed again. On Linux the first process the kernel kills at the cap stops the whole job: a `--here` job's scope goes at once (`OOMPolicy=kill`, which sets `memory.oom.group`), and a container job's container within a fraction of a second, so the kernel never kills its processes one at a time while the job starts new ones.
 - **Infrastructure failure.** A lost machine, a dropped connection or a known crash pattern requeues the job once on another machine. It is never blamed on the commit. Two infrastructure failures in a row put a machine in a short cooldown.
 - **Link failure at start.** A job whose machine's link fails as it starts (its worker restarting to update, say) never ran, so it goes back to the queue under its own id and place, waits for the machine to reconnect, or starts elsewhere first. Only after 3 such trips within 3 minutes is it lost.
 - **Lid closed.** When a Windows laptop's lid closes, its worker lets Windows sleep and tells the coordinator, which puts its running jobs back in the queue under the same id, counted as neither failure nor retry, and places nothing there until the lid opens.
