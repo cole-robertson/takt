@@ -3,12 +3,14 @@ package coord
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -217,5 +219,35 @@ func TestAnOlderWorkerGetsTheWholeHistory(t *testing.T) {
 	}
 	if f.mirrorRef("refs/takt/snap-1") == "" {
 		t.Fatal("the older worker's mirror lacks the snapshot")
+	}
+}
+
+// Jobs of one repository starting on one machine together take turns, and
+// the later ones reuse what the first sent instead of bundling it again.
+func TestBundlesOfOneRepositoryToAMachineTakeTurns(t *testing.T) {
+	f := newShipFleet(t, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	var bundles atomic.Int32
+	orig := shipBundleWriter
+	t.Cleanup(func() { shipBundleWriter = orig })
+	shipBundleWriter = func(ctx context.Context, store string, refs, known []string, w io.Writer) error {
+		bundles.Add(1)
+		time.Sleep(200 * time.Millisecond) // a big bundle
+		return orig(ctx, store, refs, known, w)
+	}
+	errs := make(chan error, 3)
+	for i := range 3 {
+		go func() {
+			errs <- f.c.shipBundle(ctx, f.m, model.Job{ID: fmt.Sprint(i), RepoID: f.id, SnapshotRef: "refs/takt/snap-1"})
+		}()
+	}
+	for range 3 {
+		if err := <-errs; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := bundles.Load(); n != 1 {
+		t.Fatalf("%d bundles of one snapshot to one machine", n)
 	}
 }

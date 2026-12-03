@@ -43,6 +43,17 @@ func (c *Coordinator) shipBundle(ctx context.Context, m model.Machine, j model.J
 // only the commits the mirror lacks, and no bundle at all when it has them
 // (a follow-up job of a snapshot it ran, a base branch it got before).
 func (c *Coordinator) shipRepo(ctx context.Context, m model.Machine, repoID string, refs []string) error {
+	// One bundle of a repository to a machine at a time: jobs of one
+	// repository often start on one machine together, and each would
+	// bundle the same commits. The next asks for the mirror's haves once
+	// the one before it is in, so it reuses what that one sent.
+	turn, _ := c.shipTurns.LoadOrStore(repoID+"\x00"+m.Name, make(chan struct{}, 1))
+	select {
+	case turn.(chan struct{}) <- struct{}{}:
+		defer func() { <-turn.(chan struct{}) }()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 	r := c.remoteFor(m)
 	haves, err := r.MirrorHaves(ctx, repoID)
 	if err != nil {
