@@ -352,6 +352,35 @@ func asksForHelp(args []string) bool {
 	return false
 }
 
+// onlyLists says whether prog with args only lists what it could run:
+// rake -T, bin/rails -T test, jest --list, playwright test --list. A
+// compiler's listing (cargo test -- --list, go test -list, dotnet test
+// --list-tests) still builds everything first, so it isn't one.
+func onlyLists(prog string, args []string) bool {
+	for _, a := range args {
+		if a == "--" {
+			return false
+		}
+		switch prog {
+		case "rake", "rails":
+			switch a {
+			case "-T", "--tasks", "-D", "--describe", "-W", "--where", "-P", "--prereqs":
+				return true
+			}
+			if strings.HasPrefix(a, "--tasks=") || strings.HasPrefix(a, "--describe=") || strings.HasPrefix(a, "--where=") {
+				return true
+			}
+		case "cargo", "go", "dotnet", "swift", "gradle", "gradlew", "mvn", "mvnw", "bazel", "bazelisk", "xcodebuild", "docker", "podman", "docker-compose", "podman-compose":
+			return false
+		default:
+			if a == "--list" || a == "--listTests" || a == "--collect-only" || a == "--co" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func first(args []string) string {
 	if p := positional(args); len(p) > 0 {
 		return p[0]
@@ -396,7 +425,7 @@ func scriptKind(s string) string {
 // when it is light.
 func classify(prog string, args []string) (kind, what string) {
 	sub := first(args)
-	if asksForHelp(args) || sub == "help" || sub == "version" || syntaxCheck(prog, args) {
+	if asksForHelp(args) || onlyLists(prog, args) || sub == "help" || sub == "version" || syntaxCheck(prog, args) {
 		return "", ""
 	}
 	named := func(k string) (string, string) { return k, prog + " " + sub }
