@@ -177,6 +177,9 @@ header {
   background: var(--green);
   flex-shrink: 0;
 }
+/* Grey while the first status is on its way, red only once a connection
+   that worked was lost. */
+.live-dot.wait { background: var(--muted); }
 .live-dot.off { background: var(--red); }
 .theme-btn {
   display: inline-flex;
@@ -1010,7 +1013,7 @@ html.m-dragging, html.m-dragging * { cursor: grabbing !important; }
     </div>
     <div class="hdr-right">
       <button type="button" class="theme-btn" id="view-btn">Compact</button>
-      <span class="live-pill"><span id="live-dot" class="live-dot"></span><span id="live-txt">live</span></span>
+      <span class="live-pill"><span id="live-dot" class="live-dot wait"></span><span id="live-txt">connecting</span></span>
     </div>
   </header>
 
@@ -2903,18 +2906,26 @@ function render(st) {
   applyHighlight();
 }
 
-fetch('/api/status').then(r => r.json()).then(render).catch(() => {});
-if (!new URLSearchParams(location.search).has('nosse')) {
+// The header's badge: "connecting" (grey) until the first event, "live"
+// from then on, and "reconnecting" (red) only after a connection that
+// worked was lost. A browser still trying a link it never had stays grey.
+let wasLive = false;
+function setLive(state) {
+  const dot = document.getElementById('live-dot');
+  dot.classList.toggle('wait', state === 'connecting');
+  dot.classList.toggle('off', state === 'reconnecting');
+  document.getElementById('live-txt').textContent = state;
+  if (state === 'live') wasLive = true;
+}
+const noSSE = new URLSearchParams(location.search).has('nosse');
+fetch('/api/status').then(r => r.json()).then(st => { render(st); if (noSSE) setLive('live'); }).catch(() => {});
+if (!noSSE) {
   const es = new EventSource('/events');
   es.onmessage = (ev) => {
-    document.getElementById('live-dot').classList.remove('off');
-    document.getElementById('live-txt').textContent = 'live';
+    setLive('live');
     try { render(JSON.parse(ev.data)); } catch (_) {}
   };
-  es.onerror = () => {
-    document.getElementById('live-dot').classList.add('off');
-    document.getElementById('live-txt').textContent = 'reconnecting';
-  };
+  es.onerror = () => { if (wasLive) setLive('reconnecting'); };
 }
 </script>
 </body>
