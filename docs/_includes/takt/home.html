@@ -4,7 +4,7 @@
   <img class="tk-mark light-only" src="{{ '/assets/images/mark-light.svg' | relative_url }}" alt="" width="72" height="72">
   <img class="tk-mark dark-only" src="{{ '/assets/images/mark-dark.svg' | relative_url }}" alt="" width="72" height="72">
   <h1>Build your software factory on every computer you own</h1>
-  <p class="tk-sub">Coding agents aren't the bottleneck. What they run is. Five subagents start five test suites at once, and your computer runs out of memory and freezes. Takt queues that work, caps it, and runs it on every computer you own. The only limit left is how many you have.</p>
+  <p class="tk-sub">Takt queues the builds and tests your coding agents start and runs them wherever there's room, so the computer you're using stays fast.</p>
 
   <div class="tk-install" data-tabs>
     <div class="tk-tabs" role="tablist">
@@ -19,7 +19,10 @@
       <button type="button" class="tk-copy">Copy</button>
     </div>
   </div>
-  <p class="tk-after">Run it on each machine: the first starts your fleet, the next ones join once you approve them, and every coding agent it finds learns to use Takt. <a href="{{ '/install/' | relative_url }}">Install guide</a></p>
+  <p class="tk-after">Linux, macOS and Windows · Free and open source · <a href="{{ '/install/' | relative_url }}">Install guide</a> · <a href="{{ '/overview/' | relative_url }}">Docs</a></p>
+  {%- if site.data.launch.post_url and site.data.launch.post_url != "" %}
+  <p class="tk-post"><a href="{{ site.data.launch.post_url }}">{{ site.data.launch.post_title }}</a></p>
+  {%- endif %}
 </header>
 
 <div class="tk-story">
@@ -65,35 +68,8 @@
     <figcaption>Each <code>takt run</code> shows up on the dashboard as it's typed. The fifth waits for the Mac and starts when the first iOS run ends. Machine stats follow <a href="https://github.com/crmne/omastats" target="_blank" rel="noreferrer">OmaStats</a>.</figcaption>
   </figure>
   <h2>Your agents are overwhelming your computer</h2>
-  <p>You ask Claude Code for a feature. It starts subagents, and each runs a test suite or a build at the same moment. Together they take all the RAM and every core, and your machine grinds to a halt. Jobs die out of memory and have to run again. Test browsers pop up over your work.</p>
-  <p>Takt sits between your agents and your machines. Agents type <code>takt run</code> where they'd have typed the command. Takt protects the computer you're on, and uses your other computers to get the work done faster.</p>
-  <p>On every OS, jobs run inside hard limits, so they can't take the memory your session needs: Docker containers or systemd scopes on Linux, VMs of a fixed size on a Mac, Job Objects or VMs sized per job on Windows. On Linux, agent sessions also get a guaranteed memory floor, and systemd-oomd stops jobs first.</p>
-</section>
-
-<section data-scene="join">
-  <figure class="tk-scene" data-title="the whole fleet">
-    <div class="tk-term nowrap">
-      <p class="step cmd" data-seq="1" data-d="200"><span class="ps">$</span> <span class="t">takt status</span></p>
-      <p class="step dim" data-seq="2" data-d="300">Machines (5):</p>
-      <p class="step" data-seq="3" data-d="200">  workstation (coordinator) online               linux/amd64 cores=16/24  mem_res=30720MB  mem_avail=31201MB  running=3</p>
-      <p class="step" data-seq="5" data-d="200">  build-box          online               linux/amd64 cores=10/12  mem_res=18432MB  mem_avail=12890MB  running=2</p>
-      <p class="step" data-seq="7" data-d="200">  mac-mini           online               darwin/arm64 cores=8/10  mem_res=16384MB  mem_avail=13762MB  running=2</p>
-      <p class="step" data-seq="9" data-d="200">  gpu-box            online               linux/amd64 cores=8/16  mem_res=12288MB  mem_avail=17105MB  running=1</p>
-      <p class="step" data-seq="11" data-d="200">  vps-1              online               linux/amd64 cores=4/8  mem_res=6144MB  mem_avail=9874MB  running=1</p>
-      <p class="step dim" data-seq="13" data-d="300">Wasted machine-hours (24h): fail_fast=0.31h infra=0.12h</p>
-    </div>
-    <div class="tk-lanes">
-      <div class="tk-dash-sum"><span><b>9</b> running · <b>0</b> queued</span><span>wait p50 <b>6s</b> · p90 <b>48s</b></span></div>
-      <div class="tk-lane step" data-seq="4" data-d="0"><div class="tk-lh"><i class="dot"></i><b>workstation</b><span>Linux</span><span class="tag on">Interactive</span></div><div class="tk-al">CPU<span class="strip"><i class="p0" style="--w:36%"></i><i class="p1" style="--w:27%"></i><i class="p2" style="--w:9%"></i><i class="keep" style="--w:9%"></i></span><em>16 / 22</em></div></div>
-      <div class="tk-lane step" data-seq="6" data-d="0"><div class="tk-lh"><i class="dot"></i><b>build-box</b><span>Linux</span></div><div class="tk-al">CPU<span class="strip"><i class="p1" style="--w:50%"></i><i class="p1" style="--w:33%"></i></span><em>10 / 12</em></div></div>
-      <div class="tk-lane step" data-seq="8" data-d="0"><div class="tk-lh"><i class="dot"></i><b>mac-mini</b><span>macOS</span></div><div class="tk-al">CPU<span class="strip"><i class="p1" style="--w:40%"></i><i class="p1" style="--w:40%"></i></span><em>8 / 10</em></div></div>
-      <div class="tk-lane step" data-seq="10" data-d="0"><div class="tk-lh"><i class="dot"></i><b>gpu-box</b><span>Linux · nvenc</span></div><div class="tk-al">CPU<span class="strip"><i class="p2" style="--w:50%"></i></span><em>8 / 16</em></div></div>
-      <div class="tk-lane step" data-seq="12" data-d="0"><div class="tk-lh"><i class="dot"></i><b>vps-1</b><span>Linux · rented</span></div><div class="tk-al">CPU<span class="strip"><i class="p2" style="--w:50%"></i></span><em>4 / 8</em></div></div>
-    </div>
-    <figcaption>Five machines, at home and rented, busy with your agents' work. The waste counter shows how little of it was thrown away.</figcaption>
-  </figure>
-  <h2>Every computer you own, working for your agents</h2>
-  <p>Agents write code faster than one computer can check it. Takt turns the machines you already have into one fleet that keeps up, at a pace they can sustain. It's one Go binary with its state in SQLite, and free software under the AGPL-3.0. Workers update themselves to the coordinator's build; built from source, a new version goes live only after canary jobs pass on every kind of machine.</p>
+  <p>You ask Claude Code for a feature. It starts subagents, and each runs a build or a test suite at the same moment. Together they take every core and all the memory, and your computer grinds to a halt.</p>
+  <p>Agents type <code>takt run</code> where they'd have typed the command. Takt queues the job, runs it under a memory cap, and hands the result back. Your agent sessions keep the memory they need.</p>
 </section>
 
 <section data-scene="os">
@@ -131,69 +107,9 @@
     </div>
     <figcaption><code>takt join</code> installs Takt on the VPS over SSH and keeps a reverse SSH tunnel open to it, so it needs no tailnet and no open port at home. Then a Windows run goes to a fresh Windows 11 VM, an iOS run to a fresh macOS VM, and a Linux run to the new VPS.</figcaption>
   </figure>
-  <h2>Every computer becomes a worker for your agents</h2>
-  <p>Most of us own more computers than we use: a Mac mini on a shelf, a gaming PC, a home server, last year's laptop. Add a VPS you rent: <code>takt join vps-1 --tunnel</code> installs Takt there over SSH and keeps a tunnel open to it, or it can reach your fleet over Tailscale. Every machine becomes a build machine for every agent you run.</p>
-  <p>Jobs say what they need, never where to run, and each gets a clean box: the project's own container on Linux and in a Linux VM on a Mac, a fresh macOS VM for Xcode, a fresh Windows 11 VM on Linux or inside Windows, and Linux containers on Windows via WSL2. Nothing gets installed on your machines. Declare a project's Windows tools once in <code>takt.yml</code>, and Takt bakes them into the project's own Windows image.</p>
-</section>
-
-<section data-scene="wake">
-  <figure class="tk-scene" data-title="wake on demand, then interactive mode">
-    <div class="tk-term">
-      <p class="step cmd" data-seq="1" data-d="200"><span class="ps">~/src/video $</span> <span class="t">takt run --name "video: render" --feature nvenc -- script/render</span></p>
-      <p class="step cmd" data-seq="5" data-d="3200"><span class="ps">gpu-box $</span> <span class="t">takt machine set gpu-box --interactive on</span></p>
-      <p class="step dim flip" data-f="int" data-seq="6" data-d="300">takt: Interactive on for gpu-box: someone is using this machine; Takt keeps 2 cores (1 on 4 or fewer) and 4 GB free and runs jobs at the lowest priority, the running ones too</p>
-    </div>
-    <div class="tk-lanes">
-      <div class="tk-dash-sum"><span><b data-running>1</b> running · <b data-queued>0</b> queued</span><span>wait p50 <b>41s</b></span></div>
-      <p class="tk-q p1 step until" data-u="wake" data-seq="2" data-d="300"><span class="pr">P1</span>video: render <em>waking gpu-box</em></p>
-      <div class="tk-lane">
-        <div class="tk-lh"><i class="dot asleep until" data-u="wake"></i><i class="dot step flip" data-f="wake" data-seq="3" data-d="2400"></i><b>gpu-box</b><span>Linux</span><span class="tag quiet until" data-u="wake">asleep since 03:12</span><span class="tag until" data-u="wake">Wake</span><span class="tag on">Auto-sleep</span><span class="tag step until" data-u="int" data-seq="3" data-d="0">Interactive</span><span class="tag on step" data-seq="6" data-d="0">Interactive</span><span class="tag">⋯</span></div>
-        <div class="lane-stats step" data-seq="3" data-d="0" data-warm="0" data-machine='{"name":"gpu-box","os":"linux","cores":16,"mem_total_mb":32768,"free_disk_gb":412,"gpus":[{"vendor":"nvidia","model":"GeForce RTX 3080","mem_mb":10240,"caps":["cuda","nvenc","vulkan","opengl"],"util_known":true}],"base":{"cpu":2,"mem":2600,"gpu":0,"vram":0,"dr":50000,"dw":80000,"rx":8000,"tx":4000}}'></div>
-        <div class="tk-al step" data-seq="4" data-d="300">CPU<span class="strip"><i class="p1" style="--w:50%"></i><i class="keep step" data-seq="6" data-d="300" style="--w:12.5%"></i></span><em><span class="until" data-u="int">8 / 16</span><span class="step" data-seq="6" data-d="0">8 / 14</span></em></div>
-        <div class="tk-al step" data-seq="4" data-d="0">MEM<span class="strip"><i class="p1" style="--w:38%"></i><i class="keep step" data-seq="6" data-d="0" style="--w:12.5%"></i></span><em><span class="until" data-u="int">12G / 32G</span><span class="step" data-seq="6" data-d="0">12G / 28G</span></em></div>
-        <p class="job p1 step" data-seq="4" data-d="0" data-load='{"cpu":48,"mem":12288,"gpu":86,"vram":7400,"dr":40000000,"dw":25000000,"rx":300000,"tx":100000}'><span class="pr">P1</span>video: render<em>8 cores 12G</em></p>
-        <p class="tk-note step" data-seq="6" data-d="0">jobs here run at the lowest CPU and IO priority</p>
-      </div>
-    </div>
-    <figcaption>The only machine with the right GPU is asleep: Takt wakes it with Wake-on-LAN and starts the job there. Then someone sits down at it, and Takt keeps cores and memory free for them.</figcaption>
-  </figure>
-  <h2>Save energy: machines sleep, and wake for work</h2>
-  <p>With auto-sleep on, a machine sleeps after 30 minutes without jobs. When queued work has no room on an awake machine, or would have to overcommit one, Takt wakes a sleeping machine with Wake-on-LAN and starts the job there. When a machine can't wake or suspend, the dashboard says why and gives you the command that fixes it.</p>
-  <p>Sit down at a machine and turn on Interactive mode: Takt keeps 2 cores and 4 GB free for you and drops its jobs there to the lowest CPU and IO priority, the running ones too. Play a game or cut a video while the rest of the fleet keeps building.</p>
-</section>
-
-<section data-scene="learn">
-  <figure class="tk-scene" data-title="learned sizing, and a retry">
-    <div class="tk-term">
-      <p class="step cmd" data-seq="1" data-d="200"><span class="ps">agent $</span> <span class="t">takt run --name "webapp: tests" --mem 16G -- bin/rails test</span></p>
-      <p class="step res flip" data-f="r1" data-seq="3" data-d="1500">takt: 20261201-144012-5d0c3e91 done (exit 0; used 2.8G of 16G asked, 4.6 of 6 cores, 1m31s, [checkout 0.8s, run 1m30s] on workstation)</p>
-      <p class="step cmd" data-seq="4" data-d="700"><span class="ps">agent $</span> <span class="t">takt run --name "webapp: tests" --mem 16G -- bin/rails test</span></p>
-      <p class="step res flip" data-f="r2" data-seq="6" data-d="1500">takt: 20261201-144301-77e2b0c4 done (exit 0; used 2.9G of 16G asked (reserved 3.5G learned, capped at 16G), 4.5 of 6 cores, 1m29s, [checkout 0.7s, run 1m28s] on workstation)</p>
-      <p class="step cmd" data-seq="7" data-d="700"><span class="ps">agent $</span> <span class="t">takt run --name "assets: build" --mem 4G -- bin/vite build</span></p>
-      <p class="step res" data-seq="11" data-d="1500">takt: 20261201-144530-a7f19b02 done (exit 0; used 5.2G of 6G asked, 7.1 of 8 cores, 52s, [checkout 0.7s, run 51s] on build-box)</p>
-    </div>
-    <div class="tk-lanes">
-      <div class="tk-dash-sum"><span><b data-running>0</b> running · <b data-queued>0</b> queued</span><span>wait p50 <b>2s</b></span></div>
-      <div class="tk-lane">
-        <div class="tk-lh"><i class="dot"></i><b>workstation</b><span>Linux · 64G</span></div>
-        <div class="tk-al">MEM<span class="strip"><i class="p1 step until" data-u="r1" data-seq="2" data-d="150" style="--w:25%"></i><i class="p1 step until" data-u="r2" data-seq="5" data-d="150" style="--w:5.5%"></i></span><em><span class="step until" data-u="r1" data-seq="2" data-d="0">16G booked</span><span class="step until" data-u="r2" data-seq="5" data-d="0">3.5G booked</span></em></div>
-        <p class="job p1 step until" data-u="r1" data-seq="2" data-d="0"><span class="pr">P1</span>webapp: tests<em>6 cores 16G</em></p>
-        <p class="job p1 step until" data-u="r2" data-seq="5" data-d="0"><span class="pr">P1</span>webapp: tests<em>6 cores 3.5G learned</em></p>
-      </div>
-      <div class="tk-lane">
-        <div class="tk-lh"><i class="dot"></i><b>build-box</b><span>Linux · 32G</span></div>
-        <div class="tk-al">MEM<span class="strip"><i class="p1 step until" data-u="oom" data-seq="8" data-d="150" style="--w:12.5%"></i><i class="p1 step" data-seq="10" data-d="150" style="--w:19%"></i></span><em>&nbsp;</em></div>
-        <p class="job p1 step until" data-u="oom" data-seq="8" data-d="0"><span class="pr">P1</span>assets: build<em>8 cores 4G</em></p>
-        <p class="tk-note step flip until" data-f="oom" data-u="re" data-seq="9" data-d="1600">stopped at its 4G memory cap</p>
-        <p class="tk-q step until" data-u="re" data-seq="9" data-d="0"><span class="pr p1">P1</span>assets: build <em>retrying with 6G</em></p>
-        <p class="job p1 step flip" data-f="re" data-seq="10" data-d="1400"><span class="pr">P1</span>assets: build<em>8 cores 6G</em></p>
-      </div>
-    </div>
-    <figcaption>The first run asked for 16G and used 2.8G, so the next is booked at 3.5G. Another job hit its 4G cap and was queued again with 6G.</figcaption>
-  </figure>
-  <h2>It learns job sizes, and teaches your agents</h2>
-  <p>Agents guess sizes badly, so Takt measures every run. An agent asks for 16G, the job peaks at 2.8G: Takt books 3.5G, keeps the 16G cap, and tells the agent to ask for 4G next time. Leave out <code>--mem</code> and <code>--cores</code> and Takt sizes the job from its history.</p>
-  <p>A job that hits its memory cap runs again with 1.5x the memory. A job lost with its machine runs again elsewhere and isn't blamed on your code.</p>
+  <h2>Every computer you own helps</h2>
+  <p>A Mac mini on a shelf, a gaming PC, last year's laptop, a VPS you rent: each joins with one command and runs your agents' work.</p>
+  <p>Jobs say what they need, never where to run. Each gets a clean box: the project's container on Linux, a fresh macOS VM for Xcode, a fresh Windows 11 VM for Windows. Nothing gets installed on your machines.</p>
 </section>
 
 <section data-scene="agent">
@@ -220,136 +136,51 @@
     </div>
     <figcaption>The installer teaches every coding agent it finds. Unprompted, the agent runs its tests through <code>takt run</code>, names the job, asks for the memory it needs, and reads the result line.</figcaption>
   </figure>
-  <h2>Made for Claude Code, Codex and any coding agent</h2>
-  <p><strong>Installing Takt teaches your coding agents to use it.</strong> The installer adds a skill matched to your Takt version to Claude Code, Codex, Cursor and the other agents it finds, and registers Takt's MCP server with them. The skill tells them: never run heavy work in the session; ask for what a job needs, never a machine; wait for the result instead of polling; and read the result line to size the next run.</p>
-  <p><code>takt run</code> waits for the job and exits with its code; the MCP <code>run</code> tool answers inline when a job ends within 10 seconds. Takt queues work; it never vetoes it.</p>
+  <h2>Your agents learn it on install</h2>
+  <p>The installer teaches Claude Code, Codex, Cursor and the other agents it finds. Each gets a skill that says when and how to use Takt, Takt's MCP server, and a hook that moves heavy commands into Takt jobs.</p>
+  <p>From their next session, agents send their builds and tests to Takt without being asked. Takt queues work; it never vetoes it.</p>
 </section>
 
-<section data-scene="dedupe">
-  <figure class="tk-scene" data-title="two agents, one run">
+<section data-scene="wake">
+  <figure class="tk-scene" data-title="wake on demand, then interactive mode">
     <div class="tk-term">
-      <p class="step cmd" data-seq="1" data-d="200"><span class="ps">agent 1 $</span> <span class="t">takt run --name "api: tests" -- go test ./...</span></p>
-      <p class="step cmd" data-seq="3" data-d="500"><span class="ps">agent 2 $</span> <span class="t">takt run --name "api: tests" -- go test ./...</span></p>
-      <p class="step cmd" data-seq="4" data-d="800"><span class="ps">$</span> <span class="t">takt status | grep Dedupe</span></p>
-      <p class="step dim" data-seq="5" data-d="200">Running (1), Queued (0), Dedupe hits (24h): 1</p>
-      <p class="step res flip" data-f="dd" data-seq="6" data-d="1800"><span class="ps">agent 1 $</span> takt: 20261201-150811-2be7a0d4 done (exit 0; used 1.2G of 2G reserved, 3.4 of 4 cores, 48s, [ship 0.2s, checkout 0.6s, run 47s] on build-box)</p>
-      <p class="step res" data-seq="6" data-d="0"><span class="ps">agent 2 $</span> takt: 20261201-150814-c41f9e02 done on build-box in 45.3s (exit 0)</p>
+      <p class="step cmd" data-seq="1" data-d="200"><span class="ps">~/src/video $</span> <span class="t">takt run --name "video: render" --feature nvenc -- script/render</span></p>
+      <p class="step cmd" data-seq="5" data-d="3200"><span class="ps">gpu-box $</span> <span class="t">takt machine set gpu-box --interactive on</span></p>
+      <p class="step dim flip" data-f="int" data-seq="6" data-d="300">takt: Interactive on for gpu-box: someone is using this machine; Takt keeps 2 cores (1 on 4 or fewer) and 4 GB free and runs jobs at the lowest priority, the running ones too</p>
     </div>
     <div class="tk-lanes">
-      <div class="tk-dash-sum"><span><b data-running>1</b> running · <b data-queued>0</b> queued</span><span>wait p50 <b>1s</b></span></div>
+      <div class="tk-dash-sum"><span><b data-running>1</b> running · <b data-queued>0</b> queued</span><span>wait p50 <b>41s</b></span></div>
+      <p class="tk-q p1 step until" data-u="wake" data-seq="2" data-d="300"><span class="pr">P1</span>video: render <em>waking gpu-box</em></p>
       <div class="tk-lane">
-        <div class="tk-lh"><i class="dot"></i><b>build-box</b><span>Linux</span><span class="tag on">Auto-sleep</span></div>
-        <div class="tk-al">CPU<span class="strip"><i class="p1 step until" data-u="dd" data-seq="2" data-d="150" style="--w:33%"></i></span><em>4 / 12</em></div>
-        <p class="job p1 step until" data-u="dd" data-seq="2" data-d="0"><span class="pr">P1</span>api: tests<em>4 cores 2G</em></p>
-        <p class="tk-chip ok step" data-seq="6" data-d="0">api: tests done · 2 agents</p>
-      </div>
-      <div class="tk-lane">
-        <div class="tk-lh"><i class="dot"></i><b>vps-1</b><span>Linux · rented</span></div>
-        <div class="tk-al">CPU<span class="strip"></span><em>0 / 8</em></div>
+        <div class="tk-lh"><i class="dot asleep until" data-u="wake"></i><i class="dot step flip" data-f="wake" data-seq="3" data-d="2400"></i><b>gpu-box</b><span>Linux</span><span class="tag quiet until" data-u="wake">asleep since 03:12</span><span class="tag until" data-u="wake">Wake</span><span class="tag on">Auto-sleep</span><span class="tag step until" data-u="int" data-seq="3" data-d="0">Interactive</span><span class="tag on step" data-seq="6" data-d="0">Interactive</span><span class="tag">⋯</span></div>
+        <div class="lane-stats step" data-seq="3" data-d="0" data-warm="0" data-machine='{"name":"gpu-box","os":"linux","cores":16,"mem_total_mb":32768,"free_disk_gb":412,"gpus":[{"vendor":"nvidia","model":"GeForce RTX 3080","mem_mb":10240,"caps":["cuda","nvenc","vulkan","opengl"],"util_known":true}],"base":{"cpu":2,"mem":2600,"gpu":0,"vram":0,"dr":50000,"dw":80000,"rx":8000,"tx":4000}}'></div>
+        <div class="tk-al step" data-seq="4" data-d="300">CPU<span class="strip"><i class="p1" style="--w:50%"></i><i class="keep step" data-seq="6" data-d="300" style="--w:12.5%"></i></span><em><span class="until" data-u="int">8 / 16</span><span class="step" data-seq="6" data-d="0">8 / 14</span></em></div>
+        <div class="tk-al step" data-seq="4" data-d="0">MEM<span class="strip"><i class="p1" style="--w:38%"></i><i class="keep step" data-seq="6" data-d="0" style="--w:12.5%"></i></span><em><span class="until" data-u="int">12G / 32G</span><span class="step" data-seq="6" data-d="0">12G / 28G</span></em></div>
+        <p class="job p1 step" data-seq="4" data-d="0" data-load='{"cpu":48,"mem":12288,"gpu":86,"vram":7400,"dr":40000000,"dw":25000000,"rx":300000,"tx":100000}'><span class="pr">P1</span>video: render<em>8 cores 12G</em></p>
+        <p class="tk-note step" data-seq="6" data-d="0">jobs here run at the lowest CPU and IO priority</p>
       </div>
     </div>
-    <figcaption>Two agents ask for the same tests on the same snapshot. The second attaches to the first run, and both get its result.</figcaption>
+    <figcaption>The only machine with the right GPU is asleep: Takt wakes it with Wake-on-LAN and starts the job there. Then someone sits down at it, and Takt keeps cores and memory free for them.</figcaption>
   </figure>
-  <h2>Deduplicates identical runs</h2>
-  <p>Each job ships the agent's working tree as a git snapshot, uncommitted changes included, so it tests exactly what the agent just wrote, and never touches your branches. Two agents asking for the same command on the same snapshot, with the same features, environment and setup, share one run: the second attaches to the first while it's queued or running, and <code>takt status</code> counts a dedupe hit. <code>--no-cache</code> runs afresh.</p>
-</section>
-
-<section data-scene="failfast">
-  <figure class="tk-scene" data-title="fail fast, drop stale runs">
-    <div class="tk-term">
-      <p class="step cmd" data-seq="1" data-d="200"><span class="ps">agent $</span> <span class="t">takt run --detach --group pr-88 --name "api: tests" -- go test ./...</span></p>
-      <p class="step dim" data-seq="2" data-d="150">20261201-151002-4a0e7c19 queued</p>
-      <p class="step cmd" data-seq="4" data-d="300"><span class="ps">agent $</span> <span class="t">takt run --detach --group pr-88 --name "api: lint" -- golangci-lint run</span></p>
-      <p class="step dim" data-seq="5" data-d="150">20261201-151004-9d3b12e6 queued</p>
-      <p class="step warn flip" data-f="ff" data-seq="7" data-d="1800">takt: 20261201-151004-9d3b12e6 failed (exit 1; used 0.4G of 2G reserved, 1.8 of 2 cores, 9s, [checkout 0.5s, run 8s] on vps-1)</p>
-      <p class="step cmd" data-seq="9" data-d="1200"><span class="ps">agent $</span> <span class="t">takt run --detach --supersede pr-88-e2e --name "web: e2e" -- npm run e2e</span></p>
-      <p class="step cmd" data-seq="11" data-d="900"><span class="ps">agent $</span> <span class="t">takt run --detach --supersede pr-88-e2e --name "web: e2e" -- npm run e2e</span></p>
-    </div>
-    <div class="tk-lanes">
-      <div class="tk-dash-sum"><span><b data-running>0</b> running · <b data-queued>0</b> queued</span><span>wait p50 <b>1s</b></span></div>
-      <div class="tk-lane">
-        <div class="tk-lh"><i class="dot"></i><b>build-box</b><span>Linux</span></div>
-        <p class="job p1 step until" data-u="ff" data-seq="3" data-d="0"><span class="pr">P1</span>api: tests<em>6 cores 6G</em></p>
-        <p class="tk-chip cancel step" data-seq="8" data-d="0">api: tests cancelled · fail-fast: sibling 20261201-151004-9d3b12e6 failed</p>
-        <p class="job p1 step until" data-u="sup" data-seq="10" data-d="0"><span class="pr">P1</span>web: e2e<em>4 cores 4G</em></p>
-        <p class="tk-chip cancel step flip" data-f="sup" data-seq="12" data-d="300">web: e2e cancelled · superseded by 20261201-151101-e07f3a58</p>
-        <p class="job p1 step" data-seq="12" data-d="0"><span class="pr">P1</span>web: e2e<em>4 cores 4G · newer</em></p>
-      </div>
-      <div class="tk-lane">
-        <div class="tk-lh"><i class="dot"></i><b>vps-1</b><span>Linux · rented</span></div>
-        <p class="job p1 step until" data-u="ff" data-seq="6" data-d="0"><span class="pr">P1</span>api: lint<em>2 cores 2G</em></p>
-        <p class="tk-chip fail step" data-seq="7" data-d="0">api: lint failed (exit 1)</p>
-      </div>
-    </div>
-    <figcaption>The lint fails on one machine, so the tests in its group stop on the other. A newer e2e run cancels the one it replaces.</figcaption>
-  </figure>
-  <h2>Fail fast, and drop stale runs</h2>
-  <p>Split a suite across machines with <code>--group</code>: when one part fails, Takt cancels the rest on every machine, instead of letting them burn an hour to tell you what you already know. Give runs a <code>--supersede</code> key, and a newer run cancels the older one, queued or running. <code>takt status</code> counts the machine-hours each kind of waste cost.</p>
-</section>
-
-<section data-scene="secrets">
-  <figure class="tk-scene" data-title="secrets only the job can read">
-    <div class="tk-term">
-      <p class="step cmd" data-seq="1" data-d="200"><span class="ps">$</span> <span class="t">grep -A1 secrets: takt.yml</span></p>
-      <p class="step dim" data-seq="2" data-d="150">secrets:</p>
-      <p class="step dim" data-seq="2" data-d="0">  STRIPE_KEY: $(pass show stripe/test)</p>
-      <p class="step cmd" data-seq="3" data-d="500"><span class="ps">$</span> <span class="t">takt run --name "billing: tests" -- bin/rails test test/billing</span></p>
-      <p class="step dim" data-seq="5" data-d="1400">Charging with key [REDACTED]</p>
-      <p class="step dim" data-seq="5" data-d="300">212 runs, 640 assertions, 0 failures, 0 errors, 0 skips</p>
-      <p class="step res flip" data-f="sx" data-seq="6" data-d="300">takt: 20261201-151530-0c8e2f71 done (exit 0; used 2.1G of 4G asked, 3.0 of 4 cores, 41s, [checkout 0.7s, run 40s] on build-box)</p>
-    </div>
-    <div class="tk-lanes">
-      <div class="tk-dash-sum"><span><b data-running>0</b> running · <b data-queued>0</b> queued</span><span>wait p50 <b>1s</b></span></div>
-      <div class="tk-lane">
-        <div class="tk-lh"><i class="dot"></i><b>build-box</b><span>Linux</span></div>
-        <div class="tk-al">CPU<span class="strip"><i class="p1 step until" data-u="sx" data-seq="4" data-d="300" style="--w:33%"></i></span><em>4 / 12</em></div>
-        <p class="job p1 step until" data-u="sx" data-seq="4" data-d="0"><span class="pr">P1</span>billing: tests<em>4 cores 4G</em></p>
-        <p class="tk-chip ok step" data-seq="6" data-d="0">billing: tests done</p>
-      </div>
-    </div>
-    <figcaption>The key is read on your machine, sealed to build-box's key, opened there in memory for this one job, and masked in its log.</figcaption>
-  </figure>
-  <h2>Secrets go only to the machine that runs the job</h2>
-  <p>Name a project's secrets in <code>takt.yml</code>: an environment variable, a file, or a command such as <code>$(pass show …)</code>. Takt reads them on your machine and seals them to the one worker that runs the job, in a NaCl sealed box. The coordinator relays ciphertext it can't open and deletes it when the job ends. The worker hands the values to the job's environment, never to disk, and masks them in its log.</p>
-</section>
-
-<section data-scene="sched">
-  <figure class="tk-scene" data-title="priority at work">
-    <div class="tk-term">
-      <p class="step cmd" data-seq="1" data-d="200"><span class="ps">agent 2 $</span> <span class="t">takt run --name "web: e2e" -- npm run e2e</span></p>
-      <p class="step cmd" data-seq="3" data-d="200"><span class="ps">agent 3 $</span> <span class="t">takt run --name "web: bench" --priority P2 -- npm run bench</span></p>
-      <p class="step cmd" data-seq="5" data-d="400"><span class="ps">release $</span> <span class="t">takt run --name "release: checks" --priority P0 -- bin/release-check</span></p>
-      <p class="step res flip" data-f="bb" data-seq="7" data-d="2000"><span class="ps">agent 1 $</span> takt: 20261201-150002-6a1e93d0 done (exit 0; used 3.8G of 6G asked, 5.1 of 6 cores, 2m03s, [checkout 0.9s, run 2m02s] on build-box)</p>
-    </div>
-    <div class="tk-lanes">
-      <div class="tk-dash-sum"><span><b data-running>3</b> running · <b data-queued>2</b> queued</span><span>wait p50 <b>41s</b></span></div>
-      <div class="tk-lane">
-        <div class="tk-lh"><i class="dot"></i><b>build-box</b><span>Linux</span></div>
-        <div class="tk-al">CPU<span class="strip"><i class="p1 until" data-u="bb" style="--w:50%"></i><i class="p0 step" data-seq="8" data-d="500" style="--w:50%"></i><i class="p3" style="--w:50%"></i></span><em>12 / 12</em></div>
-        <p class="job p1 until" data-u="bb"><span class="pr">P1</span>api: tests<em>6 cores 6G</em></p>
-        <p class="job p0 step flip" data-f="p0" data-seq="8" data-d="0"><span class="pr">P0</span>release: checks<em>6 cores 4G</em></p>
-        <p class="job p3"><span class="pr">P3</span>docs: rebuild site<em>6 cores 2G</em></p>
-      </div>
-      <div class="tk-lane">
-        <div class="tk-lh"><i class="dot"></i><b>vps-1</b><span>Linux · rented</span></div>
-        <div class="tk-al">CPU<span class="strip"><i class="p1" style="--w:100%"></i></span><em>8 / 8</em></div>
-        <p class="job p1"><span class="pr">P1</span>lint<em>8 cores 3G</em></p>
-      </div>
-      <div class="tk-qhead">Queue</div>
-      <p class="tk-q p0 step until" data-u="p0" data-seq="6" data-d="200"><span class="pr">P0</span>release: checks <em>build-box full · vps-1 full</em></p>
-      <p class="tk-q p1 step" data-seq="2" data-d="200"><span class="pr">P1</span>web: e2e <em>build-box full · vps-1 full</em></p>
-      <p class="tk-q p2 step" data-seq="4" data-d="200"><span class="pr">P2</span>web: bench <em>build-box full · vps-1 full</em></p>
-    </div>
-    <figcaption>The queue runs by priority, then age. A P0 release check queues ahead of older P1 and P2 jobs and takes the first room that frees. Running jobs, even the P3 one, are never preempted. A P2 or P3 job that waits 30 minutes queues one class higher; P1 never becomes P0.</figcaption>
-  </figure>
-  <h2>Filter-and-score scheduling</h2>
-  <p>One coordinator keeps a central queue, ordered by priority class (<code>P0</code> to <code>P3</code>, with waiting <code>P2</code> and <code>P3</code> jobs aged one class up after 30 minutes) and then age, with late binding and no head-of-line blocking. Each pass does feasibility filtering on constraints and live capacity, then spread scoring on what each machine has left, with image locality as a tie-break. Memory is a hard limit and never overcommitted; CPU is a weight, overcommitted up to 2x while measured use stays under 85%. Requests come from learned estimates, sleeping machines count as capacity through wake-on-demand, and lost or capped jobs are rescheduled.</p>
-  <p><a href="{{ '/scheduling/' | relative_url }}">The whole algorithm, with the numbers</a>, and <a href="{{ '/faq/' | relative_url }}">how it compares to Nomad and Kubernetes</a>.</p>
+  <h2>Machines sleep, and wake for work</h2>
+  <p>With auto-sleep on, an idle machine sleeps after 30 minutes. When work needs it, Takt wakes it with Wake-on-LAN and starts the job there.</p>
+  <p>Sit down at a machine and turn on Interactive mode. Takt keeps 2 cores and 4 GB free for you and runs its jobs at the lowest priority. Play a game while the rest of the fleet keeps building.</p>
 </section>
 
 
 </div>
 </div>
+<section class="tk-more">
+  <h2>Also built in</h2>
+  <dl>
+    <div><dt><a href="{{ '/scheduling/#learned-sizing' | relative_url }}">Learns job sizes</a></dt><dd>Agents ask for 16 GB and use 3. Takt books 3.5.</dd></div>
+    <div><dt><a href="{{ '/agents/#what-an-agent-gets' | relative_url }}">Shares identical runs</a></dt><dd>Two agents, same tests, same code: one run.</dd></div>
+    <div><dt><a href="{{ '/agents/#what-an-agent-gets' | relative_url }}">Fails fast</a></dt><dd>One part of a suite fails, and the rest stop.</dd></div>
+    <div><dt><a href="{{ '/secrets/' | relative_url }}">Keeps secrets sealed</a></dt><dd>Only the machine running the job can read them.</dd></div>
+    <div><dt><a href="{{ '/scheduling/' | relative_url }}">A queue you can read</a></dt><dd>Most urgent first, then oldest. A running job is never stopped.</dd></div>
+    <div><dt><a href="{{ '/scheduling/#rescheduling' | relative_url }}">Retries what isn't your fault</a></dt><dd>A job lost with its machine runs again elsewhere.</dd></div>
+  </dl>
+</section>
 <section class="tk-didnt">
   <h2>Look at all the things we're not doing</h2>
   <p class="tk-didnt-lede">Every one of these is a thing you'd have to run, learn or pay for. We skipped them.</p>

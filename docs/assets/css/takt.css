@@ -1,5 +1,5 @@
-/* Takt docs, in the dashboard's type and colours: Space Grotesk for the name
-   and headings, Inter for text, JetBrains Mono for code and numbers.
+/* Takt docs, in the dashboard's colours: Inter for text and headings,
+   JetBrains Mono for code and numbers, Space Grotesk only for the wordmark.
    Home page styles are under .tk. */
 
 @font-face { font-family: "Inter"; src: url("../fonts/inter-latin.woff2") format("woff2"); font-weight: 400 700; font-display: swap; }
@@ -24,7 +24,8 @@
   --tk-p2: #0d9488;
   --tk-p3: #a3a8b1;
   --tk-on: #ffffff;
-  --tk-display: "Space Grotesk", "Inter", sans-serif;
+  --tk-wordmark: "Space Grotesk", "Inter", sans-serif;
+  --tk-display: "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
   --tk-sans: "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
   --tk-mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
 
@@ -163,6 +164,7 @@
 }
 .tk-copy:hover { border-color: var(--tk-muted); }
 .tk-after { margin: 16px auto 0; font-size: 15px; color: var(--tk-muted); }
+.tk-post { margin: 10px auto 0; font-size: 15px; }
 
 /* The story: a pinned panel on the left, prose on the right. */
 .tk-story { margin-top: 96px; }
@@ -211,7 +213,7 @@
   padding: 12px 14px;
   border-bottom: 1px solid var(--tk-line);
 }
-.tk-brand { display: inline-flex; align-items: center; gap: 7px; font: 700 15px/1 var(--tk-display); letter-spacing: -0.02em; }
+.tk-brand { display: inline-flex; align-items: center; gap: 7px; font: 700 15px/1 var(--tk-wordmark); letter-spacing: -0.02em; }
 .tk-brand img { width: 18px; height: 18px; }
 .tk-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 12px/1 var(--tk-mono); color: var(--tk-muted); }
 .tk-live {
@@ -361,6 +363,15 @@
 
 
 .tk-chip.cancel { background: color-mix(in srgb, var(--tk-amber) 14%, transparent); color: var(--tk-amber); }
+
+/* Also built in: one line each, after the story. */
+.tk-more { max-width: 960px; margin: 48px auto 0; padding-top: 48px; border-top: 1px solid var(--tk-line); }
+.tk-more h2 { margin: 0 0 24px; font: 700 clamp(28px, 3.3vw, 38px)/1.1 var(--tk-display); letter-spacing: -0.025em; border: 0; padding: 0; }
+.tk-more dl { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px 40px; margin: 0; }
+.tk-more dt { font: 600 16px/1.3 var(--tk-display); }
+.tk-more dd { margin: 4px 0 0; color: var(--tk-soft); font-size: 15.5px; }
+@media (max-width: 900px) { .tk-more dl { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 560px) { .tk-more dl { grid-template-columns: minmax(0, 1fr); } }
 
 /* What we didn't build: a short list after the story. */
 .tk-didnt { max-width: 960px; margin: 48px auto 0; padding-top: 48px; border-top: 1px solid var(--tk-line); }

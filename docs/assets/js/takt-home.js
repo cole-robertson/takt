@@ -1,5 +1,7 @@
 // Takt home page: install tabs, and the scenes that replay what Takt prints.
-// Without JavaScript, or with reduced motion, every scene shows its last frame.
+// A scene plays once, when it comes into view; seen again, it shows its last
+// frame. Without JavaScript, or with reduced motion, every scene shows its
+// last frame.
 (function () {
   var root = document.querySelector('.tk');
   if (!root) return;
@@ -18,8 +20,8 @@
       var code = install.querySelector('[data-pane]:not([hidden])').textContent;
       if (!navigator.clipboard) return;
       navigator.clipboard.writeText(code).then(function () {
-        copy.textContent = '[ Copied ]';
-        setTimeout(function () { copy.textContent = '[ Copy ]'; }, 1500);
+        copy.textContent = 'Copied';
+        setTimeout(function () { copy.textContent = 'Copy'; }, 1500);
       });
     });
   }
@@ -66,8 +68,24 @@
     fig.querySelectorAll('[data-queued]').forEach(function (el) { el.textContent = shown('.tk-q'); });
   }
 
+  // The last frame at once: every step shown, every command typed.
+  function finish(fig) {
+    run++;
+    reset(fig);
+    ordered(fig).forEach(function (el) {
+      el.classList.add('on');
+      var t = el.classList.contains('cmd') && el.querySelector('.t');
+      if (t) t.textContent = t.dataset.text;
+    });
+    count(fig);
+    fig.querySelectorAll('.tk-term').forEach(function (term) { term.scrollTop = term.scrollHeight; });
+  }
+
   var run = 0;
+  var played = [];
   function play(fig) {
+    if (played.indexOf(fig) >= 0) return finish(fig);
+    played.push(fig);
     var token = ++run;
     reset(fig);
     var steps = ordered(fig);
@@ -75,10 +93,7 @@
     var i = 0;
     function next() {
       if (token !== run) return;
-      if (i >= steps.length) {
-        setTimeout(function () { if (token === run) play(fig); }, 7000);
-        return;
-      }
+      if (i >= steps.length) return;
       var el = steps[i++];
       setTimeout(function () {
         if (token !== run) return;
@@ -117,14 +132,25 @@
   });
 
   var current = null;
+  var panelSeen = false;
   function show(fig) {
     if (fig === current || root.hasAttribute('data-still')) return;
     if (current) current.classList.remove('active');
     current = fig;
     fig.classList.add('active');
     fit();
+    // Desktop: wait until the pinned panel is on screen.
+    if (wide.matches && !panelSeen) { reset(fig); count(fig); return; }
     play(fig);
   }
+
+  new IntersectionObserver(function (entries) {
+    entries.forEach(function (e) {
+      if (!e.isIntersecting || panelSeen) return;
+      panelSeen = true;
+      if (wide.matches && current) play(current);
+    });
+  }, { threshold: 0.4 }).observe(panel);
 
   // Desktop: scale the pinned panel down when its scene is taller than the
   // room under the nav, so every scene shows whole on a short screen.
