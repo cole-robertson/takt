@@ -60,7 +60,18 @@ func PreTool(r io.Reader, w io.Writer, getenv func(string) string) {
 	if command == "" {
 		return
 	}
-	project, local := projectAt(in.Cwd)
+	// Heavy at all? Then whose: cd ~/Code/other && go test is the other
+	// project's job, named after it, and its takt.yml local: decides what
+	// stays here.
+	heavy := CheckIn(command, nil, in.Cwd)
+	if heavy == nil {
+		return
+	}
+	dir := in.Cwd
+	if heavy.At != "" && inRepository(heavy.At) {
+		dir = heavy.At
+	}
+	project, local := projectAt(dir)
 	f := CheckIn(command, local, in.Cwd)
 	if f == nil {
 		return
@@ -109,6 +120,12 @@ func projectAt(dir string) (string, []string) {
 		return name, nil
 	}
 	return name, cfg.Local
+}
+
+// inRepository says whether dir is in a git repository.
+func inRepository(dir string) bool {
+	_, root, _ := config.FindAndLoad(dir)
+	return root != ""
 }
 
 // Reason is what the agent reads: why the command didn't run, and the

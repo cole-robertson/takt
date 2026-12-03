@@ -32,8 +32,9 @@ func (k *checker) note(c command) {
 		if len(w) > 1 {
 			target = w[1]
 		}
+		k.cdAt = ""
 		if d := k.resolve(target); filepath.IsAbs(d) {
-			k.dir = d
+			k.dir, k.cdAt = d, d
 		}
 		if len(c.words) > 1 {
 			k.cdTyped = c.src[c.words[1].start:c.words[1].end]

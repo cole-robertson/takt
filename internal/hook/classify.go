@@ -20,6 +20,9 @@ type Finding struct {
 	Exported []string
 	// Dir is where the line cd'd before it, as typed: the job's --cwd.
 	Dir string
+	// At is that directory resolved, "" when Takt couldn't follow the cd:
+	// the job's project is the repository there.
+	At string
 }
 
 // Check returns the first command in src that starts heavy work, or nil.
@@ -44,6 +47,7 @@ type checker struct {
 	vars     map[string]string // NAME=value set earlier in the line
 	written  map[string]string // files written from a heredoc earlier in the line
 	cdTyped  string            // the last cd's directory as typed
+	cdAt     string            // and resolved, "" when it couldn't be
 	exported []string          // the names the line set, in order
 }
 
@@ -57,7 +61,7 @@ func (k *checker) check(src string, over string, depth int) *Finding {
 		}
 		if f := k.checkCommand(c, over, depth); f != nil {
 			if f.Over == "" && f.Dir == "" && f.Exported == nil {
-				f.Dir = k.cdTyped
+				f.Dir, f.At = k.cdTyped, k.cdAt
 				f.Exported = append([]string(nil), k.exported...)
 			}
 			return f
