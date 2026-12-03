@@ -304,7 +304,42 @@ func TestAMachineThatNeverJoinedSaysSo(t *testing.T) {
 	// The coordinator's own machine keeps its socket.
 	_ = os.MkdirAll(DefaultStateDir(), 0o700)
 	_ = os.WriteFile(filepath.Join(DefaultStateDir(), "takt.db"), nil, 0o600)
+	_ = os.MkdirAll(filepath.Dir(SocketPath(DefaultStateDir())), 0o700)
+	_ = os.WriteFile(SocketPath(DefaultStateDir()), nil, 0o600)
 	if NewClient("").Remote() {
 		t.Fatal("the coordinator's machine went over HTTPS")
+	}
+}
+
+// A machine that once ran a fleet of its own keeps that fleet's database
+// after joining another machine's: with no coordinator socket there, its
+// CLI reaches the fleet it joined, instead of failing on the missing socket
+// and running jobs outside the fleet.
+func TestAStaleCoordinatorDatabaseDoesNotHideTheFleet(t *testing.T) {
+	home := t.TempDir()
+	setHome(t, home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Setenv("XDG_STATE_HOME", "")
+	t.Setenv("TAKT_STATE_DIR", "")
+	_ = os.MkdirAll(DefaultStateDir(), 0o700)
+	_ = os.WriteFile(filepath.Join(DefaultStateDir(), "takt.db"), nil, 0o600)
+	config, _ := os.UserConfigDir()
+	_ = os.MkdirAll(filepath.Join(config, "takt"), 0o700)
+	join := func(url string) {
+		_ = os.WriteFile(filepath.Join(config, "takt", "worker.json"), []byte(`{"url":"`+url+`","token":"tkj_x","pin":"sha256//x","name":"box"}`), 0o600)
+	}
+	join("https://workstation.local:7743")
+	if !NewClient("").Remote() {
+		t.Fatal("a joined machine with an old coordinator database dialed the missing socket")
+	}
+	join("https://127.0.0.1:7743") // the coordinator's own worker
+	if NewClient("").Remote() {
+		t.Fatal("the coordinator's machine went over HTTPS while its coordinator is down")
+	}
+	join("https://workstation.local:7743")
+	_ = os.MkdirAll(filepath.Dir(SocketPath(DefaultStateDir())), 0o700)
+	_ = os.WriteFile(SocketPath(DefaultStateDir()), nil, 0o600) // a coordinator runs here
+	if NewClient("").Remote() {
+		t.Fatal("a machine with a coordinator socket went over HTTPS")
 	}
 }

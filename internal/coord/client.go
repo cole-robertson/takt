@@ -77,7 +77,7 @@ func (c *Client) noteVersion(v string) string {
 // token) reaches the coordinator over HTTPS; without one, every call says
 // the machine isn't joined.
 func NewClient(stateDir string) *Client {
-	if stateDir == "" && !IsCoordinatorMachine(DefaultStateDir()) {
+	if stateDir == "" && !IsCoordinatorMachine(DefaultStateDir()) || stateDir == "" && staleCoordinatorState(DefaultStateDir()) {
 		cfg, ok, err := worker.JoinedConfig()
 		if err != nil {
 			return &Client{err: fmt.Errorf("%w (%v)", ErrNotJoined, err)}
@@ -117,6 +117,32 @@ func IsCoordinatorMachine(stateDir string) bool {
 		}
 	}
 	return false
+}
+
+// staleCoordinatorState says this machine holds a coordinator's database
+// but no coordinator's socket, and has joined another coordinator: what a
+// machine that once ran a fleet of its own looks like after joining one.
+// Its CLI reaches the fleet it joined, never the socket that isn't there
+// (which would fail, and then run jobs here, outside the fleet).
+func staleCoordinatorState(stateDir string) bool {
+	if _, err := os.Stat(SocketPath(stateDir)); err == nil {
+		return false
+	}
+	if _, err := os.Stat(filepath.Join(stateDir, "takt.db")); err != nil {
+		return false
+	}
+	cfg, ok, err := worker.JoinedConfig()
+	if !ok || err != nil {
+		return false
+	}
+	// The coordinator's own worker joins it at a loopback address: there
+	// the database is the live coordinator's, down or not.
+	u, err := url.Parse(cfg.URL)
+	if err != nil {
+		return false
+	}
+	ip := net.ParseIP(u.Hostname())
+	return u.Hostname() != "localhost" && (ip == nil || !ip.IsLoopback())
 }
 
 // NewRemoteClient reaches the coordinator over HTTPS with a joined
