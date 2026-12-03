@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-func itoa(n int64) string   { return strconv.FormatInt(n, 10) }
+func itoa64(n int64) string { return strconv.FormatInt(n, 10) }
 func ftoa(f float64) string { return strconv.FormatFloat(f, 'f', 2, 64) }
 
 // writeSession gives an agent session scope its memory files: used and its
@@ -30,7 +30,7 @@ func writeSession(t *testing.T, dir string, usedGiB, highGiB, some, full float64
 	}
 }
 
-func formatBytes(gib float64) string { return itoa(int64(gib*(1<<30))) + "\n" }
+func formatBytes(gib float64) string { return itoa64(int64(gib*(1<<30))) + "\n" }
 
 // The incident: one Claude Code session sat at its 12G MemoryHigh, 98%
 // stalled, and the machine read "pressure 98.2%" while 29G was free. That
