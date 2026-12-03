@@ -71,7 +71,7 @@ sudo apt install -y systemd-oomd   # optional: Ubuntu Server doesn't run it
 
 ## What Takt keeps on a machine
 
-Everything can be rebuilt, and Takt removes it again: job checkouts a day after the job, old images after 7 days unused, project caches after 14, VM images a machine no longer needs after 30. It keeps at least 15% of each disk free and never touches Docker images or volumes that aren't its own. `TAKT_CACHE_DIR` moves the cache to a bigger disk. The coordinator's registry keeps each project's newest three images, plus every image a queued or running job needs and any pushed in the last 30 minutes.
+Everything can be rebuilt, and Takt removes it again: job checkouts a day after the job, old images after 7 days unused, project caches and repository mirrors after 14, VM images a machine no longer needs after 30. It keeps at least 15% of each disk free and never touches Docker images or volumes that aren't its own. `TAKT_CACHE_DIR` moves the cache to a bigger disk. The coordinator's registry keeps each project's newest three images, plus every image a queued or running job needs and any pushed in the last 30 minutes. Its copy of each repository's snapshots goes after 14 days with no job.
 
 ## Remove a machine
 

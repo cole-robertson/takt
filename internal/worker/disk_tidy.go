@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"takt.now/takt/internal/filelock"
+	"takt.now/takt/internal/gitship"
 	"takt.now/takt/internal/paths"
 )
 
@@ -121,6 +122,51 @@ func (e *tidyEnv) checkoutItems(context.Context) []tidyItem {
 		for _, dir := range j.dirs {
 			add(dir, "the record of job "+id+" ("+filepath.Base(dir)+")", j.ended, jobRecordMaxAge)
 		}
+	}
+	return out
+}
+
+// mirrorItems: each repository's mirror (mirrors/<repo>.git), the snapshots
+// the coordinator sent, which job checkouts are made from. One that took no
+// snapshot and no checkout for mirrorMaxAge goes, with its folder of
+// checkouts: a repository no longer worked on, or a store of its own that
+// a worktree had before worktrees shared their repository's. Never while
+// a checkout of it is left, nor under pressure before its age (rebuilding
+// one ships the repository's whole history again). A bundle left half
+// received by a worker that stopped goes after a day.
+func (e *tidyEnv) mirrorItems(context.Context) []tidyItem {
+	dir := filepath.Join(e.root, "mirrors")
+	entries, _ := os.ReadDir(dir)
+	var out []tidyItem
+	for _, m := range entries {
+		path := filepath.Join(dir, m.Name())
+		if !m.IsDir() {
+			info, err := m.Info()
+			if err == nil && strings.HasPrefix(m.Name(), "receive-") && strings.HasSuffix(m.Name(), ".bundle") && e.now.Sub(info.ModTime()) > 24*time.Hour {
+				out = append(out, tidyItem{what: "a partly received bundle " + m.Name(), kind: tidyMirrors, disk: e.cacheDisk, used: info.ModTime(), expired: true,
+					remove: func(context.Context) error { return os.Remove(path) }})
+			}
+			continue
+		}
+		id, ok := strings.CutSuffix(m.Name(), ".git")
+		if !ok {
+			continue
+		}
+		checkouts := filepath.Join(e.root, "worktrees", id)
+		if left, _ := os.ReadDir(checkouts); len(left) > 0 {
+			continue
+		}
+		used := gitship.LastUsed(path)
+		if e.now.Sub(used) < mirrorMaxAge {
+			continue
+		}
+		out = append(out, tidyItem{what: "the mirror of " + id, kind: tidyMirrors, disk: e.cacheDisk, used: used, expired: true,
+			remove: func(ctx context.Context) error {
+				unlock := lockFile(path + ".lock")
+				defer unlock()
+				_ = os.Remove(checkouts)
+				return removeCache(ctx, path)
+			}})
 	}
 	return out
 }

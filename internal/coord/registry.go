@@ -82,12 +82,11 @@ func (c *Coordinator) registryAuth(r *http.Request) string {
 	return c.tokens.machineFor(tok)
 }
 
-// CollectRegistryGarbage collects the registry's garbage hourly, as the
-// workers tidy their disks.
+// CollectRegistryGarbage collects the registry's garbage, and removes the
+// repository stores no job used for StoreMaxAge, hourly, as the workers
+// tidy their disks.
 func (c *Coordinator) CollectRegistryGarbage(ctx context.Context) {
-	if c.registry == nil {
-		return
-	}
+	c.logCollectedStores()
 	t := time.NewTicker(worker.DiskTidyEvery)
 	defer t.Stop()
 	for {
@@ -95,7 +94,10 @@ func (c *Coordinator) CollectRegistryGarbage(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			c.registry.GC()
+			if c.registry != nil {
+				c.registry.GC()
+			}
+			c.logCollectedStores()
 		}
 	}
 }

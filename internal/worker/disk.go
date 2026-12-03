@@ -62,6 +62,10 @@ const (
 	// checkoutMaxAge: a job's checkout goes this long after the job ended
 	// (its artifacts went back as it ended).
 	checkoutMaxAge = 24 * time.Hour
+	// mirrorMaxAge: a repository's mirror that took no snapshot and no
+	// checkout this long goes (only by age: rebuilding one ships the
+	// repository's whole history again).
+	mirrorMaxAge = 14 * 24 * time.Hour
 	// jobRecordMaxAge: an attempt's runtime directory (its log and result,
 	// which a coordinator restarted meanwhile reads) goes this long after
 	// the job ended.
@@ -92,9 +96,10 @@ const (
 	tidyCaches       = "project caches"
 	tidyVMImages     = "VM images"
 	tidyCheckouts    = "job checkouts"
+	tidyMirrors      = "repository mirrors"
 )
 
-var tidyKinds = []string{tidyBuildCache, tidyVMBuildCache, tidyCheckouts, tidyImages, tidyOrphans, tidyCaches, tidyVMImages}
+var tidyKinds = []string{tidyBuildCache, tidyVMBuildCache, tidyCheckouts, tidyMirrors, tidyImages, tidyOrphans, tidyCaches, tidyVMImages}
 
 // tidyDisk is one disk Takt writes to: its free space and size, and how
 // much of it Takt's own files take (0 when not measured).

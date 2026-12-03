@@ -124,3 +124,51 @@ func TestJobCheckoutsGoOnceTheJobEndedAndAged(t *testing.T) {
 		t.Error("an empty repository directory stayed")
 	}
 }
+
+// A mirror nothing shipped to or checked out of for two weeks goes, as the
+// stores worktrees had of their own before they shared their repository's
+// do; one in use, or with a checkout left, stays, and so does a younger one
+// under pressure. A bundle left half received goes after a day.
+func TestIdleMirrorsGo(t *testing.T) {
+	root := t.TempDir()
+	now := time.Now()
+	day := 24 * time.Hour
+	mirror := func(id string, age time.Duration) string {
+		dir := filepath.Join(root, "mirrors", id+".git")
+		for _, sub := range []string{"refs/takt", "objects/pack"} {
+			if err := os.MkdirAll(filepath.Join(dir, sub), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		_ = os.WriteFile(filepath.Join(dir, "HEAD"), []byte("ref: refs/heads/main\n"), 0o644)
+		ts := now.Add(-age)
+		for _, p := range []string{dir, filepath.Join(dir, "refs/takt"), filepath.Join(dir, "objects/pack"), filepath.Join(dir, "HEAD")} {
+			_ = os.Chtimes(p, ts, ts)
+		}
+		return dir
+	}
+	idle := mirror("fix-pr-1-0505b4fe", 20*day)
+	used := mirror("app-11111111", 2*day)
+	checkedOut := mirror("lib-22222222", 20*day)
+	_ = os.MkdirAll(filepath.Join(root, "worktrees", "lib-22222222", "20261201-100000-aaaaaaaa"), 0o755)
+	stale := filepath.Join(root, "mirrors", "receive-1.bundle")
+	fresh := filepath.Join(root, "mirrors", "receive-2.bundle")
+	for p, age := range map[string]time.Duration{stale: 2 * day, fresh: time.Hour} {
+		_ = os.WriteFile(p, []byte("# v2 git bundle\n"), 0o644)
+		ts := now.Add(-age)
+		_ = os.Chtimes(p, ts, ts)
+	}
+
+	e := &tidyEnv{now: now, root: root, cacheDisk: fakeDisk(1*gb, 100*gb, 0)} // under pressure
+	runTidy(context.Background(), []tidyStep{{list: e.mirrorItems}}, &bytes.Buffer{})
+	for _, p := range []string{idle, stale} {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Errorf("%s not removed: %v", p, err)
+		}
+	}
+	for _, p := range []string{used, checkedOut, fresh} {
+		if _, err := os.Stat(p); err != nil {
+			t.Errorf("removed %s", p)
+		}
+	}
+}

@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"takt.now/takt/internal/filelock"
 )
@@ -190,6 +191,19 @@ func ReceiveBundle(bareRepo, bundlePath string) error {
 		return err
 	}
 	return runGitEnv(bareRepo, os.Environ(), "fetch", "-q", "--force", bundlePath, "refs/takt/*:refs/takt/*")
+}
+
+// LastUsed is when one of Takt's bare repositories (a coordinator's store,
+// a worker's mirror) last took a snapshot or a checkout: every snapshot
+// adds a ref, and every checkout of a mirror a worktree.
+func LastUsed(bareRepo string) time.Time {
+	var last time.Time
+	for _, p := range []string{"", "refs/takt", "packed-refs", "FETCH_HEAD", "worktrees", "objects/pack"} {
+		if st, err := os.Stat(filepath.Join(bareRepo, p)); err == nil && st.ModTime().After(last) {
+			last = st.ModTime()
+		}
+	}
+	return last
 }
 
 // RefCommit is the commit ref names in one of Takt's own repositories.

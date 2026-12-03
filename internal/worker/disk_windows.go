@@ -27,7 +27,7 @@ func newTidyEnv(_ context.Context, root string, measure bool) *tidyEnv {
 }
 
 func (e *tidyEnv) steps() []tidyStep {
-	return []tidyStep{{"checkouts", e.checkoutItems}, {"caches", e.cacheItems}}
+	return []tidyStep{{"checkouts", e.checkoutItems}, {"mirrors", e.mirrorItems}, {"caches", e.cacheItems}}
 }
 
 // statDisk is the free and total bytes of the disk path is on, and that

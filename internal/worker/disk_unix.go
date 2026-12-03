@@ -371,7 +371,7 @@ func (e *tidyEnv) steps() []tidyStep {
 	if e.docker != nil && e.ownedVM {
 		steps = append(steps, tidyStep{"other images", e.vmOtherImageItems}, tidyStep{"other volumes", e.vmOtherVolumeItems})
 	}
-	steps = append(steps, tidyStep{"checkouts", e.checkoutItems}, tidyStep{"caches", e.cacheItems})
+	steps = append(steps, tidyStep{"checkouts", e.checkoutItems}, tidyStep{"mirrors", e.mirrorItems}, tidyStep{"caches", e.cacheItems})
 	if e.vmImages != nil {
 		steps = append(steps, tidyStep{"VM images", func(ctx context.Context) []tidyItem { return e.vmImages(e, ctx) }})
 	}
