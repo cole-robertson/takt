@@ -154,7 +154,13 @@ func (k *checker) checkCommand(c command, over string, depth int) *Finding {
 				if f := k.check(strings.Join(w[j+1:], " "), hostOf(host), depth+1); f != nil {
 					return f
 				}
-				return k.check(c.raw(j+1), hostOf(host), depth+1)
+				if f := k.check(c.raw(j+1), hostOf(host), depth+1); f != nil {
+					return f
+				}
+				// ssh host bash -s <<'EOF': the remote shell reads the heredoc.
+				if _, ok := shellScript(w, j+2); !shells[progName(w[j+1])] || ok || len(positional(w[j+2:])) > 0 {
+					return nil
+				}
 			}
 			for _, h := range c.heredocs {
 				if f := k.check(h, hostOf(host), depth+1); f != nil {
