@@ -595,6 +595,8 @@ header {
 }
 .jrow-meta {
   flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
@@ -627,6 +629,9 @@ header {
   background: var(--green-soft);
   color: var(--green);
   white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   margin-top: 6px;
   animation: smoothExit 600ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
