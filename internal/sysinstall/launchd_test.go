@@ -22,6 +22,8 @@ func TestDaemonPlist(t *testing.T) {
 		"<key>KeepAlive</key><dict><key>PathState</key><dict><key>/var/db/takt/state/worker.json</key><true/></dict></dict>",
 		"<key>HOME</key><string>/var/db/takt</string>",
 		"<string>/var/db/takt/state/worker.log</string>",
+		"Its log: /var/db/takt/state/worker.log",
+		"More: https://takt.now/how-it-works/ -->",
 	} {
 		if !strings.Contains(w, want) {
 			t.Errorf("the worker's plist lacks %s:\n%s", want, w)

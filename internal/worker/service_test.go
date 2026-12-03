@@ -14,6 +14,8 @@ func TestWorkerUnit(t *testing.T) {
 		"Restart=always",
 		"Environment=PATH=/home/u/.local/bin:/home/u/.local/share/mise/shims:/usr/local/bin:/usr/bin:/bin",
 		"WantedBy=default.target",
+		"Documentation=https://takt.now/how-it-works/",
+		"# Its log: journalctl --user -u takt-worker",
 	} {
 		if !strings.Contains(u, want) {
 			t.Errorf("unit lacks %q:\n%s", want, u)

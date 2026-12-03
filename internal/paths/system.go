@@ -29,6 +29,11 @@ type System struct {
 	Users   []string `json:"users,omitempty"` // the people who use Takt here (--here jobs run as them)
 }
 
+// ServiceDocs is the page Takt's services point to (systemd's
+// Documentation=, the launchd and Windows services' descriptions): what
+// the coordinator and the workers are, and how they fit together.
+const ServiceDocs = "https://takt.now/how-it-works/"
+
 // Program is the takt people run on this install: the link on the PATH
 // (/usr/local/bin/takt), or takt.exe in the programs folder on Windows.
 func (s System) Program() string {

@@ -34,11 +34,28 @@ Environment=PATH=%s:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 // again until it joins.
 const exitRemoved = 78
 
+// unitHeader opens a service unit with what it is and how to look after
+// it, so systemctl cat explains the unit.
+func unitHeader(what, unit string) string {
+	return fmt.Sprintf(`# %[1]s
+# Written by Takt's installer. takt uninstall removes it, and installing
+# Takt again writes it anew, so change a setting in a drop-in, which stays:
+#   sudo systemctl edit %[2]s
+# Its log: journalctl -u %[2]s
+`, what, unit)
+}
+
+// sliceComment says why the services run in takt.slice.
+const sliceComment = `# takt.slice gives Takt half the CPU and IO weight of everything else, so
+# the people using this machine come first.
+`
+
 // WorkerUnit is takt-worker.service.
 func WorkerUnit(sys paths.System, uid int) string {
-	return fmt.Sprintf(`# Written by Takt's installer (takt uninstall removes it).
-[Unit]
+	return unitHeader("Takt's worker: it runs the jobs the coordinator sends this machine.", "takt-worker") + fmt.Sprintf(`[Unit]
 Description=Takt worker: runs the jobs the coordinator sends
+Documentation=%[6]s
+# The account's user manager holds the jobs' own scopes.
 After=network-online.target user@%[2]d.service
 Wants=network-online.target user@%[2]d.service
 
@@ -48,20 +65,22 @@ Group=%[1]s
 %[3]sExecStart=%[4]s worker serve
 Restart=always
 RestartSec=3
+# %[5]d: this machine was removed from its fleet. It stays stopped until it
+# joins again.
 RestartPreventExitStatus=%[5]d
 SuccessExitStatus=%[5]d
-Slice=takt.slice
+%[7]sSlice=takt.slice
 
 [Install]
 WantedBy=multi-user.target
-`, sys.Account, uid, unitEnv(sys, uid), filepath.Join(sys.Bin, "takt"), exitRemoved)
+`, sys.Account, uid, unitEnv(sys, uid), filepath.Join(sys.Bin, "takt"), exitRemoved, paths.ServiceDocs, sliceComment)
 }
 
 // CoordinatorUnit is takt.service.
 func CoordinatorUnit(sys paths.System, uid int) string {
-	return fmt.Sprintf(`# Written by Takt's installer (takt uninstall removes it).
-[Unit]
+	return unitHeader("Takt's coordinator: it holds the fleet's queue and decides where each job runs.", "takt") + fmt.Sprintf(`[Unit]
 Description=Takt coordinator: places the fleet's jobs
+Documentation=%[4]s
 After=network-online.target
 Wants=network-online.target
 
@@ -71,19 +90,23 @@ Group=%[1]s
 %[2]sExecStart=%[3]s serve
 Restart=on-failure
 RestartSec=3
+# 78: another coordinator already runs for this machine's fleet. Its log
+# says which.
 RestartPreventExitStatus=78
-Slice=takt.slice
+%[5]sSlice=takt.slice
 
 [Install]
 WantedBy=multi-user.target
-`, sys.Account, unitEnv(sys, uid), filepath.Join(sys.Bin, "takt"))
+`, sys.Account, unitEnv(sys, uid), filepath.Join(sys.Bin, "takt"), paths.ServiceDocs, sliceComment)
 }
 
 // SystemSlice is the system's takt.slice the services run in: they yield
 // to everything else on the machine for CPU and IO.
-const SystemSlice = `# Written by Takt's installer (takt uninstall removes it).
+const SystemSlice = `# Takt's services run in this slice, at half the CPU and IO weight of
+# everything else. Written by Takt's installer; takt uninstall removes it.
 [Unit]
 Description=Takt's services
+Documentation=` + paths.ServiceDocs + `
 
 [Slice]
 CPUWeight=50

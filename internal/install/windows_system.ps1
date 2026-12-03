@@ -329,8 +329,8 @@ function Install-TaktSystem {
   # keeps the machine out of the fleet for about 2 minutes after each boot.
   $svcExe = Join-Path $L.Bin 'takt-worker.exe'
   $runCoordinator = $Coordinator -or (-not $WorkerOnly -and ($hadCoordinator -or (Test-Path (Join-Path $L.State 'takt.db'))))
-  $want = @(, @('takt-worker', 'worker service', 'Takt worker', 'Runs the jobs the Takt coordinator sends this machine.'))
-  if ($runCoordinator) { $want = @(, @('takt-coordinator', 'worker service coordinator', 'Takt coordinator', "Places the Takt fleet's jobs.")) + $want }
+  $want = @(, @('takt-worker', 'worker service', 'Takt worker', 'Runs the jobs the Takt coordinator sends this machine. Its log: %ProgramData%\takt\state\worker.log. More: https://takt.now/how-it-works/'))
+  if ($runCoordinator) { $want = @(, @('takt-coordinator', 'worker service coordinator', 'Takt coordinator', "Holds the Takt fleet's queue and decides where each job runs. More: https://takt.now/how-it-works/")) + $want }
   foreach ($w in $want) {
     $name = $w[0]; $binPath = "`"$svcExe`" $($w[1])"
     if (Get-Service -Name $name -ErrorAction SilentlyContinue) {

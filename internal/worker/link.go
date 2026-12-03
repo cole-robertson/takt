@@ -196,8 +196,14 @@ func DefaultMachineName() string { return defaultMachineName() }
 // usual places a user's tools live (~/.local/bin, mise's shims), since a
 // user service doesn't read the login shell's.
 func workerUnit(exe, home string) string {
-	return fmt.Sprintf(`[Unit]
+	return fmt.Sprintf(`# Takt's worker: it runs the jobs the coordinator sends this machine.
+# Written when this machine joined a fleet. takt uninstall removes it, and
+# joining again writes it anew, so change a setting in a drop-in, which stays:
+#   systemctl --user edit takt-worker
+# Its log: journalctl --user -u takt-worker
+[Unit]
 Description=Takt worker: runs jobs the coordinator sends
+Documentation=`+paths.ServiceDocs+`
 After=network-online.target
 Wants=network-online.target
 
@@ -253,6 +259,10 @@ func installService() error {
 	case "darwin":
 		plist := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Takt's worker: it runs the jobs the coordinator sends this Mac.
+     Written when this Mac joined a fleet. takt uninstall removes it.
+     Its log: ~/Library/Logs/takt-worker.log
+     More: `+paths.ServiceDocs+` -->
 <plist version="1.0">
 <dict>
   <key>Label</key><string>%s</string>

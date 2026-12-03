@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"strings"
 
+	"takt.now/takt/internal/paths"
 	"takt.now/takt/internal/protect"
 )
 
@@ -76,8 +77,14 @@ func installSystemd(home, binPath string) error {
 		fmt.Println(res.Message)
 	}
 
-	unit := fmt.Sprintf(`[Unit]
+	unit := fmt.Sprintf(`# Takt's coordinator: it holds the fleet's queue and decides where each job runs.
+# Written by takt setup. takt uninstall removes it, and setting Takt up
+# again writes it anew, so change a setting in a drop-in, which stays:
+#   systemctl --user edit takt
+# Its log: journalctl --user -u takt
+[Unit]
 Description=Takt job scheduler coordinator
+Documentation=`+paths.ServiceDocs+`
 
 [Service]
 Type=simple
@@ -115,6 +122,9 @@ func installLaunchd(home, binPath string) error {
 	}
 	plist := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Takt's coordinator: it holds the fleet's queue and decides where each job runs.
+     Written by takt setup. takt uninstall removes it.
+     More: `+paths.ServiceDocs+` -->
 <plist version="1.0">
 <dict>
   <key>Label</key><string>now.takt.coordinator</string>

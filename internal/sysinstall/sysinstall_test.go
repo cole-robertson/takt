@@ -20,12 +20,17 @@ func TestWorkerUnit(t *testing.T) {
 		"Wants=network-online.target user@975.service\n",
 		"RestartPreventExitStatus=78\n",
 		"WantedBy=multi-user.target\n",
+		// It explains itself: systemctl status links the docs, and
+		// systemctl cat says where the log is and how to change it.
+		"Documentation=https://takt.now/how-it-works/\n",
+		"# Its log: journalctl -u takt-worker\n",
+		"sudo systemctl edit takt-worker\n",
 	} {
 		if !strings.Contains(u, want) {
 			t.Errorf("the worker unit lacks %q:\n%s", want, u)
 		}
 	}
-	if c := CoordinatorUnit(paths.SystemLayout("linux"), 975); !strings.Contains(c, "ExecStart=/usr/local/lib/takt/takt serve\n") {
+	if c := CoordinatorUnit(paths.SystemLayout("linux"), 975); !strings.Contains(c, "ExecStart=/usr/local/lib/takt/takt serve\n") || !strings.Contains(c, "Documentation=https://takt.now/how-it-works/\n") || !strings.Contains(c, "journalctl -u takt\n") {
 		t.Errorf("coordinator unit:\n%s", c)
 	}
 }

@@ -39,14 +39,18 @@ func DaemonPlist(sys paths.System, label string, args []string) string {
 	}
 	keepAlive := "<true/>"
 	logName := "coordinator.log"
+	what := "Takt's coordinator: it holds the fleet's queue and decides where each job runs."
 	if label == WorkerLabel {
 		keepAlive = fmt.Sprintf("<dict><key>PathState</key><dict><key>%s</key><true/></dict></dict>", x(filepath.Join(sys.State, "worker.json")))
 		logName = "worker.log"
+		what = "Takt's worker: it runs the jobs the coordinator sends this Mac. launchd keeps it running while this Mac is in a fleet (its worker.json is there)."
 	}
+	logPath := filepath.Join(sys.State, logName)
+	about := fmt.Sprintf("%s\n     Written by Takt's installer. takt uninstall removes it, and installing\n     Takt again writes it anew.\n     Its log: %s\n     More: %s", what, logPath, paths.ServiceDocs)
 	path := strings.Join([]string{filepath.Join(sys.Home, ".local", "bin"), "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"}, ":")
 	return fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<!-- Written by Takt's installer (takt uninstall removes it). -->
+<!-- %[8]s -->
 <plist version="1.0">
 <dict>
   <key>Label</key><string>%[1]s</string>
@@ -64,7 +68,7 @@ func DaemonPlist(sys paths.System, label string, args []string) string {
   <key>StandardErrorPath</key><string>%[7]s</string>
 </dict>
 </plist>
-`, x(label), prog.String(), x(sys.Account), keepAlive, x(sys.Home), x(path), x(filepath.Join(sys.State, logName)))
+`, x(label), prog.String(), x(sys.Account), keepAlive, x(sys.Home), x(path), x(logPath), strings.ReplaceAll(x(about), "--", "- -"))
 }
 
 // freeID is the first id in [lo, hi] that neither users nor groups use.
