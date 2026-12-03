@@ -36,16 +36,26 @@ func logTail(path string, n int64) string {
 // to run it again, as lines for takt run, takt wait and MCP wait.
 func failHints(j model.Job, tail string) []string {
 	var out []string
-	if needsXcode(tail) && !slices.Contains(j.Needs.Features, "xcode") && !slices.Contains(j.Needs.Features, "ios-simulator") {
-		out = append(out, "XCTest comes with Xcode, which a darwin job doesn't have: run it again with --feature xcode")
+	if what := needsXcode(tail); what != "" && !slices.Contains(j.Needs.Features, "xcode") && !slices.Contains(j.Needs.Features, "ios-simulator") {
+		out = append(out, what+" comes with Xcode, which a darwin job doesn't have (only the command line tools): run it again with --feature xcode")
 	}
 	return out
 }
 
-// needsXcode says whether a log shows a build that wanted XCTest (swift
-// test, xcodebuild test) on a Mac with only the command line tools.
-func needsXcode(log string) bool {
-	return strings.Contains(log, "no such module 'XCTest'") ||
-		strings.Contains(log, "'XCTest/XCTest.h' file not found") ||
-		strings.Contains(log, "unable to find utility \"xctest\"")
+// needsXcode says what a log shows a build wanted of Xcode on a Mac with
+// only the command line tools: XCTest (swift test, xcodebuild test) or
+// xcodebuild itself; "" when nothing.
+func needsXcode(log string) string {
+	switch {
+	case strings.Contains(log, "no such module 'XCTest'"),
+		strings.Contains(log, "'XCTest/XCTest.h' file not found"),
+		strings.Contains(log, "unable to find utility \"xctest\""):
+		return "XCTest"
+	case strings.Contains(log, "xcodebuild: command not found"),
+		strings.Contains(log, "tool 'xcodebuild' requires Xcode"),
+		strings.Contains(log, "unable to find utility \"xcodebuild\""),
+		strings.Contains(log, "xcodebuild: not found"):
+		return "xcodebuild"
+	}
+	return ""
 }

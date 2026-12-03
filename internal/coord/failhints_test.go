@@ -24,6 +24,15 @@ func TestFailHintsSayXCTestNeedsXcode(t *testing.T) {
 	if h := failHints(darwin, "error: tests failed\n"); len(h) != 0 {
 		t.Fatalf("another failure: %q", h)
 	}
+	// xcodebuild itself, missing from the command line tools.
+	for _, log := range []string{
+		"bash: xcodebuild: command not found\n",
+		"xcode-select: error: tool 'xcodebuild' requires Xcode, but active developer directory '/Library/Developer/CommandLineTools' is a command line tools instance\n",
+	} {
+		if h := failHints(darwin, log); len(h) != 1 || !strings.HasPrefix(h[0], "xcodebuild comes with Xcode") || !strings.Contains(h[0], "--feature xcode") {
+			t.Fatalf("%q: hints %q", log, h)
+		}
+	}
 }
 
 // The hint reaches the job's result, where takt run, takt wait and MCP
