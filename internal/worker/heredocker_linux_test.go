@@ -67,6 +67,9 @@ func (f *fakeDockerd) got(path string) []map[string]any {
 
 // startTestHereDocker starts a job's endpoint in front of a fake daemon,
 // with takt-containers.slice set up.
+// stoppedSlices are the slices the test's endpoint stopped as it closed.
+var stoppedSlices []string
+
 func startTestHereDocker(t *testing.T, req ExecRequest) (*hereDocker, *fakeDockerd, *[]string) {
 	t.Helper()
 	f := startFakeDockerd(t)
@@ -81,6 +84,10 @@ func startTestHereDocker(t *testing.T, req ExecRequest) (*hereDocker, *fakeDocke
 		return 2
 	}
 	t.Cleanup(func() { hereDockerSock, hereDockerCgroupParent, removeLabelled = oldSock, oldParent, oldRemove })
+	oldStop := stopSlice
+	stoppedSlices = nil
+	stopSlice = func(s string) { stoppedSlices = append(stoppedSlices, s) }
+	t.Cleanup(func() { stopSlice = oldStop })
 	d := startHereDocker(req, "", nil)
 	if d == nil {
 		t.Fatal("no endpoint")
@@ -155,6 +162,10 @@ func TestHereDockerContainsTheJobsContainers(t *testing.T) {
 	d.close()
 	if len(*removed) != 1 || (*removed)[0] != "20261203-110335-c353bbf2-r1" {
 		t.Fatalf("removed %v", *removed)
+	}
+	// Its slice, empty now, goes too, rather than stay active for good.
+	if len(stoppedSlices) != 1 || stoppedSlices[0] != slice {
+		t.Fatalf("stopped slices %v", stoppedSlices)
 	}
 	if _, err := os.Stat(sockDir); !os.IsNotExist(err) {
 		t.Fatalf("socket left behind: %v", err)

@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"os/user"
 	"path/filepath"
 	"regexp"
@@ -251,6 +252,22 @@ func (d *hereDocker) close() {
 		}
 		fmt.Fprintf(d.out, "takt: removed %s this job left behind\n", what)
 	}
+	// Docker makes the job's slice as its first container starts and
+	// never removes it: an empty takt-containers-<attempt>.slice stayed
+	// active for each job, a local fallback's too.
+	if d.slice != "" {
+		stopSlice(d.slice)
+	}
+}
+
+// stopSlice stops a job's empty containers slice in the system manager,
+// which the polkit rule of `takt machine setup-interactive` allows Takt's
+// user (PolkitRule); without it, it fails at once and the slice stays.
+// Tests replace it.
+var stopSlice = func(slice string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	_ = exec.CommandContext(ctx, "systemctl", "--no-ask-password", "stop", slice).Run()
 }
 
 func (d *hereDocker) track(c net.Conn, on bool) {

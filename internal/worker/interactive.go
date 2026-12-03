@@ -72,20 +72,29 @@ IOWeight=` + containersSliceWeight + `
 }
 
 // PolkitRule lets user change takt-containers.slice's properties (its
-// weights, for Interactive mode) without a password: only the set-property verb
-// of systemd's manage-units action, and only on that one unit.
+// weights, for Interactive mode) without a password, and stop the empty
+// slice each --here job's containers ran in (takt-containers-<attempt>.slice,
+// which Docker leaves behind): only the set-property verb of systemd's
+// manage-units action on that one unit, and the stop verb on those.
 func PolkitRule(username string) string {
 	return fmt.Sprintf(`// Written by takt machine setup-interactive: lets %[1]s change the CPU and IO
-// weights of %[2]s (Takt's Interactive mode), and nothing else, without a password.
+// weights of %[2]s (Takt's Interactive mode), and stop the slices in it that
+// a job's containers ran in, and nothing else, without a password.
 polkit.addRule(function(action, subject) {
-    if (action.id == "org.freedesktop.systemd1.manage-units" &&
-        action.lookup("unit") == "%[2]s" &&
-        action.lookup("verb") == "set-property" &&
-        subject.user == "%[1]s") {
-        return polkit.Result.YES;
+    if (action.id == "org.freedesktop.systemd1.manage-units") {
+        var unit = action.lookup("unit"), verb = action.lookup("verb");
+        if (subject.user == "%[1]s" && unit == "%[2]s" && verb == "set-property") {
+            return polkit.Result.YES;
+        }
+        // The people of a system install run jobs without a coordinator
+        // as themselves: their group is the account's.
+        if ((subject.user == "%[1]s" || subject.isInGroup("%[1]s")) &&
+            /^%[3]s-[A-Za-z0-9_.]+\.slice$/.test(unit) && verb == "stop") {
+            return polkit.Result.YES;
+        }
     }
 });
-`, username, ContainersSlice)
+`, username, ContainersSlice, strings.TrimSuffix(ContainersSlice, ".slice"))
 }
 
 // validUser is what a Linux user name may be, so it can sit in the rule's

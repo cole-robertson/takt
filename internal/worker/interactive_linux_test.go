@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -69,8 +70,8 @@ func TestContainersSliceUnitAndPolkitRule(t *testing.T) {
 	rule := PolkitRule("alice")
 	for _, want := range []string{
 		`action.id == "org.freedesktop.systemd1.manage-units"`,
-		`action.lookup("unit") == "takt-containers.slice"`,
-		`action.lookup("verb") == "set-property"`,
+		`subject.user == "alice" && unit == "takt-containers.slice" && verb == "set-property"`,
+		`/^takt-containers-[A-Za-z0-9_.]+\.slice$/.test(unit) && verb == "stop"`,
 		`subject.user == "alice"`,
 		"polkit.Result.YES",
 	} {
@@ -78,8 +79,21 @@ func TestContainersSliceUnitAndPolkitRule(t *testing.T) {
 			t.Fatalf("polkit rule lacks %q:\n%s", want, rule)
 		}
 	}
-	if strings.Count(rule, "polkit.Result.") != 1 {
+	if strings.Count(rule, "polkit.Result.") != strings.Count(rule, "polkit.Result.YES") {
 		t.Fatalf("the rule should only ever allow, never deny or ask:\n%s", rule)
+	}
+	// The stop rule matches a job's slice, never the parent or another unit.
+	re := regexp.MustCompile(`^takt-containers-[A-Za-z0-9_.]+\.slice$`)
+	for unit, want := range map[string]bool{
+		jobContainersSlice("20261203-110335-c353bbf2", 1): true,
+		jobContainersSlice("local-1796294501", 0):         true,
+		"takt-containers.slice":                           false,
+		"takt.slice":                                      false,
+		"takt-containers-x.service":                       false,
+	} {
+		if re.MatchString(unit) != want {
+			t.Errorf("%s: matched %v", unit, !want)
+		}
 	}
 	if got := SetupInteractiveCommand("/opt/takt/bin/takt", "alice"); got != "sudo /opt/takt/bin/takt machine setup-interactive --user alice" {
 		t.Fatalf("setup command %q", got)
