@@ -249,6 +249,27 @@ func TestInstallScriptCutShortRunsNothing(t *testing.T) {
 	}
 }
 
+// install.ps1 downloads without PowerShell's progress bar, which made a
+// 17 MB download take over a minute, and puts it back for the session.
+func TestInstallPS1DownloadsQuietly(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "install.ps1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(data)
+	quiet := strings.Index(s, "$ProgressPreference = 'SilentlyContinue'")
+	restore := strings.Index(s, "finally { $ProgressPreference = $SavedProgress }")
+	for _, dl := range []string{`Invoke-WebRequest -UseBasicParsing -Uri "${BaseUrl}/${Archive}"`, `Invoke-WebRequest -UseBasicParsing -Uri "${BaseUrl}/checksums.txt"`} {
+		i := strings.Index(s, dl)
+		if quiet < 0 || i < quiet || restore < i {
+			t.Errorf("%s isn't between the quiet progress and its restore", dl)
+		}
+	}
+	if strings.Count(s, "Invoke-WebRequest") != 2 {
+		t.Errorf("a download outside the quiet block: %d", strings.Count(s, "Invoke-WebRequest"))
+	}
+}
+
 // install.ps1 checks the same, where PowerShell is there to run it.
 func TestInstallPS1Checksums(t *testing.T) {
 	pwsh, err := exec.LookPath("pwsh")

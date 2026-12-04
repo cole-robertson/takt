@@ -35,12 +35,19 @@ try {
   } else {
     $BaseUrl = if ($env:TAKT_RELEASE_URL) { $env:TAKT_RELEASE_URL } else { "https://github.com/crmne/takt/releases/download/v${Version}" }
     Write-Host "Downloading ${BaseUrl}/${Archive}..."
-    try { Invoke-WebRequest -Uri "${BaseUrl}/${Archive}" -OutFile $ZipPath }
-    catch { throw "takt install: couldn't download ${BaseUrl}/${Archive} ($($_.Exception.GetBaseException().Message)); nothing was installed. Try again in a moment." }
-    # The release's checksums.txt vouches for the download: without it, or
-    # without a matching line in it, nothing is installed.
-    try { Invoke-WebRequest -Uri "${BaseUrl}/checksums.txt" -OutFile $SumsPath }
-    catch { throw "takt install: couldn't download ${BaseUrl}/checksums.txt, so $Archive can't be verified; nothing was installed. Try again in a moment." }
+    # Windows PowerShell's progress bar redraws for every block it reads,
+    # which made a 17 MB download take over a minute. It is put back after,
+    # as this runs in the person's own session (irm ... | iex).
+    $SavedProgress = $ProgressPreference
+    $ProgressPreference = 'SilentlyContinue'
+    try {
+      try { Invoke-WebRequest -UseBasicParsing -Uri "${BaseUrl}/${Archive}" -OutFile $ZipPath }
+      catch { throw "takt install: couldn't download ${BaseUrl}/${Archive} ($($_.Exception.GetBaseException().Message)); nothing was installed. Try again in a moment." }
+      # The release's checksums.txt vouches for the download: without it, or
+      # without a matching line in it, nothing is installed.
+      try { Invoke-WebRequest -UseBasicParsing -Uri "${BaseUrl}/checksums.txt" -OutFile $SumsPath }
+      catch { throw "takt install: couldn't download ${BaseUrl}/checksums.txt, so $Archive can't be verified; nothing was installed. Try again in a moment." }
+    } finally { $ProgressPreference = $SavedProgress }
   }
   if (Test-Path $SumsPath) {
     $Expected = $null
