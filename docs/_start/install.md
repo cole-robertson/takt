@@ -116,6 +116,17 @@ Each line was checked on Arch, Fedora 45, Debian 13 and Ubuntu 26.04. Docker's o
 | Downloads | The worker downloads VM images in the background: the Linux VM (about 3 GB) for container jobs, a macOS VM (about 27 GB) for macOS jobs, then one with Xcode (about 71 GB). Jobs that need one wait until it's in, and `takt status` shows the progress. `takt machine set <name> --macos off` skips the macOS ones. |
 | A Mac that is itself a VM | Every job on a Mac runs in a VM, so a macOS VM whose host gives it no nested virtualization runs only `--here` jobs: Takt checks whether macOS can start VMs there, downloads no images if it can't, and its card says why. A job that only such machines could take is refused when you send it, with the way out (`--here`, or a machine that can run it), instead of waiting. When the Linux VM doesn't start in time, the job's error names its log, `~/Library/Logs/takt-linux-vm.log`. |
 
+## Windows notes
+
+| Situation | What to know |
+| :--- | :--- |
+| What it asks | Before the User Account Control prompt, the installer lists everything its administrator step does: the `takt` account and services, Git for Windows, QEMU, WSL 2 and the Virtual Machine Platform, the wake settings, and a restart of Windows when those need one. The installer looks for a fleet through Windows' own network discovery, so Windows Firewall doesn't ask about `takt.exe`. If it ever does, allow it on private networks only. |
+| Git for Windows | Jobs get their code with it. Setup installs it for the whole machine with `winget install --id Git.Git -e --scope machine --source winget`. When that fails, the summary says Takt isn't ready and gives that command to run in PowerShell as administrator; `takt doctor` and `takt status` give it too. |
+| Restart | WSL 2 and the Windows Hypervisor Platform work after a restart of Windows. The summary says so when one is due; the worker checks again after it. |
+| Firewall | A coordinator on Windows opens TCP 7743, and UDP 5353 so your other machines' installers find it, on private networks only. On a network Windows calls Public, the installer says how to make it private, or to allow the ports there too. |
+| A first job | Takt runs as its own account, which can't act as you in your folders, so `--here` jobs don't run there. `takt run -- echo hello` from your home folder runs in a folder of Takt's own; a project's jobs need a git repository, and an image or `--feature windows`. To run `--here` jobs, install Takt for you alone (`$env:TAKT_USER = '1'` before the installer). |
+| Wake-on-LAN | Where no network adapter can wake the machine (a VM, Wi-Fi only), setup says so, and Takt won't put it to sleep when idle. |
+
 ## Update Takt
 
 Update the coordinator's machine. The workers follow it.

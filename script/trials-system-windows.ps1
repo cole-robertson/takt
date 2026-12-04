@@ -23,8 +23,12 @@ function Step($name, [scriptblock]$block) {
   Write-Host "== $name"
   $sw = [Diagnostics.Stopwatch]::StartNew()
   $global:LASTEXITCODE = 0
-  $out = & $block 2>&1 | ForEach-Object { if ($_ -is [Management.Automation.ErrorRecord]) { $_.Exception.Message } else { $_ } } | Out-String -Width 4096
+  # A step that throws (the installer stops with an error) is a failed
+  # step with what it printed, never the end of the trial.
+  $st = @{ threw = $false }
+  $out = & { try { & $block *>&1 } catch { $_; $st.threw = $true } } | ForEach-Object { if ($_ -is [Management.Automation.ErrorRecord]) { $_.Exception.Message } else { "$_" } } | Out-String -Width 4096
   $rc = $LASTEXITCODE
+  if ($st.threw -and $rc -eq 0) { $rc = 1 }
   $sw.Stop()
   $secs = '{0:N1}' -f $sw.Elapsed.TotalSeconds
   ($out -split "`r?`n") | ForEach-Object { Write-Host "    | $_" }
@@ -185,7 +189,18 @@ Check 'system-job-output' ($Out -match 'system-ok') "the job's output didn't com
 $Out = (& cmd.exe /c "`"$takt`" run --here --name here-job -- echo here-ran 2>&1") -join "`n"
 ($Out -split "`n") | ForEach-Object { Write-Host "    | $_" }
 Check 'here-refused-says-why' ($Out -match "--here jobs don't run" -and $Out -notmatch 'here-ran') '--here ran, or said nothing'
+# The first job the installer suggests, from the home folder: it runs in a
+# folder of Takt's own, as the account can't act as the person in theirs.
+Set-Location $HOME
+Step 'first-try-from-home' { & $takt run --name 'first try' -- echo first-try-ok }
+Check 'first-try-output' ($Out -match 'first-try-ok' -and $Out -match "a folder of Takt's own") "takt run -- echo hello from the home folder didn't run"
 Set-Location $dir
+
+# The coordinator's firewall rules: private and domain networks only.
+foreach ($rule in 'takt-coordinator', 'takt-discovery') {
+  $fw = Get-NetFirewallRule -Name $rule -ErrorAction SilentlyContinue
+  Check "firewall-$rule-private-only" ($fw -and "$($fw.Profile)" -match 'Private' -and "$($fw.Profile)" -notmatch 'Public|Any') "rule ${rule}: $($fw.Profile)"
+}
 
 # 5. The person reaches the coordinator over its socket.
 $r = RunAs 'person-status' "`$env:Path = '$env:ProgramData\takt\bin;' + `$env:Path; Get-ChildItem env: | Where-Object { `$_.Name -like 'TAKT_*' } | ForEach-Object { Remove-Item `"env:`$(`$_.Name)`" }; takt status; Write-Host `"PERSON|status|`$LASTEXITCODE`"; takt machines" 120
@@ -227,6 +242,7 @@ if (Get-LocalUser -Name $account -ErrorAction SilentlyContinue) { $left += "acco
 if (Test-Path "$env:ProgramData\takt") { $left += "$env:ProgramData\takt" }
 $mp = [string](Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment').Path
 if ($mp -match 'ProgramData\\takt') { $left += 'machine PATH' }
+if (Get-NetFirewallRule -Name 'takt-coordinator', 'takt-discovery' -ErrorAction SilentlyContinue) { $left += 'firewall rules' }
 if (@(Get-Process -Name takt, takt-worker -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$env:ProgramData\takt\*" }).Count -gt 0) { $left += 'processes' }
 Check 'nothing-left' ($left.Count -eq 0) ($left -join ', ')
 
@@ -234,9 +250,22 @@ Check 'nothing-left' ($left.Count -eq 0) ($left -join ', ')
 # agent runs it (irm .../install.ps1 | iex with TAKT_COORDINATOR and
 # TAKT_YES): its wizard installs Windows services for the whole machine.
 $env:TAKT_RELEASE_URL = "http://127.0.0.1:$port"; $env:TAKT_COORDINATOR = '1'; $env:TAKT_YES = '1'; $env:TAKT_SYSTEM_ACCOUNT = $account
+# A job VM is itself a worker of the fleet that runs this trial, with its
+# config in %APPDATA%\takt, and the wizard rightly keeps a machine's own
+# per-user install as it is, so the step runs only on a VM with nothing of
+# Takt's.
+if (Test-Path "$env:APPDATA\takt\worker.json") {
+  Remove-Item env:TAKT_RELEASE_URL, env:TAKT_COORDINATOR, env:TAKT_YES, env:TAKT_SYSTEM_ACCOUNT
+  Rec 'wizard' 'WARN' 0 "not run: this VM is a worker of the fleet that runs the trial ($env:APPDATA\takt\worker.json), so the wizard keeps its per-user install"
+} else {
 Step 'wizard-install' { Invoke-RestMethod "http://127.0.0.1:$port/install.ps1" | Invoke-Expression }
 Remove-Item env:TAKT_RELEASE_URL, env:TAKT_COORDINATOR, env:TAKT_YES, env:TAKT_SYSTEM_ACCOUNT
 Check 'wizard-explains-and-summary' ($Out -match 'for the whole machine' -and $Out -match 'the account \S+, from boot') 'no explanation or summary of the whole-machine install'
+# The wizard checks a first job runs, as on Linux and macOS, and says "set
+# up" only with Git for Windows there.
+Check 'wizard-first-job' ($Out -match 'First job ran here') 'the wizard ran no first job, or it failed'
+$hasGit = (Test-Path "$env:ProgramFiles\Git\cmd\git.exe") -or [bool](Get-Command git -ErrorAction SilentlyContinue)
+Check 'wizard-set-up-only-with-git' (($Out -match 'Takt is set up on') -eq $hasGit) "git here: $hasGit, yet the summary says otherwise"
 $svc = Get-CimInstance Win32_Service -Filter "Name='takt-worker'"
 Check 'wizard-service-as-account' ($svc.StartName -eq ".\$account" -and $svc.State -eq 'Running') "takt-worker: $($svc.StartName), $($svc.State)"
 $takt = "$env:ProgramData\takt\bin\takt.exe"
@@ -245,6 +274,7 @@ Step 'wizard-uninstall-prints-line' { & $takt uninstall }
 $line = ($Out -split "`r?`n" | Where-Object { $_ -match 'Uninstall-TaktSystem' } | Select-Object -First 1)
 if ($line) { Set-Location $env:TEMP; Step 'wizard-uninstall' { Invoke-Expression $line.Trim() } } else { Rec 'wizard-uninstall' 'FAIL' 0 'takt uninstall printed no line' }
 Check 'wizard-nothing-left' (-not (Get-Service -Name takt-worker -ErrorAction SilentlyContinue) -and -not (Test-Path "$env:ProgramData\takt")) 'the wizard install left services or files'
+}
 
 Stop-Process -Id $serve.Id -Force -ErrorAction SilentlyContinue
 Remove-LocalUser -Name $person -ErrorAction SilentlyContinue

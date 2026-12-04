@@ -26,6 +26,7 @@ import (
 
 	"takt.now/takt/internal/coord"
 	"takt.now/takt/internal/discover"
+	"takt.now/takt/internal/gitship"
 	"takt.now/takt/internal/install"
 	"takt.now/takt/internal/link"
 	"takt.now/takt/internal/model"
@@ -75,6 +76,14 @@ type wizard struct {
 
 	firstRan    bool // the first job ran here and ended well
 	firstFailed bool // the first job ran here and failed (not skipped)
+
+	// On Windows, what setup left: Git for Windows didn't install (jobs
+	// can't get their code), or Windows must restart for what it turned on.
+	winGitMissing, winRestart bool
+	windowsScript             bool // tests: write the closing as on Windows
+	// windowsServicesUp: Takt's Windows services run already (a new fleet's
+	// second step, after the administrator step), so a first job can run.
+	windowsServicesUp bool
 }
 
 func runWizard(args []string) {
@@ -703,6 +712,8 @@ func (w *wizard) startNewFleet(stateDir string) {
 	}
 	if runtime.GOOS == "windows" {
 		if !coordinatorRuns(stateDir) {
+			// Installed for the person alone, nothing opens its port first.
+			w.say("\nWhen the coordinator starts, Windows Firewall may ask about Takt: allow it on private networks only, so your other machines reach it.")
 			w.writeScript(install.WindowsCoordinatorTask(filepath.Dir(exe)), "worker supervise coordinator", "takt.exe status")
 			os.Exit(wizardContinue) // the installer runs the script, then --continue
 		}
@@ -747,6 +758,9 @@ func (w *wizard) finishNewFleet(stateDir string) {
 	}
 	if !jobs {
 		_, _ = client.SetPaused(bg, name, true)
+	}
+	if runtime.GOOS == "windows" && w.system {
+		w.windowsServicesUp = true // Install-TaktSystem started them before this step
 	}
 	if runtime.GOOS == "windows" && !w.system {
 		w.say("\nWhat this machine's jobs and VMs need:")
@@ -798,26 +812,74 @@ func (w *wizard) writeSystemScript(cmd string) {
 	w.scripted = true
 }
 
+// windowsSteps are the steps a Windows machine's setup left to the person,
+// first in the summary: Git for Windows when it didn't install, and the
+// restart what setup turned on waits for.
+func windowsSteps(gitMissing, restart, system bool) []string {
+	var steps []string
+	if gitMissing {
+		steps = append(steps, "Install Git for Windows, which jobs get their code with: "+gitship.WindowsInstallCommand(system)+". Then takt doctor checks this machine again.")
+	}
+	if restart {
+		steps = append(steps, "Restart Windows to finish: what setup turned on (WSL 2, Windows VMs) works after it.")
+	}
+	return steps
+}
+
+// windowsLeft reads what a Windows machine's setup left (windowsSteps).
+func (w *wizard) windowsLeft() {
+	if runtime.GOOS != "windows" {
+		return
+	}
+	w.winGitMissing = windowsGitPlan() != ""
+	w.winRestart = worker.WindowsRestartPending()
+}
+
+// windowsLeftPS is PowerShell that reads the same when the installer's
+// PowerShell runs, after the administrator step: $takt_git and
+// $takt_restart.
+const windowsLeftPS = "$takt_git = [bool](Get-Command git -ErrorAction SilentlyContinue) -or (Test-Path (Join-Path $env:ProgramFiles 'Git\\cmd\\git.exe')) -or (Test-Path (Join-Path $env:LOCALAPPDATA 'Programs\\Git\\cmd\\git.exe'))\r\n" +
+	"$takt_restart = " + worker.WindowsRebootPendingPS + "\r\n"
+
 // closing says the wizard's closing words: at once, or, when the
 // installer still has PowerShell of this wizard's to run (a Windows task
 // or the administrator step), at the end of it, so they come only once
 // that has worked. The script stops at the first step that fails.
+//
+// On Windows it ends with what setup left (windowsSteps): read here, or,
+// when the administrator step runs after the wizard, by the script itself,
+// which picks the words for what it finds.
 func (w *wizard) closing(say func()) {
 	if !w.scripted {
+		w.windowsLeft()
 		say()
 		return
 	}
-	out := w.out
-	var buf bytes.Buffer
-	w.out = &buf
-	say()
-	w.out = out
+	render := func(git, restart bool) string {
+		out := w.out
+		var buf bytes.Buffer
+		w.out = &buf
+		w.winGitMissing, w.winRestart = git, restart
+		say()
+		w.out = out
+		return closingScript(buf.String())
+	}
+	var s string
+	if runtime.GOOS == "windows" || w.windowsScript {
+		s = windowsLeftPS +
+			"if ($takt_git -and -not $takt_restart) { " + strings.TrimSpace(render(false, false)) + " }\r\n" +
+			"elseif ($takt_git) { " + strings.TrimSpace(render(false, true)) + " }\r\n" +
+			"elseif (-not $takt_restart) { " + strings.TrimSpace(render(true, false)) + " }\r\n" +
+			"else { " + strings.TrimSpace(render(true, true)) + " }\r\n"
+	} else {
+		s = render(false, false)
+	}
 	f, err := os.OpenFile(w.script, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
 		fatal(err)
 	}
 	defer f.Close()
-	_, _ = f.WriteString(closingScript(buf.String()))
+	_, _ = f.WriteString(s)
 }
 
 // closingScript is PowerShell that prints text. It carries the text as
@@ -889,9 +951,12 @@ func onOff(b bool) string {
 // setUpHeadline opens the installer's summary. A first job that failed
 // here means Takt isn't set up yet, whatever got installed: it says so, and
 // where to look.
-func setUpHeadline(name string, firstFailed bool) string {
-	if firstFailed {
+func setUpHeadline(name string, firstFailed, gitMissing bool) string {
+	switch {
+	case firstFailed:
 		return "Takt is installed on " + name + ", but the first job failed: takt doctor says why."
+	case gitMissing:
+		return "Takt is installed on " + name + ", but it isn't ready: Git for Windows didn't install."
 	}
 	return "Takt is set up on " + name + "."
 }
@@ -902,7 +967,7 @@ func (w *wizard) summary(name, coordinator string, jobs, autoSleep bool, interac
 		in = onOff(*interactive)
 	}
 	w.say("\n────────────────────────────────────────")
-	w.say("  %s", setUpHeadline(name, w.firstFailed))
+	w.say("  %s", setUpHeadline(name, w.firstFailed, w.winGitMissing))
 	if coordinator == "" {
 		w.say("  Fleet:        a new one; this machine runs its coordinator")
 		w.say("  Dashboard:    http://127.0.0.1:7742")
@@ -940,7 +1005,9 @@ func (w *wizard) sayNext(newFleet bool) {
 	trust := slices.Contains(agents, "Codex") && install.CodexHookNeedsTrust(personHome(w.person))
 	w.say("")
 	w.say("  Next:")
-	for i, step := range nextSteps(agents, trust, newFleet, !w.firstRan) {
+	steps := nextSteps(agents, trust, newFleet, !w.firstRan)
+	steps = append(windowsSteps(w.winGitMissing, w.winRestart, w.system), steps...)
+	for i, step := range steps {
 		for j, line := range wrapLines(step, 58) {
 			if j == 0 {
 				w.say("  %d. %s", i+1, line)

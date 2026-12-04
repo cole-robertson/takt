@@ -22,11 +22,50 @@ func TestApprovalWaitSaysHowLong(t *testing.T) {
 // A first job that failed here means Takt isn't set up: the summary never
 // opens with "set up" then, and says where to look.
 func TestSetUpHeadline(t *testing.T) {
-	if got := setUpHeadline("pc", false); got != "Takt is set up on pc." {
+	if got := setUpHeadline("pc", false, false); got != "Takt is set up on pc." {
 		t.Errorf("first job ran: %q", got)
 	}
-	if got := setUpHeadline("pc", true); strings.Contains(got, "set up") || !strings.Contains(got, "first job failed") || !strings.Contains(got, "takt doctor") {
+	if got := setUpHeadline("pc", true, false); strings.Contains(got, "set up") || !strings.Contains(got, "first job failed") || !strings.Contains(got, "takt doctor") {
 		t.Errorf("first job failed: %q", got)
+	}
+}
+
+// On Windows the summary is written before the administrator step that
+// installs Git for Windows runs: the script reads what it left and says
+// "set up" only when Git is there, with the fix and the restart as the
+// first steps otherwise (seen: Git's install failed, the summary said
+// "Takt is set up").
+func TestWindowsClosingSaysWhatSetupLeft(t *testing.T) {
+	var out bytes.Buffer
+	script := filepath.Join(t.TempDir(), "tasks.ps1")
+	w := &wizard{out: &out, script: script, scripted: true, windowsScript: true, system: true}
+	w.closing(func() { w.summary("pc", "", true, false, nil) })
+	raw, err := os.ReadFile(script)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(raw)
+	if !strings.HasPrefix(s, "$takt_git = ") || !strings.Contains(s, `$takt_restart = Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending'`) {
+		t.Fatalf("script:\n%s", s)
+	}
+	var texts []string
+	for _, m := range regexp.MustCompile(`FromBase64String\('([^']+)'\)`).FindAllStringSubmatch(s, -1) {
+		b, _ := base64.StdEncoding.DecodeString(m[1])
+		texts = append(texts, string(b))
+	}
+	if len(texts) != 4 {
+		t.Fatalf("%d variants", len(texts))
+	}
+	ok, restart, noGit := texts[0], texts[1], strings.Join(strings.Fields(texts[2]), " ")
+	if !strings.Contains(ok, "Takt is set up on pc.") || strings.Contains(ok, "Restart Windows") || strings.Contains(ok, "Install Git") {
+		t.Errorf("all there:\n%s", ok)
+	}
+	if !strings.Contains(restart, "Takt is set up on pc.") || !strings.Contains(restart, "1. Restart Windows to finish") {
+		t.Errorf("a restart:\n%s", restart)
+	}
+	if strings.Contains(noGit, "set up on") || !strings.Contains(noGit, "isn't ready: Git for Windows didn't install") ||
+		!strings.Contains(noGit, "1. Install Git for Windows, which jobs get their code with: in PowerShell as") || !strings.Contains(noGit, "--source winget") {
+		t.Errorf("no Git:\n%s", noGit)
 	}
 }
 

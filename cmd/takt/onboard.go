@@ -46,6 +46,11 @@ type setupPlan struct {
 	// opens its port in; "" for none.
 	firewall string
 	git      string // a Windows machine without Git for Windows: "winget" installs it, "manual" can't
+	// windows is what a Windows machine's setup installs or turns on
+	// (worker.WindowsSetupPlan), and windowsRestart that Windows restarts
+	// afterwards for it.
+	windows        []string
+	windowsRestart bool
 	// power is what setup changes so Takt can sleep and wake a worker here
 	// (sysinstall.PowerPlan); "" for nothing. Never on the coordinator's
 	// machine, which never sleeps.
@@ -93,6 +98,9 @@ func (p setupPlan) lines() []string {
 		if p.role != roleNew {
 			line = fmt.Sprintf("TCP port %d opened in %s if this machine starts a fleet, so your other machines reach its coordinator", sysinstall.CoordinatorPort, p.firewall)
 		}
+		if p.goos == "windows" {
+			line += ", on private networks only"
+		}
 		out = append(out, line)
 	}
 	if p.system && p.power != "" && p.role != roleNew {
@@ -111,8 +119,14 @@ func (p setupPlan) lines() []string {
 	if p.clt {
 		out = append(out, "Apple's Command Line Tools, which jobs need for git")
 	}
-	if p.git == "winget" {
-		out = append(out, "Git for Windows, which jobs need (winget install --id Git.Git -e)")
+	switch {
+	case len(p.windows) > 0:
+		out = append(out, p.windows...)
+	case p.git == "winget":
+		out = append(out, "Git for Windows (jobs get their code with it)")
+	}
+	if p.windowsRestart {
+		out = append(out, "then a restart of Windows, when it suits you: what setup turns on works after it")
 	}
 	return out
 }
@@ -137,7 +151,7 @@ func (p setupPlan) print(w func(string, ...any), would bool) {
 	}
 	switch {
 	case p.system && p.goos == "windows":
-		w("Windows asks for an administrator once, in one User Account Control prompt.")
+		w("Windows asks for an administrator once, in one User Account Control prompt. If Windows Firewall asks about takt.exe, allow it on private networks only.")
 	case p.system || p.clt:
 		w("sudo asks for your password once.")
 	}
@@ -360,9 +374,10 @@ var hasServiceManager = worker.HasServiceManager
 
 // firstJob runs the installer's first job on this machine (name), through
 // the client that reaches its fleet. On Windows the services start after
-// the wizard ends (its installer's PowerShell starts them), so none runs.
+// the wizard ends (its installer's PowerShell starts them), so none runs,
+// except in a new fleet's second step, which comes after them.
 func (w *wizard) firstJob(client *coord.Client, name string) firstJobResult {
-	if runtime.GOOS == "windows" {
+	if runtime.GOOS == "windows" && !w.windowsServicesUp {
 		return firstJobResult{skipped: "Windows starts Takt's services once this installer ends"}
 	}
 	if !w.system && !hasServiceManager() {
@@ -389,17 +404,24 @@ func (w *wizard) firstJob(client *coord.Client, name string) firstJobResult {
 		blocked:  worker.LocalNetworkNote,
 		gitHere:  gitship.Installed,
 	}
+	// On Windows Takt's service account can't run a job in the person's
+	// folder (--here): sent from their home folder, it runs in one of
+	// Takt's own, as takt run -- echo hello does there.
+	here := runtime.GOOS != "windows"
 	env.run = func(ctx context.Context) (string, error) {
-		return runFirstJob(ctx, prog, asPerson)
+		return runFirstJob(ctx, prog, asPerson, here)
 	}
 	w.say("\nRunning a first job here to check that it works...")
 	return checkFirstJob(context.Background(), env, name)
 }
 
-// runFirstJob runs takt run --here with a tiny command, as person when
-// one is named (from root), in their home folder.
-func runFirstJob(ctx context.Context, prog, person string) (string, error) {
-	args := []string{"run", "--here", "--name", "takt: first job", "--priority", "P1", "--timeout", "60", "--", "echo", "hello"}
+// runFirstJob runs takt run (--here when here) with a tiny command, as
+// person when one is named (from root), in their home folder.
+func runFirstJob(ctx context.Context, prog, person string, here bool) (string, error) {
+	args := []string{"run", "--name", "takt: first job", "--priority", "P1", "--timeout", "60", "--", "echo", "hello"}
+	if here {
+		args = append([]string{"run", "--here"}, args[1:]...)
+	}
 	var cmd *exec.Cmd
 	home, _ := os.UserHomeDir()
 	if person != "" {
@@ -443,7 +465,7 @@ func workerLogHint(system bool) string {
 
 // proveIt runs the first job on this machine (name) and says how it went.
 func (w *wizard) proveIt(client *coord.Client, name string) {
-	if runtime.GOOS == "windows" {
+	if runtime.GOOS == "windows" && !w.windowsServicesUp {
 		return // its services start once the installer's PowerShell runs, after the wizard
 	}
 	r := w.firstJob(client, name)
@@ -476,19 +498,31 @@ func (w *wizard) plan(system bool, role string) setupPlan {
 	if system && runtime.GOOS == "linux" {
 		firewall = sysinstall.ActiveFirewall() // Linux's install opens the coordinator's port in it
 	}
+	if system && runtime.GOOS == "windows" {
+		firewall = "Windows Firewall" // Install-TaktSystem's rule
+	}
 	if system {
 		pw = sysinstall.PowerPlan()
 	}
+	var winItems []string
+	winRestart := false
+	if runtime.GOOS == "windows" {
+		// What the administrator step installs and turns on, read before
+		// anyone approves it.
+		winItems, winRestart = worker.WindowsSetupPlan(system)
+	}
 	return setupPlan{
-		goos:     runtime.GOOS,
-		system:   system,
-		role:     role,
-		person:   person,
-		agents:   agentsHere(w.answers.agents != "off", w.person),
-		clt:      !commandLineToolsPresent(),
-		firewall: firewall,
-		git:      windowsGitPlan(),
-		power:    pw,
+		windows:        winItems,
+		windowsRestart: winRestart,
+		goos:           runtime.GOOS,
+		system:         system,
+		role:           role,
+		person:         person,
+		agents:         agentsHere(w.answers.agents != "off", w.person),
+		clt:            !commandLineToolsPresent(),
+		firewall:       firewall,
+		git:            windowsGitPlan(),
+		power:          pw,
 	}
 }
 
