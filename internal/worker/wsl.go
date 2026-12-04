@@ -144,6 +144,17 @@ const (
 	wslUpdateFix  = "wsl --update (as administrator), then restart Windows"
 )
 
+// wslMissingNote is a Windows machine's note while WSL isn't installed and
+// its Linux VM is off: Linux jobs go elsewhere, and the command installs it.
+func wslMissingNote() model.ReadyItem {
+	return model.ReadyItem{
+		What:   "WSL",
+		Detail: "WSL isn't installed: Linux jobs won't run here",
+		Fix:    "wsl --install --no-distribution (in PowerShell as administrator), then restart Windows",
+		Info:   true,
+	}
+}
+
 // wslHost is what a Windows machine has of what WSL 2 needs, as a normal
 // user can tell: WSL itself, the Virtual Machine Platform feature, a
 // running hypervisor, and virtualization on in the firmware.

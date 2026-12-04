@@ -50,7 +50,7 @@ windows:
 
 The image is keyed by a hash of the setup, so every checkout with the same setup shares it. See [`takt.yml`](/takt-yml/#windows-jobs).
 
-A Windows PC can join too. The join line sets it up: Git for Windows, and, after one explained administrator prompt, what its VMs need. It runs Windows jobs natively, faster than a VM boots, and Takt prefers it when it has room.
+A Windows PC can join too, with the line `takt join-command --windows` prints, pasted into PowerShell there (see [Add machines](/add-machines/#join)). The join line sets it up: Git for Windows, and, after one explained administrator prompt, what its VMs need. It runs Windows jobs natively, faster than a VM boots, and Takt prefers it when it has room. A PC without WSL says "WSL isn't installed: Linux jobs won't run here" on its card, with the command that installs it, and Linux jobs run elsewhere. Windows sleeps an idle PC after 15 minutes by default; see [A Windows PC between jobs](/sleep-and-wake/#a-windows-pc-between-jobs).
 
 | On a Windows machine | Runs in |
 | :--- | :--- |

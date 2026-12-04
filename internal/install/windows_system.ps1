@@ -97,6 +97,14 @@ function Edit-TaktPath($key, [string]$dir, [switch]$Remove) {
   $key.Close()
 }
 
+# Test-TaktWSL says whether WSL is installed, without asking wsl.exe: on a
+# Windows without WSL, wsl.exe is a stub that waits a minute for a key press
+# to install it.
+function Test-TaktWSL {
+  if (Get-Service -Name 'WSLService', 'LxssManager' -ErrorAction SilentlyContinue) { return $true }
+  return [bool]($env:ProgramFiles -and (Test-Path (Join-Path $env:ProgramFiles 'WSL\wsl.exe')))
+}
+
 # Invoke-TaktNative runs a program: what it writes to stderr is output, never
 # an error that stops this script (Windows PowerShell 5.1 turns it into one
 # under $ErrorActionPreference = 'Stop').
@@ -232,7 +240,7 @@ function Install-TaktSystem {
     # wsl --unregister, which would delete the disk) and the account
     # registers the same disk below (wsl --import-in-place).
     $wslKeys = if ($personSid -eq $me.User.Value) { 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss' } else { "Registry::HKEY_USERS\$personSid\Software\Microsoft\Windows\CurrentVersion\Lxss" }
-    if ((Get-Command wsl.exe -ErrorAction SilentlyContinue) -and (Test-Path $wslKeys)) {
+    if ((Test-TaktWSL) -and (Test-Path $wslKeys)) {
       foreach ($k in Get-ChildItem $wslKeys -ErrorAction SilentlyContinue) {
         if ((Get-ItemProperty $k.PSPath -ErrorAction SilentlyContinue).DistributionName -eq 'takt-linux') {
           if ($personSid -eq $me.User.Value) { Invoke-TaktNative { & wsl.exe --terminate takt-linux } | Out-Null; $global:LASTEXITCODE = 0 }
@@ -410,7 +418,7 @@ function Uninstall-TaktSystem {
   $user = Get-LocalUser -Name $L.Account -ErrorAction SilentlyContinue
   if ($user -and $user.Description -ne $about) { $user = $null } # not Takt's: it stays
   # The account's Linux VM (its WSL distro) goes as that account.
-  if ($user -and (Get-Command wsl.exe -ErrorAction SilentlyContinue)) {
+  if ($user -and (Test-TaktWSL)) {
     try {
       $plain = New-TaktPassword
       $secure = ConvertTo-SecureString $plain -AsPlainText -Force

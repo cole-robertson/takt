@@ -25,6 +25,8 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/sys/windows/registry"
+
 	"takt.now/takt/internal/filelock"
 	"takt.now/takt/internal/model"
 	"takt.now/takt/internal/paths"
@@ -105,14 +107,19 @@ func readWSLHost() wslHost {
 	if !h.Exe {
 		return h
 	}
+	h.Hypervisor, h.FirmwareVirt, h.VMP, h.Known = wslVirt()
+	if !wslServicePresent() {
+		// Only the stub that offers to install WSL is here: asked
+		// anything, it waits a minute for a key press. Never ask it.
+		return h
+	}
 	ctx := context.Background()
-	status, code := wslRun(ctx, 30*time.Second, "--status")
+	status, code := wslRun(ctx, 15*time.Second, "--status")
 	h.Installed = code == 0 && !wslNotInstalled(status)
 	h.WSL2Problem = parseWSLStatus(status)
-	if v, code := wslRun(ctx, 30*time.Second, "--version"); code == 0 {
+	if v, code := wslRun(ctx, 15*time.Second, "--version"); code == 0 {
 		h.Version = parseWSLVersion(v)
 	}
-	h.Hypervisor, h.FirmwareVirt, h.VMP, h.Known = wslVirt()
 	if h.Installed {
 		h.Distro = wslDistroExists(ctx)
 	}
@@ -129,6 +136,28 @@ func wslVirt() (hypervisor, firmware bool, vmp int, ok bool) {
 		return false, false, 0, false
 	}
 	return parseWSLVirt(string(out))
+}
+
+// wslServices are the services an installed WSL has: WSLService for WSL
+// from the Store or `wsl --install` (Windows 11, recent Windows 10),
+// LxssManager for the inbox WSL the optional feature turns on. A Windows
+// with neither has only wsl.exe's stub.
+var wslServices = []string{"WSLService", "LxssManager"}
+
+// wslServicePresent says whether WSL is installed, from the registry
+// and WSL's own folder: any user may read them, and it starts nothing.
+func wslServicePresent() bool {
+	if pf := os.Getenv("ProgramFiles"); pf != "" && fileExists(filepath.Join(pf, "WSL", "wsl.exe")) {
+		return true
+	}
+	for _, s := range wslServices {
+		k, err := registry.OpenKey(registry.LOCAL_MACHINE, `SYSTEM\CurrentControlSet\Services\`+s, registry.QUERY_VALUE)
+		if err == nil {
+			k.Close()
+			return true
+		}
+	}
+	return false
 }
 
 func wslDistroExists(ctx context.Context) bool {
@@ -179,8 +208,16 @@ func linuxVMDocker() *model.DockerEngine {
 }
 
 // linuxVMReadiness is what the Linux VM still needs here, when it is on.
+// With it off (a Windows machine's default), a machine without WSL says
+// so, as a note: nothing waits, but the Linux VM can't be turned on.
 func linuxVMReadiness() []model.ReadyItem {
-	if !linuxVMOn() || !linuxVMsCapable() {
+	if !linuxVMsCapable() {
+		return nil
+	}
+	if !linuxVMOn() {
+		if h := detectWSLHost(); h.Exe && !h.Installed {
+			return []model.ReadyItem{wslMissingNote()}
+		}
 		return nil
 	}
 	missing, fix := detectWSLHost().problem()
