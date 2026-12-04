@@ -147,7 +147,7 @@ func refuseStatic(m model.Machine, j model.Job, n model.Needs, now time.Time) Re
 	case m.Asleep():
 		return Refusal{State: "asleep since " + m.AsleepSince.Local().Format("15:04") + "; Takt wakes it when work needs it", Busy: true}
 	case WaitsForVMs(m) && !j.Here:
-		return Refusal{State: "a stock Mac; it runs jobs once macOS jobs run in Tart VMs"}
+		return Refusal{State: MacVMsNotReady(m, j)}
 	case m.Off():
 		return Refusal{State: OffState(m, now)}
 	case !m.Online:
@@ -424,6 +424,31 @@ func RunsKind(m model.Machine, j model.Job, n model.Needs) bool {
 // macOS image or its Linux VM is there.
 func WaitsForVMs(m model.Machine) bool {
 	return m.OS == "darwin" && !m.HasFeature("macos-vm") && m.Docker == nil
+}
+
+// MacVMsNotReady says why a Mac whose VMs aren't ready yet (WaitsForVMs)
+// can't take j, in a newcomer's words: a container job waits for its
+// Linux VM, any other for its macOS VM, each with the download under way
+// when the Mac reports one, or the setting that turns it on.
+func MacVMsNotReady(m model.Machine, j model.Job) string {
+	progress := func(what string) string {
+		for _, r := range m.Readiness {
+			if r.What == what && r.Detail != "" {
+				return ": " + r.Detail
+			}
+		}
+		return ""
+	}
+	if j.Container != nil {
+		if !m.LinuxVMOn() {
+			return "it runs container jobs in its Linux VM, which is off (takt machine set " + m.Name + " --linux-vm on)"
+		}
+		return "its Linux VM is getting ready" + progress("Linux VM image") + " (the first time takes a few minutes)"
+	}
+	if !m.MacOSVMsOn() {
+		return "it runs macOS jobs in VMs, which are off (takt machine set " + m.Name + " --macos on)"
+	}
+	return "its macOS VM is getting ready" + progress("macOS image") + " (the first time, a download of about 27 GB)"
 }
 
 // macVMFeatures are needs a Mac running jobs in Tart VMs meets inside the

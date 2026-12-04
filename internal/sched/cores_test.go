@@ -114,7 +114,7 @@ func TestStockMacTakesNoJobsUntilTartVMs(t *testing.T) {
 	if MachineFitsStatic(mac, job, job.Needs, time.Now()) {
 		t.Fatal("a stock Mac took a host job")
 	}
-	if why := explainRefusal(mac, Usage{}, job, job.Needs, time.Now()); !strings.Contains(why, "Tart") {
+	if why := explainRefusal(mac, Usage{}, job, job.Needs, time.Now()); !strings.Contains(why, "its macOS VM is getting ready") {
 		t.Fatalf("reason %q", why)
 	}
 }
