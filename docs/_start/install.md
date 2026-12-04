@@ -144,12 +144,17 @@ sudo systemctl enable --now docker && sudo usermod -aG docker $USER
 
 Update the coordinator's machine. The workers follow it.
 
-1. On the coordinator's machine, run the installer again, or upgrade the package you installed it with (`brew upgrade takt`, the AUR, a `.deb`, `.rpm`, `.apk` or `.msi`).
-2. Restart the coordinator. On Linux: `takt drain && sudo systemctl restart takt.service`, or `systemctl --user restart takt.service` for a `--user` install. Elsewhere, restart the machine.
+On the coordinator's machine, run the installer again. On a whole-machine Linux install, upgrading the `.deb`, `.rpm`, Arch or Alpine package does the same. Takt updates where its services run, restarts them, and keeps their settings:
 
-Every worker checks the coordinator's version each minute and updates itself to the coordinator's build. Running jobs keep running through a restart, the coordinator's or a worker's. `takt drain` is there for a calmer restart: it holds new jobs and waits for the running ones to end.
+```text
+Updated Takt 0.1.0 → 0.1.1 on build-box. Workers on other machines follow within a minute.
+```
 
-`takt status` says when this machine's CLI runs another version than the coordinator.
+Running jobs keep running and reconnect. Any still away after two minutes go back to the queue. Each worker checks the coordinator's version every minute and updates itself to the coordinator's build. A machine that is only a worker follows its coordinator, so update the coordinator, not the worker.
+
+Homebrew and the AUR's `takt-bin` don't run the update when they upgrade: run the installer again afterwards.
+
+`takt status` and `takt doctor` say when this machine's CLI runs another version than the coordinator.
 
 ## Uninstall
 

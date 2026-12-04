@@ -51,6 +51,9 @@ func runDoctor(stateDir string, args []string) {
 	asJSON := defineJSONFlag(fs)
 	parseFlags("doctor", fs, args)
 	noArgs("doctor", fs.Args())
+	// The version check says it once: no "the coordinator runs ..." line
+	// from the client too.
+	coord.SaySkew = func(string) {}
 
 	home, _ := os.UserHomeDir()
 	cwd, _ := os.Getwd()
