@@ -199,10 +199,19 @@ case ":${PATH}:" in
     elif [ "$OS" = darwin ] && [ -z "$NO_WIZARD" ]; then
       : # the wizard adds it to your shell's PATH as it ends, and says what to type in this window
     else
-      echo "Note: ${INSTALL_DIR} is not on your PATH; add it (export PATH=\"${INSTALL_DIR}:\$PATH\"), or run ${INSTALL_DIR}/takt."
+      PATH_NOTE=1
     fi
     ;;
 esac
+# path_note says how to reach takt, once the wizard is done and only when
+# no takt is on the PATH: a whole-machine install puts it in
+# /usr/local/bin, which is.
+path_note() {
+  if [ -n "${PATH_NOTE:-}" ] && ! command -v takt >/dev/null 2>&1; then
+    echo ""
+    echo "Note: ${INSTALL_DIR} is not on your PATH; add it (export PATH=\"${INSTALL_DIR}:\$PATH\"), or run ${INSTALL_DIR}/takt."
+  fi
+}
 
 # The wizard: join a fleet or start one. It reads the terminal even when
 # this script comes through a pipe; with no terminal (an agent, a script)
@@ -219,6 +228,7 @@ if [ -n "$NO_WIZARD" ] || { [ -z "$ANSWERED" ] && ! (: </dev/tty) 2>/dev/null; }
   echo ""
   echo "Next: run ${TAKT} install-wizard on a terminal to join a fleet or start one;"
   echo "or, from an agent: curl -fsSL https://takt.now/install | sh -s -- --join <code> (takt join-command prints one)."
+  path_note
   exit 0
 fi
 if [ "$OS" = windows ]; then
@@ -246,7 +256,10 @@ if [ "$OS" = windows ]; then
   fi
   exit 0
 fi
-run_wizard
+rc=0
+run_wizard || rc=$?
+[ "$rc" != 0 ] || path_note
+exit "$rc"
 }
 
 main "$@"

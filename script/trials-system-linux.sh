@@ -231,6 +231,8 @@ expect wizard-plans-firewall "TCP port 7743 opened in ufw"
 expect wizard-opens-firewall "opened TCP 7743 in ufw"
 expect wizard-explains "for the whole machine"
 expect wizard-summary "the account takt, from boot"
+# takt is in /usr/local/bin, on the PATH: no note about ~/.local/bin.
+case $OUT in *"not on your PATH"*) rec wizard-no-path-note FAIL 0 "a PATH note after a whole-machine install" ;; *) rec wizard-no-path-note ok 0 "" ;; esac
 vm ufw-port-open 'sudo ufw status | grep "^7743/tcp "'
 expect ufw-port-allowed "ALLOW"
 vm wizard-services 'systemctl is-active takt.service takt-worker.service; ps -o user= -p "$(systemctl show -p MainPID --value takt-worker.service)"'
