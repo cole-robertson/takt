@@ -631,10 +631,12 @@ func (w *wizard) join(cfg link.WorkerConfig, coordinator string) {
 	if w.system {
 		w.installSystem(false)
 	}
+	// Before the worker starts, so the git it reports is the tools' own,
+	// not the stub they replace.
+	ensureCommandLineTools(w.out, hasTTY())
 	if err := worker.Join(cfg); err != nil {
 		fatal(err)
 	}
-	ensureCommandLineTools(w.out, hasTTY())
 	w.teachAgents()
 	if hint := worker.ContainersSetupHint(); hint != "" {
 		w.say("%s", hint)
@@ -699,6 +701,7 @@ func (w *wizard) finishNewFleet(stateDir string) {
 		name = cleanName(w.name)
 	}
 	jobs, _, interactive := w.settings(true)
+	ensureCommandLineTools(w.out, hasTTY()) // before this machine's worker joins, as join does
 	if _, err := os.Stat(worker.LinkConfigPath()); w.system && err == nil {
 		// Joined already: a per-user install moved in, or the Windows
 		// installer joined it as the account.
@@ -722,7 +725,6 @@ func (w *wizard) finishNewFleet(stateDir string) {
 	} else if hint := worker.ContainersSetupHint(); hint != "" && !w.system {
 		w.say("%s", hint)
 	}
-	ensureCommandLineTools(w.out, hasTTY())
 	w.proveIt(client, name)
 	w.closing(func() { w.summary(name, "", jobs, false, interactive) })
 }

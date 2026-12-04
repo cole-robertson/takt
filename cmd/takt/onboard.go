@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"takt.now/takt/internal/coord"
+	"takt.now/takt/internal/gitship"
 	"takt.now/takt/internal/install"
 	"takt.now/takt/internal/model"
 	"takt.now/takt/internal/paths"
@@ -253,6 +254,7 @@ type firstJobEnv struct {
 	timeout  time.Duration                         // how long the job has to run
 	logHint  string                                // where the worker's log is
 	blocked  func() string                         // why the worker can't reach the coordinator, when this machine knows
+	gitHere  func() bool                           // this machine has git now, whatever its worker said last
 }
 
 var jobIDPattern = regexp.MustCompile(`\b\d{8}-\d{6}-[0-9a-f]{8}\b`)
@@ -288,7 +290,12 @@ func checkFirstJob(ctx context.Context, env firstJobEnv, name string) firstJobRe
 		if !it.Blocking {
 			continue
 		}
-		line := fmt.Sprintf("Some jobs wait here for %s: %s.", it.What, it.Detail)
+		if it.What == model.GitReadyWhat && env.gitHere != nil && env.gitHere() {
+			// Installed a moment ago (a Mac's Command Line Tools): the
+			// worker reads it again within half a minute.
+			continue
+		}
+		line := fmt.Sprintf("Some jobs wait here for %s (%s).", it.What, it.Detail)
 		if it.Fix != "" {
 			line += " To fix it: " + it.Fix
 		}
@@ -360,6 +367,7 @@ func (w *wizard) firstJob(client *coord.Client, name string) firstJobResult {
 		timeout:  2 * time.Minute,
 		logHint:  workerLogHint(w.system),
 		blocked:  worker.LocalNetworkNote,
+		gitHere:  gitship.Installed,
 	}
 	env.run = func(ctx context.Context) (string, error) {
 		return runFirstJob(ctx, prog, asPerson)

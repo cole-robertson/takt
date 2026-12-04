@@ -165,8 +165,24 @@ func TestFirstJob(t *testing.T) {
 		{What: "a note", Detail: "nothing waits", Info: true},
 	}}}
 	r = checkFirstJob(context.Background(), fakeEnv(docker, ok), "box")
-	if !r.ok() || len(r.waiting) != 1 || !strings.Contains(r.waiting[0], "Some jobs wait here for Docker: not usable by takt. To fix it: sudo usermod") {
+	if !r.ok() || len(r.waiting) != 1 || !strings.Contains(r.waiting[0], "Some jobs wait here for Docker (not usable by takt). To fix it: sudo usermod") {
 		t.Errorf("readiness: %+v", r)
+	}
+
+	// git, which the wizard installed a moment ago (a Mac's Command Line
+	// Tools), while the worker's last report still lacks it: no "wait for
+	// git" right after "the Command Line Tools are in".
+	stale := []model.Machine{{Name: "box", Online: true, Readiness: []model.ReadyItem{
+		{What: model.GitReadyWhat, Detail: "isn't installed; jobs get their code with it", Fix: "xcode-select --install", Blocking: true},
+	}}}
+	env = fakeEnv(stale, ok)
+	env.gitHere = func() bool { return true }
+	if r = checkFirstJob(context.Background(), env, "box"); len(r.waiting) != 0 {
+		t.Errorf("git installed since the worker's report: %q", r.waiting)
+	}
+	env.gitHere = func() bool { return false }
+	if r = checkFirstJob(context.Background(), env, "box"); len(r.waiting) != 1 || !strings.HasPrefix(r.waiting[0], "Some jobs wait here for git (isn't installed;") {
+		t.Errorf("no git: %q", r.waiting)
 	}
 
 	// It fails: the last thing takt said is the cause.

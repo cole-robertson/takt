@@ -166,15 +166,25 @@ func ensureCommandLineTools(out io.Writer, terminal bool) {
 		}
 		return
 	}
-	fmt.Fprintln(out, "\nThis Mac has no Command Line Tools yet, and jobs need them for git. Takt installs them now: sudo asks for your password once.")
 	exe, _ := os.Executable()
-	args := []string{"--", exe, "system", "command-line-tools"}
 	if !terminal {
-		args = append([]string{"-n"}, args...) // no one to ask: only a sudo that needs no password
+		// No one to ask: only a sudo that needs no password, and else
+		// what to run, since the Mac runs no job until they are in.
+		cmd := exec.Command("sudo", "-n", "--", exe, "system", "command-line-tools")
+		cmd.Stdout = out
+		if cmd.Run() != nil {
+			fmt.Fprintln(out, cltNeeded)
+		}
+		return
 	}
-	cmd := exec.Command("sudo", args...)
+	fmt.Fprintln(out, "\nThis Mac has no Command Line Tools yet, and jobs need them for git. Takt installs them now: sudo asks for your password once.")
+	cmd := exec.Command("sudo", "--", exe, "system", "command-line-tools")
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, out, out
 	if err := cmd.Run(); err != nil {
 		fmt.Fprintf(out, "takt: the Command Line Tools aren't installed (%v), so jobs here have no git yet. Run %s.\n", err, cltManual)
 	}
 }
+
+// cltNeeded is what a Mac set up with no terminal to ask on says.
+const cltNeeded = "\nThis Mac needs Apple's Command Line Tools before it runs jobs: jobs get their code with git, which comes with them. " +
+	"Run xcode-select --install at its screen, or sudo takt system command-line-tools in a terminal there; it takes jobs once they are in."

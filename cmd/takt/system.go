@@ -210,9 +210,12 @@ func runSystem(args []string) {
 		systemUpdate(os.Stdout)
 	case "command-line-tools":
 		// A Mac's setup, as root: Apple's Command Line Tools, so jobs
-		// have a real git (macclt.go).
+		// have a real git (macclt.go). As the person (the join line runs
+		// it so), it asks sudo for its password on a terminal, or says
+		// what to run without one.
 		if os.Geteuid() != 0 {
-			fatal(errors.New("installing the Command Line Tools needs an administrator: sudo takt system command-line-tools"))
+			ensureCommandLineTools(os.Stdout, hasTTY())
+			return
 		}
 		if commandLineToolsPresent() {
 			fmt.Println("takt: the Command Line Tools are here already")

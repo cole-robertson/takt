@@ -124,6 +124,12 @@ if [ "$os" = darwin ] && ! command -v tart >/dev/null 2>&1 && [ ! -x "$bin/tart"
   ln -sf "$HOME/Applications/tart.app/Contents/MacOS/tart" "$bin/tart"
   rm -rf "$tmp"
 fi
+# Jobs get their code with git, which a Mac has once Apple's Command Line
+# Tools are in: installed before the worker starts (sudo asks on a
+# terminal), or the line says what to run.
+if [ "$os" = darwin ]; then
+  "$bin/takt" system command-line-tools || true
+fi
 
 if [ -n "$NAME" ]; then
   exec "$bin/takt" worker join --url "$URL" --urls "$URLS" --pin "$PIN" --token "$TOKEN" --name "$NAME" $AGENTS
