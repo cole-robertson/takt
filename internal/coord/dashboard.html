@@ -267,10 +267,8 @@ header {
    colour), an outline when off. */
 .wake-btn[aria-pressed="true"] { background: color-mix(in srgb, var(--text) 16%, var(--surface)); border-color: color-mix(in srgb, var(--text) 30%, var(--surface)); color: var(--text); }
 .wake-btn[aria-pressed="true"]:hover { border-color: color-mix(in srgb, var(--text) 45%, var(--surface)); }
+/* Auto-sleep that can't work until the person fixes something: dashed. */
 .wake-btn.cant-sleep { color: var(--muted); border-style: dashed; font-weight: 500; }
-/* Auto-sleep where it isn't available and nobody asked for it: an outline in
-   muted text, not a warning. */
-.wake-btn.cant-sleep.quiet { border-style: solid; }
 /* Interactive set, but not yet applied to the jobs running there. */
 .wake-btn.pending { border-style: dashed; }
 .wake-btn.cant-sleep[aria-expanded="true"] { color: var(--text); border-style: solid; border-color: var(--amber); }
@@ -330,6 +328,7 @@ header {
 .mm-row .wake-btn { justify-self: start; padding: 5px 9px; }
 .mm-row .mm-info { justify-self: start; font: 500 11px/1 "Inter", sans-serif; padding: 5px 0; }
 .mm-why { color: var(--muted); overflow-wrap: anywhere; min-width: 0; }
+.mm-note { color: var(--muted); overflow-wrap: anywhere; }
 .mm-sep { height: 1px; background: var(--line); }
 .mm-status { color: var(--muted); font: 500 11px/1.3 "Inter", sans-serif; overflow-wrap: anywhere; }
 .mm-status:empty { display: none; }
@@ -1445,15 +1444,36 @@ document.addEventListener('click', async (e) => {
   powerUi.set(name, ui);
   if (lastStatus) render(lastStatus);
 }, true);
+// sleepState says what a machine's Auto-sleep can be: 'works', the toggle;
+// 'fix', something the person can fix that Takt can't (the cable in a USB
+// adapter, Wake-on-LAN off in the firmware), a dashed Auto-sleep that opens
+// the card saying what to do; 'none', nothing can (no built-in Ethernet, a
+// VM, the coordinator's machine, which never sleeps), no Auto-sleep at all,
+// only a quiet line in its ⋯ menu.
+function sleepState(m) {
+  if (m.coordinator) return 'none';
+  if (!m.sleep_why_not) return 'works';
+  const p = m.power;
+  // An older worker says no Unfixable: no fix at all means the same.
+  if (p && (p.virtual || p.unfixable || (!p.fix && !p.suspend_fix))) return 'none';
+  return 'fix';
+}
+// noSleepWhy is the quiet line for a machine nothing can sleep and wake.
+function noSleepWhy(m) {
+  if (m.coordinator) return 'Never sleeps: it runs the coordinator';
+  const p = m.power || {};
+  const why = p.unfixable || (p.virtual ? "it's a virtual machine" : String(p.reason || p.suspend_reason || '').split('; ')[0].split(', and ')[0]);
+  return `Can't sleep and wake: ${why}`;
+}
 // A machine's controls, small and always in one order: Auto-sleep (with
 // Wake before it while the machine sleeps), Interactive, then Use. A
-// machine Takt can't sleep shows a small Can't auto-sleep label instead of
-// the box, which opens the card with the fix. The coordinator's own machine
-// never sleeps, so it has neither.
+// machine whose Auto-sleep can't work until someone fixes something shows
+// it dashed, opening the card with the fix; one nothing can sleep and wake,
+// the coordinator's own machine too, has none.
 function machineCtls(m) {
   const { asleep, off } = machineState(m);
   let sleep = '';
-  if (!m.coordinator) {
+  if (sleepState(m) !== 'none') {
     const auto = !m.sleep_why_not ? autoBtn(m) : '';
     if (asleep && m.lid_closed) {
       // Its lid is closed: Takt never wakes it, so no Wake button.
@@ -1477,17 +1497,13 @@ function machineCtls(m) {
   const desk = (m.online || asleep) ? interactiveBtn(m) : '';
   return `<span class="ctls">${sleep}${desk}${menuBtn(m)}</span>`;
 }
-// A machine Takt can't sleep and wake: a problem only when someone turned
-// Auto-sleep on there, which the dashed Can't auto-sleep label says. With it
-// off, as on a machine that just joined, a quiet Auto-sleep in the toggle's
-// place says it isn't available and why; either opens the card with the fix.
+// Auto-sleep that can't work until the person fixes something Takt can't:
+// dashed, and a click opens the card that says what to do.
 function cantSleepBtn(m) {
   const open = powerOpen.has(m.name);
   const why = powerProblems(m).map(p => p.what).join(', and ');
-  if (m.auto_sleep) {
-    return `<button class="wake-btn cant-sleep" type="button" data-power="${esc(m.name)}" aria-expanded="${open}" title="${esc(`Auto-sleep is on, but it can't work here: ${why}. Click for why, and how to fix it`)}">Can't auto-sleep</button>`;
-  }
-  return `<button class="wake-btn cant-sleep quiet" type="button" data-power="${esc(m.name)}" aria-expanded="${open}" title="${esc(`Auto-sleep isn't available here: ${why}. It runs jobs either way; this matters only if you want Takt to sleep it when idle and wake it for work. Click for how`)}">Auto-sleep</button>`;
+  const tip = m.auto_sleep ? `Auto-sleep is on, but can't work yet: ${why}. Click for what to do` : `Auto-sleep can't work yet: ${why}. It runs jobs either way. Click for what to do`;
+  return `<button class="wake-btn cant-sleep" type="button" data-power="${esc(m.name)}" aria-expanded="${open}" title="${esc(tip)}">Auto-sleep</button>`;
 }
 // Auto-sleep is a toggle: pressed and quietly filled when on.
 function autoBtn(m) {
@@ -1541,7 +1557,7 @@ function powerProblems(m) {
 }
 // powerCardHTML is the Can't auto-sleep card for a machine whose card is open.
 function powerCardHTML(m) {
-  if (!powerOpen.has(m.name) || !m.sleep_why_not || !m.online) return '';
+  if (!powerOpen.has(m.name) || sleepState(m) !== 'fix' || !m.online) return '';
   const name = machineLabel(m);
   const ui = powerUi.get(m.name) || {};
   const items = powerProblems(m).map((pr, i) => {
@@ -1621,8 +1637,11 @@ function menuHTML(m) {
     const note = (capNotes[c.key] || ['', ''])[c.on ? 0 : 1];
     return `<div class="mm-row"><button class="wake-btn" type="button" data-cap="${esc(c.key)}" data-machine="${esc(m.name)}" aria-pressed="${!!c.on}">${esc(c.label)}</button><span class="mm-why">${esc(note)}</span></div>`;
   }).join('');
+  // Nothing can sleep and wake it: one quiet line says why, in place of
+  // an Auto-sleep that could never work.
+  const noSleep = sleepState(m) === 'none' ? `<div class="mm-note">${esc(noSleepWhy(m))}</div>` : '';
   return `<div class="m-menu" id="menu-${esc(m.name)}" role="group" aria-label="${esc(`Settings for ${name}`)}">
-    <div class="mm-row">${use}</div>
+    <div class="mm-row">${use}</div>${noSleep}
     <div class="mm-sep"></div>
     <div class="mm-head">Runs</div>
     <div class="mm-row">${containers}</div>

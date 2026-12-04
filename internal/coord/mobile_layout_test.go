@@ -20,13 +20,14 @@ import (
 // TestDashboardMobileNoHorizontalOverflow renders the dashboard in headless
 // Chromium at phone and desktop widths, in both themes and both views, and
 // checks that nothing overflows sideways and that the dashboard shows:
-//   - each machine's controls in one order: the Sleep and Auto box (Wake in
-//     Sleep's place while asleep), Interactive, then the ⋯ menu button; "Can't
-//     auto-sleep" as a small label that opens a card with each fix, Copy and
-//     Check again; none of the sleep controls on the coordinator's machine;
+//   - each machine's controls in one order: Auto-sleep (Wake before it while
+//     asleep), Interactive, then the ⋯ menu button; a dashed Auto-sleep where
+//     the person can fix what stops it, which opens a card with each fix,
+//     Copy and Check again; no Auto-sleep at all where nothing can make it
+//     sleep and wake (the coordinator's machine, a VM, a Mac with no built-in
+//     Ethernet), only a quiet line in its ⋯ menu that says why;
 //     a machine not used says "jobs off" on its row, never "stopped since";
-//     a cloud VM's card says only that Wake-on-LAN can't wake it, with no
-//     fix and no Check again, and it shows no Interactive setup note
+//     a cloud VM shows no Interactive setup note
 //   - the ⋯ menu under the machine's head: Run jobs here, Containers, and
 //     only the VM settings the machine can have, as toggles
 //     where the machine can't have them; a toggle asks the coordinator,
@@ -148,7 +149,7 @@ func TestDashboardMobileNoHorizontalOverflow(t *testing.T) {
 		Name: "thinkpad", OS: "linux", Arch: "amd64", Cores: 16, MemTotalMB: 32768, MemAvailMB: 20000,
 		Online: true, LastProbeAt: now, PausedSince: now.Add(-25 * time.Minute),
 		Power: &power.Info{Iface: "enp3s0", MAC: "8c:16:45:aa:bb:cc",
-			Reason: "Wake-on-LAN is off on enp3s0", Fix: `sudo nmcli connection modify "Wired connection 1" 802-3-ethernet.wake-on-lan magic && sudo nmcli connection up "Wired connection 1"`,
+			Reason: "Wake-on-LAN is off on enp3s0", Fix: "sudo nmcli connection modify \"Wired connection 1\" 802-3-ethernet.wake-on-lan magic\nsudo ethtool -s enp3s0 wol g",
 			SuspendFix: power.PolkitSuspendRule("dev")},
 	}
 	_ = c.store.UpsertMachine(thinkpad)
@@ -159,6 +160,14 @@ func TestDashboardMobileNoHorizontalOverflow(t *testing.T) {
 		Online: true, LastProbeAt: now, Headless: true, Features: []string{"linux", "amd64", "docker"},
 		Docker: &model.DockerEngine{Platform: "linux/amd64", CPUs: 2, MemMB: 3789, Compose: true},
 		Power:  &power.Info{Virtual: "kvm", Reason: power.CloudVMReason},
+	})
+	// A MacBook with no built-in Ethernet: nothing makes it sleep and wake,
+	// so it has no Auto-sleep at all.
+	_ = c.store.UpsertMachine(model.Machine{
+		Name: "macbook-pro", OS: "darwin", Arch: "arm64", Cores: 12, MemTotalMB: 36864, MemAvailMB: 30000, Laptop: true,
+		Online: true, LastProbeAt: now,
+		Power: &power.Info{CanSuspend: true, Unfixable: power.NoBuiltInEthernet,
+			Reason: "this Mac has no built-in Ethernet port, and a Mac wakes over the network only through one, never over Wi-Fi or a USB adapter"},
 	})
 	// The longest header tags a machine gets, which must wrap inside its
 	// card at phone widths: asleep since yesterday after three wakes it
@@ -386,14 +395,14 @@ document.getElementById('f').addEventListener('load', () => {
       ctls: {
         gpu: ctlOrder(head('gpu-box')), laptop: ctlOrder(head('laptop')), local: ctlOrder(head('tower')),
         studio: ctlOrder(head('mac-studio')), nuc: ctlOrder(head('nuc')), thinkpad: ctlOrder(head('thinkpad')),
-        builder: ctlOrder(head('mac-builder')),
+        builder: ctlOrder(head('mac-builder')), vps: ctlOrder(head('vps')), mbp: ctlOrder(head('macbook-pro')),
       },
       togglesOK: toggle(head('gpu-box'), 'data-autosleep', 'gpu-box', 'Auto-sleep', true) && toggle(head('laptop'), 'data-autosleep', 'laptop', 'Auto-sleep', false)
         && toggle(head('laptop'), 'data-interactive', 'laptop', 'Interactive', true) && toggle(head('gpu-box'), 'data-interactive', 'gpu-box', 'Interactive', false),
-      cantOK: (() => { const b = head('mac-studio') && head('mac-studio').querySelector('.cant-sleep'); return shown(b) && !b.classList.contains('quiet') && b.getAttribute('aria-expanded') === 'false' && !scope('mac-studio').querySelector('.power-card'); })(),
-      // With auto-sleep off, as on a machine that just joined, it is a quiet
-      // Auto-sleep that says why and that jobs run either way, not a warning.
-      quietOK: (() => { const b = head('thinkpad') && head('thinkpad').querySelector('.cant-sleep.quiet'); return shown(b) && b.textContent === 'Auto-sleep' && /runs jobs either way/.test(b.title) && /can't wake it/.test(b.title); })(),
+      cantOK: (() => { const b = head('mac-studio') && head('mac-studio').querySelector('.cant-sleep'); return shown(b) && fw.getComputedStyle(b).borderStyle === 'dashed' && b.getAttribute('aria-expanded') === 'false' && /is on, but can't work yet/.test(b.title) && !scope('mac-studio').querySelector('.power-card'); })(),
+      // With auto-sleep off, as on a machine that just joined, the same
+      // dashed Auto-sleep says what stops it and that jobs run either way.
+      quietOK: (() => { const b = head('thinkpad') && head('thinkpad').querySelector('.cant-sleep'); return shown(b) && b.textContent === 'Auto-sleep' && /runs jobs either way/.test(b.title) && /can't wake it/.test(b.title); })(),
       pausedOK: (() => {
         const s = scope('thinkpad');
         return !!s && !!s.querySelector('.dot.paused') && !/stopped since|not used/.test(s.textContent) && s.querySelectorAll('.jrow').length === 0;
@@ -404,11 +413,11 @@ document.getElementById('f').addEventListener('load', () => {
         const tag = head('mac-studio') && head('mac-studio').querySelector('.vm-disk-tag');
         return shown(tag) && tag.textContent === 'Linux VM 2%% free' && !head('gpu-box').querySelector('.vm-disk-tag');
       })(),
+      // Nothing makes a cloud VM sleep and wake: no Auto-sleep and no card,
+      // even asked for one (power=vps).
       vmOK: (() => {
-        const s = scope('vps'), card = s && s.querySelector('.power-card');
-        const items = card ? [...card.querySelectorAll('.pc-item')] : [];
-        return shown(card) && items.length === 1 && /A cloud VM can't be woken by Wake-on-LAN\./.test(items[0].textContent)
-          && !card.querySelector('pre') && !card.querySelector('[data-check-again]')
+        const s = scope('vps');
+        return !!s && !s.querySelector('.power-card') && !head('vps').querySelector('.cant-sleep, [data-autosleep]')
           && !/setup-interactive/.test(s.textContent);
       })(),
       stats: gpuStats ? text(gpuStats) : 'missing',
@@ -593,6 +602,18 @@ document.getElementById('f').addEventListener('load', () => {
       checkOK = said && asked === '/api/check-again 1 {"machine":"mac-studio"}' && !scope('mac-studio').querySelector('.power-card')
         && shown(t) && t.getAttribute('aria-pressed') === 'true'; // its auto-sleep was on all along
     }
+    // A machine nothing can sleep and wake says why in its ⋯ menu, one
+    // quiet line; one whose Auto-sleep works says nothing there.
+    const menuNote = (name) => {
+      const b = head(name) && head(name).querySelector('[data-menu]');
+      if (!b) return 'no menu button';
+      b.dispatchEvent(new fw.MouseEvent('click', { bubbles: true }));
+      const note = scope(name) && scope(name).querySelector('.m-menu .mm-note');
+      const said = note && shown(note) ? note.textContent : '';
+      fd.body.dispatchEvent(new fw.MouseEvent('click', { bubbles: true }));
+      return said;
+    };
+    res.noSleep = { mbp: menuNote('macbook-pro'), vps: menuNote('vps'), local: menuNote('tower'), gpu: menuNote('gpu-box') };
     // Copy puts the fix on the clipboard.
     let copyOK = false;
     if (scope('thinkpad') && scope('thinkpad').querySelector('.pc-copy')) {
@@ -675,7 +696,9 @@ document.getElementById('f').addEventListener('load', () => {
 				// The ⋯ menu open: a Linux KVM host, a Mac, and a machine not used.
 				{"menu-linux-desktop-light", "light", "gpu-box", 1280, 1700}, {"menu-linux-phone-dark", "dark", "gpu-box", 390, 3200},
 				{"menu-mac-phone-light", "light", "mac-studio", 390, 3200}, {"menu-mac-desktop-dark", "dark", "mac-studio", 1280, 1700},
-				{"menu-notused-phone-light", "light", "thinkpad", 360, 3200}} {
+				{"menu-notused-phone-light", "light", "thinkpad", 360, 3200},
+				// A machine nothing can sleep and wake: its menu says why.
+				{"menu-nosleep-desktop-light", "light", "macbook-pro", 1280, 1700}, {"menu-nosleep-phone-dark", "dark", "macbook-pro", 390, 3200}} {
 				path := filepath.Join(dir, "dashboard-"+view+"-"+shot.name+".png")
 				ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 				err := exec.CommandContext(ctx, chromeBin, "--headless=new", "--disable-gpu", "--hide-scrollbars",
@@ -702,7 +725,7 @@ type layoutResult struct {
 	LanesShown   bool     `json:"lanesShown"`
 	QueueShown   bool     `json:"queueShown"`
 	Ctls         struct {
-		GPU, Laptop, Local, Studio, Nuc, Thinkpad, Builder string
+		GPU, Laptop, Local, Studio, Nuc, Thinkpad, Builder, VPS, MBP string
 	} `json:"ctls"`
 	TogglesOK bool   `json:"togglesOK"`
 	CantOK    bool   `json:"cantOK"`
@@ -770,6 +793,9 @@ type layoutResult struct {
 	Details struct {
 		Run, Queue, Log, Closed bool
 	} `json:"details"`
+	NoSleep struct {
+		MBP, VPS, Local, GPU string
+	} `json:"noSleep"`
 	CheckOK   bool `json:"checkOK"`
 	CopyOK    bool `json:"copyOK"`
 	DismissOK bool `json:"dismissOK"`
@@ -832,7 +858,14 @@ func measure(t *testing.T, chromeBin, base, view string, width int, theme string
 	check(c.GPU == "Auto-sleep,Interactive,⋯", "gpu-box controls %q", c.GPU)
 	check(c.Laptop == "Auto-sleep,Interactive,⋯", "laptop controls %q", c.Laptop)
 	check(c.Local == "Interactive,⋯", "the coordinator's controls %q", c.Local)
-	check(c.Studio == "Can't auto-sleep,Interactive,⋯", "mac-studio controls %q", c.Studio)
+	check(c.Studio == "Auto-sleep,Interactive,⋯", "mac-studio controls %q", c.Studio)
+	check(c.VPS == "Interactive,⋯", "a cloud VM's controls %q, want no Auto-sleep", c.VPS)
+	check(c.MBP == "Interactive,⋯", "a Mac with no built-in Ethernet: controls %q, want no Auto-sleep", c.MBP)
+	ns := m.NoSleep
+	check(ns.MBP == "Can't sleep and wake: no built-in Ethernet", "macbook-pro's menu says %q", ns.MBP)
+	check(ns.VPS == "Can't sleep and wake: it's a virtual machine", "vps's menu says %q", ns.VPS)
+	check(ns.Local == "Never sleeps: it runs the coordinator", "the coordinator's menu says %q", ns.Local)
+	check(ns.GPU == "", "gpu-box's menu says %q, want nothing about sleep", ns.GPU)
 	check(c.Nuc == "Wake,Auto-sleep,Interactive,⋯", "asleep nuc controls %q", c.Nuc)
 	check(c.Thinkpad == "Auto-sleep,Interactive,⋯", "stopped thinkpad controls %q", c.Thinkpad)
 	check(c.Builder == "", "offline mac-builder has controls %q, want none", c.Builder)
@@ -850,13 +883,13 @@ func measure(t *testing.T, chromeBin, base, view string, width int, theme string
 		check(len(m.OffRow) == 0, "machines whose bars or count leave the name's row, or whose state and controls overlap: %q", m.OffRow)
 	}
 	check(m.TogglesOK, "Auto isn't pressed and filled on gpu-box and an outline on the laptop, or Interactive isn't on for the laptop and off for gpu-box")
-	check(m.CantOK, "mac-studio's Can't auto-sleep label isn't shown closed")
-	check(m.QuietOK, "thinkpad, auto-sleep off, has no quiet Auto-sleep that says why")
+	check(m.CantOK, "mac-studio's dashed Auto-sleep isn't shown closed")
+	check(m.QuietOK, "thinkpad, auto-sleep off, has no dashed Auto-sleep that says why")
 	check(m.PausedOK, "stopped thinkpad has no paused dot, says \"stopped since\", or shows jobs")
 	check(m.KeepOK, "the laptop's strips don't hatch what Interactive mode keeps, or gpu-box's do")
 	check(m.PowerOK, "thinkpad's Can't auto-sleep card isn't under its head with both problems, their fixes, Copy and Check again")
 	check(m.VMDiskOK, "mac-studio's row doesn't say \"Linux VM 2%% free\", or gpu-box's says something")
-	check(m.VMOK, "vps's card doesn't say only that a cloud VM can't be woken by Wake-on-LAN, or offers a fix, Check again or Interactive setup")
+	check(m.VMOK, "vps has an Auto-sleep, a power card or Interactive setup")
 	check(m.StatesOK, "getting ready, needs setup, asleep, offline since or waiting for login isn't shown")
 	check(m.HoverOK, "hovering a segment didn't highlight just its row")
 	// Needs you: the machines asking to join first, then what only a
