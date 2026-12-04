@@ -101,7 +101,7 @@ func TestAJobFromTheHomeFolderGetsNoProjectAdvice(t *testing.T) {
 				t.Fatal(err)
 			}
 			text := strings.Join(notes.Lines(), "\n")
-			if !j.Here || len(notes.Lines()) != 1 || strings.Contains(text, "git init") || strings.Contains(text, "devcontainer") || !strings.Contains(text, "Run takt inside a project") {
+			if !j.Here || len(notes.Lines()) != 1 || strings.Contains(text, "git init") || strings.Contains(text, "devcontainer") || !strings.Contains(text, "isn't in a project, so this job runs here") || !strings.Contains(text, "Run takt inside a project") {
 				t.Fatalf("%s: here=%v notes %q", dir, j.Here, text)
 			}
 		}

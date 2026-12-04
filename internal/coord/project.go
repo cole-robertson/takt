@@ -80,7 +80,7 @@ func ShipProject(ctx context.Context, cl *Client, machines []model.Machine, j *m
 		// A first try (takt run -- echo hello) from the home folder: a
 		// project's advice (git init, an image) would be bad advice here.
 		j.Here = true
-		note(ctx, "%s is no project, so this job runs here, on %s. Run takt inside a project to use your other machines too.", j.WorkDir, thisMachine())
+		note(ctx, "%s isn't in a project, so this job runs here, on %s. Run takt inside a project to use your other machines too.", j.WorkDir, thisMachine())
 		return nil, nil
 	}
 	if repoRoot == "" && missing {
