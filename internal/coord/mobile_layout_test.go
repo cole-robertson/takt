@@ -108,7 +108,8 @@ func TestDashboardMobileNoHorizontalOverflow(t *testing.T) {
 	// the Xcode image as a note that holds only its own jobs.
 	studio := model.Machine{
 		Name: "mac-studio", OS: "darwin", Arch: "arm64", Cores: 12, MemTotalMB: 32768, MemAvailMB: 28000,
-		Online: true, LastProbeAt: now,
+		// Auto-sleep on, yet Takt can't sleep it: a warning, Can't auto-sleep.
+		Online: true, LastProbeAt: now, AutoSleep: true,
 		// Its Linux VM's disk is nearly full: the row says so.
 		VMDisks: []model.VMDisk{{Name: "Linux VM", FreeBytes: 3 << 30, SizeBytes: 108 << 30, At: now}},
 		Power:   &power.Info{CanSuspend: true, Reason: "it reaches the LAN through a USB adapter", Fix: "plug the cable into the built-in port"},
@@ -389,7 +390,10 @@ document.getElementById('f').addEventListener('load', () => {
       },
       togglesOK: toggle(head('gpu-box'), 'data-autosleep', 'gpu-box', 'Auto-sleep', true) && toggle(head('laptop'), 'data-autosleep', 'laptop', 'Auto-sleep', false)
         && toggle(head('laptop'), 'data-interactive', 'laptop', 'Interactive', true) && toggle(head('gpu-box'), 'data-interactive', 'gpu-box', 'Interactive', false),
-      cantOK: (() => { const b = head('mac-studio') && head('mac-studio').querySelector('.cant-sleep'); return shown(b) && b.getAttribute('aria-expanded') === 'false' && !scope('mac-studio').querySelector('.power-card'); })(),
+      cantOK: (() => { const b = head('mac-studio') && head('mac-studio').querySelector('.cant-sleep'); return shown(b) && !b.classList.contains('quiet') && b.getAttribute('aria-expanded') === 'false' && !scope('mac-studio').querySelector('.power-card'); })(),
+      // With auto-sleep off, as on a machine that just joined, it is a quiet
+      // Auto-sleep that says why and that jobs run either way, not a warning.
+      quietOK: (() => { const b = head('thinkpad') && head('thinkpad').querySelector('.cant-sleep.quiet'); return shown(b) && b.textContent === 'Auto-sleep' && /runs jobs either way/.test(b.title) && /can't wake it/.test(b.title); })(),
       pausedOK: (() => {
         const s = scope('thinkpad');
         return !!s && !!s.querySelector('.dot.paused') && !/stopped since|not used/.test(s.textContent) && s.querySelectorAll('.jrow').length === 0;
@@ -587,7 +591,7 @@ document.getElementById('f').addEventListener('load', () => {
       await new Promise(r => setTimeout(r, 60));
       const t = scope('mac-studio').querySelector('[data-autosleep="mac-studio"]');
       checkOK = said && asked === '/api/check-again 1 {"machine":"mac-studio"}' && !scope('mac-studio').querySelector('.power-card')
-        && shown(t) && t.getAttribute('aria-pressed') === 'false';
+        && shown(t) && t.getAttribute('aria-pressed') === 'true'; // its auto-sleep was on all along
     }
     // Copy puts the fix on the clipboard.
     let copyOK = false;
@@ -702,6 +706,7 @@ type layoutResult struct {
 	} `json:"ctls"`
 	TogglesOK bool   `json:"togglesOK"`
 	CantOK    bool   `json:"cantOK"`
+	QuietOK   bool   `json:"quietOK"`
 	PausedOK  bool   `json:"pausedOK"`
 	KeepOK    bool   `json:"keepOK"`
 	PowerOK   bool   `json:"powerOK"`
@@ -829,7 +834,7 @@ func measure(t *testing.T, chromeBin, base, view string, width int, theme string
 	check(c.Local == "Interactive,⋯", "the coordinator's controls %q", c.Local)
 	check(c.Studio == "Can't auto-sleep,Interactive,⋯", "mac-studio controls %q", c.Studio)
 	check(c.Nuc == "Wake,Auto-sleep,Interactive,⋯", "asleep nuc controls %q", c.Nuc)
-	check(c.Thinkpad == "Can't auto-sleep,Interactive,⋯", "stopped thinkpad controls %q", c.Thinkpad)
+	check(c.Thinkpad == "Auto-sleep,Interactive,⋯", "stopped thinkpad controls %q", c.Thinkpad)
 	check(c.Builder == "", "offline mac-builder has controls %q, want none", c.Builder)
 	// The ⋯ menu: what the machine runs, with what it can't have greyed.
 	mm := m.Menu
@@ -846,6 +851,7 @@ func measure(t *testing.T, chromeBin, base, view string, width int, theme string
 	}
 	check(m.TogglesOK, "Auto isn't pressed and filled on gpu-box and an outline on the laptop, or Interactive isn't on for the laptop and off for gpu-box")
 	check(m.CantOK, "mac-studio's Can't auto-sleep label isn't shown closed")
+	check(m.QuietOK, "thinkpad, auto-sleep off, has no quiet Auto-sleep that says why")
 	check(m.PausedOK, "stopped thinkpad has no paused dot, says \"stopped since\", or shows jobs")
 	check(m.KeepOK, "the laptop's strips don't hatch what Interactive mode keeps, or gpu-box's do")
 	check(m.PowerOK, "thinkpad's Can't auto-sleep card isn't under its head with both problems, their fixes, Copy and Check again")

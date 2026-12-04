@@ -268,6 +268,9 @@ header {
 .wake-btn[aria-pressed="true"] { background: color-mix(in srgb, var(--text) 16%, var(--surface)); border-color: color-mix(in srgb, var(--text) 30%, var(--surface)); color: var(--text); }
 .wake-btn[aria-pressed="true"]:hover { border-color: color-mix(in srgb, var(--text) 45%, var(--surface)); }
 .wake-btn.cant-sleep { color: var(--muted); border-style: dashed; font-weight: 500; }
+/* Auto-sleep where it isn't available and nobody asked for it: an outline in
+   muted text, not a warning. */
+.wake-btn.cant-sleep.quiet { border-style: solid; }
 /* Interactive set, but not yet applied to the jobs running there. */
 .wake-btn.pending { border-style: dashed; }
 .wake-btn.cant-sleep[aria-expanded="true"] { color: var(--text); border-style: solid; border-color: var(--amber); }
@@ -1452,13 +1455,24 @@ function machineCtls(m) {
     } else if (!m.sleep_why_not) {
       sleep = auto;
     } else if (m.online) {
-      const open = powerOpen.has(m.name);
-      sleep = `<button class="wake-btn cant-sleep" type="button" data-power="${esc(m.name)}" aria-expanded="${open}" title="Why, and how to fix it">Can't auto-sleep</button>`;
+      sleep = cantSleepBtn(m);
     }
   }
   // An offline machine, or one waiting for login, has nothing to set.
   const desk = (m.online || asleep) ? interactiveBtn(m) : '';
   return `<span class="ctls">${sleep}${desk}${menuBtn(m)}</span>`;
+}
+// A machine Takt can't sleep and wake: a problem only when someone turned
+// Auto-sleep on there, which the dashed Can't auto-sleep label says. With it
+// off, as on a machine that just joined, a quiet Auto-sleep in the toggle's
+// place says it isn't available and why; either opens the card with the fix.
+function cantSleepBtn(m) {
+  const open = powerOpen.has(m.name);
+  const why = powerProblems(m).map(p => p.what).join(', and ');
+  if (m.auto_sleep) {
+    return `<button class="wake-btn cant-sleep" type="button" data-power="${esc(m.name)}" aria-expanded="${open}" title="${esc(`Auto-sleep is on, but it can't work here: ${why}. Click for why, and how to fix it`)}">Can't auto-sleep</button>`;
+  }
+  return `<button class="wake-btn cant-sleep quiet" type="button" data-power="${esc(m.name)}" aria-expanded="${open}" title="${esc(`Auto-sleep isn't available here: ${why}. It runs jobs either way; this matters only if you want Takt to sleep it when idle and wake it for work. Click for how`)}">Auto-sleep</button>`;
 }
 // Auto-sleep is a toggle: pressed and quietly filled when on.
 function autoBtn(m) {
