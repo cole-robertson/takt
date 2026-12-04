@@ -82,6 +82,14 @@ func (e notInGroupYet) Error() string        { return e.err.Error() }
 func (e notInGroupYet) Unwrap() error        { return e.err }
 func (e notInGroupYet) Is(target error) bool { return target == ErrNotJoined }
 
+// SeesNoFleet says this session finds no fleet to send jobs to: the
+// machine never joined one, or Takt is set up here but this session can't
+// use it (another HOME, a sandbox, not in Takt's group yet). It reads only
+// local files and asks no coordinator.
+func SeesNoFleet(stateDir string) bool {
+	return errors.Is(NewClient(stateDir).err, ErrNotJoined)
+}
+
 // NewClient picks how to reach the coordinator. An explicit stateDir
 // (TAKT_STATE_DIR) or a coordinator's state on this machine means the Unix
 // socket. Otherwise the worker config the join line wrote (URL, pinned key,

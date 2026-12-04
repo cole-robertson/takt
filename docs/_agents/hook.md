@@ -62,7 +62,7 @@ The hook looks through `&&`, pipes, `bash -c '...'`, heredocs, `bundle exec`, `n
 
 It also reads the local scripts a command runs, up to 64 KB: a shell script by the same rules, and a `node` or `python3` script as a browser when it launches one through Playwright, Puppeteer or Selenium. A script that sends its work to Takt itself runs as usual.
 
-A command inside a Takt job is the job's own work and runs. If the hook can't read the event, it lets the command run.
+A command inside a Takt job is the job's own work and runs. If the hook can't read the event, it lets the command run. So does every command of a session that sees no fleet: one on a machine that hasn't joined, or one with a HOME of its own, such as a bot's sandbox.
 
 ## Git hooks
 

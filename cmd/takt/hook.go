@@ -34,6 +34,12 @@ func fromHookLine(what, id string) string {
 // never stops the agent.
 func runHook(args []string) {
 	if len(args) == 1 && args[0] == "pre-tool" {
+		// A session that sees no fleet (a sandbox with its own HOME, a
+		// machine not joined yet) runs its commands as typed: moved into
+		// takt run, they would only be refused.
+		if coord.SeesNoFleet(os.Getenv("TAKT_STATE_DIR")) {
+			return
+		}
 		hook.PreTool(os.Stdin, os.Stdout, os.Getenv)
 		return
 	}
