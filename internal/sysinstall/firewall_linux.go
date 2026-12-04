@@ -24,10 +24,18 @@ var firewallRun = func(name string, args ...string) (string, error) {
 	return strings.TrimSpace(string(out)), err
 }
 
-// firewallLook says whether a program is installed; tests replace it.
+// firewallLook says whether a program is installed; tests replace it. The
+// plan asks before sudo, whose PATH may lack the sbin folders ufw is in.
 var firewallLook = func(name string) bool {
-	_, err := exec.LookPath(name)
-	return err == nil
+	if _, err := exec.LookPath(name); err == nil {
+		return true
+	}
+	for _, d := range []string{"/usr/sbin", "/sbin"} {
+		if st, err := os.Stat(filepath.Join(d, name)); err == nil && !st.IsDir() {
+			return true
+		}
+	}
+	return false
 }
 
 // ufwConf is ufw's settings file, which says whether it is on.
