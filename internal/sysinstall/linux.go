@@ -529,14 +529,20 @@ func writeSudoers(sys paths.System) error {
 	if _, err := os.Stat("/etc/sudoers.d"); err != nil {
 		return errors.New("sudo isn't installed, so --here jobs run as Takt's account, not as you: install sudo, then run the installer again")
 	}
+	// Only a sudo set to require a terminal needs the rule to lift it;
+	// sudo-rs rejects the setting outright.
+	sudoV, _ := exec.Command("env", "LC_ALL=C", "sudo", "-V").CombinedOutput()
 	tmp := sudoersPath + ".new"
-	if err := os.WriteFile(tmp, []byte(SudoersRule(sys.Account, sys.Users)), 0o440); err != nil {
+	if err := os.WriteFile(tmp, []byte(SudoersRule(sys.Account, sys.Users, sudoRequiresTTY(string(sudoV)))), 0o440); err != nil {
 		return err
 	}
+	// Checked by the visudo that comes with the sudo installed (sudo-rs
+	// brings its own), before it is put where sudo reads it: a file sudo
+	// can't parse would break sudo for everyone.
 	if _, err := exec.LookPath("visudo"); err == nil {
 		if out, err := exec.Command("visudo", "-cf", tmp).CombinedOutput(); err != nil {
 			_ = os.Remove(tmp)
-			return fmt.Errorf("the sudo rule for --here jobs didn't check out: %s", strings.TrimSpace(string(out)))
+			return fmt.Errorf("the sudo rule for --here jobs didn't check out, so --here jobs can't run as you here (%s): %s", sudoersPath, strings.TrimSpace(string(out)))
 		}
 	}
 	return os.Rename(tmp, sudoersPath)

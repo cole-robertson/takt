@@ -36,12 +36,37 @@ func TestWorkerUnit(t *testing.T) {
 }
 
 func TestSudoersRule(t *testing.T) {
-	r := SudoersRule("takt", []string{"ann", "root", "", "bo"})
+	r := SudoersRule("takt", []string{"ann", "root", "", "bo"}, false)
 	if !strings.Contains(r, "takt ALL=(ann,bo) NOPASSWD: ALL\n") || strings.Contains(r, "root") {
 		t.Errorf("rule:\n%s", r)
 	}
-	if r := SudoersRule("takt", nil); strings.Contains(r, "NOPASSWD") {
+	// sudo-rs (Ubuntu 26.04) rejects a file that names requiretty.
+	if strings.Contains(r, "requiretty") {
+		t.Errorf("requiretty without a sudo that requires a tty:\n%s", r)
+	}
+	if r := SudoersRule("takt", []string{"ann"}, true); !strings.Contains(r, "Defaults:takt !requiretty\n") {
+		t.Errorf("a sudo that requires a tty, and no line lifting it:\n%s", r)
+	}
+	if r := SudoersRule("takt", nil, false); strings.Contains(r, "NOPASSWD") {
 		t.Errorf("no people, yet a rule:\n%s", r)
+	}
+}
+
+// Classic sudo -V, as root, lists requiretty when it is on; sudo-rs prints
+// its version only.
+func TestSudoRequiresTTY(t *testing.T) {
+	for _, c := range []struct {
+		out  string
+		want bool
+	}{
+		{"Sudo version 1.9.16p2\nAlways run commands in a pseudo-tty\nType of authentication timestamp record: tty\n", false},
+		{"Sudo version 1.9.16p2\nOnly allow the user to run sudo if they have a tty\nAlways run commands in a pseudo-tty\n", true},
+		{"sudo-rs 0.2.13-0ubuntu1.2\n", false},
+		{"", false},
+	} {
+		if got := sudoRequiresTTY(c.out); got != c.want {
+			t.Errorf("sudoRequiresTTY(%q) = %v", c.out, got)
+		}
 	}
 }
 

@@ -472,7 +472,8 @@ func relinkPersonCLI(person string) string {
 func writeSudoers(sys paths.System) error {
 	_ = os.MkdirAll(filepath.Dir(sudoersPath), 0o755)
 	tmp := sudoersPath + ".new"
-	if err := os.WriteFile(tmp, []byte(SudoersRule(sys.Account, sys.Users)), 0o440); err != nil {
+	// macOS's sudo is classic sudo, which takes requiretty.
+	if err := os.WriteFile(tmp, []byte(SudoersRule(sys.Account, sys.Users, true)), 0o440); err != nil {
 		return err
 	}
 	if out, err := exec.Command("visudo", "-cf", tmp).CombinedOutput(); err != nil {

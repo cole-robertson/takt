@@ -86,17 +86,30 @@ func (o Options) person() string {
 }
 
 // SudoersRule is /etc/sudoers.d/takt: the account may run commands (--here
-// jobs) as each of users, and as no one else, without a password.
-func SudoersRule(account string, users []string) string {
+// jobs) as each of users, and as no one else, without a password. noTTY
+// adds `Defaults:<account> !requiretty`, for a sudo whose own configuration
+// requires a terminal (sudoRequiresTTY). sudo-rs (Ubuntu's sudo from 26.04)
+// has no requiretty and rejects a file that names it, so the line is
+// written only where it is needed.
+func SudoersRule(account string, users []string, noTTY bool) string {
 	var b strings.Builder
 	b.WriteString("# Written by Takt's installer: Takt's worker runs --here jobs as the person\n")
 	b.WriteString("# whose checkout they work in. takt uninstall removes it.\n")
-	fmt.Fprintf(&b, "Defaults:%s !requiretty\n", account)
+	if noTTY {
+		fmt.Fprintf(&b, "Defaults:%s !requiretty\n", account)
+	}
 	users = slices.DeleteFunc(slices.Clone(users), func(u string) bool { return u == "" || u == "root" })
 	if len(users) > 0 {
 		fmt.Fprintf(&b, "%s ALL=(%s) NOPASSWD: ALL\n", account, strings.Join(users, ","))
 	}
 	return b.String()
+}
+
+// sudoRequiresTTY says whether sudo -V (run as root) shows a configuration
+// that requires a terminal: classic sudo lists requiretty among its
+// defaults when it is on. sudo-rs prints its version only.
+func sudoRequiresTTY(sudoV string) bool {
+	return strings.Contains(sudoV, "Only allow the user to run sudo if they have a tty")
 }
 
 // addUser adds name to sys.Users once.
