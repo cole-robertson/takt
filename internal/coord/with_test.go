@@ -61,7 +61,7 @@ func TestShipProjectShipsWithReposAndTheirUncommittedChanges(t *testing.T) {
 		t.Fatalf("repo path %q with %+v", j.RepoPath, j.With)
 	}
 	w := j.With[0]
-	if w.Path != "lib" || w.Dir != lib || w.SnapshotRef != j.SnapshotRef || w.RepoID != gitship.RepoID(lib) || w.Name() != "TAKT_WITH_LIB" {
+	if w.Path != "lib" || w.Dir != lib || w.SnapshotRef != j.SnapshotRef+"-with-1" || w.RepoID != gitship.RepoID(lib) || w.Name() != "TAKT_WITH_LIB" {
 		t.Fatalf("with %+v", w)
 	}
 	// The coordinator's copy of the library has its working tree as it is.
@@ -74,6 +74,80 @@ func TestShipProjectShipsWithReposAndTheirUncommittedChanges(t *testing.T) {
 	}
 	if err := checkWith(&j); err != nil {
 		t.Fatalf("the coordinator refuses what the client made: %v", err)
+	}
+}
+
+// Two worktrees of one repository share its mirror, so each must still
+// ship under a ref of its own: the job's checkout gets its own commit and
+// changes, and the --with checkout gets the other worktree's.
+func TestShipProjectWithAnotherWorktreeOfTheSameRepository(t *testing.T) {
+	base := t.TempDir()
+	app, other := filepath.Join(base, "app"), filepath.Join(base, "app-before")
+	gitRepoAt(t, app, map[string]string{"Dockerfile": "FROM alpine\n", "version": "first\n"})
+	git := func(dir string, args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@t"}, args...)...)
+		cmd.Dir = dir
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	write := func(dir, rel, body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, rel), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git(app, "worktree", "add", "-q", "--detach", other)
+	// The job's worktree moves on a commit; the other stays behind.
+	write(app, "version", "second\n")
+	git(app, "commit", "-qam", "second")
+	write(app, "Dockerfile", "FROM alpine:app\n")
+	write(app, "app-new", "untracked in app\n")
+	write(other, "Dockerfile", "FROM alpine:other\n")
+	write(other, "other-new", "untracked in other\n")
+	if gitship.RepoID(app) != gitship.RepoID(other) {
+		t.Fatal("the fixture's worktrees don't share a mirror")
+	}
+
+	state := t.TempDir()
+	j := model.Job{Command: "true", WorkDir: app, WithDirs: []string{"../app-before"}}
+	if _, err := ShipProject(context.Background(), NewClient(state), nil, &j); err != nil {
+		t.Fatal(err)
+	}
+	if j.RepoPath != "app" || len(j.With) != 1 || j.With[0].Path != "app-before" {
+		t.Fatalf("repo path %q with %+v", j.RepoPath, j.With)
+	}
+	w := j.With[0]
+	if w.SnapshotRef == j.SnapshotRef || w.Commit == j.GitCommit {
+		t.Fatalf("both checkouts ship as one: %s %s", w.SnapshotRef, w.Commit)
+	}
+	if err := checkWith(&j); err != nil {
+		t.Fatal(err)
+	}
+	// A worker checks both out of the one mirror, each from its own ref.
+	remote := filepath.Join(state, "repos", j.RepoID+".git")
+	cache, root := t.TempDir(), t.TempDir()
+	for _, c := range []struct {
+		ref, dir string
+		want     map[string]string
+		absent   string
+	}{
+		{j.SnapshotRef, "app", map[string]string{"version": "second\n", "Dockerfile": "FROM alpine:app\n", "app-new": "untracked in app\n"}, "other-new"},
+		{w.SnapshotRef, "app-before", map[string]string{"version": "first\n", "Dockerfile": "FROM alpine:other\n", "other-new": "untracked in other\n"}, "app-new"},
+	} {
+		dir := filepath.Join(root, c.dir)
+		if err := gitship.WorkerCheckoutAt(cache, j.RepoID, remote, c.ref, dir); err != nil {
+			t.Fatal(err)
+		}
+		for file, want := range c.want {
+			if data, err := os.ReadFile(filepath.Join(dir, file)); err != nil || string(data) != want {
+				t.Errorf("%s/%s: %q %v, want %q", c.dir, file, data, err, want)
+			}
+		}
+		if _, err := os.Stat(filepath.Join(dir, c.absent)); err == nil {
+			t.Errorf("%s has the other worktree's %s", c.dir, c.absent)
+		}
 	}
 }
 

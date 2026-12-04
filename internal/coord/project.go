@@ -170,7 +170,7 @@ func ShipProject(ctx context.Context, cl *Client, machines []model.Machine, j *m
 // shipWith snapshots each repository in dirs (takt.yml's with: and takt
 // run --with; relative ones are from j.WorkDir) exactly as it ships the
 // job's own, uncommitted and untracked files included, and ships it beside
-// it under snapRef in a mirror of its own. It records them on j, with where
+// it in its repository's mirror, under a ref of its own next to snapRef. It records them on j, with where
 // each sits under the job's root (gitship.Layout): there the worker checks
 // each one out.
 func shipWith(ctx context.Context, cl *Client, repoRoot, snapRef string, dirs []string, j *model.Job) error {
@@ -206,11 +206,15 @@ func shipWith(ctx context.Context, cl *Client, repoRoot, snapRef string, dirs []
 		if err != nil {
 			return fmt.Errorf("snapshot --with %s: %w", root, err)
 		}
-		id := gitship.RepoID(root)
-		if err := cl.PushSnapshot(ctx, root, id, snapRef, sha); err != nil {
+		// Each gets a ref of its own: another worktree of the job's own
+		// repository (or of another --with) shares its RepoID, so its
+		// mirror, and under one ref the last snapshot pushed would be
+		// every checkout's.
+		id, ref := gitship.RepoID(root), fmt.Sprintf("%s-with-%d", snapRef, i+1)
+		if err := cl.PushSnapshot(ctx, root, id, ref, sha); err != nil {
 			return fmt.Errorf("ship --with %s: %w", root, err)
 		}
-		j.With = append(j.With, model.WithRepo{Dir: root, Path: places[i], RepoID: id, SnapshotRef: snapRef, Commit: sha})
+		j.With = append(j.With, model.WithRepo{Dir: root, Path: places[i], RepoID: id, SnapshotRef: ref, Commit: sha})
 	}
 	j.RepoPath = repoPath
 	return nil
