@@ -8,7 +8,7 @@ import (
 )
 
 // WindowsSetupPlan is a Windows machine's (winprep_windows.go).
-func WindowsSetupPlan(system bool) ([]string, bool) { return nil, false }
+func WindowsSetupPlan(system bool) (items, skip []string, restart bool) { return nil, nil, false }
 
 // WindowsRestartPending is a Windows machine's (winprep_windows.go).
 func WindowsRestartPending() bool { return false }

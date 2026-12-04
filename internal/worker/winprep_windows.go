@@ -22,12 +22,12 @@ import (
 // WindowsSetupPlan is what PrepareWindows would install or turn on here,
 // for the whole machine when system, one item a line, and whether Windows
 // must restart after it: what the installer says before it asks for an
-// administrator.
-func WindowsSetupPlan(system bool) (items []string, restart bool) {
+// administrator; skip is what it leaves out, and why.
+func WindowsSetupPlan(system bool) (items, skip []string, restart bool) {
 	s := readWindowsPrepState()
 	s.System = system
 	p := planWindowsPrep(s)
-	return p.items(), p.Restart
+	return p.items(), p.Skip, p.Restart
 }
 
 // WindowsRestartPending says whether Windows waits for a restart to finish

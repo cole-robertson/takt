@@ -72,7 +72,15 @@ func TestSetupPlanOtherMachines(t *testing.T) {
 		{setupPlan{goos: "windows", system: true, git: "winget", firewall: "Windows Firewall",
 			windows:        []string{"Git for Windows (jobs get their code with it)", "QEMU (it runs Windows jobs' VMs)", "WSL 2 and the Virtual Machine Platform feature (container jobs run in a Linux VM of Takt's own in it)", "wake-on-LAN settings (Takt can put this machine to sleep when idle and wake it for work)"},
 			windowsRestart: true}, false,
-			[]string{"· QEMU (it runs Windows jobs' VMs)\n", "· WSL 2 and the Virtual Machine Platform", "· wake-on-LAN settings", "· then a restart of Windows", "TCP port 7743 opened in Windows Firewall if this machine starts a fleet, so your other machines reach its coordinator, on private networks only", "If Windows Firewall asks about takt.exe, allow it on private networks only"}, nil},
+			[]string{"· QEMU (it runs Windows jobs' VMs)\n", "· WSL 2 and the Virtual Machine Platform", "· wake-on-LAN settings", "· then a restart of Windows", "TCP port 7743 and UDP 5353 (mDNS) opened in Windows Firewall if this machine starts a fleet, so your other machines find and reach its coordinator, on private networks only"},
+			// Services listen as Takt's account: Windows Firewall asks
+			// nobody about them.
+			[]string{"If Windows Firewall asks"}},
+		// What setup can't do is in the plan too (seen: QEMU was missing
+		// from it, then the administrator step tried it).
+		{setupPlan{goos: "windows", system: true, role: roleNew, firewall: "Windows Firewall",
+			windowsSkip: []string{"QEMU (it runs Windows jobs' VMs): no winget or Scoop here; install QEMU for Windows from https://qemu.weilnetz.de/w64/"}}, false,
+			[]string{"Setup leaves out QEMU (it runs Windows jobs' VMs): no winget or Scoop here; install QEMU for Windows from https://qemu.weilnetz.de/w64/\n"}, nil},
 		{setupPlan{goos: "windows", system: true, role: roleJoin, git: "manual"}, false,
 			[]string{"winget isn't available yet: install Git for Windows from https://git-scm.com, then run takt doctor"}, []string{"winget install"}},
 		// The power setup is said before the password, for a worker only:

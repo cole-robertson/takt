@@ -51,6 +51,9 @@ type setupPlan struct {
 	// afterwards for it.
 	windows        []string
 	windowsRestart bool
+	// windowsSkip is what it leaves out and why ("QEMU (...): no winget or
+	// Scoop here; install QEMU for Windows from ...").
+	windowsSkip []string
 	// power is what setup changes so Takt can sleep and wake a worker here
 	// (sysinstall.PowerPlan); "" for nothing. Never on the coordinator's
 	// machine, which never sleeps.
@@ -94,9 +97,14 @@ func (p setupPlan) lines() []string {
 		out = append(out, "limits that keep jobs from taking your sessions' memory")
 	}
 	if p.system && p.firewall != "" && p.role != roleJoin {
-		line := fmt.Sprintf("TCP port %d opened in %s, so your other machines reach the coordinator", sysinstall.CoordinatorPort, p.firewall)
+		port, reach := fmt.Sprintf("TCP port %d", sysinstall.CoordinatorPort), "reach"
+		if p.goos == "windows" {
+			// Install-TaktSystem's discovery rule, beside the port's.
+			port, reach = port+" and UDP 5353 (mDNS)", "find and reach"
+		}
+		line := fmt.Sprintf("%s opened in %s, so your other machines %s the coordinator", port, p.firewall, reach)
 		if p.role != roleNew {
-			line = fmt.Sprintf("TCP port %d opened in %s if this machine starts a fleet, so your other machines reach its coordinator", sysinstall.CoordinatorPort, p.firewall)
+			line = fmt.Sprintf("%s opened in %s if this machine starts a fleet, so your other machines %s its coordinator", port, p.firewall, reach)
 		}
 		if p.goos == "windows" {
 			line += ", on private networks only"
@@ -149,9 +157,16 @@ func (p setupPlan) print(w func(string, ...any), would bool) {
 	if p.git == "manual" {
 		w("Git for Windows, which jobs need, isn't here, and winget isn't available yet: install Git for Windows from https://git-scm.com, then run takt doctor.")
 	}
+	for _, s := range p.windowsSkip {
+		if !strings.HasPrefix(s, "Git for Windows") || p.git != "manual" { // said just above
+			w("Setup leaves out %s", s) // no full stop after its URL
+		}
+	}
 	switch {
 	case p.system && p.goos == "windows":
-		w("Windows asks for an administrator once, in one User Account Control prompt. If Windows Firewall asks about takt.exe, allow it on private networks only.")
+		// Its services listen as Takt's account, not in the person's
+		// session, so Windows Firewall has nothing to ask them.
+		w("Windows asks for an administrator once, in one User Account Control prompt.")
 	case p.system || p.clt:
 		w("sudo asks for your password once.")
 	}
@@ -504,15 +519,16 @@ func (w *wizard) plan(system bool, role string) setupPlan {
 	if system {
 		pw = sysinstall.PowerPlan()
 	}
-	var winItems []string
+	var winItems, winSkip []string
 	winRestart := false
 	if runtime.GOOS == "windows" {
 		// What the administrator step installs and turns on, read before
-		// anyone approves it.
-		winItems, winRestart = worker.WindowsSetupPlan(system)
+		// anyone approves it, and what it can't.
+		winItems, winSkip, winRestart = worker.WindowsSetupPlan(system)
 	}
 	return setupPlan{
 		windows:        winItems,
+		windowsSkip:    winSkip,
 		windowsRestart: winRestart,
 		goos:           runtime.GOOS,
 		system:         system,
