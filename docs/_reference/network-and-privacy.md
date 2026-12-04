@@ -29,7 +29,7 @@ Everything else it sends goes between your own machines, or fetches something a 
 
 Workers open no ports. A worker's only listeners are local to its own machine.
 
-A coordinator installed for the whole machine on Windows adds one Windows Firewall rule, "Takt coordinator (TCP 7743)", that lets TCP 7743 in on private and public networks, and removes it when Takt is uninstalled. On Linux, one installed for the whole machine opens TCP 7743, and only that port, in firewalld or ufw when either is on, and the uninstall closes it again. Takt changes no firewall on macOS.
+A coordinator installed for the whole machine on Windows adds two Windows Firewall rules, "Takt coordinator (TCP 7743)" and "Takt coordinator discovery (UDP 5353)", on private and domain networks only, never public ones, and removes them when Takt is uninstalled. The Windows installer looks for fleets through Windows' own network discovery, so it opens no port of its own. On Linux, one installed for the whole machine opens TCP 7743, and only that port, in firewalld or ufw when either is on, and the uninstall closes it again. Takt changes no firewall on macOS.
 
 ## To the internet
 

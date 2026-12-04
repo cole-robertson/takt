@@ -105,16 +105,24 @@ function Test-TaktWSL {
   return [bool]($env:ProgramFiles -and (Test-Path (Join-Path $env:ProgramFiles 'WSL\wsl.exe')))
 }
 
-# The coordinator's port, open to the fleet's other machines on every
-# network profile: Windows calls a new network Public, and blocks inbound
-# connections there unless a rule allows them. Made before the coordinator
-# first listens, so Windows never asks about it; uninstall removes it.
+# The coordinator's port, open to the fleet's other machines on private
+# and domain networks, never public ones (a cafe's Wi-Fi), and its mDNS
+# answers (UDP 5353), so the installer on another machine finds the
+# fleet. Made before the coordinator first listens, so Windows never asks
+# about it; uninstall removes both. On a network Windows calls Public it
+# says how to make it Private, or to let the port in there too.
 function Set-TaktFirewallRule([switch]$Remove) {
   if (-not (Get-Command New-NetFirewallRule -ErrorAction SilentlyContinue)) { return }
   Remove-NetFirewallRule -Name 'takt-coordinator' -ErrorAction SilentlyContinue
+  Remove-NetFirewallRule -Name 'takt-discovery' -ErrorAction SilentlyContinue
   if ($Remove) { return }
-  New-NetFirewallRule -Name 'takt-coordinator' -DisplayName 'Takt coordinator (TCP 7743)' -Description 'Lets the other machines of your Takt fleet reach its coordinator on this machine. Takt removes it when it is uninstalled.' -Direction Inbound -Protocol TCP -LocalPort 7743 -Profile Domain, Private, Public -Action Allow | Out-Null
-  Write-Host 'takt: opened TCP 7743 in Windows Firewall for the fleet''s other machines (rule "Takt coordinator (TCP 7743)", on private and public networks)'
+  New-NetFirewallRule -Name 'takt-coordinator' -DisplayName 'Takt coordinator (TCP 7743)' -Description 'Lets the other machines of your Takt fleet reach its coordinator on this machine. Takt removes it when it is uninstalled.' -Direction Inbound -Protocol TCP -LocalPort 7743 -Profile Domain, Private -Action Allow | Out-Null
+  New-NetFirewallRule -Name 'takt-discovery' -DisplayName 'Takt coordinator discovery (UDP 5353)' -Description 'Lets the installer on your other machines find this Takt coordinator (mDNS). Takt removes it when it is uninstalled.' -Direction Inbound -Protocol UDP -LocalPort 5353 -Profile Domain, Private -Action Allow | Out-Null
+  Write-Host 'takt: opened TCP 7743 (and mDNS, UDP 5353, for finding it) in Windows Firewall for the fleet''s other machines, on private networks only (rule "Takt coordinator (TCP 7743)")'
+  $public = @(Get-NetConnectionProfile -ErrorAction SilentlyContinue | Where-Object { $_.NetworkCategory -eq 'Public' })
+  foreach ($n in $public) {
+    Write-Host "takt: Windows calls the network $($n.Name) Public, so your other machines can't reach the coordinator on it. If it is your own network, make it private: Settings, Network & internet, its properties, Private network (or Set-NetConnectionProfile -InterfaceIndex $($n.InterfaceIndex) -NetworkCategory Private, as administrator). To let them in on public networks too: Set-NetFirewallRule -Name takt-coordinator, takt-discovery -Profile Any"
+  }
 }
 
 # Invoke-TaktNative runs a program: what it writes to stderr is output, never
@@ -443,9 +451,9 @@ function Uninstall-TaktSystem {
       Write-Host "takt: couldn't ask WSL as $($L.Account) ($($_.Exception.Message)); its distro goes with the account's profile"
     }
   }
-  if ((Get-Command Get-NetFirewallRule -ErrorAction SilentlyContinue) -and (Get-NetFirewallRule -Name 'takt-coordinator' -ErrorAction SilentlyContinue)) {
+  if ((Get-Command Get-NetFirewallRule -ErrorAction SilentlyContinue) -and (Get-NetFirewallRule -Name 'takt-coordinator', 'takt-discovery' -ErrorAction SilentlyContinue)) {
     Set-TaktFirewallRule -Remove
-    Write-Host 'takt: removed the Windows Firewall rule "Takt coordinator (TCP 7743)"'
+    Write-Host 'takt: removed the Windows Firewall rules "Takt coordinator (TCP 7743)" and "Takt coordinator discovery (UDP 5353)"'
   }
   Edit-TaktPath ([Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SYSTEM\CurrentControlSet\Control\Session Manager\Environment', $true)) $L.Bin -Remove
   [Environment]::SetEnvironmentVariable('TAKT_PATH_CHANGED', $null, 'Machine')

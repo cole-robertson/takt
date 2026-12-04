@@ -78,10 +78,11 @@ func Advertise(ctx context.Context, ad Advert) error {
 	}
 }
 
-// Browse asks for the service and gathers answers for wait. It asks again
-// every second (UDP loses packets, and mDNS browsers repeat), and reads
-// answers sent back to it and answers sent to the group.
-func Browse(ctx context.Context, wait time.Duration) ([]Found, error) {
+// browseSockets asks for the service and gathers answers for wait. It
+// asks again every second (UDP loses packets, and mDNS browsers repeat),
+// and reads answers sent back to it and answers sent to the group. Browse
+// is this everywhere but on Windows (browse_windows.go).
+func browseSockets(ctx context.Context, wait time.Duration) ([]Found, error) {
 	conn, err := net.ListenUDP("udp4", &net.UDPAddr{})
 	if err != nil {
 		return nil, err
@@ -217,12 +218,7 @@ func instanceName(ad Advert) string {
 
 func answer(ad Advert, ips []net.IP) []byte {
 	inst := instanceName(ad)
-	host := strings.Map(func(r rune) rune {
-		if r == '.' {
-			return '-'
-		}
-		return r
-	}, ad.Name) + "-takt.local."
+	host := hostFor(ad.Name)
 	var recs [][]byte
 	recs = append(recs, record(Service, typePTR, 120, encodeName(inst)))
 	srv := make([]byte, 6)
@@ -321,9 +317,7 @@ func parseAnswer(msg []byte) []Found {
 		}
 		off = next + 4
 	}
-	insts := map[string]*Found{}
-	hostOf := map[string]string{}
-	addrs := map[string][]string{}
+	var recs []rrec
 	for i := 0; i < rr; i++ {
 		name, next, err := readName(msg, off)
 		if err != nil || next+10 > len(msg) {
@@ -335,57 +329,106 @@ func parseAnswer(msg []byte) []Found {
 		if data+dl > len(msg) {
 			break
 		}
+		r := rrec{name: name, typ: typ}
 		switch typ {
 		case typePTR:
-			if strings.EqualFold(name, Service) {
-				if inst, _, err := readName(msg, data); err == nil {
-					if insts[inst] == nil {
-						insts[inst] = &Found{Name: strings.TrimSuffix(inst, "."+Service), TXT: map[string]string{}}
-					}
-				}
+			if r.target, _, err = readName(msg, data); err != nil {
+				r.typ = 0
 			}
 		case typeSRV:
-			if dl >= 6 {
-				f := insts[name]
-				if f == nil {
-					f = &Found{Name: strings.TrimSuffix(name, "."+Service), TXT: map[string]string{}}
-					insts[name] = f
-				}
-				f.Port = int(binary.BigEndian.Uint16(msg[data+4:]))
-				if host, _, err := readName(msg, data+6); err == nil {
-					hostOf[name] = host
-				}
+			if dl < 6 {
+				r.typ = 0
+				break
 			}
+			r.port = int(binary.BigEndian.Uint16(msg[data+4:]))
+			r.target, _, _ = readName(msg, data+6)
 		case typeTXT:
-			f := insts[name]
-			if f == nil {
-				f = &Found{Name: strings.TrimSuffix(name, "."+Service), TXT: map[string]string{}}
-				insts[name] = f
-			}
 			for p := data; p < data+dl; {
 				l := int(msg[p])
 				if p+1+l > data+dl {
 					break
 				}
-				if k, v, ok := strings.Cut(string(msg[p+1:p+1+l]), "="); ok {
-					f.TXT[k] = v
-				}
+				r.txt = append(r.txt, string(msg[p+1:p+1+l]))
 				p += 1 + l
 			}
 		case typeA:
-			if dl == 4 {
-				addrs[name] = append(addrs[name], net.IP(msg[data:data+4]).String())
+			if dl != 4 {
+				r.typ = 0
+				break
 			}
+			r.ip = net.IP(msg[data : data+4]).String()
 		}
+		recs = append(recs, r)
 		off = data + dl
 	}
+	return assemble(recs)
+}
+
+// rrec is one resource record of an answer, as much of it as DNS-SD
+// needs; names end in a dot.
+type rrec struct {
+	name   string
+	typ    uint16
+	target string   // PTR's instance, SRV's host
+	port   int      // SRV's
+	txt    []string // TXT's key=value strings
+	ip     string   // A's
+}
+
+// assemble makes the coordinators an answer's records name.
+func assemble(recs []rrec) []Found {
+	insts := map[string]*Found{}
+	hostOf := map[string]string{}
+	addrs := map[string][]string{}
+	inst := func(name string) *Found {
+		f := insts[name]
+		if f == nil {
+			f = &Found{Name: strings.TrimSuffix(name, "."+Service), TXT: map[string]string{}}
+			insts[name] = f
+		}
+		return f
+	}
+	for _, r := range recs {
+		switch r.typ {
+		case typePTR:
+			if strings.EqualFold(r.name, Service) && r.target != "" {
+				inst(r.target)
+			}
+		case typeSRV:
+			f := inst(r.name)
+			f.Port = r.port
+			if r.target != "" {
+				hostOf[r.name] = r.target
+			}
+		case typeTXT:
+			f := inst(r.name)
+			for _, kv := range r.txt {
+				if k, v, ok := strings.Cut(kv, "="); ok {
+					f.TXT[k] = v
+				}
+			}
+		case typeA:
+			addrs[strings.ToLower(r.name)] = appendNew(addrs[strings.ToLower(r.name)], r.ip)
+		}
+	}
 	var out []Found
-	for inst, f := range insts {
-		if !strings.HasSuffix(strings.ToLower(inst), strings.ToLower(Service)) {
+	for name, f := range insts {
+		if !strings.HasSuffix(strings.ToLower(name), strings.ToLower(Service)) {
 			continue
 		}
-		f.Addrs = addrs[hostOf[inst]]
+		f.Addrs = addrs[strings.ToLower(hostOf[name])]
 		out = append(out, *f)
 	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
+}
+
+// hostFor is the host name a coordinator called name advertises (answer).
+func hostFor(name string) string {
+	return strings.Map(func(r rune) rune {
+		if r == '.' {
+			return '-'
+		}
+		return r
+	}, name) + "-takt.local."
 }

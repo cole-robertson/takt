@@ -31,14 +31,14 @@ func TestWindowsSystemScript(t *testing.T) {
 		"'takt-worker', 'worker service'", "'takt-coordinator', 'worker service coordinator'",
 		"SeServiceLogonRight", "start= auto", "sc.exe failure",
 		"`\"users`\": [", "-PasswordNeverExpires", "SpecialAccounts\\UserList",
-		"-LocalPort 7743 -Profile Domain, Private, Public -Action Allow", "    Set-TaktFirewallRule\n    Start-Service -Name 'takt-coordinator'", "Set-TaktFirewallRule -Remove",
+		"-LocalPort 7743 -Profile Domain, Private -Action Allow", "-LocalPort 5353 -Profile Domain, Private", "    Set-TaktFirewallRule\n    Start-Service -Name 'takt-coordinator'", "Set-TaktFirewallRule -Remove",
 		"function Test-TaktWSL", "if ($user -and (Test-TaktWSL))",
 	} {
 		if !strings.Contains(s, want) {
 			t.Errorf("the script lacks %q", want)
 		}
 	}
-	for _, bad := range []string{"Set-Content -Path $L.Marker", "Out-File", "Administrators -Member", "S-1-5-32-544 -Member", "Write-Host $plain", "\u2014"} {
+	for _, bad := range []string{"Set-Content -Path $L.Marker", "Out-File", "Administrators -Member", "S-1-5-32-544 -Member", "Private, Public", "Write-Host $plain", "\u2014"} {
 		if strings.Contains(s, bad) {
 			t.Errorf("the script has %q", bad)
 		}
