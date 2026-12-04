@@ -75,7 +75,7 @@ else
   # Submitted through the live client and coordinator; the jobs' runners on
   # each machine are the staged build.
   if ! TAKT_CANARY_CLIENT=$CLI script/canary "$VER"; then
-    echo "ERROR: the canary failed; ${VER} is not deployed and everything stays on $("$CLI" status | head -1)" >&2
+    echo "ERROR: the canary failed; ${VER} is not deployed and everything stays on $("$CLI" version --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["coordinator"]["version"])' 2>/dev/null || echo "the version running now")" >&2
     exit 1
   fi
 fi

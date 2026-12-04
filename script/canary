@@ -93,7 +93,9 @@ submit_job() {
   # Read the help in full first: grep -q stops at the first match, the client
   # then dies of SIGPIPE, and under pipefail the check fails at random.
   local help
-  help=$(TAKT_OPERATOR=1 "$TAKT" submit -h 2>&1 || true)
+  # takt run's help lists the flags; takt submit's, its older name, only
+  # points at it.
+  help=$( (TAKT_OPERATOR=1 "$TAKT" run -h; TAKT_OPERATOR=1 "$TAKT" submit -h) 2>&1 || true)
   if grep -q -- '-machine' <<<"$help"; then
     pin=(--machine "$machine")
     [ -n "$features" ] && pin+=(--feature "$features")
