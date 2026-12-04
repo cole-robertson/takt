@@ -513,7 +513,7 @@ func prepareCargoTarget(ctx context.Context, cacheDir, image string) (release fu
 	}
 	if err := rerunBuildScripts(dir); err != nil {
 		// A root job's files: drop the same fingerprints as root.
-		if _, err := docker(ctx, "run", "--rm", "--user", "0", "--entrypoint", "find", "-v", dir+":/t", "busybox:stable",
+		if _, err := docker(ctx, "run", "--rm", "--user", "0", "--entrypoint", "find", "-v", bindVolume(dir, "/t", false), "busybox:stable",
 			"/t", "-maxdepth", "5", "-path", "*/.fingerprint/*/run-build-script-*", "-delete"); err != nil {
 			return // the next job tries again
 		}
@@ -876,23 +876,21 @@ func runInContainer(ctx context.Context, req ExecRequest, repoRoot string, out i
 		"--add-host", "host.docker.internal:host-gateway",
 		"--entrypoint=",
 		"-w", req.WorkDir,
-		"-v", jobRoot+":"+jobRoot,
+		"-v", bindVolume(jobRoot, jobRoot, false),
 	)
 	if req.MemMB > 0 {
 		args = append(args, "--memory", fmt.Sprintf("%dm", req.MemMB), "--memory-swap", fmt.Sprintf("%dm", req.MemMB))
 	}
 	// The checkout borrows the mirror's objects; the container only reads them.
 	if req.objectsDir != "" {
-		args = append(args, "-v", req.objectsDir+":"+req.objectsDir+":ro")
+		args = append(args, "-v", bindVolume(req.objectsDir, req.objectsDir, true))
 	}
 	for _, o := range req.withObjects {
 		if o != "" && o != req.objectsDir {
-			args = append(args, "-v", o+":"+o+":ro")
+			args = append(args, "-v", bindVolume(o, o, true))
 		}
 	}
-	for _, m := range mounts {
-		args = append(args, "--mount", m)
-	}
+	args = append(args, mountArgs(mounts)...)
 	args = append(args, user.Args...)
 	// Only a job that asked for a GPU capability gets a card.
 	if c.GPU || asksGPU(req.Features) {
@@ -1100,7 +1098,7 @@ func fixOwnership(image, root string) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	_, _ = docker(ctx, "run", "--rm", "--entrypoint=", "--network", "none", "-v", root+":"+root, image,
+	_, _ = docker(ctx, "run", "--rm", "--entrypoint=", "--network", "none", "-v", bindVolume(root, root, false), image,
 		"chown", "-R", fmt.Sprintf("%d:%d", uid, gid), root)
 }
 

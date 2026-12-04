@@ -672,7 +672,7 @@ func removeUnder(ctx context.Context, dir string, rels []string) error {
 	var failed error
 	for len(left) > 0 {
 		n := min(len(left), 500)
-		args := []string{"run", "--rm", "--user", "0", "--entrypoint", "rm", "-v", dir + ":/p", "busybox:stable", "-rf"}
+		args := []string{"run", "--rm", "--user", "0", "--entrypoint", "rm", "-v", bindVolume(dir, "/p", false), "busybox:stable", "-rf"}
 		for _, rel := range left[:n] {
 			args = append(args, "/p/"+filepath.ToSlash(rel))
 		}

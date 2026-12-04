@@ -243,9 +243,7 @@ func ownCaches(ctx context.Context, image string, mounts []string, uid, gid int,
 		return
 	}
 	args := []string{"run", "--rm", "--user", "0", "--entrypoint", "sh"}
-	for _, m := range need {
-		args = append(args, "--mount", m)
-	}
+	args = append(args, mountArgs(need)...)
 	script := fmt.Sprintf(`for d; do [ -e "$d/%[1]s" ] && continue; chown -R %[2]d:%[3]d "$d" && touch "$d/%[1]s" && chown %[2]d:%[3]d "$d/%[1]s"; done`, marker, uid, gid)
 	args = append(args, image, "-c", script, "sh")
 	args = append(args, dsts...)
