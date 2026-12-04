@@ -602,16 +602,22 @@ func settingWait(machines []model.Machine, j model.Job, n model.Needs) (string, 
 	if len(fc.Available) > 0 {
 		return "", false
 	}
-	var parts []string
+	// A machine that runs it once someone sets it up (a Windows PC that
+	// joined without Git for Windows) comes first: it is likely the one the
+	// person added for these jobs.
+	var setup, parts []string
 	for _, r := range fc.Possible {
-		if r.Setting == "" {
-			continue
+		switch {
+		case r.Setting != "":
+			parts = append(parts, r.Reason+" on "+r.Machine+" ("+r.Command+")")
+		case r.AskUser && r.Command != "" && strings.HasPrefix(r.Reason, "needs setup"):
+			setup = append(setup, r.Machine+" "+r.Reason+" ("+r.Command+")")
 		}
-		parts = append(parts, r.Reason+" on "+r.Machine+" ("+r.Command+")")
 	}
 	if len(parts) == 0 {
 		return "", false
 	}
+	parts = append(setup, parts...)
 	if len(parts) > 2 {
 		parts = append(parts[:2:2], fmt.Sprintf("%d more", len(parts)-2))
 	}

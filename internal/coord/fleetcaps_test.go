@@ -181,6 +181,23 @@ func TestFleetCapabilitiesSetupAndGettingReady(t *testing.T) {
 	}
 }
 
+// A Windows job that waits names the Windows PC that joined and what it
+// needs first, before a Linux machine's Windows VMs setting: the PC is the
+// one the person added for these jobs (seen: only the coordinator's
+// setting was named, and the PC that had just joined wasn't).
+func TestWindowsJobWaitNamesTheWindowsPCFirst(t *testing.T) {
+	ms := []model.Machine{
+		{Name: "box", OS: "linux", Arch: "amd64", Online: true, Docker: &model.DockerEngine{}, Features: []string{"linux", "amd64", "kvm", "docker"}},
+		{Name: "pc", OS: "windows", Arch: "amd64", Online: true, Features: []string{"windows", "amd64"},
+			Readiness: []model.ReadyItem{{What: "Git for Windows", Detail: "missing", Fix: "winget install Git.Git", Blocking: true}}},
+	}
+	why, ok := settingWait(ms, model.Job{}, model.Needs{Features: []string{"windows"}})
+	want := "needs windows: pc needs setup: Git for Windows (winget install Git.Git) · Windows VMs are off on box (takt machine set box --windows on)"
+	if !ok || why != want {
+		t.Errorf("got %q, want %q", why, want)
+	}
+}
+
 func TestRefuseImpossibleAtSubmit(t *testing.T) {
 	c, err := New(Config{StateDir: t.TempDir()})
 	if err != nil {
