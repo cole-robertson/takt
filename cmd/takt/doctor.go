@@ -258,7 +258,28 @@ func machineChecks(stateDir string) []check {
 			out = append(out, mk("worker", checkWarning, "Worker connected, "+state, ""))
 		}
 	}
-	return append(out, readinessChecks(me.Readiness)...)
+	_, system := paths.SystemInstall()
+	return append(out, wslListNote(readinessChecks(me.Readiness), runtime.GOOS == "windows" && system)...)
+}
+
+// wslDistroNote is what a Windows machine's Linux VM line in takt doctor
+// adds on a whole-machine install, where the distro is Takt's account's:
+// wsl -l -v in the person's own window said "has no installed
+// distributions", which read as WSL having failed.
+const wslDistroNote = "Its WSL distro, takt-linux, is Takt's account's, so wsl -l -v in your own window doesn't list it."
+
+// wslListNote adds wslDistroNote to the Linux VM's lines that have no fix
+// of their own, on a whole-machine Windows install (systemWindows).
+func wslListNote(checks []check, systemWindows bool) []check {
+	if !systemWindows {
+		return checks
+	}
+	for i := range checks {
+		if checks[i].Name == "Linux VM" && checks[i].Fix == "" {
+			checks[i].Fix = wslDistroNote
+		}
+	}
+	return checks
 }
 
 // coordinatorGitCheck is the problem of a coordinator with no git: it takes

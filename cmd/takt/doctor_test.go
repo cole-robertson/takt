@@ -82,6 +82,27 @@ func TestDoctorLinuxVMSetupFailed(t *testing.T) {
 	}
 }
 
+// On a whole-machine Windows install the distro is Takt's account's, and
+// wsl -l -v in the person's own window lists none: doctor's Linux VM line
+// says so, where it has no fix of its own to show.
+func TestDoctorSaysWhoseTheWSLDistroIs(t *testing.T) {
+	items := []model.ReadyItem{
+		{What: "Linux VM", Detail: model.SetupFailed + "x; Takt tries again in 9 min, or when takt doctor runs", Blocking: true},
+		{What: "Linux VM", Detail: "WSL isn't installed", Fix: "wsl --install --no-distribution", Blocking: true},
+		{What: "Windows image", Detail: "downloading", Blocking: false},
+	}
+	got := wslListNote(readinessChecks(items), true)
+	if got[0].Fix != wslDistroNote || got[1].Fix != "wsl --install --no-distribution" || got[2].Fix != "" {
+		t.Fatalf("%+v", got)
+	}
+	if !strings.Contains(wslDistroNote, "wsl -l -v in your own window doesn't list it") {
+		t.Errorf("%q", wslDistroNote)
+	}
+	if got := wslListNote(readinessChecks(items), false); got[0].Fix != "" {
+		t.Errorf("per-user install: %+v", got[0])
+	}
+}
+
 // A Mac whose worker macOS keeps off the local network says so, with
 // what to allow.
 func TestDoctorLocalNetwork(t *testing.T) {
