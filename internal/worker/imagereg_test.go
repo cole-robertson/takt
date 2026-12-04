@@ -221,7 +221,7 @@ func TestAnUnreachableRegistryBuildsLocallyAsBefore(t *testing.T) {
 	if builds != 1 || len(laptop.calls) != 0 {
 		t.Fatalf("builds=%d calls=%v", builds, laptop.calls)
 	}
-	if !strings.Contains(log.String(), "isn't reachable") {
+	if !strings.Contains(log.String(), "didn't answer from this machine") {
 		t.Fatalf("log:\n%s", log.String())
 	}
 }

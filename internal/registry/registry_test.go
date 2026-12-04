@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -365,5 +366,37 @@ func TestGCKeepsOnlyTheNewestWhenTheDiskIsShort(t *testing.T) {
 	s.GC()
 	if fmt.Sprint(removed) != "[aaaa-amd64]" {
 		t.Fatalf("removed %v with 10%% free, want the older tag", removed)
+	}
+}
+
+// A Linux VM on Windows tried each coordinator address in turn, waiting
+// out every one its firewall dropped before the one that answered: they
+// are tried at once, so a dropped address costs no wait.
+func TestOpenProxyDoesNotWaitForADroppedAddress(t *testing.T) {
+	_, acc, _ := coordinator(t)
+	// A listener that accepts and never answers, as a dropped address does.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			t.Cleanup(func() { c.Close() })
+		}
+	}()
+	acc.URLs = append([]string{"https://" + ln.Addr().String()}, acc.URLs...)
+	start := time.Now()
+	p, err := OpenProxy(context.Background(), acc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Close()
+	if d := time.Since(start); d > ProbeTimeout/2 {
+		t.Fatalf("took %s behind an address that never answers", d)
 	}
 }

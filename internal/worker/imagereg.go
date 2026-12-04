@@ -96,7 +96,7 @@ func builtImage(ctx context.Context, d imageDocker, acc *registry.Access, tag, r
 	if acc != nil && arch != "" && hash != "" {
 		addr, closeProxy, err := openRegistry(ctx, *acc)
 		if err != nil {
-			fmt.Fprintf(out, "takt: the coordinator's registry isn't reachable (%v); building %s here\n", err, tag)
+			fmt.Fprintf(out, "takt: building %s here: the coordinator's image registry didn't answer from this machine\n", tag)
 		} else {
 			reachable = true
 			err := pullBuilt(ctx, d, addr+"/"+remote, tag, platform)

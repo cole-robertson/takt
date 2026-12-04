@@ -31,43 +31,18 @@ type Proxy struct {
 	srv  *http.Server
 }
 
-// ProbeTimeout bounds how long OpenProxy waits for each coordinator address.
+// ProbeTimeout bounds how long OpenProxy waits for the coordinator's
+// addresses, all tried at once.
 var ProbeTimeout = 5 * time.Second
 
 // OpenProxy finds a coordinator address whose registry answers and listens
 // on a free loopback port until Close or ctx ends.
 func OpenProxy(ctx context.Context, acc Access) (*Proxy, error) {
 	tr := link.PinnedTransport(acc.Pin)
-	var base *url.URL
-	var lastErr error
-	for _, u := range acc.URLs {
-		pu, err := url.Parse(strings.TrimRight(u, "/"))
-		if err != nil {
-			continue
-		}
-		pctx, cancel := context.WithTimeout(ctx, ProbeTimeout)
-		req, _ := http.NewRequestWithContext(pctx, http.MethodGet, pu.String()+"/v2/", nil)
-		req.Header.Set("Authorization", "Bearer "+acc.Token)
-		resp, err := tr.RoundTrip(req)
-		cancel()
-		if err != nil {
-			lastErr = err
-			continue
-		}
-		resp.Body.Close()
-		if resp.StatusCode != http.StatusOK {
-			lastErr = fmt.Errorf("%s answered %s", pu.Host, resp.Status)
-			continue
-		}
-		base = pu
-		break
-	}
-	if base == nil {
-		if lastErr == nil {
-			lastErr = fmt.Errorf("no address to try")
-		}
+	base, err := firstAnswering(ctx, tr, acc)
+	if err != nil {
 		tr.CloseIdleConnections()
-		return nil, fmt.Errorf("%w: %v", ErrUnreachable, lastErr)
+		return nil, fmt.Errorf("%w: %v", ErrUnreachable, err)
 	}
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -105,4 +80,50 @@ func (p *Proxy) Close() {
 	if p != nil && p.srv != nil {
 		_ = p.srv.Close()
 	}
+}
+
+// firstAnswering asks every address in acc at once and returns the first
+// whose registry answers. Tried one after another, a Linux
+// VM on Windows waited 5 seconds for each address its firewall dropped
+// before it built the image itself.
+func firstAnswering(ctx context.Context, tr http.RoundTripper, acc Access) (*url.URL, error) {
+	pctx, cancel := context.WithTimeout(ctx, ProbeTimeout)
+	defer cancel()
+	type answer struct {
+		u   *url.URL
+		err error
+	}
+	answers := make(chan answer, len(acc.URLs))
+	n := 0
+	for _, raw := range acc.URLs {
+		pu, err := url.Parse(strings.TrimRight(raw, "/"))
+		if err != nil {
+			continue
+		}
+		n++
+		go func() {
+			req, _ := http.NewRequestWithContext(pctx, http.MethodGet, pu.String()+"/v2/", nil)
+			req.Header.Set("Authorization", "Bearer "+acc.Token)
+			resp, err := tr.RoundTrip(req)
+			if err == nil {
+				resp.Body.Close()
+				if resp.StatusCode != http.StatusOK {
+					err = fmt.Errorf("%s answered %s", pu.Host, resp.Status)
+				}
+			}
+			answers <- answer{pu, err}
+		}()
+	}
+	if n == 0 {
+		return nil, fmt.Errorf("no address to try")
+	}
+	var lastErr error
+	for range n {
+		a := <-answers
+		if a.err == nil {
+			return a.u, nil
+		}
+		lastErr = a.err
+	}
+	return nil, lastErr
 }
