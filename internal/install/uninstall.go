@@ -34,7 +34,7 @@ func Uninstall(exe string, running func() bool) (removed, notes []string, err er
 			_ = exec.Command("systemctl", "--user", "disable", "--now", "takt.service", "takt-worker.service").Run()
 		}
 	case "darwin":
-		for _, label := range []string{"now.takt.coordinator", "now.takt.worker"} {
+		for _, label := range macLaunchAgents {
 			_ = exec.Command("launchctl", "bootout", fmt.Sprintf("gui/%d/%s", os.Getuid(), label)).Run()
 		}
 	default:
@@ -57,14 +57,14 @@ func Uninstall(exe string, running func() bool) (removed, notes []string, err er
 		}
 		gone = append(gone, SliceUnits(home)...)
 	case "darwin":
-		for _, label := range []string{"now.takt.coordinator", "now.takt.worker"} {
+		for _, label := range macLaunchAgents {
 			gone = append(gone, filepath.Join(home, "Library", "LaunchAgents", label+".plist"))
 		}
 		// Tart, when Takt's installer put it there for the Mac's VMs.
 		if target, err := os.Readlink(filepath.Join(home, ".local", "bin", "tart")); err == nil && strings.HasPrefix(target, filepath.Join(home, "Applications", "tart.app")) {
 			gone = append(gone, filepath.Join(home, ".local", "bin", "tart"), filepath.Join(home, "Applications", "tart.app"))
 			if _, err := os.Stat(filepath.Join(home, ".tart")); err == nil {
-				notes = append(notes, "Tart's VM images in ~/.tart stay: rm -rf ~/.tart removes them")
+				notes = append(notes, tartNote(diskUsageKB(filepath.Join(home, ".tart"))))
 			}
 		}
 		for _, p := range RemoveShellPath(home) {
