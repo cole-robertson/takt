@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"takt.now/takt/internal/gitship"
 	"takt.now/takt/internal/model"
@@ -19,6 +20,10 @@ import (
 // and MCP on every other joined machine. There a request carries that
 // machine's worker token, so nothing new is handed out: the identity the
 // join line wrote for the worker is the identity of its CLI too.
+
+// pendingTokenWait is how long a request with a join token no worker has
+// connected with yet waits for the worker (remoteClientAPI).
+var pendingTokenWait = 10 * time.Second
 
 type clientMachineKey struct{}
 
@@ -40,6 +45,21 @@ func (c *Coordinator) remoteClientAPI() http.Handler {
 		name := ""
 		if ok && tok != "" {
 			name = c.tokens.machineFor(tok)
+			// Right after a join the machine's CLI can ask before its
+			// worker has connected and bound the token to its name: it
+			// waits for that a little, then says what is going on.
+			for deadline := time.Now().Add(pendingTokenWait); name == "" && c.tokens.pending(tok); {
+				if time.Now().After(deadline) {
+					http.Error(w, "this machine joined the fleet, and its worker hasn't connected to the coordinator yet: try again in a few seconds (if it stays this way, the worker's log on this machine says why)", http.StatusServiceUnavailable)
+					return
+				}
+				select {
+				case <-r.Context().Done():
+					return
+				case <-time.After(200 * time.Millisecond):
+				}
+				name = c.tokens.machineFor(tok)
+			}
 		}
 		if name == "" {
 			http.Error(w, "unknown or revoked token: this machine isn't part of a Takt fleet; run the join command from the coordinator (takt join-command)", http.StatusUnauthorized)

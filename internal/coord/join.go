@@ -223,6 +223,21 @@ func (t *tokenStore) machineFor(tok string) string {
 	return ""
 }
 
+// pending says whether tok is a join token no worker has connected with
+// yet: the machine joined (its config holds it), and its worker service
+// binds it to the machine's name when it first connects.
+func (t *tokenStore) pending(tok string) bool {
+	h := hashToken(tok)
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for _, x := range t.load() {
+		if x.Hash == h {
+			return !x.Revoked && x.Machine == "" && x.Job == ""
+		}
+	}
+	return false
+}
+
 // revoke revokes every token of a machine.
 func (t *tokenStore) revoke(name string) bool {
 	t.mu.Lock()

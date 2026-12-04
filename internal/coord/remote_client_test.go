@@ -132,11 +132,15 @@ func TestTheClientAPIRefusesUnknownAndRevokedTokens(t *testing.T) {
 	if _, err := NewRemoteClient(bad).Status(ctx); err == nil || !strings.Contains(err.Error(), "refused this machine's token") {
 		t.Fatalf("unknown token: %v", err)
 	}
-	// A join token nobody used yet isn't a machine.
+	// A join token nobody used yet isn't a machine: the request waits a
+	// little for its worker, then says the worker hasn't connected.
+	old := pendingTokenWait
+	pendingTokenWait = 300 * time.Millisecond
+	defer func() { pendingTokenWait = old }()
 	unused, _ := c.tokens.mint()
 	bad.Token = unused
-	if _, err := NewRemoteClient(bad).Submit(ctx, model.Job{Command: "true"}); err == nil {
-		t.Fatal("an unused join token submitted a job")
+	if _, err := NewRemoteClient(bad).Submit(ctx, model.Job{Command: "true"}); err == nil || !strings.Contains(err.Error(), "its worker hasn't connected to the coordinator yet") {
+		t.Fatalf("an unused join token: %v", err)
 	}
 	// A wrong pin never sends the token.
 	bad = cfg
@@ -147,6 +151,25 @@ func TestTheClientAPIRefusesUnknownAndRevokedTokens(t *testing.T) {
 	c.tokens.revoke("gpubox")
 	if _, err := NewRemoteClient(cfg).Status(ctx); err == nil || !strings.Contains(err.Error(), "refused") {
 		t.Fatalf("revoked token: %v", err)
+	}
+}
+
+// Right after a join, the machine's CLI can ask before its worker has
+// connected: the request waits for the worker and then goes through,
+// rather than calling the new token unknown.
+func TestTheClientAPIWaitsForAJustJoinedWorker(t *testing.T) {
+	c, cfg := remoteFleet(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	fresh, _ := c.tokens.mint()
+	joined := cfg
+	joined.Token, joined.Name = fresh, "newbox"
+	go func() {
+		time.Sleep(500 * time.Millisecond)
+		_, _ = c.tokens.auth(fresh, link.Hello{Machine: "newbox"})
+	}()
+	if _, err := NewRemoteClient(joined).Status(ctx); err != nil {
+		t.Fatalf("status right after the join: %v", err)
 	}
 }
 

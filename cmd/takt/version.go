@@ -12,6 +12,7 @@ import (
 
 	"takt.now/takt/internal/coord"
 	"takt.now/takt/internal/model"
+	"takt.now/takt/internal/worker"
 )
 
 // versionInfo is takt version --json.
@@ -50,6 +51,8 @@ func runVersion(stateDir string, args []string) {
 				info.Coordinator.Machine = m.Name
 			}
 		}
+	} else if errors.Is(err, worker.ErrNotInGroup) {
+		info.Unreachable = "this session isn't in Takt's group yet (log out and back in)"
 	} else if errors.Is(err, coord.ErrNotJoined) {
 		info.Unreachable = "this machine is in no fleet"
 	} else {

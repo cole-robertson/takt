@@ -149,6 +149,9 @@ func machineChecks(stateDir string) []check {
 	st, err := client.Status(ctx)
 	onCoordinator := stateDir != "" || coord.IsCoordinatorMachine(coord.DefaultStateDir())
 	switch {
+	case errors.Is(err, worker.ErrNotInGroup):
+		return []check{mk("fleet", checkProblem, "This session isn't in Takt's group yet.",
+			"Log out and back in, or run newgrp takt in this terminal. If you aren't one of Takt's people here, an administrator adds you with sudo takt system add-user $USER.")}
 	case errors.Is(err, coord.ErrNotJoined):
 		return []check{mk("fleet", checkProblem, "This machine is in no fleet.",
 			"takt setup starts one here. takt join-command, on a coordinator's machine, prints the line that joins one.")}

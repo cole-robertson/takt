@@ -72,6 +72,16 @@ func (c *Client) noteVersion(v string) string {
 	return fmt.Sprintf("takt: the coordinator runs %s, this is %s", v, model.BuildVersion)
 }
 
+// notInGroupYet is a session that isn't in Takt's group yet (usually its
+// person was just added, and the group comes with their next login): no
+// call can reach the coordinator, as on a machine that never joined, but
+// its words are only what to do (worker.ErrNotInGroup's).
+type notInGroupYet struct{ err error }
+
+func (e notInGroupYet) Error() string        { return e.err.Error() }
+func (e notInGroupYet) Unwrap() error        { return e.err }
+func (e notInGroupYet) Is(target error) bool { return target == ErrNotJoined }
+
 // NewClient picks how to reach the coordinator. An explicit stateDir
 // (TAKT_STATE_DIR) or a coordinator's state on this machine means the Unix
 // socket. Otherwise the worker config the join line wrote (URL, pinned key,
@@ -80,6 +90,10 @@ func (c *Client) noteVersion(v string) string {
 func NewClient(stateDir string) *Client {
 	if stateDir == "" && !IsCoordinatorMachine(DefaultStateDir()) || stateDir == "" && staleCoordinatorState(DefaultStateDir()) {
 		cfg, ok, err := worker.JoinedConfig()
+		if errors.Is(err, worker.ErrNotInGroup) {
+			// Joined, but this session can't use it yet: say only that.
+			return &Client{err: notInGroupYet{err}}
+		}
 		if err != nil {
 			return &Client{err: fmt.Errorf("%w (%v)", ErrNotJoined, err)}
 		}

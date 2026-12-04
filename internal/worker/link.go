@@ -77,6 +77,15 @@ func loadLinkConfig() (link.WorkerConfig, error) {
 	return cfg, err
 }
 
+// ErrNotInGroup is JoinedConfig's error for a session that can't read the
+// worker's config because it isn't in Takt's group yet.
+var ErrNotInGroup = errors.New("this session isn't in Takt's group yet")
+
+type notInGroupError struct{ msg string }
+
+func (e notInGroupError) Error() string        { return e.msg }
+func (e notInGroupError) Is(target error) bool { return target == ErrNotInGroup }
+
 // JoinedConfig returns this machine's worker config when it has joined a
 // fleet: the CLI and MCP on a machine that isn't the coordinator reach the
 // coordinator with it. ok is false when the machine never joined.
@@ -87,7 +96,9 @@ func JoinedConfig() (cfg link.WorkerConfig, ok bool, err error) {
 	}
 	if errors.Is(err, os.ErrPermission) {
 		if sys, ok := paths.SystemInstall(); ok {
-			return cfg, false, fmt.Errorf("%s is for Takt's group %s, and this session isn't in it: log in again (or run newgrp %s); an administrator adds you with sudo takt system add-user $USER", linkConfigPath(), sys.Account, sys.Account)
+			// Usually the person was just added (the installer, a join):
+			// their sessions get the group from their next login.
+			return cfg, false, notInGroupError{fmt.Sprintf("Takt is set up here, but this session isn't in Takt's group %s yet: log out and back in, or run newgrp %s in this terminal, to use it. If you aren't one of Takt's people here, an administrator adds you with sudo takt system add-user $USER", sys.Account, sys.Account)}
 		}
 	}
 	if err != nil {
