@@ -534,7 +534,7 @@ func FormatCapabilities(fc FleetCapabilities) string {
 		for _, r := range c.Possible {
 			s := "possible:  " + r.Machine + ": " + r.Reason
 			if r.Command != "" {
-				s += "; run " + r.Command
+				s += "; " + runWords(r.Command)
 			}
 			line(s)
 		}
@@ -650,4 +650,17 @@ func refuseImpossibleHere(machines []model.Machine, j model.Job, asked []string)
 		return fmt.Sprintf("--here runs on this machine (%s), which doesn't have %s; drop --here to run it where that exists (takt capabilities)", machineLabelFor(m), strings.Join(missing, ", "))
 	}
 	return ""
+}
+
+// runWords says to run cmd, unless it is already something a person does
+// rather than a command ("restart Windows", "turn virtualization on in the
+// firmware settings"): "run restart Windows" read as a command named
+// restart.
+func runWords(cmd string) string {
+	for _, act := range []string{"restart ", "turn ", "update ", "install ", "log "} {
+		if strings.HasPrefix(cmd, act) {
+			return cmd
+		}
+	}
+	return "run " + cmd
 }

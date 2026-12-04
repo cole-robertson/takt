@@ -387,3 +387,19 @@ func TestHereJobAskingForWhatItsMachineLacksIsRefused(t *testing.T) {
 		t.Fatalf("a --here job its machine can run was refused: %q", why)
 	}
 }
+
+// A fix that is something to do, not a command, isn't put after "run":
+// takt capabilities said "run restart Windows" while WSL waited for the
+// restart setup asked for.
+func TestCapabilityFixWords(t *testing.T) {
+	for cmd, want := range map[string]string{
+		"restart Windows": "restart Windows",
+		"turn virtualization (Intel VT-x or AMD-V/SVM) on in the firmware settings": "turn virtualization (Intel VT-x or AMD-V/SVM) on in the firmware settings",
+		"takt machine set tower --windows on":                                       "run takt machine set tower --windows on",
+		"wsl --update (in PowerShell as administrator, once)":                       "run wsl --update (in PowerShell as administrator, once)",
+	} {
+		if got := runWords(cmd); got != want {
+			t.Errorf("%q: %q", cmd, got)
+		}
+	}
+}
