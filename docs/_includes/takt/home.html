@@ -3,13 +3,13 @@
 <header class="tk-hero">
   <img class="tk-mark light-only" src="{{ '/assets/images/mark-light.svg' | relative_url }}" alt="" width="72" height="72">
   <img class="tk-mark dark-only" src="{{ '/assets/images/mark-dark.svg' | relative_url }}" alt="" width="72" height="72">
-  <h1>Build your software factory on every computer you own</h1>
-  <p class="tk-sub">Takt queues the builds and tests your coding agents start and runs them wherever there's room, so the computer you're using stays fast.</p>
+  <h1>Meet Takt.<br>The job scheduler for coding&nbsp;agents.</h1>
+  <p class="tk-sub">Your agents start builds and tests faster than one computer can run them. Takt queues them and runs them on every machine you own, so the one you're using never freezes.</p>
 
   <div class="tk-install" data-tabs>
     <div class="tk-tabs" role="tablist">
       <button type="button" role="tab" aria-selected="true" data-tab="sh">curl</button>
-      <button type="button" role="tab" aria-selected="false" data-tab="ps">PowerShell</button>
+      <button type="button" role="tab" aria-selected="false" data-tab="ps" data-os="windows">PowerShell</button>
       <button type="button" role="tab" aria-selected="false" data-tab="brew">Homebrew</button>
     </div>
     <div class="tk-cmd">
@@ -19,6 +19,7 @@
       <button type="button" class="tk-copy">Copy</button>
     </div>
   </div>
+  <p class="tk-star">{% include github_star_button.html show_count=true %}</p>
   <p class="tk-after">Linux, macOS and Windows · Free and open source · <a href="{{ '/install/' | relative_url }}">Install guide</a> · <a href="{{ '/overview/' | relative_url }}">Docs</a></p>
   {%- if site.data.launch.post_url and site.data.launch.post_url != "" %}
   <p class="tk-post"><a href="{{ site.data.launch.post_url }}">{{ site.data.launch.post_title }}</a></p>
@@ -59,7 +60,7 @@
         <p class="job p1 step" data-seq="12" data-d="400"><span class="pr">P1</span>ios: ui tests<span class="vm">macOS VM</span><em>4 cores 8G</em></p>
       </div>
       <div class="tk-lane">
-        <div class="tk-lh"><i class="dot"></i><b>vps-1</b><span>Linux · rented</span></div>
+        <div class="tk-lh"><i class="dot"></i><b>vps-1</b><span>Linux</span></div>
         <div class="tk-al">CPU<span class="strip"><i class="p2 step" data-seq="8" data-d="150" style="--w:50%"></i></span><em>4 / 8</em></div>
         <p class="job p2 step" data-seq="8" data-d="0"><span class="pr">P2</span>web: bench<em>4 cores 3G</em></p>
       </div>
@@ -89,7 +90,7 @@
     <div class="tk-lanes">
       <div class="tk-dash-sum"><span><b data-running>2</b> running · <b data-queued>0</b> queued</span><span>wait p50 <b>3s</b></span></div>
       <div class="tk-lane">
-        <div class="tk-lh"><i class="dot"></i><b>build-box</b><span>Linux · KVM</span><span class="tag on">Auto-sleep</span></div>
+        <div class="tk-lh"><i class="dot"></i><b>build-box</b><span>Linux</span><span class="tag on">Auto-sleep</span></div>
         <div class="tk-al">CPU<span class="strip"><i class="p1 step" data-seq="6" data-d="150" style="--w:33%"></i></span><em>4 / 12</em></div>
         <p class="job p1 step" data-seq="6" data-d="0"><span class="pr">P1</span>cli: windows<span class="vm">Windows VM</span><em>4 cores 8G</em></p>
       </div>
@@ -99,7 +100,7 @@
         <p class="job p1 step" data-seq="8" data-d="0"><span class="pr">P1</span>ios: tests<span class="vm">macOS VM</span><em>4 cores 8G</em></p>
       </div>
       <div class="tk-lane step" data-seq="4" data-d="300">
-        <div class="tk-lh"><i class="dot"></i><b>vps-1</b><span>Linux · rented</span></div>
+        <div class="tk-lh"><i class="dot"></i><b>vps-1</b><span>Linux</span></div>
         <p class="tk-note">reached through an SSH tunnel from workstation (vps-1)</p>
         <div class="tk-al">CPU<span class="strip"><i class="p1 step" data-seq="10" data-d="150" style="--w:50%"></i></span><em>4 / 8</em></div>
         <p class="job p1 step" data-seq="10" data-d="0"><span class="pr">P1</span>api: tests<em>4 cores 2G</em></p>
@@ -197,4 +198,5 @@
 </section>
 </div>
 <script src="{{ '/assets/js/takt-stats.js' | relative_url }}" defer></script>
+<script src="{{ '/assets/js/takt-tabs.js' | relative_url }}" defer></script>
 <script src="{{ '/assets/js/takt-home.js' | relative_url }}" defer></script>

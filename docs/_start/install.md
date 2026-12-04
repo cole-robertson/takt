@@ -39,41 +39,21 @@ Each project needs an image, a `.devcontainer/` or a `Dockerfile`, for its jobs 
 
 ## Your platform
 
-<div class="tk-cards" markdown="1">
-<div class="tk-card" markdown="1">
-### Linux
-
-x86_64 or arm64, with Docker and buildx.
-
-```sh
-curl -fsSL https://takt.now/install | sh
-```
-
-Installs Takt for the whole machine, as an account of its own that starts at boot. Sudo asks for your password once.
+<div class="tk-install tk-install-platforms" data-tabs>
+  <div class="tk-tabs" role="tablist">
+    <button type="button" role="tab" aria-selected="true" data-tab="linux" data-os="linux">Linux</button>
+    <button type="button" role="tab" aria-selected="false" data-tab="macos" data-os="macos">macOS</button>
+    <button type="button" role="tab" aria-selected="false" data-tab="windows" data-os="windows">Windows</button>
+  </div>
+  <div class="tk-cmd">
+    <code data-pane="linux">curl -fsSL https://takt.now/install | sh</code>
+    <code data-pane="macos" hidden>curl -fsSL https://takt.now/install | sh</code>
+    <code data-pane="windows" hidden>irm https://takt.now/install.ps1 | iex</code>
+    <button type="button" class="tk-copy">Copy</button>
+  </div>
 </div>
-<div class="tk-card" markdown="1">
-### macOS
 
-Apple silicon.
-
-```sh
-curl -fsSL https://takt.now/install | sh
-```
-
-Installs Takt for you, starting at your login, and Apple's Command Line Tools if they're missing. Then it fetches Tart and its VM images in the background.
-</div>
-<div class="tk-card" markdown="1">
-### Windows
-
-Windows 10 or 11, x86_64 or arm64.
-
-```powershell
-irm https://takt.now/install.ps1 | iex
-```
-
-Installs Takt for the whole machine. One User Account Control prompt asks for an administrator. In Git Bash, the `curl` line works too.
-</div>
-</div>
+<script src="{{ '/assets/js/takt-tabs.js' | relative_url }}" defer></script>
 
 ## Requirements
 

@@ -188,7 +188,16 @@
   cursor: pointer;
 }
 .tk-copy:hover { border-color: var(--tk-muted); }
+/* The same box on the install page, one tab per system. */
+.tk-install-platforms { margin: 16px 0 0; max-width: none; }
+/* Inside a docs page, the page's inline-code style would box the command. */
+.vp-doc .tk-install-platforms .tk-cmd code { padding: 0; border-radius: 0; background: none; color: var(--tk-text); font: 500 15px/1.4 var(--tk-mono); }
 .tk-after { margin: 16px auto 0; font-size: 15px; color: var(--tk-muted); }
+/* The star button sits in the hero, where people look, not only in the nav.
+   Its count appears once GitHub answers. */
+.tk-star { margin: 20px auto 0; }
+.tk-star .VPMetricButton { min-height: 40px; padding: 0 18px; font-size: 15px; gap: 10px; }
+.tk-star .VPMetricButton .VPMetricButtonIcon { width: 18px; height: 18px; }
 .tk-post { margin: 10px auto 0; font-size: 15px; }
 
 /* The story: a pinned panel on the left, prose on the right. */

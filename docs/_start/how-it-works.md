@@ -78,7 +78,6 @@ The coordinator can run on a home server or a Mac mini that stays on, with your 
 
 - **A machine in two fleets,** or one CLI switching between fleets. A machine joins one fleet; to move it, remove it from the first.
 - **More than one Takt install on a machine,** such as two people's per-user installs: each worker would book the same memory and cores.
-- **More than one coordinator per fleet.** There is no standby: while the coordinator is down, nothing is placed on other machines.
 - **Submitting from a machine that hasn't joined,** or reaching the coordinator with a personal token: the CLI's identity is its machine's.
 - **Per-person permissions, quotas or fair share.**
 - **Adding or removing machines from anywhere but the coordinator's machine.**

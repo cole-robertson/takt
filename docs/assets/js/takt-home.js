@@ -1,30 +1,10 @@
-// Takt home page: install tabs, and the scenes that replay what Takt prints.
+// Takt home page: the scenes that replay what Takt prints.
 // A scene plays once, when it comes into view; seen again, it shows its last
 // frame. Without JavaScript, or with reduced motion, every scene shows its
 // last frame.
 (function () {
   var root = document.querySelector('.tk');
   if (!root) return;
-
-  // Install tabs and copy.
-  var install = root.querySelector('[data-tabs]');
-  if (install) {
-    install.querySelectorAll('[data-tab]').forEach(function (tab) {
-      tab.addEventListener('click', function () {
-        install.querySelectorAll('[data-tab]').forEach(function (t) { t.setAttribute('aria-selected', String(t === tab)); });
-        install.querySelectorAll('[data-pane]').forEach(function (p) { p.hidden = p.dataset.pane !== tab.dataset.tab; });
-      });
-    });
-    var copy = install.querySelector('.tk-copy');
-    copy.addEventListener('click', function () {
-      var code = install.querySelector('[data-pane]:not([hidden])').textContent;
-      if (!navigator.clipboard) return;
-      navigator.clipboard.writeText(code).then(function () {
-        copy.textContent = 'Copied';
-        setTimeout(function () { copy.textContent = 'Copy'; }, 1500);
-      });
-    });
-  }
 
   if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   root.classList.add('js');
