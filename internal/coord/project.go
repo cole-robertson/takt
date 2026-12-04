@@ -76,6 +76,13 @@ func ShipProject(ctx context.Context, cl *Client, machines []model.Machine, j *m
 		}
 		return nil, fmt.Errorf("a Windows job copies its git checkout into the VM, and %s is not in a git repository (git init there)", j.WorkDir)
 	}
+	if repoRoot == "" && notAProject(j.WorkDir) {
+		// The first job the installer suggests, typed where a terminal
+		// opens: "git init" in a home folder is bad advice.
+		j.Here = true
+		note(ctx, "%s isn't a project, so this job runs here, on %s. Run takt in a project (a git repository) to use your other machines.", j.WorkDir, thisMachine())
+		return nil, nil
+	}
 	if repoRoot == "" && missing {
 		runHere(ctx, j, "git isn't installed on this machine", "To ship jobs to your other machines, "+install+", then git init in "+j.WorkDir+". "+container.AddImage)
 		return nil, nil
@@ -242,6 +249,17 @@ func runHere(ctx context.Context, j *model.Job, why, fix string) {
 		fix = " " + fix
 	}
 	note(ctx, "%s, so this job runs --here: only on %s, in this checkout as it is, and your other machines can't help.%s", why, thisMachine(), fix)
+}
+
+// notAProject says whether dir is a folder no project lives in as a
+// whole: the person's home folder, or the file system's root.
+func notAProject(dir string) bool {
+	dir = filepath.Clean(dir)
+	if dir == string(filepath.Separator) {
+		return true
+	}
+	home, err := os.UserHomeDir()
+	return err == nil && dir == filepath.Clean(home)
 }
 
 // thisMachine names the machine a --here job submitted from here runs on.

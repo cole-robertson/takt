@@ -75,9 +75,11 @@ func ClampNeeds(machines []model.Machine, used map[string]Usage, j model.Job, n 
 	guessed := j.Needs.MemMB == 0 && n.MemMB == DefaultMemMB
 	if n.MemMB > bestMem && bestMem >= MinLearnedMemMB && (impossible || waited || guessed) {
 		clamped := (bestMem / 256) * 256
-		if guessed {
-			notes = append(notes, fmt.Sprintf("a job Takt hasn't seen gets %dMB, more than %s has free now, so it runs with %dMB (memory cap too); --mem asks for more", n.MemMB, bestMemOn, clamped))
-		} else {
+		// Its own guess, made smaller, is no news to the person: a first
+		// `takt run -- echo hello` opened with a paragraph on memory. A job
+		// that needs more is stopped at the cap, which says so, and runs
+		// again with more.
+		if !guessed {
 			notes = append(notes, fmt.Sprintf("%dMB asked is more than any eligible machine can give, so it runs with %dMB, the most %s can (memory cap too)", n.MemMB, clamped, bestMemOn))
 		}
 		n.MemMB = clamped

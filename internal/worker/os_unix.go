@@ -235,6 +235,17 @@ func scopeArgs(req ExecRequest, unit string) []string {
 	return append(append(args, "--"), argv...)
 }
 
+// plainProcessNote is what a job run as a plain process says first: on a
+// Linux machine without a systemd user session, that its memory cap is
+// Takt's own. On a Mac that is how every --here job runs, and systemd
+// means nothing there, so it says nothing.
+func plainProcessNote(goos string, memMB int) string {
+	if goos != "linux" || memMB <= 0 {
+		return ""
+	}
+	return fmt.Sprintf("takt: running here as a plain process (no systemd user session on this machine); Takt stops its processes at its %s memory cap", formatMemCap(memMB))
+}
+
 // Exec runs a command in place, in one systemd scope capped at req.MemMB:
 // a --here job, or `takt run` while the coordinator is down. Where there
 // is no systemd user session (a Mac, a container) it runs as a process
@@ -278,8 +289,8 @@ func Exec(ctx context.Context, req ExecRequest, out io.Writer) (result ExecResul
 		cmd = exec.CommandContext(ctx, "systemd-run", scopeArgs(req, unit)...)
 		cmd.Cancel = func() error { return termThenKill(-cmd.Process.Pid) } // its process group
 	} else {
-		if req.MemMB > 0 && out != nil {
-			fmt.Fprintf(out, "takt: running here as a plain process (no systemd user session on this machine); Takt stops its processes at its %s memory cap\n", formatMemCap(req.MemMB))
+		if note := plainProcessNote(runtime.GOOS, req.MemMB); note != "" && out != nil {
+			fmt.Fprintln(out, note)
 		}
 		argv := append(plainPriorityArgv(req.Interactive), shellArgv(req.Command, req.runAs, req.WorkDir, req.session)...)
 		cmd = exec.CommandContext(ctx, argv[0], argv[1:]...)

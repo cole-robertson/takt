@@ -1,7 +1,6 @@
 package sched
 
 import (
-	"strings"
 	"testing"
 	"time"
 
@@ -17,8 +16,9 @@ func TestTaktsOwnGuessIsClampedAtOnce(t *testing.T) {
 	m := model.Machine{Name: "small", OS: "windows", Online: true, Cores: 2, MemTotalMB: 4096, MemAvailMB: 2400, Features: []string{"windows"}}
 	j := model.Job{ID: "j", Here: true, CreatedAt: now, Needs: model.Needs{Features: []string{"on:small"}}}
 	n, note := ClampNeeds([]model.Machine{m}, nil, j, model.Needs{Cores: 1, MemMB: DefaultMemMB, Features: j.Needs.Features}, now)
-	if n.MemMB >= DefaultMemMB || !strings.Contains(note, "hasn't seen") {
-		t.Fatalf("guess not clamped: %d %q", n.MemMB, note)
+	// And says nothing about it: Takt's own guess made smaller is no news.
+	if n.MemMB >= DefaultMemMB || note != "" {
+		t.Fatalf("guess not clamped quietly: %d %q", n.MemMB, note)
 	}
 	asked := j
 	asked.Needs.MemMB = DefaultMemMB

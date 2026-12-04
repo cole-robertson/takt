@@ -84,6 +84,23 @@ func TestShipProjectOutsideGitRunsHere(t *testing.T) {
 	}
 }
 
+// The installer's first job, takt run -- echo hello where a terminal opens,
+// was told to "Run git init there" in the home folder. It now hears one
+// line: the home folder isn't a project, and what one would give it.
+func TestShipProjectInTheHomeFolder(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	ctx, notes := WithNotes(context.Background())
+	j := model.Job{Command: "echo hello", WorkDir: home}
+	if _, err := ShipProject(ctx, NewClient(t.TempDir()), nil, &j); err != nil {
+		t.Fatal(err)
+	}
+	text := strings.Join(notes.Lines(), "\n")
+	if !j.Here || len(notes.Lines()) != 1 || !strings.Contains(text, "isn't a project, so this job runs here") || strings.Contains(text, "git init") || strings.Contains(text, "devcontainer") {
+		t.Fatalf("here=%v notes %q", j.Here, text)
+	}
+}
+
 // On a machine without git, "Run git init there" can't work: the note says
 // git is missing and how to install it.
 func TestShipProjectSaysGitIsMissing(t *testing.T) {
