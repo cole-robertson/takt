@@ -52,6 +52,20 @@ type macImage struct {
 	blocking bool
 }
 
+// forgetReadiness drops the cached git, Docker and buildx readings, so the
+// next probe reads them again.
+func forgetReadiness() {
+	gitReadyMu.Lock()
+	gitReadyAt = time.Time{}
+	gitReadyMu.Unlock()
+	dockerReadyMu.Lock()
+	dockerReadyAt = time.Time{}
+	dockerReadyMu.Unlock()
+	buildxMu.Lock()
+	buildxAt = time.Time{}
+	buildxMu.Unlock()
+}
+
 // readiness lists what m still needs. It is cheap enough for every probe:
 // Tart's image list and Docker's state are cached for half a minute.
 func readiness(m model.Machine) []model.ReadyItem {
@@ -361,7 +375,8 @@ func dockerReadiness() (model.ReadyItem, bool) {
 
 func classifyDocker() (model.ReadyItem, bool) {
 	if _, err := exec.LookPath("docker"); err != nil {
-		return DockerNotInstalled(distro.Current(), serviceAccount()), true
+		account := serviceAccount()
+		return DockerNotInstalled(distro.Current(), account, account != "" && inDockerGroup()), true
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -481,14 +496,19 @@ func joinGroup(g, user string, system bool) string {
 
 // DockerNotInstalled is the readiness item for a machine without Docker:
 // family's command, then the docker group for whom the worker runs as,
-// account on a whole-machine install (else "": this user).
-func DockerNotInstalled(family, account string) model.ReadyItem {
-	user := "$USER"
-	if account != "" {
-		user = account
+// account on a whole-machine install (else "": this user). inGroup says
+// the worker is in it already (the install made the group): Docker's
+// socket is then its to use as soon as Docker starts.
+func DockerNotInstalled(family, account string, inGroup bool) model.ReadyItem {
+	fix := DockerInstall(family) + ", then sudo systemctl enable --now docker"
+	switch {
+	case inGroup:
+	case account != "":
+		fix += " && " + joinGroup("docker", account, true)
+	default:
+		fix += " && " + joinGroup("docker", "$USER", false)
 	}
-	return model.ReadyItem{What: "Docker", Detail: "not installed", Blocking: true,
-		Fix: DockerInstall(family) + ", then sudo systemctl enable --now docker && " + joinGroup("docker", user, account != "")}
+	return model.ReadyItem{What: "Docker", Detail: "not installed", Blocking: true, Fix: fix}
 }
 
 // BuildxMissing is the readiness item for Docker without buildx, with

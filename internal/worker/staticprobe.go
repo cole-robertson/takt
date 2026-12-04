@@ -81,6 +81,19 @@ func expireStaticProbe() {
 	static.Unlock()
 }
 
+// recheckSetup forgets what this machine was missing (git, Docker, buildx)
+// and, on Linux when it had no Docker, takes a new static reading now:
+// someone has just installed what takt doctor asked for, and "check
+// again" (takt doctor, the dashboard) must see it at once.
+func recheckSetup() {
+	forgetReadiness()
+	static.Lock()
+	defer static.Unlock()
+	if runtime.GOOS == "linux" && !static.at.IsZero() && static.probe.Docker == nil && !static.refreshing {
+		static.probe, static.at = computeStaticProbe(), time.Now()
+	}
+}
+
 // Power settings change under a running worker: someone installs the polkit
 // rule or turns Wake-on-LAN on, and Takt must see it without a restart. So
 // power is read apart from the static probe, again whenever its reading is

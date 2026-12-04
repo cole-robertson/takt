@@ -76,6 +76,44 @@ func TestDockerInstalledSinceTheCachedProbeIsPickedUp(t *testing.T) {
 	}
 }
 
+// Docker installed as takt doctor said, then "check again" (takt doctor
+// does it): the worker forgets its cached "not installed" and reads
+// Docker now, instead of up to a minute later, or never.
+func TestCheckAgainReadsDockerAfresh(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux workers run Docker themselves")
+	}
+	dir := t.TempDir()
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CACHE_HOME", "")
+	t.Setenv("TAKT_CACHE_DIR", "")
+	t.Setenv("PATH", dir)
+	dockerReadyMu.Lock()
+	dockerReadyAt = time.Time{}
+	dockerReadyMu.Unlock()
+	if item, ok := dockerReadiness(); !ok || item.Detail != "not installed" {
+		t.Fatalf("no docker: %+v %v", item, ok)
+	}
+	static.Lock()
+	static.probe, static.at, static.refreshing = staticProbe{}, time.Now(), false
+	static.Unlock()
+
+	fake := "#!/bin/sh\ncase \"$1\" in info) echo 'linux/x86_64 3 3576000000 {}';; esac\nexit 0\n"
+	if err := os.WriteFile(filepath.Join(dir, "docker"), []byte(fake), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if item, ok := dockerReadiness(); !ok || item.Detail != "not installed" {
+		t.Fatalf("the cached reading should stand until checked again: %+v %v", item, ok)
+	}
+	recheckSetup()
+	if _, ok := dockerReadiness(); ok {
+		t.Fatal("Docker still not ready after checking again")
+	}
+	if p := loadStaticProbe(); p.Docker == nil {
+		t.Fatal("the static probe still has no Docker after checking again")
+	}
+}
+
 func TestTartPullProgressIsReadFromItsOutput(t *testing.T) {
 	out := "pulling ghcr.io/cirruslabs/macos-tahoe-base:latest...\npulling manifest...\npulling disk (27.1 GB compressed)...\n0%\r1%\r2%\r45%"
 	p, ok := ParsePullProgress(out)

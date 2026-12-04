@@ -66,6 +66,15 @@ func Install(o Options) (paths.System, Result, error) {
 	if err != nil {
 		return sys, res, err
 	}
+	// Docker installed later makes its socket group docker's, and the
+	// account, in that group from now on, uses it without a restart. So the
+	// group comes now when it isn't there; Docker's packages keep it.
+	dockerLater := !groupExists("docker")
+	if dockerLater {
+		if err := createGroup("docker"); err != nil {
+			res.Notes = append(res.Notes, "couldn't make group docker: "+err.Error())
+		}
+	}
 	for _, g := range []string{"docker", "kvm", "libvirt"} {
 		if groupExists(g) {
 			if err := addToGroup(sys.Account, g); err != nil {
@@ -73,9 +82,12 @@ func Install(o Options) (paths.System, Result, error) {
 			}
 		}
 	}
-	if !groupExists("docker") {
+	switch {
+	case !groupExists("docker"):
 		res.Notes = append(res.Notes, fmt.Sprintf("Docker isn't installed: container jobs wait for it. Once it is, run: sudo usermod -aG docker %s && sudo systemctl restart takt-worker", sys.Account))
-	} else {
+	case dockerLater:
+		res.Notes = append(res.Notes, "Docker isn't installed: container jobs wait for it, and run here once it is (takt doctor says how)")
+	default:
 		res.Notes = append(res.Notes, ensureDockerNetfilter(o)...)
 	}
 	if p := o.person(); p != "" {
@@ -450,6 +462,25 @@ func ensureAccount(sys paths.System) (int, int, error) {
 func groupExists(g string) bool {
 	_, err := user.LookupGroup(g)
 	return err == nil
+}
+
+// createGroup makes system group g.
+func createGroup(g string) error {
+	var last error
+	for _, args := range [][]string{{"groupadd", "--system", g}, {"addgroup", "-S", g}, {"addgroup", "--system", g}} {
+		if _, err := exec.LookPath(args[0]); err != nil {
+			continue
+		}
+		out, err := exec.Command(args[0], args[1:]...).CombinedOutput()
+		if err == nil || groupExists(g) {
+			return nil
+		}
+		last = fmt.Errorf("%s: %v: %s", args[0], err, strings.TrimSpace(string(out)))
+	}
+	if last == nil {
+		last = errors.New("neither groupadd nor addgroup is here")
+	}
+	return last
 }
 
 func inGroup(name, group string) bool {

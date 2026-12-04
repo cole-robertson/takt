@@ -164,7 +164,7 @@ func refuseStatic(m model.Machine, j model.Job, n model.Needs, now time.Time) Re
 		case m.Docker == nil && NativeWindows(m):
 			return Refusal{State: "a Windows machine runs container jobs only in its Linux VM (WSL 2), which is off or not ready"}
 		case m.Docker == nil:
-			return Refusal{State: "no Docker daemon"}
+			return Refusal{State: NoDockerState(m)}
 		case j.Container.GPU && !m.HasFeature("cuda"):
 			if why := GPUCapMissing(m, "cuda"); why != "" {
 				return Refusal{State: "needs cuda: " + why}
@@ -225,6 +225,22 @@ func StoppedFor(m model.Machine, j model.Job) bool {
 // code itself, so neither needs git there.
 func NoGitFor(m model.Machine, j model.Job) bool {
 	return m.NoGit() && !j.Here && j.SnapshotRef != "" && !InWindowsVM(m, j)
+}
+
+// NoDockerState is the wait line for a container job on m, which has no
+// Docker daemon Takt can use: what its worker says is wrong and the
+// command that fixes it, when it says.
+func NoDockerState(m model.Machine) string {
+	for _, r := range m.Readiness {
+		if r.What == "Docker" && r.Blocking {
+			s := "needs setup (Docker: " + r.Detail + ")"
+			if r.Fix != "" {
+				s += "; on " + m.Name + ": " + r.Fix
+			}
+			return s
+		}
+	}
+	return "no Docker daemon"
 }
 
 // PinnedFromCoordinator says whether j was sent to m by name (takt run

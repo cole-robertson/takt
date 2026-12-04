@@ -152,6 +152,16 @@ func restartLine(service string) string {
 	return "systemctl --user restart " + service
 }
 
+// needsSetup says whether a machine's worker reports something blocking.
+func needsSetup(items []model.ReadyItem) bool {
+	for _, r := range items {
+		if r.Blocking {
+			return true
+		}
+	}
+	return false
+}
+
 func machineChecks(stateDir string) []check {
 	mk := func(name, status, msg, fix string) check {
 		return check{Section: "machine", Name: name, Status: status, Message: msg, Fix: fix}
@@ -202,6 +212,15 @@ func machineChecks(stateDir string) []check {
 				me = &st.Machines[i]
 			}
 		}
+	}
+	// What it needed may be installed by now (doctor said how): have its
+	// worker look again before saying so.
+	if me != nil && me.Online && needsSetup(me.Readiness) {
+		ctx, cancel := context.WithTimeout(context.Background(), coord.ProbeTimeout+5*time.Second)
+		if ms, err := client.CheckAgain(ctx, me.Name); err == nil {
+			me = &ms
+		}
+		cancel()
 	}
 	switch {
 	case me == nil && onCoordinator:

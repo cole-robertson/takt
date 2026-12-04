@@ -39,7 +39,7 @@ func TestDockerFixNamesOnlyThisFamily(t *testing.T) {
 		distro.Debian: "sudo apt update && sudo apt install docker.io docker-compose docker-buildx",
 		distro.Ubuntu: "sudo apt update && sudo apt install docker.io docker-compose-v2 docker-buildx",
 	} {
-		fix := DockerNotInstalled(family, "").Fix
+		fix := DockerNotInstalled(family, "", false).Fix
 		if !strings.HasPrefix(fix, want+", then") {
 			t.Errorf("%s: %q, want it to start with %q", family, fix, want)
 		}
@@ -57,13 +57,18 @@ func TestDockerFixNamesOnlyThisFamily(t *testing.T) {
 // The restart that picks up the docker group is the install's own: a
 // per-user install's user services, a whole-machine install's worker.
 func TestDockerFixRestartsWhatThisInstallRuns(t *testing.T) {
-	user := DockerNotInstalled(distro.Arch, "").Fix
+	user := DockerNotInstalled(distro.Arch, "", false).Fix
 	if !strings.Contains(user, "usermod -aG docker $USER") || !strings.Contains(user, "systemctl restart user@$(id -u)") {
 		t.Errorf("per-user install: %q", user)
 	}
-	system := DockerNotInstalled(distro.Arch, "takt").Fix
+	system := DockerNotInstalled(distro.Arch, "takt", false).Fix
 	if !strings.HasSuffix(system, "sudo usermod -aG docker takt && sudo systemctl restart takt-worker") || strings.Contains(system, "user@") || strings.Contains(system, "reboot") {
 		t.Errorf("whole-machine install: %q", system)
+	}
+	// The install made group docker and put takt in it: Docker installed
+	// later is its to use at once, with nothing to restart.
+	if fix := DockerNotInstalled(distro.Fedora, "takt", true).Fix; !strings.HasSuffix(fix, ", then sudo systemctl enable --now docker") {
+		t.Errorf("whole-machine install, takt in group docker: %q", fix)
 	}
 	if item, _ := DockerProblem("permission denied", true, "takt", true); item.Fix != "sudo systemctl restart takt-worker" {
 		t.Errorf("whole-machine install, in the group: %q", item.Fix)

@@ -154,6 +154,9 @@ func Probe(name string, freshPower bool) model.Machine {
 	m.Telemetry = probeTelemetry(m.MemTotalMB, m.MemAvailMB, m.GPUs)
 	m.CPUUsePct = m.Telemetry.CPUUserPct + m.Telemetry.CPUSysPct
 	m.Load1 = m.Telemetry.Load1
+	if freshPower {
+		recheckSetup()
+	}
 	sp := loadStaticProbe()
 	m.Features = append([]string(nil), sp.Features...)
 	m.Docker = sp.Docker

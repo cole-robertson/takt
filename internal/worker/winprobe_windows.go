@@ -19,6 +19,9 @@ import (
 // What a Windows machine reports beyond its numbers: what it still needs,
 // its graphics cards, and whether it runs on a battery.
 
+// forgetReadiness: a Windows machine reads what it needs on every probe.
+func forgetReadiness() {}
+
 // readiness is what a Windows machine needs before it takes Windows jobs:
 // Git for Windows, which checks them out (a per-user install needs no
 // administrator), with Windows VMs on, what they still need or how far its
