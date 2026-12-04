@@ -149,7 +149,7 @@ if ($takt_admin) { @CMD@ } else {
     throw ("takt: Windows didn't get an administrator (" + $takt_err.Message + "). " + @NOTHING@)
   }
   $takt_p.WaitForExit()
-  if (Test-Path $takt_log) { Get-Content $takt_log | Where-Object { $_ -notmatch '^\*+$|^(Windows PowerShell transcript|Start time|End time|Username|RunAs User|Configuration Name|Machine|Host Application|Process ID|PS|CLRVersion|BuildVersion|WSManStackVersion|SerializationVersion|Transcript started|Transcript ended)' } | Write-Host; Remove-Item -Force $takt_log }
+  if (Test-Path $takt_log) { Get-Content $takt_log | Where-Object { $_ -notmatch '^\*+$|^>> TerminatingError\(|^(Windows PowerShell transcript|Start time|End time|Username|RunAs User|Configuration Name|Machine|Host Application|Process ID|PS|CLRVersion|BuildVersion|WSManStackVersion|SerializationVersion|Transcript started|Transcript ended)' } | Write-Host; Remove-Item -Force $takt_log }
   if ($takt_p.ExitCode -ne 0) { throw ("takt: the administrator step failed (exit " + $takt_p.ExitCode + "). " + @RETRY@) }
 }
 `

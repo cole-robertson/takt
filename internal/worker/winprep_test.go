@@ -122,6 +122,24 @@ func TestWindowsPrepReport(t *testing.T) {
 	}
 }
 
+// Setup said Windows' own lines mid-way (seen: "WARNING: Restart is
+// suppressed because NoRestart is specified." and powercfg's "You do not
+// have permission to enable or disable device wake."): its report says
+// what they mean, so the steps keep them to themselves.
+func TestWindowsPrepKeepsWindowsOwnLinesToItself(t *testing.T) {
+	p := planWindowsPrep(winPrepState{Arch: "amd64", Git: true,
+		WHPX:    whpxHost{Known: true, FirmwareVirt: true, QEMU: `C:\q\qemu-system-x86_64.exe`},
+		WSL:     wslHost{Exe: true, Installed: true, VMP: 1, Hypervisor: true, Known: true},
+		WakeFix: "powercfg /deviceenablewake \"Intel Ethernet\""})
+	script := adminScript(p.Admin, `C:\t\r.txt`)
+	if strings.Contains(strings.ReplaceAll(script, "-NoRestart -WarningAction SilentlyContinue", ""), "-NoRestart") {
+		t.Errorf("a feature warns that it suppressed the restart:\n%s", script)
+	}
+	if !strings.Contains(script, `$null = & { $ErrorActionPreference = 'Stop'; powercfg /deviceenablewake "Intel Ethernet" } 2>&1`) {
+		t.Errorf("powercfg's own words come through:\n%s", script)
+	}
+}
+
 // A whole-machine install on a Windows without winget (seen: a fresh
 // Windows 11) printed PowerShell's raw "'winget' is not recognized" error,
 // then a winget command: it says what a per-user install says instead,

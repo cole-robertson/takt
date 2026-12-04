@@ -21,6 +21,15 @@ func TestWindowsSystemLines(t *testing.T) {
 	}
 }
 
+// The elevated step's transcript records an error a step caught and
+// worded itself (seen: ">> TerminatingError(powercfg.exe): ... You do not
+// have permission to enable or disable device wake."): it never shows it.
+func TestWindowsElevatedHidesCaughtErrorsFromItsTranscript(t *testing.T) {
+	if s := WindowsElevated("x", "y", "z"); !strings.Contains(s, `-notmatch '^\*+$|^>> TerminatingError\(|`) {
+		t.Fatalf("transcript filter:\n%s", s)
+	}
+}
+
 // The script is what installs the services: it must name them as the
 // worker's service mode does, run them as the account, and never put a
 // password anywhere but the service control manager and the account.

@@ -138,7 +138,7 @@ func planWindowsPrep(s winPrepState) winPrep {
 	}
 	for _, line := range strings.Split(s.WakeFix, "\n") {
 		if line = strings.TrimSpace(line); strings.HasPrefix(line, "powercfg") || strings.HasPrefix(line, "Enable-NetAdapterPowerManagement") {
-			p.Admin = append(p.Admin, winPrepStep{What: "wake-on-LAN settings", Why: "Takt can put this machine to sleep when idle and wake it for work", PS: line,
+			p.Admin = append(p.Admin, winPrepStep{What: "wake-on-LAN settings", Why: "Takt can put this machine to sleep when idle and wake it for work", PS: quietPS(line),
 				// A machine whose adapters can't wake it (a VM, Wi-Fi only)
 				// refuses the setting even to an administrator.
 				IfFails: "no network adapter here can wake this machine, so Takt won't put it to sleep when idle"})
@@ -152,7 +152,9 @@ func planWHPX(p *winPrep, s winPrepState) {
 	switch {
 	case !h.Platform:
 		p.Admin = append(p.Admin, winPrepStep{What: "the Windows Hypervisor Platform feature", Why: "Windows jobs run in fresh VMs on it",
-			PS: "Enable-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform -All -NoRestart | Out-Null"})
+			// -NoRestart warns that it suppressed the restart, which the
+			// report asks for in its own words.
+			PS: "Enable-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform -All -NoRestart -WarningAction SilentlyContinue | Out-Null"})
 		p.Restart = true
 	case !h.Hypervisor:
 		p.Restart = true // on, but its hypervisor starts with Windows
@@ -239,6 +241,14 @@ func prepReport(p, after winPrep, failed map[string]string) []string {
 		}
 	}
 	return out
+}
+
+// quietPS is PowerShell that runs ps and keeps what it prints, for a step
+// whose failure Takt words itself (IfFails): powercfg's "You do not have
+// permission to enable or disable device wake" on a machine whose adapters
+// can't wake it. Any error fails the step, and the exit code stays.
+func quietPS(ps string) string {
+	return "$null = & { $ErrorActionPreference = 'Stop'; " + ps + " } 2>&1"
 }
 
 // wslCaptured is PowerShell that runs a wsl.exe command line and gives
