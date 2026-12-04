@@ -407,7 +407,7 @@ var commands = []*command{
 		summary: "Check this machine, its agents and this project",
 		about:   "Check this machine, its coding agents and this project.",
 		details: "takt doctor checks that this takt matches the coordinator, that this machine's worker is connected and ready, that each coding agent has Takt's skill, MCP server and hooks (as takt skill status reports them), and that this project has an image. Each problem comes with the command that fixes it." +
-			"\n\nIt only reads. It exits 1 when it finds a problem.",
+			"\n\nIt only reads. It exits 1 when it finds a problem. What comes by itself, such as a VM image still downloading, shows as getting ready (…) and isn't one.",
 		usage:   []string{"takt doctor [--json]"},
 		flags:   func(fs *flag.FlagSet) { defineJSONFlag(fs) },
 		options: []optionGroup{{"Output", []string{"json"}}},

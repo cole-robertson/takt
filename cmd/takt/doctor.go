@@ -28,6 +28,9 @@ const (
 	checkWarning = "warning"
 	checkProblem = "problem"
 	checkInfo    = "info"
+	// checkGettingReady is what some jobs wait for that comes by itself
+	// (a VM image downloading): no problem, and takt doctor exits 0.
+	checkGettingReady = "getting-ready"
 )
 
 type check struct {
@@ -44,6 +47,8 @@ type doctorReport struct {
 	Checks   []check `json:"checks"`
 	Problems int     `json:"problems"`
 	Warnings int     `json:"warnings"`
+	// GettingReady counts what some jobs wait for that comes by itself.
+	GettingReady int `json:"getting_ready"`
 }
 
 func runDoctor(stateDir string, args []string) {
@@ -69,6 +74,8 @@ func runDoctor(stateDir string, args []string) {
 			r.Problems++
 		case checkWarning:
 			r.Warnings++
+		case checkGettingReady:
+			r.GettingReady++
 		}
 	}
 	if *asJSON {
@@ -96,7 +103,7 @@ func writeDoctor(w io.Writer, r doctorReport) {
 	if r.Project != "" {
 		titles["project"] = "This project (" + r.Project + ")"
 	}
-	marks := map[string]string{checkOK: "✓", checkWarning: "!", checkProblem: "✗", checkInfo: "·"}
+	marks := map[string]string{checkOK: "✓", checkWarning: "!", checkProblem: "✗", checkInfo: "·", checkGettingReady: "…"}
 	section := ""
 	for _, c := range r.Checks {
 		if c.Section != section {
@@ -112,11 +119,17 @@ func writeDoctor(w io.Writer, r doctorReport) {
 		}
 	}
 	fmt.Fprintln(w)
+	ready := ""
+	if r.GettingReady > 0 {
+		ready = " This machine is still getting ready: some jobs wait until it's done, and nothing needs you."
+	}
 	switch {
+	case r.Problems == 0 && r.Warnings == 0 && r.GettingReady > 0:
+		fmt.Fprintln(w, "Nothing to fix."+ready)
 	case r.Problems == 0 && r.Warnings == 0:
 		fmt.Fprintln(w, "Everything is in order.")
 	default:
-		fmt.Fprintf(w, "%s, %s.\n", plural(r.Problems, "problem"), plural(r.Warnings, "warning"))
+		fmt.Fprintf(w, "%s, %s.%s\n", plural(r.Problems, "problem"), plural(r.Warnings, "warning"), ready)
 	}
 }
 
@@ -209,19 +222,31 @@ func machineChecks(stateDir string) []check {
 		state := me.MachineState()
 		if state == model.StateReady || state == "" {
 			out = append(out, mk("worker", checkOK, "Worker connected and ready for jobs", ""))
+		} else if state == model.StateGettingReady {
+			out = append(out, mk("worker", checkInfo, "Worker connected, "+state, "")) // its notes below say what for
 		} else {
 			out = append(out, mk("worker", checkWarning, "Worker connected, "+state, ""))
 		}
 	}
-	for _, r := range me.Readiness {
-		status := checkWarning
+	return append(out, readinessChecks(me.Readiness)...)
+}
+
+// readinessChecks are a machine's readiness notes as checks: what needs a
+// fix is a problem, what comes by itself (a download under way, something
+// the worker picks up) is getting ready, as model.MachineState tells them.
+func readinessChecks(items []model.ReadyItem) []check {
+	var out []check
+	for _, r := range items {
+		status, msg := checkWarning, r.What+": "+r.Detail
 		switch {
+		case r.Blocking && r.Fix == "":
+			status, msg = checkGettingReady, "Getting ready: "+msg
 		case r.Blocking:
 			status = checkProblem
 		case r.Info:
 			status = checkInfo
 		}
-		out = append(out, mk(r.What, status, r.What+": "+r.Detail, r.Fix))
+		out = append(out, check{Section: "machine", Name: r.What, Status: status, Message: msg, Fix: r.Fix})
 	}
 	return out
 }

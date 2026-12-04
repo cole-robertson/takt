@@ -539,7 +539,7 @@ Check this machine, its coding agents and this project.
 
 takt doctor checks that this takt matches the coordinator, that this machine's worker is connected and ready, that each coding agent has Takt's skill, MCP server and hooks (as takt skill status reports them), and that this project has an image. Each problem comes with the command that fixes it.
 
-It only reads. It exits 1 when it finds a problem.
+It only reads. It exits 1 when it finds a problem. What comes by itself, such as a VM image still downloading, shows as getting ready (…) and isn't one.
 
 ```text
 Usage:

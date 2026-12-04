@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"takt.now/takt/internal/install"
+	"takt.now/takt/internal/model"
 )
 
 // takt doctor marks each check, gives each problem its fix on the next
@@ -36,6 +37,31 @@ This project (webapp)
 `
 	if b.String() != want {
 		t.Errorf("got:\n%s\nwant:\n%s", b.String(), want)
+	}
+}
+
+// A Mac downloading its VM images right after install is getting ready,
+// not broken: those notes aren't problems, so takt doctor exits 0, and
+// what needs a fix still is one.
+func TestDoctorGettingReady(t *testing.T) {
+	got := readinessChecks([]model.ReadyItem{
+		{What: "Linux VM image", Detail: "downloading 28% of 3.1 GB", Percent: 28, Blocking: true},
+		{What: "macOS image", Detail: "waiting to download", Blocking: true},
+		{What: "git", Detail: "isn't installed", Fix: "xcode-select --install", Blocking: true},
+	})
+	if len(got) != 3 || got[0].Status != checkGettingReady || got[1].Status != checkGettingReady || got[2].Status != checkProblem {
+		t.Fatalf("%+v", got)
+	}
+	r := doctorReport{Machine: "mac", Checks: got[:2], GettingReady: 2}
+	var b strings.Builder
+	writeDoctor(&b, r)
+	for _, want := range []string{"  … Getting ready: Linux VM image: downloading 28% of 3.1 GB\n", "Nothing to fix. This machine is still getting ready"} {
+		if !strings.Contains(b.String(), want) {
+			t.Errorf("missing %q in:\n%s", want, b.String())
+		}
+	}
+	if strings.Contains(b.String(), "✗") || strings.Contains(b.String(), "problem") {
+		t.Errorf("downloads read as problems:\n%s", b.String())
 	}
 }
 
