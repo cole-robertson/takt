@@ -237,6 +237,62 @@ func TestRefuseImpossibleAtSubmit(t *testing.T) {
 	}
 }
 
+// In a fleet of one Mac that can't run VMs (itself a VM, with no nested
+// virtualization), a container job waited 45 minutes, and a job sent to it
+// with --machine waited too. Both are refused at submit with the way out.
+// A fleet with any other machine that may run it, even one offline or not
+// probed yet, still queues it; so does --here.
+func TestRefuseAJobNoMachineCanEverRun(t *testing.T) {
+	c, err := New(Config{StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(c.Close)
+	vmMac := model.Machine{Name: "mac-vm", Coordinator: true, Online: true, OS: "darwin", Arch: "arm64", Features: []string{"darwin", "arm64"},
+		Readiness: []model.ReadyItem{{What: model.VMsUnsupportedWhat, Info: true,
+			Detail: "it is itself a virtual machine, and its host gives it no nested virtualization, so it runs no container or macOS jobs, only --here jobs"}}}
+	if err := c.store.UpsertMachine(vmMac); err != nil {
+		t.Fatal(err)
+	}
+	container := model.Job{Command: "true", SnapshotRef: "x", Container: &model.Container{Source: ".devcontainer"}}
+	_, err = c.Submit(container)
+	if err == nil || !strings.Contains(err.Error(), "no machine can ever run this job: mac-vm can't run VMs (it is itself a virtual machine, and its host gives it no nested virtualization)") ||
+		!strings.Contains(err.Error(), "--here") || !strings.Contains(err.Error(), "takt join") {
+		t.Fatalf("a one-Mac fleet that can't run VMs: %v", err)
+	}
+	pinned := container
+	pinned.PinMachine = "mac-vm"
+	if _, err := c.Submit(pinned); err == nil || !strings.Contains(err.Error(), "mac-vm can't run VMs") || !strings.Contains(err.Error(), "leave --machine out") {
+		t.Fatalf("--machine mac-vm: %v", err)
+	}
+	if _, err := c.Submit(model.Job{Command: "true", Here: true, Submitter: "mac-vm"}); err != nil {
+		t.Fatalf("--here on it: %v", err)
+	}
+
+	// A Linux machine that is offline now may run it later: it queues.
+	linux := model.Machine{Name: "linux-box", OS: "linux", Arch: "amd64", Features: []string{"linux", "amd64", "docker"}, Docker: &model.DockerEngine{Platform: "linux/amd64"}}
+	if err := c.store.UpsertMachine(linux); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Submit(container); err != nil {
+		t.Fatalf("with a Linux machine, offline: %v", err)
+	}
+	// Still, --machine mac-vm can never run there.
+	if _, err := c.Submit(pinned); err == nil {
+		t.Fatal("--machine mac-vm with a Linux machine beside it was queued")
+	}
+	// A machine not probed yet may run anything.
+	if why := refuseNeverRuns([]model.Machine{vmMac, {Name: "new"}}, container); why != "" {
+		t.Fatalf("beside a machine not probed yet: %s", why)
+	}
+	// A Mac that can run VMs, getting its Linux VM ready, runs it later.
+	ready := vmMac
+	ready.Readiness = []model.ReadyItem{{What: "Linux VM image", Detail: "downloading", Blocking: true, Percent: 10}}
+	if why := refuseNeverRuns([]model.Machine{ready}, container); why != "" {
+		t.Fatalf("a Mac getting ready: %s", why)
+	}
+}
+
 // A job a setting would let run waits saying which setting, on which machine.
 func TestWaitReasonNamesTheSetting(t *testing.T) {
 	var ms []model.MachineStatus

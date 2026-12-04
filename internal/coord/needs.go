@@ -71,6 +71,53 @@ func describeNeeds(features []string, here bool) string {
 	return strings.Join(parts, ", ")
 }
 
+// refuseNeverRuns says why no machine j could go to can ever run it, or
+// "": in a fleet whose only machine is a Mac that can't run VMs, a
+// container job waited 45 minutes, and one sent there with --machine
+// waited too. Only what never changes counts. A machine that is busy,
+// asleep, offline, getting ready or not probed yet may run it later, so
+// any such machine, or any that could run it, refuses nothing. A --here
+// job runs where it was sent from, so it is never refused here.
+func refuseNeverRuns(machines []model.Machine, j model.Job) string {
+	if j.Here {
+		return ""
+	}
+	var whys []string
+	for _, m := range machines {
+		if m.EphemeralJob != "" || (j.PinMachine != "" && !m.HasFeature("on:"+j.PinMachine)) {
+			continue
+		}
+		if len(m.Features) == 0 {
+			return "" // not probed yet: it may run anything
+		}
+		why := neverRunsOn(m)
+		if why == "" {
+			return ""
+		}
+		whys = append(whys, machineLabelFor(m)+" "+why)
+	}
+	if len(whys) == 0 {
+		return "" // no machine yet, or the pin is refusePin's to refuse
+	}
+	if j.PinMachine != "" {
+		return fmt.Sprintf("%s, so it can never run this job: run it there with --here, or leave --machine out", strings.Join(whys, "; "))
+	}
+	return fmt.Sprintf("no machine can ever run this job: %s. Run it with --here, or add a machine that can (takt join <host>)", strings.Join(whys, "; "))
+}
+
+// neverRunsOn says why m can never run a job shipped to it, whatever
+// changes, or "": a Mac that can't start VMs (one that is itself a VM,
+// with no nested virtualization) runs only --here jobs.
+func neverRunsOn(m model.Machine) string {
+	for _, r := range m.Readiness {
+		if r.What == model.VMsUnsupportedWhat {
+			why, _, _ := strings.Cut(r.Detail, ", so it runs")
+			return "can't run VMs (" + why + ")"
+		}
+	}
+	return ""
+}
+
 // refusePin says why a job sent to one machine by name (takt run
 // --machine) can't go there: no such machine, or one that is not used
 // (Run jobs here off), which takes a job by name only from the

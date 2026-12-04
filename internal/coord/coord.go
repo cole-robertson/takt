@@ -706,6 +706,9 @@ func (c *Coordinator) Submit(j model.Job) (model.Job, error) {
 		if why := RefuseImpossible(machines, j); why != "" {
 			return j, errors.New(why)
 		}
+		if why := refuseNeverRuns(machines, j); why != "" {
+			return j, errors.New(why)
+		}
 		if why := sched.RefuseOversized(machines, j); why != "" {
 			return j, errors.New(why)
 		}
