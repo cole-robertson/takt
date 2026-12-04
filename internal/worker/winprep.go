@@ -129,13 +129,19 @@ const qemuWithoutInstaller = "QEMU (it runs Windows jobs' VMs): no winget or Sco
 // then refuses to choose between the sources that answered.
 const wingetFlags = "-e --source winget --silent --accept-package-agreements --accept-source-agreements --disable-interactivity"
 
+// wingetLicenceLines matches the licence notice winget prints for every
+// package it installs, the same two lines each time (Git for Windows, then
+// QEMU): nothing to act on in setup's output.
+const wingetLicenceLines = `^\s*(This application is licensed to you by its owner|Microsoft is not responsible for, nor does it grant any licenses to)`
+
 // wingetReadable is PowerShell that runs a winget command line and prints
 // what it says without its progress bars and spinners, which come out as
-// mojibake in Windows PowerShell; its exit code stays. Without winget it
-// fails with noWinget, never PowerShell's own error about the name.
+// mojibake in Windows PowerShell, and without its licence notice; its exit
+// code stays. Without winget it fails with noWinget, never PowerShell's
+// own error about the name.
 func wingetReadable(cmd string) string {
 	return "if (-not (Get-Command winget -ErrorAction SilentlyContinue)) { throw '" + noWinget + "' }; [Console]::OutputEncoding = [Text.Encoding]::UTF8; " + cmd +
-		` 2>&1 | ForEach-Object { "$_" } | Where-Object { $_ -notmatch '[\u2580-\u259F]' -and $_ -notmatch '^\s*[-\\|/]?\s*$' } | Write-Host`
+		` 2>&1 | ForEach-Object { "$_" } | Where-Object { $_ -notmatch '[\u2580-\u259F]' -and $_ -notmatch '^\s*[-\\|/]?\s*$' -and $_ -notmatch '` + wingetLicenceLines + `' } | Write-Host`
 }
 
 // planWindowsPrep says what a Windows machine with s needs done.

@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -95,6 +96,22 @@ func TestWindowsPrepWingetFromItsOwnSource(t *testing.T) {
 	for _, st := range p.Admin {
 		if !strings.Contains(st.Fix, "--source winget") {
 			t.Errorf("%s: fix %q", st.What, st.Fix)
+		}
+	}
+	// winget's licence notice, printed once a package, stays out; what it
+	// did stays in.
+	if !strings.Contains(script, "-notmatch '"+wingetLicenceLines+"'") {
+		t.Errorf("the licence lines aren't filtered:\n%s", script)
+	}
+	licence := regexp.MustCompile(wingetLicenceLines)
+	for line, drop := range map[string]bool{
+		"This application is licensed to you by its owner.":                                          true,
+		"Microsoft is not responsible for, nor does it grant any licenses to, third-party packages.": true,
+		"Found Git [Git.Git] Version 2.56.1":                                                         false,
+		"Successfully installed":                                                                     false,
+	} {
+		if licence.MatchString(line) != drop {
+			t.Errorf("%q: dropped %v", line, !drop)
 		}
 	}
 }
