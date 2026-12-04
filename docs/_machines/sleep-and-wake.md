@@ -19,7 +19,7 @@ With auto-sleep on, a machine sleeps after 30 minutes without jobs, when nothing
 
 Packets don't cross routers, so another awake machine on the same network sends them. A machine that doesn't come back after 3 tries is marked **won't wake**, and jobs only it can run wait until it connects again. Wake-on-LAN on laptops that use Modern Standby isn't verified yet.
 
-Takt reads each machine's power settings and never changes them. When a machine can't be woken or can't suspend, the dashboard says why and shows the exact fix to copy. Takt never sleeps the coordinator's machine or a machine running jobs, and doesn't sleep Windows machines or cloud VMs.
+Takt reads each machine's power settings and never changes them. When a machine can't be woken or can't suspend, the dashboard says why and shows the exact fix to copy. A Mac wakes over the network only through a built-in Ethernet port, so a Mac without one, such as a MacBook Air, is never put to sleep, and its card says so with nothing to fix. Takt never sleeps the coordinator's machine or a machine running jobs, and doesn't sleep Windows machines or cloud VMs.
 
 ## A Windows PC between jobs
 

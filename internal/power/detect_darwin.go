@@ -29,26 +29,10 @@ func Detect() *Info {
 	}
 	ports, _ := exec.CommandContext(ctx, "networksetup", "-listallhardwareports").Output()
 	pm, _ := exec.CommandContext(ctx, "pmset", "-g").Output()
-	port := MacPortName(string(ports), info.Iface)
 	if hw := MacHardwareAddress(string(ports), info.Iface); PlausibleMAC(hw) {
 		info.MAC = hw
 	}
-	var reasons, fixes []string
-	if !isBuiltInEthernet(port) {
-		if port == "" {
-			port = info.Iface
-		}
-		reasons = append(reasons, "it reaches the LAN through "+port+", and a Mac wakes only through its built-in Ethernet")
-		if dev := MacBuiltInEthernet(string(ports)); dev != "" {
-			fixes = append(fixes, "plug the network cable into the Mac's built-in Ethernet port ("+dev+")")
-		} else {
-			fixes = append(fixes, "connect the Mac with its built-in Ethernet port")
-		}
-	}
-	if !PmsetWomp(string(pm)) {
-		reasons = append(reasons, `"Wake for network access" is off`)
-		fixes = append(fixes, "sudo pmset -a womp 1")
-	}
+	reasons, fixes := MacWakeProblems(string(ports), string(pm), info.Iface)
 	if len(reasons) == 0 && info.MAC != "" {
 		info.Wakeable = true
 		return info

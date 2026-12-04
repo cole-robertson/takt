@@ -211,6 +211,31 @@ func MacPortName(out, device string) string {
 	return ""
 }
 
+// MacWakeProblems says what keeps a Mac from waking over the network, and
+// how to fix each, from `networksetup -listallhardwareports` (ports), `pmset
+// -g` (pm) and the default route's interface. A Mac wakes only through its
+// built-in Ethernet; one that has none (most laptops) can't be woken at all,
+// so it gets the reason and no fix: no model list needed, the Mac lists its
+// own ports.
+func MacWakeProblems(ports, pm, iface string) (reasons, fixes []string) {
+	builtIn := MacBuiltInEthernet(ports)
+	if builtIn == "" {
+		return []string{"this Mac has no built-in Ethernet port, and a Mac wakes over the network only through one, never over Wi-Fi or a USB adapter"}, nil
+	}
+	if port := MacPortName(ports, iface); !isBuiltInEthernet(port) {
+		if port == "" {
+			port = iface
+		}
+		reasons = append(reasons, "it reaches the LAN through "+port+", and a Mac wakes only through its built-in Ethernet")
+		fixes = append(fixes, "plug the network cable into the Mac's built-in Ethernet port ("+builtIn+")")
+	}
+	if !PmsetWomp(pm) {
+		reasons = append(reasons, `"Wake for network access" is off`)
+		fixes = append(fixes, "sudo pmset -a womp 1")
+	}
+	return reasons, fixes
+}
+
 // MacBuiltInEthernet finds the built-in Ethernet port's device, if any.
 // MacHardwareAddress is the permanent "Ethernet Address" networksetup lists
 // for a device: what a magic packet must carry, whatever the interface

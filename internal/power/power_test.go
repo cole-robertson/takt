@@ -208,3 +208,21 @@ func TestACloudVMSaysWakeOnLANCantWakeIt(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 }
+
+// A Mac lists its own ports: one without built-in Ethernet (a MacBook Air
+// on a USB adapter or Wi-Fi) can't be woken, and gets no fix to chase.
+func TestMacWakeProblemsFromTheMacsOwnPorts(t *testing.T) {
+	air := "Hardware Port: Wi-Fi\nDevice: en0\nEthernet Address: 1a:2b:3c:4d:5e:6f\n\nHardware Port: USB 10/100/1G/2.5G LAN\nDevice: en7\nEthernet Address: 2a:2b:3c:4d:5e:6f\n"
+	reasons, fixes := MacWakeProblems(air, " womp 1\n", "en7")
+	if len(fixes) != 0 || len(reasons) != 1 || !strings.Contains(reasons[0], "no built-in Ethernet port") {
+		t.Errorf("no built-in Ethernet: reasons %q, fixes %q", reasons, fixes)
+	}
+	mini := "Hardware Port: Ethernet\nDevice: en0\nEthernet Address: 3a:2b:3c:4d:5e:6f\n\nHardware Port: Wi-Fi\nDevice: en1\nEthernet Address: 4a:2b:3c:4d:5e:6f\n"
+	reasons, fixes = MacWakeProblems(mini, " womp 0\n", "en1")
+	if len(fixes) != 2 || !strings.Contains(fixes[0], "built-in Ethernet port (en0)") || fixes[1] != "sudo pmset -a womp 1" {
+		t.Errorf("on Wi-Fi with Ethernet built in: reasons %q, fixes %q", reasons, fixes)
+	}
+	if reasons, fixes = MacWakeProblems(mini, " womp 1\n", "en0"); len(reasons)+len(fixes) != 0 {
+		t.Errorf("on its built-in Ethernet with womp on: reasons %q, fixes %q", reasons, fixes)
+	}
+}

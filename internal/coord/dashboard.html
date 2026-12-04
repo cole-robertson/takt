@@ -1522,8 +1522,10 @@ function powerCardHTML(m) {
       <div class="pc-fix"><pre><code>${esc(pr.fix)}</code></pre><button class="wake-btn pc-copy" type="button" data-copy="${esc(m.name)}" data-idx="${i}">${copied ? esc(ui.copiedText) : 'Copy'}</button></div>` : '';
     return `<div class="pc-item"><div class="pc-what">${esc(pr.what)}</div><div class="pc-why">${esc(pr.why)}</div>${fix}</div>`;
   }).join('');
-  // A cloud VM has no fix to check again after.
-  const foot = m.power && m.power.virtual ? '' : `
+  // A cloud VM, or a Mac with no built-in Ethernet, has no fix to check
+  // again after.
+  const fixable = !(m.power && m.power.virtual) && powerProblems(m).some(pr => pr.fix);
+  const foot = !fixable ? '' : `
     <div class="pc-foot"><button class="wake-btn" type="button" data-check-again="${esc(m.name)}"${ui.busy ? ' disabled' : ''}>Check again</button><span class="pc-status" role="status">${esc(ui.msg || 'After the fix, check again.')}</span></div>`;
   return `<div class="power-card" role="region" aria-label="Why ${esc(name)} can't auto-sleep">${items}${foot}
   </div>`;
