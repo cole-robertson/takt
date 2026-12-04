@@ -40,6 +40,9 @@ type fakeJoinClient struct {
 	tunnel  *coord.Tunnel
 }
 
+// Remote: the coordinator elsewhere, so no firewall here is looked at.
+func (f *fakeJoinClient) Remote() bool { return true }
+
 func (f *fakeJoinClient) TunnelKey(context.Context) (string, error) {
 	return "ssh-ed25519 AAAAC3NzaFAKE takt-tunnel", nil
 }
@@ -118,7 +121,7 @@ func TestJoinOverSSHUnreachable(t *testing.T) {
 	r, _ := fakeRunner(t, "linux", true)
 	f := &fakeJoinClient{}
 	err := joinHost(context.Background(), f, r, "vps-1", coord.JoinOptions{}, &bytes.Buffer{}, time.Second)
-	if err == nil || !strings.Contains(err.Error(), "can't reach coord.example") || !strings.Contains(err.Error(), "--host") {
+	if err == nil || !strings.Contains(err.Error(), "can't reach coord.example") || !strings.Contains(err.Error(), "--host") || !strings.Contains(err.Error(), "check the coordinator's firewall allows TCP 7743") {
 		t.Fatalf("unreachable: %v", err)
 	}
 	if f.minted != 0 {

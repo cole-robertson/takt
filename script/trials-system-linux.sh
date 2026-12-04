@@ -222,7 +222,14 @@ case $OUT in *left:* | *takt*) rec nothing-left FAIL 0 "$(printf '%s' "$OUT" | t
 # services run as takt.
 mkdir -p "$W/rel" && cp dist/install.sh dist/takt_*_linux_amd64.tar.gz "$W/rel/"
 scp -r $(echo "$SSHOPTS" | sed 's/-p /-P /') "$W/rel" ann@127.0.0.1:/tmp/ >/dev/null
+# With ufw on (ssh let in first), the coordinator's port opens, as the plan
+# says before sudo, and closes again at the uninstall.
+vm ufw-on 'sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ufw >/dev/null 2>&1; sudo ufw allow 22/tcp >/dev/null && sudo ufw --force enable && sudo ufw status | grep -c 7743'
 vm wizard-install 'TAKT_FROM_DIR=/tmp/rel sh /tmp/rel/install.sh --coordinator --yes'
+expect wizard-plans-firewall "TCP port 7743 opened in ufw"
+expect wizard-opens-firewall "opened TCP 7743 in ufw"
+vm ufw-port-open 'sudo ufw status | grep "^7743/tcp "'
+expect ufw-port-allowed "ALLOW"
 expect wizard-explains "for the whole machine"
 expect wizard-summary "the account takt, from boot"
 vm wizard-services 'systemctl is-active takt.service takt-worker.service; ps -o user= -p "$(systemctl show -p MainPID --value takt-worker.service)"'
@@ -253,6 +260,8 @@ expect update-again-nothing "nothing to update"
 vm wizard-uninstall "$P takt uninstall --remove-account"
 vm wizard-leftovers 'for p in /etc/takt /var/lib/takt /usr/local/lib/takt /etc/systemd/system/takt-worker.service; do [ -e "$p" ] && echo "left: $p"; done; id takt 2>/dev/null && echo "left: the account"; true'
 case $OUT in *left:*) rec wizard-nothing-left FAIL 0 "$(printf '%s' "$OUT" | tr '\n' ' ' | cut -c1-140)" ;; *) rec wizard-nothing-left ok 0 "" ;; esac
+vm ufw-port-closed 'sudo ufw status | grep -q 7743 && echo port-still-open || echo port-closed; sudo ufw --force disable'
+expect ufw-port-closed-at-uninstall "port-closed"
 
 # 8. A worker of another machine's fleet keeps its role: a coordinator runs
 # here, in this container (the VM reaches it at 10.0.2.2), the VM joins it

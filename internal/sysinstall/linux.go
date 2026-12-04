@@ -195,6 +195,15 @@ func Install(o Options) (paths.System, Result, error) {
 		if err := systemctl("restart", "takt.service"); err != nil {
 			return sys, res, err
 		}
+		// Set up as a coordinator (not an update): its port in the active
+		// firewall, as the plan before sudo said (firewall_linux.go).
+		if o.Coordinator {
+			if note, err := openCoordinatorPort(); err != nil {
+				res.Notes = append(res.Notes, err.Error())
+			} else if note != "" {
+				res.Notes = append(res.Notes, note)
+			}
+		}
 	}
 	if exists(filepath.Join(sys.State, "worker.json")) {
 		if err := StartWorker(); err != nil {
@@ -312,6 +321,7 @@ func Uninstall(keepAccount bool, out func(string)) error {
 		return errors.New("Takt isn't installed for the whole machine here")
 	}
 	_ = systemctl("disable", "--now", "takt-worker.service", "takt.service")
+	closeCoordinatorPort(out)                                         // if the install opened it
 	_ = exec.Command("loginctl", "disable-linger", sys.Account).Run() // ends its user manager and the scopes in it
 	for _, p := range []string{
 		filepath.Join(unitDir, "takt.service"), filepath.Join(unitDir, "takt-worker.service"), filepath.Join(unitDir, "takt.slice"),

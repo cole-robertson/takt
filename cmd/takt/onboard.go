@@ -41,6 +41,9 @@ type setupPlan struct {
 	person string   // who runs the installer, when Takt adds them to its group
 	agents []string // the coding agents it teaches; nil when it teaches none
 	clt    bool     // a Mac without Apple's Command Line Tools: they come too
+	// firewall is the active firewall (firewalld, ufw) a coordinator here
+	// opens its port in; "" for none.
+	firewall string
 }
 
 // lines are the plan's items, one thing each, in the words a person
@@ -78,6 +81,13 @@ func (p setupPlan) lines() []string {
 	}
 	if p.goos == "linux" {
 		out = append(out, "limits that keep jobs from taking your sessions' memory")
+	}
+	if p.system && p.firewall != "" && p.role != roleJoin {
+		line := fmt.Sprintf("TCP port %d opened in %s, so your other machines reach the coordinator", sysinstall.CoordinatorPort, p.firewall)
+		if p.role != roleNew {
+			line = fmt.Sprintf("TCP port %d opened in %s if this machine starts a fleet, so your other machines reach its coordinator", sysinstall.CoordinatorPort, p.firewall)
+		}
+		out = append(out, line)
 	}
 	if p.system && p.person != "" && p.person != "root" && p.goos != "windows" {
 		out = append(out, fmt.Sprintf("you (%s) in the group takt, so your agents reach Takt and --here jobs run as you", p.person))
@@ -426,13 +436,18 @@ func (w *wizard) plan(system bool, role string) setupPlan {
 			person = u.Username
 		}
 	}
+	firewall := ""
+	if system && runtime.GOOS == "linux" {
+		firewall = sysinstall.ActiveFirewall() // Linux's install opens the coordinator's port in it
+	}
 	return setupPlan{
-		goos:   runtime.GOOS,
-		system: system,
-		role:   role,
-		person: person,
-		agents: agentsHere(w.answers.agents != "off", w.person),
-		clt:    !commandLineToolsPresent(),
+		goos:     runtime.GOOS,
+		system:   system,
+		role:     role,
+		person:   person,
+		agents:   agentsHere(w.answers.agents != "off", w.person),
+		clt:      !commandLineToolsPresent(),
+		firewall: firewall,
 	}
 }
 

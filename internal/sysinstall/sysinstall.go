@@ -59,6 +59,10 @@ type PersonJob struct {
 	PID     int // its runner's
 }
 
+// CoordinatorPort is the TCP port workers dial (coord.DefaultLinkAddr):
+// the one port another machine must reach, on the coordinator's machine.
+const CoordinatorPort = 7743
+
 // MovedJobsFile is where the installer records them.
 const MovedJobsFile = "moved-jobs.json"
 

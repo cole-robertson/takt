@@ -11,12 +11,14 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
 	"takt.now/takt/internal/coord"
 	"takt.now/takt/internal/link"
 	"takt.now/takt/internal/model"
+	"takt.now/takt/internal/sysinstall"
 )
 
 // takt join <host>: join another machine over SSH, from a machine in the
@@ -166,13 +168,34 @@ func hostShortName(host string) string {
 }
 
 // unreachableHint says what to do when host can't reach the coordinator at
-// base.
-func unreachableHint(host, base string, err error) error {
-	addr := base
+// base: a firewall on the coordinator's machine first (here when local),
+// then the ways around a network that doesn't connect them.
+func unreachableHint(host, base string, local bool, err error) error {
+	addr, port := base, strconv.Itoa(sysinstall.CoordinatorPort)
 	if u, perr := url.Parse(base); perr == nil {
 		addr = u.Hostname()
+		if u.Port() != "" {
+			port = u.Port()
+		}
 	}
-	return fmt.Errorf("%s can't reach %s (%v): join it with --tunnel (an SSH tunnel this coordinator keeps open), or give it a way in: a tailnet (Tailscale) and --host <tailnet name>, or --host <public address>", host, addr, err)
+	return fmt.Errorf("%s can't reach %s (%v): %s; or join it with --tunnel (an SSH tunnel this coordinator keeps open), or give it a way in: a tailnet (Tailscale) and --host <tailnet name>, or --host <public address>", host, addr, err, firewallHint(port, local))
+}
+
+// firewallHint asks for a look at the coordinator's firewall, which may
+// keep other machines from its port, with the command for the one that is
+// on when the coordinator runs here.
+func firewallHint(port string, local bool) string {
+	hint := "check the coordinator's firewall allows TCP " + port
+	if !local {
+		return hint
+	}
+	switch sysinstall.ActiveFirewall() {
+	case "firewalld":
+		hint += fmt.Sprintf(" (firewalld is on here: sudo firewall-cmd --permanent --add-port=%s/tcp && sudo firewall-cmd --reload)", port)
+	case "ufw":
+		hint += fmt.Sprintf(" (ufw is on here: sudo ufw allow %s/tcp)", port)
+	}
+	return hint
 }
 
 func runJoinHost(stateDir string, args []string) {
@@ -221,6 +244,7 @@ type joinClient interface {
 	Machines(ctx context.Context) ([]model.Machine, error)
 	TunnelKey(ctx context.Context) (string, error)
 	AddTunnel(ctx context.Context, t coord.Tunnel) error
+	Remote() bool // the coordinator runs on another machine
 }
 
 func joinHost(ctx context.Context, client joinClient, r sshRunner, name string, opts coord.JoinOptions, out io.Writer, wait time.Duration) error {
@@ -249,8 +273,8 @@ func joinHost(ctx context.Context, client joinClient, r sshRunner, name string, 
 	if !r.tunnel {
 		fmt.Fprintf(out, "takt: checking that %s reaches the coordinator at %s…\n", r.host, plan.base)
 		_, err := r.output(ctx, plan.check)
-		if err != nil && !(r.tty && kind == "unix" && askYes(fmt.Sprintf("%s\nJoin it through an SSH tunnel this coordinator keeps open instead?", unreachableHint(r.host, plan.base, err)))) {
-			return unreachableHint(r.host, plan.base, err)
+		if err != nil && !(r.tty && kind == "unix" && askYes(fmt.Sprintf("%s\nJoin it through an SSH tunnel this coordinator keeps open instead?", unreachableHint(r.host, plan.base, !client.Remote(), err)))) {
+			return unreachableHint(r.host, plan.base, !client.Remote(), err)
 		}
 		r.tunnel = err != nil
 	}
@@ -301,7 +325,7 @@ func joinHost(ctx context.Context, client joinClient, r sshRunner, name string, 
 			}
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("%s installed Takt but hasn't come online in %s: takt status shows what it still needs", name, wait)
+			return fmt.Errorf("%s installed Takt but hasn't come online in %s: takt status shows what it still needs; if its worker can't connect, %s", name, wait, firewallHint(strconv.Itoa(sysinstall.CoordinatorPort), !client.Remote() && !r.tunnel))
 		}
 		time.Sleep(time.Second)
 	}

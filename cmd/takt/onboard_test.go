@@ -47,7 +47,15 @@ func TestSetupPlanOtherMachines(t *testing.T) {
 		{setupPlan{goos: "linux", system: true, role: roleJoin}, true,
 			[]string{"Takt would set up", "one service, takt-worker, started at boot", "sudo asks"}, []string{"coordinator", "skill"}},
 		{setupPlan{goos: "linux", system: true}, false,
-			[]string{"the service takt-worker, started at boot, and takt (the coordinator) if this machine starts a fleet"}, nil},
+			[]string{"the service takt-worker, started at boot, and takt (the coordinator) if this machine starts a fleet"}, []string{"firewall", "TCP port"}},
+		// A coordinator opens its port in the firewall that is on, and says
+		// so before sudo; a worker opens nothing.
+		{setupPlan{goos: "linux", system: true, role: roleNew, firewall: "firewalld"}, false,
+			[]string{"TCP port 7743 opened in firewalld, so your other machines reach the coordinator"}, nil},
+		{setupPlan{goos: "linux", system: true, firewall: "ufw"}, false,
+			[]string{"TCP port 7743 opened in ufw if this machine starts a fleet"}, nil},
+		{setupPlan{goos: "linux", system: true, role: roleJoin, firewall: "ufw"}, false,
+			nil, []string{"TCP port"}},
 		{setupPlan{goos: "darwin", role: roleJoin, agents: []string{"Codex"}, clt: true}, false,
 			[]string{"for you, from your login", "one LaunchAgent, now.takt.worker, running from your login", "Command Line Tools", "sudo asks"}, []string{"account", "limits"}},
 		{setupPlan{goos: "darwin", role: roleJoin}, false,
