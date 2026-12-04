@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"takt.now/takt/internal/distro"
 	"takt.now/takt/internal/paths"
 )
 
@@ -165,7 +166,8 @@ func Install(o Options) (paths.System, Result, error) {
 	}
 
 	// The group reaches the people's sessions only from their next login:
-	// until then ACLs and the polkit rule name them, so they deploy now.
+	// until then ACLs and the polkit rule name them, so they use Takt now.
+	res.Notes = append(res.Notes, ensureACL(o, sys)...)
 	res.Notes = append(res.Notes, GrantPeople(sys)...)
 	// Before the services start: the jobs that ran during the move are
 	// requeued or marked, never followed into the person's home.
@@ -265,7 +267,7 @@ func AddUser(name string) error {
 	if err := writePolkit(sys); err != nil {
 		fmt.Fprintln(os.Stderr, "takt: "+err.Error())
 	}
-	for _, n := range GrantPeople(sys) {
+	for _, n := range append(ensureACL(Options{Out: os.Stderr}, sys), GrantPeople(sys)...) {
 		fmt.Fprintln(os.Stderr, "takt: note: "+n)
 	}
 	return writeSudoers(sys)
@@ -285,15 +287,13 @@ func writePolkit(sys paths.System) error {
 
 // GrantPeople gives each of Takt's people, by name, what the group gives
 // them from their next login, in the sessions they have now: they write
-// the programs and the builds folder (a deploy), and read the worker's
+// the programs and the builds folder (an update), and read the worker's
 // config (the CLI on a machine that isn't the coordinator). ACLs, where
-// the file system has them; else they wait for that login, and it says so.
+// setfacl and the file system have them; else they wait for that login,
+// as ensureACL said once.
 func GrantPeople(sys paths.System) (notes []string) {
-	if _, err := exec.LookPath("setfacl"); err != nil {
-		if len(sys.Users) > 0 {
-			notes = append(notes, "setfacl isn't installed (the acl package): "+strings.Join(sys.Users, ", ")+" deploy builds and read the worker's config from their next login, through group "+sys.Account)
-		}
-		return notes
+	if !lookSetfacl() {
+		return nil
 	}
 	for _, u := range sys.Users {
 		if !validName(u) || u == "root" {
@@ -309,6 +309,63 @@ func GrantPeople(sys paths.System) (notes []string) {
 		}
 	}
 	return notes
+}
+
+// installACL installs the acl package on this machine's family, as root;
+// tests replace it.
+var installACL = func(family string) error {
+	switch family {
+	case distro.Debian, distro.Ubuntu:
+		if runRoot("apt-get", "install", "-y", "-q", "acl") == nil {
+			return nil
+		}
+		// A fresh machine's package lists may be missing or stale.
+		if err := runRoot("apt-get", "update", "-q"); err != nil {
+			return err
+		}
+		return runRoot("apt-get", "install", "-y", "-q", "acl")
+	case distro.Fedora:
+		return runRoot("dnf", "install", "-y", "acl")
+	case distro.Arch:
+		// Without -y it syncs nothing, so it upgrades nothing in part.
+		return runRoot("pacman", "-S", "--needed", "--noconfirm", "acl")
+	case distro.Alpine:
+		return runRoot("apk", "add", "acl")
+	case distro.SUSE:
+		return runRoot("zypper", "--non-interactive", "install", "acl")
+	}
+	return errors.New("no package manager Takt knows")
+}
+
+// lookSetfacl says whether setfacl is here; tests replace it.
+var lookSetfacl = func() bool {
+	_, err := exec.LookPath("setfacl")
+	return err == nil
+}
+
+// ensureACL installs acl when setfacl isn't here, as root with the sudo
+// the install already has, so Takt's people (sys.Users) use Takt now
+// rather than from their next login, when group takt reaches them. When
+// it can't, it says so once, with this machine's command.
+func ensureACL(o Options, sys paths.System) []string {
+	if len(sys.Users) == 0 || lookSetfacl() {
+		return nil
+	}
+	family := distro.Family(osRelease())
+	o.printf("installing acl, so %s can use Takt now, without logging in again", strings.Join(sys.Users, ", "))
+	if err := installACL(family); err == nil && lookSetfacl() {
+		return nil
+	}
+	return []string{aclNote(family, sys.Users)}
+}
+
+// aclNote says what acl's absence costs the people, and how to install it.
+func aclNote(family string, users []string) string {
+	how := distro.InstallCommand(family, "acl")
+	if how == "" {
+		how = "the acl package"
+	}
+	return fmt.Sprintf("install acl (%s), then run sudo takt setup again, so %s can use Takt right away; without it, from the next login", how, strings.Join(users, ", "))
 }
 
 // aclArgs are setfacl's arguments for person u: the folders theirs to
@@ -333,7 +390,7 @@ func Uninstall(keepAccount bool, out func(string)) error {
 		return errors.New("Takt isn't installed for the whole machine here")
 	}
 	_ = systemctl("disable", "--now", "takt-worker.service", "takt.service")
-	closeCoordinatorPort(out)                                         // if the install opened it
+	closeCoordinatorPort(out)                                        // if the install opened it
 	_ = exec.Command("loginctl", "disable-linger", sys.Account).Run() // ends its user manager and the scopes in it
 	for _, p := range []string{
 		filepath.Join(unitDir, "takt.service"), filepath.Join(unitDir, "takt-worker.service"), filepath.Join(unitDir, "takt.slice"),
