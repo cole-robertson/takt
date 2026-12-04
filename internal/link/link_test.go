@@ -132,7 +132,7 @@ func TestAWorkerFallsBackToTheNextAddressAndRemembersIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	connected := make(chan string, 1)
-	hub := &Hub{Auth: func(string, Hello) (string, error) { return "w", nil }, OnConnect: func(n string, _ Hello) { connected <- n }}
+	hub := &Hub{Auth: func(string, Hello) (string, error) { return "w", nil }, OnConnect: func(n string, _ Hello) { connected <- n }, Name: func() string { return "boss\r\nX-Evil: 1" }}
 	ln, _ := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{Certificates: []tls.Certificate{cert}})
 	mux := http.NewServeMux()
 	mux.Handle(ConnectPath, hub)
@@ -145,7 +145,7 @@ func TestAWorkerFallsBackToTheNextAddressAndRemembersIt(t *testing.T) {
 
 	remembered := make(chan string, 1)
 	cfg := WorkerConfig{URL: deadURL, URLs: []string{deadURL, good}, Token: "t", Pin: pin, Name: "w",
-		OnLink: func(u string) { remembered <- u }}
+		OnLink: func(u, coordinator string) { remembered <- u + " " + coordinator }}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go Serve(ctx, cfg, Hello{Machine: "w"}, http.NotFoundHandler(), t.Logf)
@@ -154,7 +154,7 @@ func TestAWorkerFallsBackToTheNextAddressAndRemembersIt(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("never fell back to the address that answers")
 	}
-	if u := <-remembered; u != good {
+	if u := <-remembered; u != good+" bossX-Evil: 1" { // its name, on one header line
 		t.Fatalf("remembered %q", u)
 	}
 	if got := (WorkerConfig{URL: "a"}).Addresses(); len(got) != 1 || got[0] != "a" {

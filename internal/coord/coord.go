@@ -170,7 +170,7 @@ func New(cfg Config) (*Coordinator, error) {
 	c.loadSealed()
 	c.relocateLogs()
 	c.tokens = &tokenStore{path: filepath.Join(cfg.StateDir, "tokens.json")}
-	c.hub = &link.Hub{Auth: c.tokens.auth, OnConnect: c.linkConnected, OnDisconnect: c.linkDisconnected}
+	c.hub = &link.Hub{Auth: c.tokens.auth, OnConnect: c.linkConnected, OnDisconnect: c.linkDisconnected, Name: c.selfName}
 	if cert, pin, err := link.LoadOrCreateCert(cfg.StateDir); err == nil {
 		c.linkCert, c.linkPin = cert, pin
 	} else {

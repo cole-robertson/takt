@@ -431,13 +431,19 @@ func runServe() int {
 		logf("takt worker: macOS keeps takt off the local network, so it can't reach the coordinator there: %s", link.LocalNetworkFix)
 		_ = os.WriteFile(localNetworkMarker(), []byte(link.LocalNetworkFix+"\n"), 0o644)
 	}
-	cfg.OnLink = func(url string) {
-		// Remember the address that worked, so the next start tries it first.
-		if url == cfg.URL {
+	saved := cfg // what the config file holds; only the link's goroutine touches it
+	cfg.OnLink = func(url, coordinator string) {
+		// Remember the address that worked, so the next start tries it
+		// first, and the coordinator's name, for the CLI to name it by
+		// when it doesn't answer.
+		if coordinator == "" {
+			coordinator = saved.Coordinator // an older coordinator names none
+		}
+		if url == saved.URL && coordinator == saved.Coordinator {
 			return
 		}
-		saved := cfg
-		saved.URL = url
+		saved.URL, saved.Coordinator = url, coordinator
+		saved.OnLink, saved.OnLocalNetwork = nil, nil
 		if data, err := json.MarshalIndent(saved, "", "  "); err == nil {
 			_ = os.WriteFile(linkConfigPath(), data, 0o600)
 		}

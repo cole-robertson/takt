@@ -41,6 +41,7 @@ type Client struct {
 	base     string // http://takt over the socket, https://takt/client over the network
 	token    string // the worker's token, over the network
 	where    string // what to name in a connection error
+	who      string // the coordinator by name and host, for a person (remote only)
 	err      error  // set when there is no coordinator to reach at all
 	http     *http.Client
 	// coordVersion is the takt version the coordinator named on the last
@@ -212,6 +213,7 @@ func NewRemoteClient(cfg link.WorkerConfig) *Client {
 		base:  "https://takt" + ClientPath,
 		token: cfg.Token,
 		where: strings.Join(addrs, ", "),
+		who:   coordinatorWho(cfg),
 		http: &http.Client{
 			Transport: &http.Transport{
 				DialTLSContext:      dial,
@@ -245,10 +247,50 @@ func (c *Client) newRequest(ctx context.Context, method, path string, body io.Re
 type UnreachableError struct {
 	msg string
 	err error
+	// Who names the coordinator for a person: "fresh-debian, 192.168.77.10",
+	// its host alone, or "" for the coordinator on this machine.
+	Who string
 }
 
 func (e *UnreachableError) Error() string { return e.msg }
 func (e *UnreachableError) Unwrap() error { return e.err }
+
+// Plain is one line a person reads: which coordinator doesn't answer,
+// with no URL or dial error (Error has those, for -v).
+func (e *UnreachableError) Plain() string {
+	if e.Who == "" {
+		return "the coordinator on this machine doesn't answer"
+	}
+	return "the coordinator (" + e.Who + ") doesn't answer"
+}
+
+// UnreachablePlain is err's Plain line when it is an unreachable
+// coordinator, and a line naming none when it lost its type on the way.
+func UnreachablePlain(err error) string {
+	var u *UnreachableError
+	if errors.As(err, &u) {
+		return u.Plain()
+	}
+	return "the coordinator doesn't answer"
+}
+
+// coordinatorWho names the coordinator cfg reaches for a person: its
+// machine name (as it said when the worker last linked up) and the host
+// it answered at, each once.
+func coordinatorWho(cfg link.WorkerConfig) string {
+	host := ""
+	if u, err := url.Parse(cfg.URL); err == nil {
+		host = u.Hostname()
+	}
+	name := cfg.Coordinator
+	switch {
+	case name == "" || strings.EqualFold(name, host) || strings.HasPrefix(strings.ToLower(host), strings.ToLower(name)+"."):
+		return host
+	case host == "":
+		return name
+	}
+	return name + ", " + host
+}
 
 // RefusedError is the coordinator's answer to a call it turned down (an
 // HTTP error status): it is up, and Msg says why.
@@ -306,7 +348,7 @@ func (c *Client) do(req *http.Request) (*http.Response, error) {
 		if c.Remote() {
 			hint = " (is the coordinator up and reachable from here?)"
 		}
-		return nil, &UnreachableError{msg: fmt.Sprintf("connect to takt coordinator (%s): %v%s", c.where, err, hint), err: err}
+		return nil, &UnreachableError{msg: fmt.Sprintf("connect to takt coordinator (%s): %v%s", c.where, err, hint), err: err, Who: c.who}
 	}
 	if resp.StatusCode == http.StatusUnauthorized && c.Remote() {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))

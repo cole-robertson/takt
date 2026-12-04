@@ -73,6 +73,9 @@ type Hub struct {
 	// OnConnect and OnDisconnect are called as links come and go.
 	OnConnect    func(name string, hello Hello)
 	OnDisconnect func(name string)
+	// Name is the coordinator's machine name, told to each worker that
+	// links up: its CLI names the coordinator when it doesn't answer.
+	Name func() string
 
 	mu    sync.Mutex
 	conns map[string]*http.ClientConn
@@ -116,7 +119,14 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
-	_, _ = rw.WriteString("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: " + upgrade + "\r\nX-Takt-Machine: " + name + "\r\n\r\n")
+	coordinator := ""
+	if h.Name != nil {
+		coordinator = headerSafe(h.Name())
+	}
+	if coordinator != "" {
+		coordinator = "X-Takt-Coordinator: " + coordinator + "\r\n"
+	}
+	_, _ = rw.WriteString("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: " + upgrade + "\r\nX-Takt-Machine: " + name + "\r\n" + coordinator + "\r\n")
 	if err := rw.Flush(); err != nil {
 		conn.Close()
 		return
@@ -146,6 +156,16 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // pinged every PingEvery, and fails when a ping goes PingTimeout
 // unanswered, so a worker that vanished without closing (power cut,
 // sleep) is noticed.
+// headerSafe is s with nothing that could end a header line.
+func headerSafe(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r < ' ' || r == 0x7f {
+			return -1
+		}
+		return r
+	}, s)
+}
+
 func clientConn(conn net.Conn) (*http.ClientConn, error) {
 	tr := &http.Transport{
 		DialContext: func(context.Context, string, string) (net.Conn, error) { return conn, nil },

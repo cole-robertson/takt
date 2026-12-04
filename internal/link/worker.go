@@ -29,13 +29,17 @@ type WorkerConfig struct {
 	Token string   `json:"token"` // minted by takt join-command
 	Pin   string   `json:"pin"`   // sha256//… of the coordinator's key
 	Name  string   `json:"name"`  // the machine's name in Takt
+	// Coordinator is the coordinator's machine name, as it said when the
+	// link last came up: the CLI names it when it doesn't answer.
+	Coordinator string `json:"coordinator,omitempty"`
 	// VMsByDefault marks a Windows machine whose setup installed what its
 	// VMs need: its Windows VMs and Linux VM turn on once it can run them,
 	// as a Mac's do.
 	VMsByDefault bool `json:"vms_by_default,omitempty"`
 
-	// OnLink is told the address a link came up on, to remember it.
-	OnLink func(url string) `json:"-"`
+	// OnLink is told the address a link came up on and the coordinator's
+	// name (empty from an older one), to remember them.
+	OnLink func(url, coordinator string) `json:"-"`
 	// OnLocalNetwork is told when macOS's Local Network privacy starts or
 	// stops keeping this worker off the LAN (localnet.go).
 	OnLocalNetwork func(blocked bool) `json:"-"`
@@ -89,10 +93,10 @@ func Serve(ctx context.Context, cfg WorkerConfig, hello Hello, handler http.Hand
 		try := cfg
 		try.URL = addrs[cur]
 		up := false
-		err := serveOnce(ctx, try, hello, handler, func() {
+		err := serveOnce(ctx, try, hello, handler, func(coordinator string) {
 			up = true
 			if cfg.OnLink != nil {
-				cfg.OnLink(try.URL)
+				cfg.OnLink(try.URL, coordinator)
 			}
 		})
 		if errors.Is(err, ErrRevoked) || ctx.Err() != nil {
@@ -127,7 +131,7 @@ func Serve(ctx context.Context, cfg WorkerConfig, hello Hello, handler http.Hand
 	}
 }
 
-func serveOnce(ctx context.Context, cfg WorkerConfig, hello Hello, handler http.Handler, onUp func()) error {
+func serveOnce(ctx context.Context, cfg WorkerConfig, hello Hello, handler http.Handler, onUp func(coordinator string)) error {
 	u, err := url.Parse(cfg.URL)
 	if err != nil {
 		return err
@@ -182,7 +186,7 @@ func serveOnce(ctx context.Context, cfg WorkerConfig, hello Hello, handler http.
 	}
 	_ = conn.SetDeadline(time.Time{})
 	if onUp != nil {
-		onUp()
+		onUp(resp.Header.Get("X-Takt-Coordinator"))
 	}
 	done := make(chan struct{})
 	go func() {

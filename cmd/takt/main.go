@@ -600,6 +600,21 @@ func runHereWithoutCoordinator(err error, pin string, here []string) bool {
 	return false
 }
 
+// runsHereLine is what takt run says when no coordinator answered and the
+// job runs here instead: which coordinator, once, and the memory cap when
+// there is one. The dial errors and URLs come only with -v.
+func runsHereLine(err error, memMB int, verbose bool) string {
+	line := "takt: " + coord.UnreachablePlain(err) + ", so this job runs here"
+	if memMB > 0 {
+		line += ", under a " + gb(memMB) + " memory cap"
+	}
+	line += "."
+	if verbose {
+		line += "\ntakt: " + err.Error()
+	}
+	return line
+}
+
 // thisMachineNames are the names this machine may go by in its fleet.
 func thisMachineNames() []string {
 	names := []string{worker.DefaultMachineName()}
@@ -813,7 +828,7 @@ func runSubmit(stateDir, sub string, args []string, block bool) {
 		if block && runHereWithoutCoordinator(err, *pinMachine, thisMachineNames()) {
 			// With no coordinator, run it here under a scope with the same
 			// memory cap, and say so: the work still gets done.
-			fmt.Fprintf(os.Stderr, "takt: coordinator unreachable (%v); running here under the same limits (mem=%dMB)\n", err, jobReq.Needs.MemMB)
+			fmt.Fprintln(os.Stderr, runsHereLine(err, jobReq.Needs.MemMB, verbose))
 			res := worker.Exec(context.Background(), worker.ExecRequest{
 				JobID:      fmt.Sprintf("local-%d", time.Now().Unix()),
 				Command:    jobReq.Command,

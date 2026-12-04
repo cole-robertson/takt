@@ -203,7 +203,7 @@ func TestFirstJob(t *testing.T) {
 
 	// The CLI ran it outside the fleet: that's no proof.
 	outside := func(context.Context) (string, error) {
-		return "takt: coordinator unreachable (dial unix: no such file); running here under the same limits (mem=2048MB)\nhello\n", nil
+		return "takt: the coordinator on this machine doesn't answer, so this job runs here, under a 2 GB memory cap.\nhello\n", nil
 	}
 	if r = checkFirstJob(context.Background(), fakeEnv(online, outside), "box"); r.ok() || !strings.Contains(r.cause, "coordinator") {
 		t.Errorf("outside the fleet: %+v", r)

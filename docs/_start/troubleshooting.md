@@ -50,9 +50,9 @@ Takt's people are in its group, `takt`, and a session gets a new group only when
 
 macOS may keep apps off the local network until you allow them. The installer and `takt doctor` say so when it happens: allow `takt` in System Settings > Privacy & Security > Local Network.
 
-## "coordinator unreachable; running here"
+## "The coordinator doesn't answer, so this job runs here"
 
-The coordinator's machine is off, asleep or out of reach. `takt run` then runs the job on this machine, under the same memory cap, so the work still gets done. Turn the coordinator's machine on, or check the network between the two.
+The coordinator's machine is off, asleep or out of reach. `takt run` then runs the job on this machine, under the same memory cap, so the work still gets done, and names the coordinator it tried (`takt -v run` adds the details). Turn the coordinator's machine on, or check the network between the two.
 
 ## A job was stopped at its memory cap
 

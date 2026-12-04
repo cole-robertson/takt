@@ -152,6 +152,14 @@ func restartLine(service string) string {
 	return "systemctl --user restart " + service
 }
 
+// noAnswerMessage is doctor's line for a coordinator that doesn't answer,
+// naming which one: "The coordinator (fresh-debian, 192.168.77.10)
+// doesn't answer."
+func noAnswerMessage(err error) string {
+	s := coord.UnreachablePlain(err)
+	return strings.ToUpper(s[:1]) + s[1:] + "."
+}
+
 // needsSetup says whether a machine's worker reports something blocking.
 func needsSetup(items []model.ReadyItem) bool {
 	for _, r := range items {
@@ -186,7 +194,7 @@ func machineChecks(stateDir string) []check {
 				fix = "Start Takt's coordinator service, or run takt serve."
 			}
 		}
-		return append([]check{mk("coordinator", checkProblem, "No coordinator answers.", fix)}, localNetworkChecks()...)
+		return append([]check{mk("coordinator", checkProblem, noAnswerMessage(err), fix)}, localNetworkChecks()...)
 	case err != nil:
 		msg, _ := explain(err)
 		return []check{mk("coordinator", checkProblem, "The coordinator turned down a status request: "+msg, "")}

@@ -328,7 +328,7 @@ func checkFirstJob(ctx context.Context, env firstJobEnv, name string) firstJobRe
 		}
 		res.cause = fmt.Sprintf("it didn't finish in %s", env.timeout.Round(time.Second))
 		res.fix = "takt status says what it waits for."
-	case strings.Contains(out, "coordinator unreachable"):
+	case strings.Contains(out, "doesn't answer, so this job runs here"):
 		res.cause = "takt couldn't reach the coordinator from here"
 		res.fix = "takt doctor says whether the coordinator is up, and what to do if it isn't."
 	case err != nil:
