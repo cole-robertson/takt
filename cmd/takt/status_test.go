@@ -1,12 +1,48 @@
 package main
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
 
 	"takt.now/takt/internal/model"
 )
+
+type fakeCheckAgain struct {
+	asked []string
+	now   map[string]model.MachineStatus
+}
+
+func (f *fakeCheckAgain) CheckAgain(_ context.Context, name string) (model.MachineStatus, error) {
+	f.asked = append(f.asked, name)
+	return f.now[name], nil
+}
+
+// Right after git and Docker were installed, status said "needs setup ...
+// install git" for two minutes while doctor, which has the machine look
+// again, said ready. Status has the machines that need a fix look again
+// too, and only those.
+func TestStatusRechecksMachinesThatNeedSetup(t *testing.T) {
+	git := model.ReadyItem{What: "git", Detail: "isn't installed", Fix: "sudo dnf install git", Blocking: true}
+	download := model.ReadyItem{What: "macOS image", Detail: "downloading", Blocking: true, Percent: 40}
+	st := model.StatusSummary{Machines: []model.MachineStatus{
+		{Machine: model.Machine{Name: "fedora", Online: true, Readiness: []model.ReadyItem{git}}},
+		{Machine: model.Machine{Name: "mac", Online: true, Readiness: []model.ReadyItem{download}}},
+		{Machine: model.Machine{Name: "off", Readiness: []model.ReadyItem{git}}},
+		{Machine: model.Machine{Name: "ready", Online: true}},
+	}}
+	f := &fakeCheckAgain{now: map[string]model.MachineStatus{"fedora": {Machine: model.Machine{Name: "fedora", Online: true}}}}
+	recheckSetup(context.Background(), f, &st)
+	if len(f.asked) != 1 || f.asked[0] != "fedora" {
+		t.Fatalf("asked %v", f.asked)
+	}
+	var out strings.Builder
+	writeMachines(&out, st, false)
+	if strings.Count(out.String(), "dnf install git") != 1 { // the offline machine's, not fedora's
+		t.Fatalf("still says to install git:\n%s", out.String())
+	}
+}
 
 // A machine with Run jobs here off is "jobs off" in takt status, the name
 // doctor, join-command and the dashboard use, never "stopped".

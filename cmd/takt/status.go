@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -28,6 +29,11 @@ func runStatus(stateDir string, args []string) {
 	if err != nil {
 		fatal(err)
 	}
+	// What a machine needed may be installed by now: have it look again,
+	// as doctor does, so status doesn't say to install what is there.
+	ctx, cancel := context.WithTimeout(context.Background(), statusRecheckWait)
+	recheckSetup(ctx, client, &st)
+	cancel()
 	if *asJSON {
 		printJSON(st)
 		return
@@ -41,6 +47,54 @@ func runStatus(stateDir string, args []string) {
 	}
 	cwd, _ := os.Getwd()
 	writeStatus(os.Stdout, st, client.Caller(cwd), time.Now(), verbose)
+}
+
+// statusRecheckWait bounds how long takt status waits for machines that
+// need setup to look again: past it, it shows what it has.
+const statusRecheckWait = 5 * time.Second
+
+// checkAgainer has a machine probed afresh; tests fake it.
+type checkAgainer interface {
+	CheckAgain(ctx context.Context, name string) (model.MachineStatus, error)
+}
+
+// recheckSetup has each online machine that says it needs setup (git or
+// Docker missing, with a command to fix it) look again, all at once, and
+// puts what they say now in st. A machine reads git and Docker again only
+// every so often: status said "needs setup ... install git" for two
+// minutes after git was installed, while doctor, which asks it to look
+// again, said ready. Machines that need nothing aren't asked, so status
+// stays quick.
+func recheckSetup(ctx context.Context, c checkAgainer, st *model.StatusSummary) {
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	for i := range st.Machines {
+		m := st.Machines[i]
+		if !m.Online || !needsFix(m.Readiness) {
+			continue
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if ms, err := c.CheckAgain(ctx, m.Name); err == nil {
+				mu.Lock()
+				st.Machines[i] = ms
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
+}
+
+// needsFix says whether items hold something blocking that a person
+// fixes (not a download that comes by itself).
+func needsFix(items []model.ReadyItem) bool {
+	for _, r := range items {
+		if r.Blocking && r.Fix != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // printJSON prints v as indented JSON on stdout.
