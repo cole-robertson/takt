@@ -284,13 +284,18 @@ func AddUser(name string) error {
 }
 
 // writePolkit writes the rule that lets Takt's people restart its services.
-func writePolkit(sys paths.System) error {
-	if _, err := os.Stat(filepath.Dir(filepath.Dir(polkitPath))); err != nil {
-		return errors.New("polkit isn't installed: restarting Takt's services (an update does) needs sudo")
+func writePolkit(sys paths.System) error { return writePolkitAt(polkitPath, sys) }
+
+func writePolkitAt(path string, sys paths.System) error {
+	if _, err := os.Stat(filepath.Dir(filepath.Dir(path))); err != nil {
+		// No polkit (a minimal Fedora or Arch): Takt's people restart its
+		// services with sudo, as doctor says, and nothing else changes,
+		// so a note here would only name something nobody has to do.
+		return nil
 	}
-	_ = os.MkdirAll(filepath.Dir(polkitPath), 0o755)
-	if err := os.WriteFile(polkitPath, []byte(PolkitRule(sys.Account, sys.Users)), 0o644); err != nil {
-		return fmt.Errorf("couldn't write %s: %v", polkitPath, err)
+	_ = os.MkdirAll(filepath.Dir(path), 0o755)
+	if err := os.WriteFile(path, []byte(PolkitRule(sys.Account, sys.Users)), 0o644); err != nil {
+		return fmt.Errorf("couldn't write %s: %v", path, err)
 	}
 	return nil
 }
