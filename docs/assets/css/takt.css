@@ -1,5 +1,5 @@
-/* Takt docs, in the dashboard's colours: Inter for text and headings,
-   JetBrains Mono for code and numbers, Space Grotesk only for the wordmark.
+/* Takt docs, in the dashboard's type and colours: Space Grotesk for the name
+   and headings, Inter for text, JetBrains Mono for code and numbers.
    Home page styles are under .tk. */
 
 @font-face { font-family: "Inter"; src: url("../fonts/inter-latin.woff2") format("woff2"); font-weight: 400 700; font-display: swap; }
@@ -25,7 +25,7 @@
   --tk-p3: #a3a8b1;
   --tk-on: #ffffff;
   --tk-wordmark: "Space Grotesk", "Inter", sans-serif;
-  --tk-display: "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
+  --tk-display: "Space Grotesk", "Inter", sans-serif;
   --tk-sans: "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
   --tk-mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
 
