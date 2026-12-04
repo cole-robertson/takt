@@ -33,6 +33,19 @@ Codex runs a hook only once you trust it. Open `/hooks` in Codex and trust `takt
 
 Wake-on-LAN must be on in its firmware and its network settings, and the dashboard says when it isn't. Packets don't cross routers, so an awake machine of the fleet must be on the same network. Cloud VMs can't be woken. See [Sleep and wake machines](/sleep-and-wake/).
 
+## A machine can't reach the coordinator
+
+Other machines dial the coordinator on TCP 7743, so a firewall on the coordinator's machine can keep them out. Starting a fleet opens the port when firewalld or ufw is on; a firewall turned on later, or another one, needs it opened by hand:
+
+```sh
+sudo firewall-cmd --permanent --add-port=7743/tcp && sudo firewall-cmd --reload   # firewalld
+sudo ufw allow 7743/tcp                                                            # ufw
+```
+
+## Takt says this session isn't in its group
+
+Takt's people are in its group, `takt`, and a session gets a new group only when it starts. Right after installing or joining, log out and back in, or run `newgrp takt` in that terminal.
+
 ## A Mac can't reach the fleet
 
 macOS may keep apps off the local network until you allow them. The installer and `takt doctor` say so when it happens: allow `takt` in System Settings > Privacy & Security > Local Network.

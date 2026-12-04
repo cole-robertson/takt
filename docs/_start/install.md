@@ -103,19 +103,23 @@ curl -fsSL https://takt.now/install | sh -s -- --join <code>           # join wi
 
 ## Linux notes
 
-Install Docker first, then log in again so the group change applies:
+Install Docker and git first, then log in again so the group change applies:
 
 ```sh
-sudo pacman -S --needed docker docker-compose docker-buildx   # Arch
-sudo dnf install moby-engine docker-compose docker-buildx      # Fedora
-sudo apt install docker.io docker-compose-v2 docker-buildx     # Debian, Ubuntu
+sudo pacman -S --needed git docker docker-compose docker-buildx                     # Arch
+sudo dnf install git moby-engine docker-compose docker-buildx                      # Fedora
+sudo apt update && sudo apt install git docker.io docker-compose docker-buildx     # Debian
+sudo apt update && sudo apt install git docker.io docker-compose-v2 docker-buildx  # Ubuntu
 sudo systemctl enable --now docker && sudo usermod -aG docker $USER
 ```
+
+Each line was checked on Arch, Fedora 45, Debian 13 and Ubuntu 26.04. Docker's own packages (`docker-ce` with its compose and buildx plugins) work too.
 
 | Situation | What to know |
 | :--- | :--- |
 | Fedora | Fedora's Docker package is `moby-engine`. With SELinux on, Takt gives the folders it shares with containers Docker's shared label (the `z` option). |
 | No git | Jobs reach a machine as git snapshots, so one without git (Fedora and Arch cloud images) needs setup until it has it; `takt status` shows the command. |
+| A firewall on the coordinator | Other machines dial the coordinator on TCP 7743. When firewalld or ufw is on, starting a fleet opens that port, and only it, and the uninstall closes it again. With another firewall, allow TCP 7743 yourself. |
 | Ubuntu Server | It doesn't run systemd-oomd. Install it with `sudo apt install systemd-oomd` so jobs stop before agent sessions when memory runs short. |
 | Rootless Docker | Jobs run, but the containers a `--here` job starts don't count toward its memory. See [Run Takt safely](/safety/#containers-a---here-job-starts). |
 | No systemd | Install with `--user` and start `takt serve` and `takt worker serve` yourself. |
