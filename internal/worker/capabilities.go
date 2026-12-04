@@ -97,7 +97,7 @@ func windowsVMsOn() bool {
 
 // macOSVMsOn says whether this Mac runs macOS jobs in VMs: on unless turned off.
 func macOSVMsOn() bool {
-	return macOSVMsWanted() && macOSVMsBlocked() == ""
+	return macOSVMsWanted() && macOSVMsBlocked() == "" && vmsUnsupported() == ""
 }
 
 // macOSVMsWanted says whether someone left this Mac's macOS VMs on (they

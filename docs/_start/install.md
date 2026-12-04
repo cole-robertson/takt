@@ -111,6 +111,7 @@ Each line was checked on Arch, Fedora 45, Debian 13 and Ubuntu 26.04. Docker's o
 | :--- | :--- |
 | `takt` on your PATH | Takt installs to `~/.local/bin`, which a new Mac's shells don't look in. The installer and the join line add it to your login shell's PATH (`~/.zprofile` for zsh, the Mac's default) and print the `export PATH=...` line for the window you are in; new Terminal windows find `takt`. For a shell Takt doesn't know, it says which folder to add. `takt uninstall` takes the line out again. |
 | Apple's Command Line Tools | Jobs get their code with git, which a Mac has once the Command Line Tools are in. The installer and the join line install them before the worker starts, with one sudo prompt. Without a terminal to ask on (a join line over plain SSH), the line says to run `xcode-select --install` at the Mac's screen, or `sudo takt system command-line-tools` in a terminal there; the Mac takes jobs once they are in. |
+| A Mac that is itself a VM | Every job on a Mac runs in a VM, so a macOS VM whose host gives it no nested virtualization runs only `--here` jobs: Takt checks whether macOS can start VMs there, downloads no images if it can't, and its card says why. When the Linux VM doesn't start in time, the job's error names its log, `~/Library/Logs/takt-linux-vm.log`. |
 
 ## Update Takt
 

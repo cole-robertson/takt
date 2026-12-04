@@ -431,6 +431,11 @@ func WaitsForVMs(m model.Machine) bool {
 // Linux VM, any other for its macOS VM, each with the download under way
 // when the Mac reports one, or the setting that turns it on.
 func MacVMsNotReady(m model.Machine, j model.Job) string {
+	for _, r := range m.Readiness {
+		if r.What == model.VMsUnsupportedWhat {
+			return "this Mac can't run VMs: " + r.Detail
+		}
+	}
 	progress := func(what string) string {
 		for _, r := range m.Readiness {
 			if r.What == what && r.Detail != "" {

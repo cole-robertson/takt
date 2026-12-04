@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -68,7 +69,7 @@ const (
 // linuxVMAvailable says whether this Mac can run Linux jobs in its VM:
 // Tart is here and the VM, or the image it starts from, is downloaded.
 func linuxVMAvailable() bool {
-	if runtime.GOOS != "darwin" {
+	if runtime.GOOS != "darwin" || vmsUnsupported() != "" {
 		return false
 	}
 	all := tartList("")
@@ -176,11 +177,26 @@ func bootLinuxVM(ctx context.Context, out io.Writer) error {
 			return ctx.Err()
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("the VM didn't answer within 4 minutes")
+			return errors.New(linuxVMTimeoutText(linuxVMLogPath()))
 		}
 		time.Sleep(2 * time.Second)
 	}
 	return nil
+}
+
+// linuxVMLogPath is where the Linux VM's `tart run` writes its log.
+func linuxVMLogPath() string {
+	if _, sys := paths.SystemInstall(); sys {
+		return filepath.Join(linuxVMStateDir(), "vm.log")
+	}
+	return "~/Library/Logs/takt-linux-vm.log"
+}
+
+// linuxVMTimeoutText is what a job lost to a Linux VM that never answered
+// says: where to look next, not only that it timed out.
+func linuxVMTimeoutText(log string) string {
+	return "the VM didn't answer within 4 minutes. Its log says why: " + log +
+		". takt doctor checks this Mac; a Mac that is itself a VM often can't start VMs (no nested virtualization)"
 }
 
 // growLinuxVMDisk gives the stopped VM a bigger disk when its last reading

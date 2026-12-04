@@ -21,3 +21,14 @@ func TestPlainProcessNoteOnlyOnLinux(t *testing.T) {
 		t.Errorf("no cap: %q", got)
 	}
 }
+
+// A container job lost to a Linux VM that never answered said only that:
+// it now names the VM's log and takt doctor.
+func TestLinuxVMTimeoutSaysWhatToCheck(t *testing.T) {
+	got := linuxVMTimeoutText("~/Library/Logs/takt-linux-vm.log")
+	for _, want := range []string{"within 4 minutes", "~/Library/Logs/takt-linux-vm.log", "takt doctor", "nested virtualization"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q: %q", want, got)
+		}
+	}
+}

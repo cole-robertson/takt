@@ -32,3 +32,13 @@ func TestMacVMsNotReadyWords(t *testing.T) {
 		t.Errorf("Linux VM off: %q", got)
 	}
 }
+
+// A Mac that can't run VMs says so, not that a VM is getting ready.
+func TestMacVMsNotReadyCantRunVMs(t *testing.T) {
+	mac := model.Machine{Name: "mac", OS: "darwin", Online: true, Readiness: []model.ReadyItem{
+		{What: model.VMsUnsupportedWhat, Detail: "it is itself a virtual machine", Info: true},
+	}}
+	if got := MacVMsNotReady(mac, model.Job{Container: &model.Container{}}); !strings.HasPrefix(got, "this Mac can't run VMs: it is itself") {
+		t.Errorf("%q", got)
+	}
+}

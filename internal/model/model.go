@@ -434,6 +434,11 @@ type ReadyItem struct {
 // git. (A Windows machine says it by not advertising the "git" feature.)
 const GitReadyWhat = "git"
 
+// VMsUnsupportedWhat names the readiness note of a Mac that can't start
+// VMs at all (a macOS VM without nested virtualization): it runs only
+// --here jobs.
+const VMsUnsupportedWhat = "VMs"
+
 // NoGit says whether m's worker said it has no git, so it can't receive
 // the code of a job shipped to it. A worker too old to say counts as
 // having it.

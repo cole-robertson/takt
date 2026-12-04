@@ -33,6 +33,9 @@ import (
 // What its settings turn off (the Linux VM, macOS VMs) it doesn't get.
 func macImages() []macImage {
 	var imgs []macImage
+	if vmsUnsupported() != "" {
+		return nil // no VM here would start from them
+	}
 	if linuxVMOn() {
 		imgs = append(imgs, macImage{LinuxVMImage, "Linux VM image", true})
 	}
@@ -117,6 +120,9 @@ func gpuRuntimeReadiness(m model.Machine) (model.ReadyItem, bool) {
 
 func macReadiness() []model.ReadyItem {
 	var note []model.ReadyItem
+	if item, ok := vmsUnsupportedItem(); ok {
+		note = append(note, item)
+	}
 	if item, ok := macOSVMsBlockedItem(); ok {
 		note = append(note, item)
 	}
