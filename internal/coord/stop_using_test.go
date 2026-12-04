@@ -172,6 +172,17 @@ func TestAHereJobWaitsForItsStoppedMachineAndRunsWhenUsedAgain(t *testing.T) {
 		}
 		return ""
 	}
+	// Until the stop on workstation ends it says "going back to the queue:
+	// Takt is stopping it on workstation", and Status shows the reasons of
+	// the last tick, so right after StopUsing it can still show the one
+	// from before the stop: the wait reason is checked once the stop has
+	// ended, not on the first poll that happens to match.
+	waitFor(t, "the stop on workstation to end", 20*time.Second, func() bool {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		_, stopping := c.requeueing[j.ID]
+		return !stopping
+	})
 	want := "waits for workstation to be used again"
 	waitFor(t, "the wait reason "+want, 20*time.Second, func() bool { return reason() == want })
 	waitFor(t, "the first run's process to end", 10*time.Second, func() bool { return processGone(t, filepath.Join(dir, "pid")) })
