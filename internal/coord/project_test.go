@@ -274,3 +274,34 @@ func TestTheDefaultBranchShipsWithTheSnapshot(t *testing.T) {
 		t.Fatalf("origin/HEAD -> %s", got)
 	}
 }
+
+// On a Windows machine where Takt runs as a service of its own account,
+// a first try from the home folder runs in a folder of Takt's own (the
+// account can't act as the person in theirs), and a project folder that
+// would only run --here is refused with why, instead of a job that fails.
+func TestShipProjectOnAWindowsServiceInstall(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	own := filepath.Join(t.TempDir(), "here")
+	defer func(f func() (string, bool)) { windowsServiceHere = f }(windowsServiceHere)
+	windowsServiceHere = func() (string, bool) { return own, true }
+
+	ctx, notes := WithNotes(context.Background())
+	j := model.Job{Command: "echo hello", WorkDir: home}
+	if _, err := ShipProject(ctx, NewClient(t.TempDir()), nil, &j); err != nil {
+		t.Fatal(err)
+	}
+	if text := strings.Join(notes.Lines(), "\n"); !j.Here || j.WorkDir != own || !strings.Contains(text, "in a folder of Takt's own ("+own+")") {
+		t.Fatalf("here=%v dir=%q notes %q", j.Here, j.WorkDir, text)
+	}
+
+	for _, dir := range []string{t.TempDir(), gitRepo(t, map[string]string{"README": "x"})} {
+		ctx, notes = WithNotes(context.Background())
+		j = model.Job{Command: "true", WorkDir: dir}
+		_, err := ShipProject(ctx, NewClient(t.TempDir()), nil, &j)
+		if err == nil || j.Here || !strings.Contains(err.Error(), "Takt can't run it in your folder as it is here") || len(notes.Lines()) != 0 {
+			t.Fatalf("%s: here=%v err %v notes %q", dir, j.Here, err, notes.Lines())
+		}
+	}
+}

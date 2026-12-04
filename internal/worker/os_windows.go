@@ -18,7 +18,6 @@ import (
 	"golang.org/x/sys/windows"
 
 	"takt.now/takt/internal/model"
-	"takt.now/takt/internal/paths"
 )
 
 var (
@@ -90,9 +89,12 @@ func Exec(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 	if out == nil {
 		out = io.Discard
 	}
-	if msg := hereRefused(req.WorkDir); msg != "" {
+	if msg := HereRefused(req.WorkDir); msg != "" {
 		fmt.Fprintln(out, "takt worker:", msg)
 		return ExecResult{ExitCode: 1, InfraError: msg}
+	}
+	if dir, ok := WindowsServiceHere(); ok && strings.EqualFold(filepath.Clean(req.WorkDir), filepath.Clean(dir)) {
+		_ = os.MkdirAll(dir, 0o755) // the folder of Takt's own a first try runs in
 	}
 	if req.WorkDir != "" {
 		if st, err := os.Stat(req.WorkDir); err != nil || !st.IsDir() {
@@ -119,21 +121,4 @@ func hasSystemdUser() bool { return false }
 // machineMemPressure: Windows has no PSI to split.
 func machineMemPressure(host float64) (outside, jobs float64, sessions []model.SessionPressure, byJob map[string]float64) {
 	return host, 0, nil, nil
-}
-
-// hereRefused says why a --here job in dir can't run, on a system install:
-// its worker is a service of Takt's own account, which can't act as the
-// person whose checkout it is (Windows has no sudo, and Takt keeps no one's
-// password), and must not get into their files.
-func hereRefused(dir string) string {
-	sys, ok := paths.SystemInstall()
-	if !ok {
-		return ""
-	}
-	for _, own := range []string{sys.Home, sys.Cache, sys.State} {
-		if own != "" && dir != "" && strings.HasPrefix(strings.ToLower(filepath.Clean(dir)), strings.ToLower(filepath.Clean(own))+string(filepath.Separator)) {
-			return ""
-		}
-	}
-	return HereRefusedOnWindowsSystem
 }

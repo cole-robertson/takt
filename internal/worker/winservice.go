@@ -6,8 +6,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
+
+	"takt.now/takt/internal/paths"
 )
 
 // A Windows machine's worker service is a per-user Scheduled Task, so
@@ -40,7 +43,43 @@ const (
 // HereRefusedOnWindowsSystem is why a --here job doesn't run on a Windows
 // system install: the worker is a service of Takt's account, which can't
 // act as the person in their checkout.
-const HereRefusedOnWindowsSystem = "--here jobs don't run on this Windows machine: Takt runs here as a service of its own account, which can't act as you in your checkout. Run the job without --here (Takt ships your changes to it), or install Takt for yourself alone (the join line with -User) to use --here"
+const HereRefusedOnWindowsSystem = "--here jobs don't run in your folders on this Windows machine: Takt runs here as a service of its own account, which can't act as you. Run the job without --here, in a git project (Takt ships your changes to it), or install Takt for you alone (TAKT_USER=1 before the installer) to use --here"
+
+// HereRefused says why a --here job in dir can't run on this machine: on
+// Windows, where Takt runs for the whole machine, its worker is a service
+// of Takt's own account, which can't act as the person whose folder it is
+// (Windows has no sudo, and Takt keeps no one's password), and must not
+// get into their files. Takt's own folders are fine. "" elsewhere.
+func HereRefused(dir string) string {
+	if runtime.GOOS != "windows" {
+		return ""
+	}
+	sys, ok := paths.SystemInstall()
+	if !ok {
+		return ""
+	}
+	for _, own := range []string{sys.Home, sys.Cache, sys.State} {
+		if own != "" && dir != "" && strings.HasPrefix(strings.ToLower(filepath.Clean(dir)), strings.ToLower(filepath.Clean(own))+string(filepath.Separator)) {
+			return ""
+		}
+	}
+	return HereRefusedOnWindowsSystem
+}
+
+// WindowsServiceHere is, on a Windows machine where Takt runs for the
+// whole machine, where a job sent from a folder that is no project (a
+// first try, takt run -- echo hello from the home folder) runs: a folder
+// of Takt's own, as its account. ok is false elsewhere.
+func WindowsServiceHere() (dir string, ok bool) {
+	if runtime.GOOS != "windows" {
+		return "", false
+	}
+	sys, ok := paths.SystemInstall()
+	if !ok || sys.Cache == "" {
+		return "", false
+	}
+	return filepath.Join(sys.Cache, "here"), true
+}
 
 // winServiceExe is the windowless build the task runs, as installed.
 const winServiceExe = "takt-worker.exe"

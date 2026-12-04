@@ -818,6 +818,13 @@ func runSubmit(stateDir, sub string, args []string, block bool) {
 		}
 		jobReq.SealedSecrets = sealed
 	}
+	// A --here job Takt's worker here can't run (a Windows service account
+	// in the person's folder) is refused now, not lost on the worker.
+	if jobReq.Here {
+		if msg := worker.HereRefused(jobReq.WorkDir); msg != "" {
+			fatal(errors.New(msg))
+		}
+	}
 	// A --here job runs on this machine as this person: it gets this
 	// session's display, bus and compositor, so a job that needs them finds them.
 	jobReq.TakeHereSession(os.LookupEnv)

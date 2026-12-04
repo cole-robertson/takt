@@ -80,16 +80,21 @@ func ShipProject(ctx context.Context, cl *Client, machines []model.Machine, j *m
 		// A first try (takt run -- echo hello) from the home folder: a
 		// project's advice (git init, an image) would be bad advice here.
 		j.Here = true
+		if dir, ok := windowsServiceHere(); ok {
+			// Takt's service account can't act as the person in their
+			// folder: it runs in one of Takt's own.
+			note(ctx, "%s isn't in a project, so this job runs here, on %s, in a folder of Takt's own (%s): Takt runs on this Windows machine as its own account, not as you. Run takt inside a git project to use its files and your other machines too.", j.WorkDir, thisMachine(), dir)
+			j.WorkDir = dir
+			return nil, nil
+		}
 		note(ctx, "%s isn't in a project, so this job runs here, on %s. Run takt inside a project to use your other machines too.", j.WorkDir, thisMachine())
 		return nil, nil
 	}
 	if repoRoot == "" && missing {
-		runHere(ctx, j, "git isn't installed on this machine", "To ship jobs to your other machines, "+install+", then git init in "+j.WorkDir+". "+container.AddImage)
-		return nil, nil
+		return nil, runHere(ctx, j, "git isn't installed on this machine", "To ship jobs to your other machines, "+install+", then git init in "+j.WorkDir+". "+container.AddImage)
 	}
 	if repoRoot == "" {
-		runHere(ctx, j, j.WorkDir+" is not in a git repository", "Run git init there. "+container.AddImage)
-		return nil, nil
+		return nil, runHere(ctx, j, j.WorkDir+" is not in a git repository", "Run git init there. "+container.AddImage)
 	}
 
 	var spec *model.Container
@@ -103,7 +108,9 @@ func ShipProject(ctx context.Context, cl *Client, machines []model.Machine, j *m
 		}
 		if spec == nil {
 			j.NoImage = true
-			runHere(ctx, j, filepath.Base(repoRoot)+" has no image (no .devcontainer, Dockerfile or takt.yml image)", container.AddImage)
+			if err := runHere(ctx, j, filepath.Base(repoRoot)+" has no image (no .devcontainer, Dockerfile or takt.yml image)", container.AddImage); err != nil {
+				return nil, err
+			}
 			return sealSecrets(ctx, cfg, repoRoot, machines, j), nil
 		}
 	}
@@ -117,7 +124,9 @@ func ShipProject(ctx context.Context, cl *Client, machines []model.Machine, j *m
 		return nil, fmt.Errorf("snapshot %s for its Windows VM: %w", filepath.Base(repoRoot), err)
 	}
 	if err != nil {
-		runHere(ctx, j, "Takt couldn't snapshot "+filepath.Base(repoRoot)+" ("+err.Error()+")", "")
+		if err := runHere(ctx, j, "Takt couldn't snapshot "+filepath.Base(repoRoot)+" ("+err.Error()+")", ""); err != nil {
+			return nil, err
+		}
 		return sealSecrets(ctx, cfg, repoRoot, machines, j), nil
 	}
 	repoID := gitship.RepoID(repoRoot)
@@ -243,16 +252,24 @@ func shipWith(ctx context.Context, cl *Client, repoRoot, snapRef string, dirs []
 
 // runHere makes j a --here job, saying why: Takt has nothing else to run it
 // in. The agent reads this, so it says what that costs and how to fix it.
-func runHere(ctx context.Context, j *model.Job, why, fix string) {
-	j.Here = true
+// On a Windows machine where Takt runs as a service of its own account,
+// which can't act as the person in their folder, it refuses the job
+// instead: a job sent there would only fail.
+func runHere(ctx context.Context, j *model.Job, why, fix string) error {
 	if fix != "" {
 		fix = " " + fix
 	}
+	if _, ok := windowsServiceHere(); ok {
+		return fmt.Errorf("%s, and Takt can't run it in your folder as it is here: on this Windows machine Takt runs as its own account, not as you.%s", why, fix)
+	}
+	j.Here = true
 	note(ctx, "%s, so this job runs --here: only on %s, in this checkout as it is, and your other machines can't help.%s", why, thisMachine(), fix)
+	return nil
 }
 
-// notAProject says whether dir is a folder no project lives in: the home
-// folder, one above it, or the file system's root.
+// windowsServiceHere is worker.WindowsServiceHere; tests replace it.
+var windowsServiceHere = worker.WindowsServiceHere
+
 // ProjectOf is the project a job from dir names (gitship.ProjectName),
 // and "" for a folder in no project: a home folder or one above it,
 // outside git. The installer's first job, from the home folder, showed
@@ -269,6 +286,8 @@ func ProjectOf(dir string) string {
 	return gitship.ProjectName(dir)
 }
 
+// notAProject says whether dir is a folder no project lives in: the home
+// folder, one above it, or the file system's root.
 func notAProject(dir string) bool {
 	dir = filepath.Clean(dir)
 	if dir == filepath.Dir(dir) { // the root (or a Windows drive's)
