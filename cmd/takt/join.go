@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -40,6 +41,21 @@ type sshRunner struct {
 
 	tunnel     bool // join through a reverse SSH tunnel from the coordinator
 	tunnelPort int
+}
+
+// canRunList is what a joined machine can run, as a person reads it: a
+// capability it offers through Docker, not installed, says so, so
+// "postgres" on a machine without Postgres doesn't read as a mistake.
+func canRunList(features []string) string {
+	docker := slices.Contains(features, "docker")
+	out := make([]string, len(features))
+	for i, f := range features {
+		out[i] = f
+		if f == "postgres" && docker {
+			out[i] = "postgres (in Docker, for jobs that ask for it)"
+		}
+	}
+	return strings.Join(out, ", ")
 }
 
 // sshQuiet keeps ssh's own chatter ("Connection to ... closed." after a
@@ -367,7 +383,7 @@ func joinHost(ctx context.Context, client joinClient, r sshRunner, name string, 
 					fmt.Fprintf(out, "takt: %s joined; it runs jobs now\n", name)
 				}
 				if len(m.Features) > 0 {
-					fmt.Fprintf(out, "  can run: %s (%d cores, %d GB)\n", strings.Join(m.Features, ", "), m.Cores, m.MemTotalMB/1024)
+					fmt.Fprintf(out, "  can run: %s (%d cores, %d GB)\n", canRunList(m.Features), m.Cores, m.MemTotalMB/1024)
 				}
 				return nil
 			}

@@ -105,6 +105,17 @@ func fakeRunner(t *testing.T, osKind string, unreachable bool) (sshRunner, strin
 	return sshRunner{bin: bin, host: "carmine@vps-1.example.com"}, log
 }
 
+// takt join ends with what the machine can run: postgres it offers through
+// Docker says so, so a fresh machine without Postgres doesn't look wrong.
+func TestCanRunList(t *testing.T) {
+	if got := canRunList([]string{"linux", "amd64", "docker", "postgres"}); got != "linux, amd64, docker, postgres (in Docker, for jobs that ask for it)" {
+		t.Errorf("with Docker: %q", got)
+	}
+	if got := canRunList([]string{"linux", "postgres"}); got != "linux, postgres" {
+		t.Errorf("Postgres installed: %q", got)
+	}
+}
+
 func TestJoinOverSSH(t *testing.T) {
 	r, log := fakeRunner(t, "linux", false)
 	f := &fakeJoinClient{}
