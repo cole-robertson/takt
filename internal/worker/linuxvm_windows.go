@@ -355,12 +355,23 @@ func ensureWSLDistro(ctx context.Context, out io.Writer, canary bool) error {
 			time.Sleep(2 * time.Second)
 		}
 	}
-	cfg, err := loadLinkConfig()
+	// The distro gets takt from Windows, through /mnt/c, never from the
+	// coordinator's address: inside WSL 2's NAT, 127.0.0.1 is the distro
+	// itself, and Windows Firewall may keep it from Windows' other
+	// addresses (vmbuild.go). That holds in WSL's mirrored mode too.
+	get, err := linkGetter()
 	if err != nil {
 		return err
 	}
-	script := wslTaktInstallScript(cfg.URL, cfg.Pin, runtime.GOARCH, model.BuildVersion, canary)
-	if o, code := wslScript(ctx, "root", script); code != 0 {
+	staged, err := stageVMBuild(ctx, get, dir, runtime.GOARCH, model.BuildVersion, canary)
+	if err != nil {
+		return err
+	}
+	src, ok := wslPath(staged)
+	if !ok {
+		return fmt.Errorf("WSL can't see %s (Takt's cache must be on a local drive; TAKT_CACHE_DIR moves it)", staged)
+	}
+	if o, code := wslScript(ctx, "root", wslTaktInstallScript(src, model.BuildVersion, canary)); code != 0 {
 		return fmt.Errorf("installing takt %s in the distro: %s", model.BuildVersion, lastLines(o, 3))
 	}
 	return nil

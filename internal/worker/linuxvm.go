@@ -531,24 +531,31 @@ func provisionLinuxVM(ctx context.Context, out io.Writer, canary bool) error {
 	}
 	// A canary runner is the staged build: it installs itself beside the
 	// VM's live takt, from the staged folder, never over it.
-	bin, versionFile, binPath := vmTaktBin, "/usr/local/lib/takt.version", "/bin/"
+	bin, versionFile := vmTaktBin, "/usr/local/lib/takt.version"
 	if canary {
-		bin, versionFile, binPath = vmTaktBin+"-canary", "/usr/local/lib/takt-canary.version", "/bin/canary/"
+		bin, versionFile = vmTaktBin+"-canary", "/usr/local/lib/takt-canary.version"
 	}
 	if o, _ := vmExec(ctx, LinuxVMName, "cat "+versionFile+" 2>/dev/null"); strings.TrimSpace(o) != model.BuildVersion {
-		cfg, err := loadLinkConfig()
+		// The Mac gets the build and the VM copies it from the cache it
+		// shares, at the Mac's own path: the VM's 127.0.0.1 is the VM, not
+		// a coordinator on this Mac (vmbuild.go).
+		get, err := linkGetter()
+		if err != nil {
+			return err
+		}
+		staged, err := stageVMBuild(ctx, get, linuxVMStateDir(), runtime.GOARCH, model.BuildVersion, canary)
 		if err != nil {
 			return err
 		}
 		fmt.Fprintf(out, "takt: installing takt %s in the Linux VM\n", model.BuildVersion)
 		// Jobs that start together on a Mac install at once: each into a
-		// download of its own, one at a time under a lock in the VM, again
+		// copy of its own, one at a time under a lock in the VM, again
 		// only if another hasn't meanwhile, renamed into place so a takt
 		// that runs is never written over, and with the VM's free space
 		// checked first (three canary jobs once all failed with curl's
 		// "Failure writing output" on one shared /tmp/takt.new).
-		get := vmInstallScript(cfg.Pin, strings.TrimRight(cfg.URL, "/")+binPath+"takt-linux-"+runtime.GOARCH, model.BuildVersion, versionFile, bin)
-		if o, err := vmExec(ctx, LinuxVMName, get); err != nil {
+		script := vmInstallScript(staged, model.BuildVersion, versionFile, bin)
+		if o, err := vmExec(ctx, LinuxVMName, script); err != nil {
 			return fmt.Errorf("installing takt: %v %s", err, lastLines(o, 3))
 		}
 	}
@@ -665,6 +672,12 @@ func runVMJob(ctx context.Context, vr vmJobRequest, out io.Writer) ExecResult {
 		return ExecResult{ExitCode: 1, InfraError: why}
 	}
 	req := vr.Request
+	if req.Registry != nil {
+		// The host's coordinator on 127.0.0.1 is the host, through the
+		// gateway, not this VM's own loopback (vmbuild.go).
+		acc := vmRegistryAccess(*req.Registry, defaultGateway())
+		req.Registry = &acc
+	}
 	req.objectsDir, req.withObjects = vr.ObjectsDir, vr.WithObjects
 	repoRoot := vr.RepoRoot
 	if vr.Mirror != "" {
@@ -706,22 +719,20 @@ func runContainerInWSL(context.Context, ExecRequest, io.Writer) ExecResult {
 
 func probeLinuxVMHost(bool) *model.HostCheck { return nil }
 
-// vmInstallScript installs the takt at url (pinned to pin) in the Linux VM
-// as bin, recording version in versionFile.
-func vmInstallScript(pin, url, version, versionFile, bin string) string {
+// vmInstallScript installs the takt build at src, the one the Mac staged in
+// the cache it shares with the Linux VM (stageVMBuild), in the VM as bin,
+// recording version in versionFile.
+func vmInstallScript(src, version, versionFile, bin string) string {
 	return fmt.Sprintf(`set -e
 exec 9>/tmp/takt-install.lock
 flock 9
-[ "$(cat %[4]s 2>/dev/null)" = %[3]s ] && exit 0
+[ "$(cat %[3]s 2>/dev/null)" = %[2]s ] && exit 0
 free=$(df -Pk /usr/local/bin | awk 'NR == 2 { print $4 }')
 if [ "${free:-0}" -lt 262144 ]; then echo "the Linux VM's disk has $((${free:-0} / 1024)) MB free; takt needs 256 MB" >&2; exit 28; fi
-tmp=$(mktemp /tmp/takt.XXXXXX)
-trap 'rm -f "$tmp"' EXIT
-curl -fsSk --pinnedpubkey %[1]s -o "$tmp" %[2]s
-sudo install -m 755 "$tmp" %[5]s.new
-sudo mv -f %[5]s.new %[5]s
-echo %[3]s | sudo tee %[4]s >/dev/null`,
-		shellQuote(pin), shellQuote(url), shellQuote(version), versionFile, bin)
+sudo install -m 755 %[1]s %[4]s.new
+sudo mv -f %[4]s.new %[4]s
+echo %[2]s | sudo tee %[3]s >/dev/null`,
+		shellQuote(src), shellQuote(version), versionFile, bin)
 }
 
 // vmDockerDisk is the free and total bytes of Docker's disk in this VM;

@@ -506,14 +506,15 @@ chmod 755 ` + wslDockerd + `
 }
 
 // wslTaktInstallScript installs this takt build for Linux in the distro
-// from the coordinator, trusting only its key: the live build, or a
-// canary's staged one beside it, never over it.
-func wslTaktInstallScript(coordURL, pin, arch, version string, canary bool) string {
-	bin, versionFile, binPath := "/usr/local/bin/takt", "/usr/local/lib/takt.version", "/bin/"
+// from src, the build the Windows worker staged in its cache (stageVMBuild)
+// as the distro sees it (/mnt/c/...): the live build, or a canary's staged
+// one beside it, never over it. Nothing in it reaches the network.
+func wslTaktInstallScript(src, version string, canary bool) string {
+	bin, versionFile := "/usr/local/bin/takt", "/usr/local/lib/takt.version"
 	if canary {
-		bin, versionFile, binPath = "/usr/local/bin/takt-canary", "/usr/local/lib/takt-canary.version", "/bin/canary/"
+		bin, versionFile = "/usr/local/bin/takt-canary", "/usr/local/lib/takt-canary.version"
 	}
 	q := shellQuote
-	return fmt.Sprintf("set -e\n[ \"$(cat %s 2>/dev/null)\" = %s ] && exit 0\ncurl -fsSk --pinnedpubkey %s -o /tmp/takt.new %s\ninstall -m 755 /tmp/takt.new %s\nrm -f /tmp/takt.new\necho %s > %s\n",
-		versionFile, q(version), q(pin), q(strings.TrimRight(coordURL, "/")+binPath+"takt-linux-"+arch), bin, q(version), versionFile)
+	return fmt.Sprintf("set -e\n[ \"$(cat %[1]s 2>/dev/null)\" = %[2]s ] && exit 0\ninstall -m 755 %[3]s %[4]s.new\nmv -f %[4]s.new %[4]s\necho %[2]s > %[1]s\n",
+		versionFile, q(version), q(src), bin)
 }

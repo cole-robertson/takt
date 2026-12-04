@@ -210,18 +210,27 @@ func TestWSLScripts(t *testing.T) {
 	if strings.Contains(wslProvisionScript(""), "/etc/hosts") {
 		t.Error("a hosts line with no address")
 	}
-	live := wslTaktInstallScript("https://coord.local:7743/", "sha256//abc=", "amd64", "0.1.0+x", false)
+	// The distro installs takt from the build Windows staged, through
+	// /mnt/c: a Windows coordinator's 127.0.0.1:7743 is the distro itself
+	// in WSL 2's NAT, and curl failed to connect there.
+	live := wslTaktInstallScript("/mnt/c/ProgramData/takt/cache/linux-vm/takt-linux-amd64", "0.1.0+x", false)
 	for _, want := range []string{
 		"[ \"$(cat /usr/local/lib/takt.version 2>/dev/null)\" = '0.1.0+x' ] && exit 0",
-		"curl -fsSk --pinnedpubkey 'sha256//abc=' -o /tmp/takt.new 'https://coord.local:7743/bin/takt-linux-amd64'",
-		"install -m 755 /tmp/takt.new /usr/local/bin/takt\n",
+		"install -m 755 '/mnt/c/ProgramData/takt/cache/linux-vm/takt-linux-amd64' /usr/local/bin/takt.new\n",
+		"mv -f /usr/local/bin/takt.new /usr/local/bin/takt\n",
+		"echo '0.1.0+x' > /usr/local/lib/takt.version\n",
 	} {
 		if !strings.Contains(live, want) {
 			t.Errorf("install lacks %q:\n%s", want, live)
 		}
 	}
-	canary := wslTaktInstallScript("https://coord.local:7743", "p", "arm64", "0.2.0", true)
-	if !strings.Contains(canary, "/bin/canary/takt-linux-arm64") || !strings.Contains(canary, "/usr/local/bin/takt-canary\n") || strings.Contains(canary, "/usr/local/bin/takt\n") {
+	for _, net := range []string{"curl", "wget", "http"} {
+		if strings.Contains(live, net) {
+			t.Errorf("install reaches the network (%s):\n%s", net, live)
+		}
+	}
+	canary := wslTaktInstallScript("/mnt/c/x/takt-linux-arm64-canary", "0.2.0", true)
+	if !strings.Contains(canary, "/usr/local/bin/takt-canary.new /usr/local/bin/takt-canary\n") || !strings.Contains(canary, "takt-canary.version") || strings.Contains(canary, "/usr/local/bin/takt\n") {
 		t.Errorf("canary:\n%s", canary)
 	}
 }
