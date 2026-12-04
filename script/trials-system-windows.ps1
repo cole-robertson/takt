@@ -276,6 +276,10 @@ Check 'wizard-nothing-left' (-not (Get-Service -Name takt-worker -ErrorAction Si
 # The installer's own copy of takt goes too, and leaves the person's PATH.
 $up = [string]([Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment').GetValue('Path', '', 'DoNotExpandEnvironmentNames'))
 Check 'wizard-installer-copy-gone' (-not (Test-Path "$env:LOCALAPPDATA\takt\bin") -and $up -notmatch 'AppData\\Local\\takt\\bin') "$env:LOCALAPPDATA\takt\bin, or it on the PATH, stays after uninstall"
+# Its folder doesn't stay behind empty.
+$left = if (Test-Path "$env:LOCALAPPDATA\takt") { @(Get-ChildItem -Recurse -File -Force "$env:LOCALAPPDATA\takt" -ErrorAction SilentlyContinue).Count } else { -1 }
+Check 'wizard-local-folder-gone' ($left -ne 0) "$env:LOCALAPPDATA\takt stays after uninstall with no file in it"
+if ($left -gt 0) { Write-Host "trial: $env:LOCALAPPDATA\takt keeps: $((Get-ChildItem -Recurse -File -Force "$env:LOCALAPPDATA\takt" | ForEach-Object { $_.FullName }) -join ', ')" }
 }
 
 Stop-Process -Id $serve.Id -Force -ErrorAction SilentlyContinue

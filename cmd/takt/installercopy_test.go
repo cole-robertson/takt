@@ -37,3 +37,34 @@ func TestInstallerCopyIsFound(t *testing.T) {
 		t.Errorf("no LOCALAPPDATA: %q", bin)
 	}
 }
+
+// %LOCALAPPDATA%\takt stayed after uninstall once its bin folder was gone:
+// it goes when nothing but empty folders is left in it, and stays, with
+// the folders that lead to it, while a file is.
+func TestRemoveEmptyTree(t *testing.T) {
+	local := t.TempDir()
+	dir := filepath.Join(local, "takt")
+	if removeEmptyTree(dir) {
+		t.Error("removed a folder that isn't there")
+	}
+	_ = os.MkdirAll(filepath.Join(dir, "cache", "jobs"), 0o755)
+	_ = os.MkdirAll(filepath.Join(dir, "state"), 0o755)
+	keep := filepath.Join(dir, "state", "worker.key")
+	_ = os.WriteFile(keep, []byte("k"), 0o600)
+	if removeEmptyTree(dir) {
+		t.Fatal("removed a folder with a file in it")
+	}
+	if _, err := os.Stat(keep); err != nil {
+		t.Fatal("the file went")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "cache")); !os.IsNotExist(err) {
+		t.Error("an empty folder in it stayed")
+	}
+	_ = os.Remove(keep)
+	if !removeEmptyTree(dir) {
+		t.Fatal("an empty folder stayed")
+	}
+	if _, err := os.Stat(local); err != nil {
+		t.Error("removed its parent")
+	}
+}

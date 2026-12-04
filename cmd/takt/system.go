@@ -446,8 +446,13 @@ func uninstallWindowsSystem(exe string, keepAccount bool) {
 		removeFromUserPath(copyBin)
 		if _, serr := os.Stat(copyBin); serr == nil {
 			fmt.Printf("takt: %s stays (in use): it is the installer's copy of takt; delete it once nothing runs from it\n", copyBin)
-		} else if os.Remove(filepath.Dir(copyBin)) == nil {
-			fmt.Printf("takt: removed %s\n", filepath.Dir(copyBin))
+		}
+	}
+	if local := os.Getenv("LOCALAPPDATA"); local != "" && err == nil {
+		// %LOCALAPPDATA%\takt goes once nothing but empty folders is left
+		// in it: it stayed, empty, after its bin folder went.
+		if dir := filepath.Join(local, "takt"); removeEmptyTree(dir) {
+			fmt.Printf("takt: removed %s\n", dir)
 		}
 	}
 	if err != nil {
@@ -458,6 +463,27 @@ func uninstallWindowsSystem(exe string, keepAccount bool) {
 		fmt.Fprintf(os.Stderr, "\ntakt: Takt is still on this machine: %v. To remove it, in PowerShell run as administrator, run:\n\n  %s\n\n", err, line)
 		os.Exit(1)
 	}
+}
+
+// removeEmptyTree removes dir when it holds nothing but empty folders,
+// those included, and says whether it did. A file anywhere in it keeps
+// it, and the folders on that file's path.
+func removeEmptyTree(dir string) bool {
+	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
+		return false
+	}
+	var dirs []string
+	_ = filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		if err == nil && d.IsDir() {
+			dirs = append(dirs, p)
+		}
+		return nil
+	})
+	for i := len(dirs) - 1; i >= 0; i-- { // deepest first: WalkDir lists a folder before what is in it
+		_ = os.Remove(dirs[i]) // only an empty one goes
+	}
+	_, err := os.Stat(dir)
+	return os.IsNotExist(err)
 }
 
 // installerCopy is the folder in localAppData where install.ps1 put its
