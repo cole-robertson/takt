@@ -151,6 +151,17 @@ func (w *wizard) sayPath() {
 
 func (w *wizard) say(format string, a ...any) { fmt.Fprintf(w.out, format+"\n", a...) }
 
+// approvalWaitLine says how long the wizard waits for someone to approve
+// this machine: the request expires then, and a person who walks to the
+// coordinator to approve it needs to know how long they have.
+func approvalWaitLine(wait time.Duration) string {
+	n := int(wait.Round(time.Minute) / time.Minute)
+	if n <= 1 {
+		return "Waiting up to a minute for approval (Ctrl-C stops)..."
+	}
+	return fmt.Sprintf("Waiting up to %d minutes for approval (Ctrl-C stops)...", n)
+}
+
 // wholeMachine decides whether Takt runs for the whole machine here, says
 // what that means before anything else, and gets an administrator for it:
 // on Linux and macOS it runs this wizard again under sudo (and returns
@@ -584,7 +595,7 @@ func (w *wizard) joinByApproval(o offer) {
 	}
 	w.say("\nApprove %s on %s with this code: %s", name, o.name, code)
 	w.say("  on %s's dashboard (http://127.0.0.1:7742 there), or there: takt approve %s", o.name, code)
-	w.say("Waiting for approval (Ctrl-C stops)...")
+	w.say(approvalWaitLine(coord.PairWait))
 	deadline := time.Now().Add(coord.PairWait)
 	for time.Now().Before(deadline) {
 		var a struct {

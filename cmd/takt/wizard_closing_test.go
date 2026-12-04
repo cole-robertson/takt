@@ -8,7 +8,16 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 )
+
+// "Waiting for approval" gave no limit: the request expires, so the line
+// says when.
+func TestApprovalWaitSaysHowLong(t *testing.T) {
+	if got := approvalWaitLine(15 * time.Minute); got != "Waiting up to 15 minutes for approval (Ctrl-C stops)..." {
+		t.Fatalf("%q", got)
+	}
+}
 
 // A first job that failed here means Takt isn't set up: the summary never
 // opens with "set up" then, and says where to look.
