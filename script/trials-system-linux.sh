@@ -113,7 +113,7 @@ KEY=$(q 'sha256sum ~/.local/state/takt/worker.key | cut -c1-16')
 # A dev server runs (--here, detached) while the machine moves: the move
 # waits for it, then stops it to run again under the system install.
 vm dev-server "$P cd ~/proj && takt run --detach --here --name 'dev server' -- python3 -m http.server 8999"
-DEV=$(printf '%s\n' "$OUT" | awk 'NR == 1 { print $1 }')
+DEV=$(printf '%s\n' "$OUT" | awk '$1 ~ /^[0-9]+-[0-9]+-[0-9a-f]+$/ { print $1; exit }')
 waitfor 30 q 'curl -fsS -o /dev/null http://127.0.0.1:8999/'
 
 # 2. For the whole machine: takt setup (sudo once) moves the per-user
@@ -174,7 +174,7 @@ vm dev-server-stop "$P takt cancel $DEV"
 # A restart of the worker service (a deploy) leaves a --here job running,
 # and the coordinator gets its end.
 vm restart-job "$P cd ~/proj && takt run --detach --here --name 'across a restart' -- sh -c 'sleep 15; echo survived-the-restart'"
-RJ=$(printf '%s\n' "$OUT" | awk 'NR == 1 { print $1 }')
+RJ=$(printf '%s\n' "$OUT" | awk '$1 ~ /^[0-9]+-[0-9]+-[0-9a-f]+$/ { print $1; exit }')
 sleep 3
 vm restart-worker 'sudo systemctl restart takt-worker.service && systemctl is-active takt-worker.service'
 vm restart-job-wait "$P takt wait $RJ; takt logs $RJ | tail -3"
