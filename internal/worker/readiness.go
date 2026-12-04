@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"takt.now/takt/internal/distro"
 	"takt.now/takt/internal/dockernet"
 	"takt.now/takt/internal/link"
 	"takt.now/takt/internal/model"
@@ -80,7 +81,7 @@ func linuxReadiness(m model.Machine) []model.ReadyItem {
 		expireStaticProbe()
 		return []model.ReadyItem{{What: "Docker", Detail: "found since the last check; picking it up", Blocking: true}}
 	} else if !buildxPresent() {
-		return []model.ReadyItem{BuildxMissing()}
+		return []model.ReadyItem{BuildxMissing(distro.Current())}
 	}
 	var items []model.ReadyItem
 	if item, ok := gpuRuntimeReadiness(m); ok {
@@ -360,14 +361,13 @@ func dockerReadiness() (model.ReadyItem, bool) {
 
 func classifyDocker() (model.ReadyItem, bool) {
 	if _, err := exec.LookPath("docker"); err != nil {
-		return model.ReadyItem{What: "Docker", Detail: "not installed", Blocking: true,
-			Fix: "install Docker with Compose and buildx (" + DockerInstall + "), then sudo systemctl enable --now docker && sudo usermod -aG docker $USER, then " + restartUserServices}, true
+		return DockerNotInstalled(distro.Current(), serviceAccount()), true
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "docker", "info", "--format", "{{.ServerVersion}}").CombinedOutput()
 	if err != nil {
-		item, bad := DockerProblem(string(out), inDockerGroup(), os.Getenv("USER"))
+		item, bad := DockerProblem(string(out), inDockerGroup(), os.Getenv("USER"), serviceAccount() != "")
 		if item.Detail == "not running" && runtime.GOOS == "linux" {
 			// Docker that can't start for want of netfilter modules says
 			// "not running" too, and starting it again changes nothing.
@@ -427,31 +427,101 @@ func buildxPresent() bool {
 	return buildxOK
 }
 
-// DockerInstall installs Docker with Compose and buildx from each
-// distribution family's own packages.
-const DockerInstall = "Arch: sudo pacman -Syu --needed docker docker-compose docker-buildx; Fedora: sudo dnf install moby-engine docker-compose docker-buildx; Debian/Ubuntu: sudo apt install docker.io docker-compose-v2 docker-buildx"
+// dockerPackages are each family's packages for Docker with Compose and
+// buildx. Debian 13 calls Compose docker-compose; Ubuntu, docker-compose-v2.
+var dockerPackages = []struct {
+	family, name string
+	pkgs         []string
+}{
+	{distro.Arch, "Arch", []string{"docker", "docker-compose", "docker-buildx"}},
+	{distro.Fedora, "Fedora", []string{"moby-engine", "docker-compose", "docker-buildx"}},
+	{distro.Debian, "Debian", []string{"docker.io", "docker-compose", "docker-buildx"}},
+	{distro.Ubuntu, "Ubuntu", []string{"docker.io", "docker-compose-v2", "docker-buildx"}},
+}
 
-// restartUserServices is how the worker or coordinator picks up a group:
-// they run as this user's systemd services, which outlive a logout.
+// DockerInstall installs Docker with Compose and buildx from family's own
+// packages, or names each family's when it isn't one of them.
+func DockerInstall(family string) string {
+	var all []string
+	for _, d := range dockerPackages {
+		if d.family == family {
+			return distro.InstallCommand(family, d.pkgs...)
+		}
+		all = append(all, d.name+": "+distro.InstallCommand(d.family, d.pkgs...))
+	}
+	return strings.Join(all, "; ")
+}
+
+// serviceAccount is the account a whole-machine install runs Takt's
+// services as (takt), or "" for a per-user install.
+func serviceAccount() string {
+	if sys, ok := paths.SystemInstall(); ok && runtime.GOOS == "linux" {
+		return sys.Account
+	}
+	return ""
+}
+
+// restartUserServices is how a per-user install's worker or coordinator
+// picks up a group: they run as this user's systemd services, which
+// outlive a logout.
 const restartUserServices = "reboot, or run sudo systemctl restart user@$(id -u) (restarts this user's services); logging out isn't enough, Takt's service keeps running"
 
-// BuildxMissing is the readiness item for Docker without buildx.
-func BuildxMissing() model.ReadyItem {
-	return model.ReadyItem{What: "Docker buildx", Detail: "missing; Takt builds images with BuildKit", Blocking: true,
-		Fix: "Arch: sudo pacman -Syu --needed docker-buildx; Fedora: sudo dnf install docker-buildx (docker-buildx-plugin with Docker's own packages); Debian/Ubuntu: sudo apt install docker-buildx"}
+// restartWorker is how a whole-machine install's worker picks up a group.
+const restartWorker = "sudo systemctl restart takt-worker"
+
+// joinGroup puts user, whom Takt's worker runs as, in group g, and
+// restarts the worker so it has it: user's own services on a per-user
+// install, the account's system service on a whole-machine one.
+func joinGroup(g, user string, system bool) string {
+	if system {
+		return "sudo usermod -aG " + g + " " + user + " && " + restartWorker
+	}
+	return "sudo usermod -aG " + g + " " + user + ", then " + restartUserServices
+}
+
+// DockerNotInstalled is the readiness item for a machine without Docker:
+// family's command, then the docker group for whom the worker runs as,
+// account on a whole-machine install (else "": this user).
+func DockerNotInstalled(family, account string) model.ReadyItem {
+	user := "$USER"
+	if account != "" {
+		user = account
+	}
+	return model.ReadyItem{What: "Docker", Detail: "not installed", Blocking: true,
+		Fix: DockerInstall(family) + ", then sudo systemctl enable --now docker && " + joinGroup("docker", user, account != "")}
+}
+
+// BuildxMissing is the readiness item for Docker without buildx, with
+// family's command (each family's when it can't tell).
+func BuildxMissing(family string) model.ReadyItem {
+	fix := distro.InstallCommand(family, "docker-buildx")
+	switch family {
+	case distro.Fedora:
+		fix += " (docker-buildx-plugin with Docker's own packages)"
+	case "":
+		fix = "Arch: " + distro.InstallCommand(distro.Arch, "docker-buildx") + "; Fedora: " + distro.InstallCommand(distro.Fedora, "docker-buildx") +
+			" (docker-buildx-plugin with Docker's own packages); Debian/Ubuntu: " + distro.InstallCommand(distro.Debian, "docker-buildx")
+	}
+	return model.ReadyItem{What: "Docker buildx", Detail: "missing; Takt builds images with BuildKit", Blocking: true, Fix: fix}
 }
 
 // DockerProblem turns docker info's error into what's wrong and its fix.
-func DockerProblem(out string, inGroup bool, user string) (model.ReadyItem, bool) {
+// system says Takt is installed for the whole machine, its worker running
+// as user (the account), else as user's own service.
+func DockerProblem(out string, inGroup bool, user string, system bool) (model.ReadyItem, bool) {
 	if user == "" {
 		user = "$USER"
+	}
+	restart := restartUserServices
+	if system {
+		restart = restartWorker
 	}
 	low := strings.ToLower(out)
 	switch {
 	case strings.Contains(low, "permission denied") && inGroup:
-		return model.ReadyItem{What: "Docker", Detail: user + " is in the docker group, but Takt's service started before that", Fix: restartUserServices, Blocking: true}, true
+		return model.ReadyItem{What: "Docker", Detail: user + " is in the docker group, but Takt's service started before that", Fix: restart, Blocking: true}, true
 	case strings.Contains(low, "permission denied"):
-		return model.ReadyItem{What: "Docker", Detail: user + " can't use Docker", Fix: "sudo usermod -aG docker " + user + ", then " + restartUserServices, Blocking: true}, true
+		return model.ReadyItem{What: "Docker", Detail: user + " can't use Docker", Fix: joinGroup("docker", user, system), Blocking: true}, true
 	case strings.Contains(low, "cannot connect"), strings.Contains(low, "is the docker daemon running"), strings.Contains(low, "no such file"):
 		return model.ReadyItem{What: "Docker", Detail: "not running", Fix: "sudo systemctl enable --now docker", Blocking: true}, true
 	}

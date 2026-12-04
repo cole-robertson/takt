@@ -113,7 +113,7 @@ func TestDockerProblemsComeWithTheirFix(t *testing.T) {
 		{"Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?", false, "not running", "systemctl enable --now docker"},
 	}
 	for _, c := range cases {
-		item, ok := DockerProblem(c.out, c.inGroup, "dev")
+		item, ok := DockerProblem(c.out, c.inGroup, "dev", false)
 		if !ok || !item.Blocking || !strings.Contains(item.Detail, c.detail) || !strings.Contains(item.Fix, c.fix) {
 			t.Errorf("%q: %+v", c.out, item)
 		}

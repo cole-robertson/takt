@@ -41,6 +41,7 @@ type winHostCheck struct {
 	Missing     []string // of virsh, virtqemud, qemu-system-x86_64, qemu-img, OVMF
 	Distro      string   // os-release ID and ID_LIKE
 	User        string
+	System      bool // a whole-machine install: its worker runs as User, a system service
 }
 
 // winHostItem says what a KVM host still needs for Windows VMs, with the
@@ -58,7 +59,7 @@ func winHostItem(c winHostCheck) (model.ReadyItem, bool) {
 			user = "$USER"
 		}
 		return model.ReadyItem{What: "Windows VMs", Detail: user + " can't use /dev/kvm",
-			Fix: "sudo usermod -aG kvm " + user + ", then " + restartUserServices}, true
+			Fix: joinGroup("kvm", user, c.System)}, true
 	}
 	return model.ReadyItem{}, false
 }
@@ -139,7 +140,7 @@ func lookTool(name string) bool {
 }
 
 func checkWindowsHost() winHostCheck {
-	c := winHostCheck{User: os.Getenv("USER")}
+	c := winHostCheck{User: os.Getenv("USER"), System: serviceAccount() != ""}
 	c.KVMWritable = syscall.Access("/dev/kvm", 2) == nil // W_OK
 	for _, t := range []string{"virsh", "virtqemud", "qemu-system-x86_64", "qemu-img"} {
 		if !lookTool(t) && !(t == "virtqemud" && lookTool("libvirtd")) {
