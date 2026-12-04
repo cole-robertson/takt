@@ -49,6 +49,26 @@ func TestWindowsSystemUninstallScript(t *testing.T) {
 	}
 }
 
+// Uninstall said "removed takt's WSL distro takt-linux, if it had one (0)":
+// it says it removed one only when it did, without WSL's exit code.
+func TestWindowsSystemUninstallSaysWhetherItRemovedTheDistro(t *testing.T) {
+	s := WindowsSystemScript
+	for _, want := range []string{
+		"$had = Test-Path (Join-Path $L.Cache 'linux-vm\\wsl\\ext4.vhdx')",
+		"if ($p.ExitCode -eq 0) {\n        Write-Host \"takt: removed $($L.Account)'s WSL distro takt-linux (Takt's Linux VM)\"",
+		"} elseif ($had) {",
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("the script lacks %q", want)
+		}
+	}
+	for _, bad := range []string{"if it had one", "($($p.ExitCode))"} {
+		if strings.Contains(s, bad) {
+			t.Errorf("the script has %q", bad)
+		}
+	}
+}
+
 // The script is what installs the services: it must name them as the
 // worker's service mode does, run them as the account, and never put a
 // password anywhere but the service control manager and the account.

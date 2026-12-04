@@ -462,8 +462,15 @@ function Uninstall-TaktSystem {
       $secure = ConvertTo-SecureString $plain -AsPlainText -Force
       Set-LocalUser -Name $L.Account -Password $secure
       $cred = New-Object Management.Automation.PSCredential(".\$($L.Account)", $secure)
+      # Its disk says it had one (wsl --unregister fails alike for a distro
+      # that isn't there): a line for what went, none for what never was.
+      $had = Test-Path (Join-Path $L.Cache 'linux-vm\wsl\ext4.vhdx')
       $p = Start-Process -FilePath 'wsl.exe' -ArgumentList '--unregister', 'takt-linux' -Credential $cred -LoadUserProfile -WindowStyle Hidden -Wait -PassThru -ErrorAction Stop
-      Write-Host "takt: removed $($L.Account)'s WSL distro takt-linux, if it had one ($($p.ExitCode))"
+      if ($p.ExitCode -eq 0) {
+        Write-Host "takt: removed $($L.Account)'s WSL distro takt-linux (Takt's Linux VM)"
+      } elseif ($had) {
+        Write-Host "takt: WSL didn't remove $($L.Account)'s distro takt-linux; its disk goes with $($L.Root)"
+      }
     } catch {
       Write-Host "takt: couldn't ask WSL as $($L.Account) ($($_.Exception.Message)); its distro goes with the account's profile"
     }
