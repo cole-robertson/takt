@@ -41,7 +41,7 @@ A machine is **feasible** for a job only if all of these hold:
 - **Live memory floor.** Measured `MemAvailable` covers the job plus headroom (5% of RAM, between 512 MB and 2 GB; 4 GB in Interactive mode), and Linux memory pressure (PSI `some avg10`) is under 10%. Reservations alone can't see processes outside Takt; this check can.
 - **Limits per kind.** At most two macOS VMs per Mac and two Windows VMs per host. 
 
-A request no machine can ever satisfy is clamped to the most the biggest feasible machine could give, and the job says so. A job whose needs no machine has, and no setting could give, is rejected at submit with the reason.
+A request no machine can ever satisfy is clamped to the most the biggest feasible machine could give, and the job says so when it asked for that size (`--mem`); a size Takt chose itself, such as a Windows job's 4 GB, is clamped without a word. A job whose needs no machine has, and no setting could give, is rejected at submit with the reason.
 
 ## Admission control
 

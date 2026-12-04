@@ -26,3 +26,21 @@ func TestTaktsOwnGuessIsClampedAtOnce(t *testing.T) {
 		t.Fatalf("an asked size was clamped before ClampAfter: %d %q", n.MemMB, note)
 	}
 }
+
+// A first Windows job on a 4 GB Windows machine said "4096MB asked is more
+// than any eligible machine can give", though nobody asked: 4096 is a
+// Windows job's least, Takt's own. It runs with what there is and says
+// nothing; a size the job asked for still gets the note.
+func TestASizeNobodyAskedForIsClampedQuietly(t *testing.T) {
+	now := time.Now()
+	m := model.Machine{Name: "takt-win", OS: "windows", Arch: "amd64", Online: true, Cores: 2, MemTotalMB: 4091, MemAvailMB: 2226, Features: []string{"windows", "amd64", "git", "powershell"}}
+	j := model.Job{ID: "j", CreatedAt: now, SnapshotRef: "refs/takt/snap-1", Needs: model.Needs{Features: []string{"windows"}}}
+	n, note := ClampNeeds([]model.Machine{m}, nil, j, EffectiveNeeds(j, nil), now)
+	if n.MemMB >= MinWindowsVMMemMB || note != "" {
+		t.Fatalf("unasked size: %d %q", n.MemMB, note)
+	}
+	j.Needs.MemMB = 4096
+	if _, note := ClampNeeds([]model.Machine{m}, nil, j, EffectiveNeeds(j, nil), now); note == "" {
+		t.Fatal("an asked size clamped without a word")
+	}
+}
