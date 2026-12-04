@@ -51,14 +51,18 @@ type macImage struct {
 // readiness lists what m still needs. It is cheap enough for every probe:
 // Tart's image list and Docker's state are cached for half a minute.
 func readiness(m model.Machine) []model.ReadyItem {
+	var items []model.ReadyItem
+	if item, ok := gitReadiness(); ok {
+		items = append(items, item)
+	}
 	switch runtime.GOOS {
 	case "darwin":
-		return macReadiness()
+		return append(items, macReadiness()...)
 	case "linux":
 		// Windows VMs get a note of their own: only Windows jobs wait for them.
-		return append(linuxReadiness(m), windowsReadiness()...)
+		return append(append(items, linuxReadiness(m)...), windowsReadiness()...)
 	}
-	return nil
+	return items
 }
 
 // linuxReadiness is what a Linux machine needs before it runs container jobs.

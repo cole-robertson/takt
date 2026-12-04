@@ -430,6 +430,22 @@ type ReadyItem struct {
 	Info     bool   `json:"info,omitempty"` // nothing waits for it: the machine takes every job, and the note says what works less well until someone runs Fix
 }
 
+// GitReadyWhat names the readiness item of a Linux or macOS machine without
+// git. (A Windows machine says it by not advertising the "git" feature.)
+const GitReadyWhat = "git"
+
+// NoGit says whether m's worker said it has no git, so it can't receive
+// the code of a job shipped to it. A worker too old to say counts as
+// having it.
+func (m Machine) NoGit() bool {
+	for _, r := range m.Readiness {
+		if r.What == GitReadyWhat && r.Blocking {
+			return true
+		}
+	}
+	return false
+}
+
 // VMDisk is the disk of a VM Takt owns and runs jobs in on a machine (a
 // Mac's Linux VM, a Windows machine's WSL 2 distro): its Docker's free
 // space and size, as last read (the VM may be stopped since).

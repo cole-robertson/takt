@@ -27,7 +27,7 @@ Codex runs a hook only once you trust it. Open `/hooks` in Codex and trust `takt
 
 ## A machine says "needs setup"
 
-`takt status` and the dashboard show what it lacks and the command that fixes it. On Linux it's usually Docker: install it with buildx, as in [Linux notes](/install/#linux-notes).
+`takt status` and the dashboard show what it lacks and the command that fixes it. On Linux it's usually Docker: install it with buildx, as in [Linux notes](/install/#linux-notes). A machine without git (Fedora and Arch cloud images have none, a new Mac has only Apple's placeholder) takes no job that ships code until git is installed; it picks it up within a minute, without a restart.
 
 ## A machine won't wake
 

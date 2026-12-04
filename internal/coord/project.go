@@ -66,11 +66,18 @@ func ShipProject(ctx context.Context, cl *Client, machines []model.Machine, j *m
 	if (rerr != nil || repoRoot == "") && cfgRoot != "" {
 		repoRoot = cfgRoot
 	}
+	// Without git here, every folder looks like it isn't a repository, and
+	// "git init there" can't work either: say what's missing.
+	gitInit, gitInitFix := "git init there", "Run git init there. "
+	if repoRoot == "" && !gitship.Installed() {
+		gitInit = "git isn't installed on this machine: " + gitship.InstallCommand() + ", then git init there"
+		gitInitFix = "Git isn't installed on this machine: install it (" + gitship.InstallCommand() + "), then run git init there. "
+	}
 	if repoRoot == "" && windows {
-		return nil, fmt.Errorf("a Windows job copies its git checkout into the VM, and %s is not in a git repository (git init there)", j.WorkDir)
+		return nil, fmt.Errorf("a Windows job copies its git checkout into the VM, and %s is not in a git repository (%s)", j.WorkDir, gitInit)
 	}
 	if repoRoot == "" {
-		runHere(ctx, j, j.WorkDir+" is not in a git repository", "Run git init there. "+container.AddImage)
+		runHere(ctx, j, j.WorkDir+" is not in a git repository", gitInitFix+container.AddImage)
 		return nil, nil
 	}
 

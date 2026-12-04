@@ -137,6 +137,9 @@ func refuseStatic(m model.Machine, j model.Job, n model.Needs, now time.Time) Re
 		return Refusal{State: "stopped since " + SinceClock(m.PausedSince, now) + "; it runs jobs once someone uses it again"}
 	case m.EphemeralJob != "":
 		return Refusal{State: "a Windows job's own VM"} // it runs that job only, never one placed there
+	case NoGitFor(m, j):
+		// Before sleep: Takt never wakes a machine for a job it would lose.
+		return Refusal{State: "needs setup: git isn't installed, and jobs get their code with it (see the note on " + m.Name + ")"}
 	case m.LidClosed:
 		return Refusal{State: LidClosedState(m, now), Busy: true}
 	case m.WontWake() && (m.Asleep() || !m.Online):
@@ -214,6 +217,14 @@ func refuseStatic(m model.Machine, j model.Job, n model.Needs, now time.Time) Re
 // it for the fleet.
 func StoppedFor(m model.Machine, j model.Job) bool {
 	return m.Paused() && !PinnedFromCoordinator(m, j)
+}
+
+// NoGitFor says whether m, a Linux or macOS machine whose worker has no
+// git, would lose j: its code is shipped to the machine as a git snapshot.
+// A --here job runs in its folder as it is, and a Windows job's VM gets its
+// code itself, so neither needs git there.
+func NoGitFor(m model.Machine, j model.Job) bool {
+	return m.NoGit() && !j.Here && j.SnapshotRef != "" && !InWindowsVM(m, j)
 }
 
 // PinnedFromCoordinator says whether j was sent to m by name (takt run

@@ -143,3 +143,34 @@ func TestAGPUDockerCantUseIsANoteNotABlock(t *testing.T) {
 		t.Fatalf("an AMD card got the NVIDIA runtime note: %+v", item)
 	}
 }
+
+// A machine without git looked ready and lost every job sent to it. It
+// needs setup instead, with its system's install command, which takes
+// effect without a restart.
+func TestAMachineWithoutGitNeedsSetup(t *testing.T) {
+	reset := func() { gitReadyMu.Lock(); gitReadyAt = time.Time{}; gitReadyMu.Unlock() }
+	defer reset()
+	t.Setenv("PATH", t.TempDir())
+	reset()
+	item, ok := gitReadiness()
+	if !ok || !item.Blocking || item.What != model.GitReadyWhat || item.Fix == "" {
+		t.Fatalf("without git: %+v %v", item, ok)
+	}
+	m := model.Machine{Online: true, Readiness: []model.ReadyItem{item}}
+	if !m.NoGit() || m.MachineState() != model.StateNeedsSetup {
+		t.Fatalf("no git, state %q", m.MachineState())
+	}
+	if f := GitMissing("linux", "ID=fedora\n").Fix; f != "sudo dnf install git" {
+		t.Fatalf("Fedora fix %q", f)
+	}
+
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "git"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	reset()
+	if item, ok := gitReadiness(); ok && runtime.GOOS != "darwin" {
+		t.Fatalf("with git: %+v", item)
+	}
+}

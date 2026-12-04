@@ -115,6 +115,7 @@ sudo systemctl enable --now docker && sudo usermod -aG docker $USER
 | Situation | What to know |
 | :--- | :--- |
 | Fedora | Fedora's Docker package is `moby-engine`. |
+| No git | Jobs reach a machine as git snapshots, so one without git (Fedora and Arch cloud images) needs setup until it has it; `takt status` shows the command. |
 | Ubuntu Server | It doesn't run systemd-oomd. Install it with `sudo apt install systemd-oomd` so jobs stop before agent sessions when memory runs short. |
 | Rootless Docker | Jobs run, but the containers a `--here` job starts don't count toward its memory. See [Run Takt safely](/safety/#containers-a---here-job-starts). |
 | No systemd | Install with `--user` and start `takt serve` and `takt worker serve` yourself. |
