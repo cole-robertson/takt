@@ -188,18 +188,18 @@ func TestAJobThatFitsOnlyStoppedMachinesSaysSo(t *testing.T) {
 	}
 	usage := map[string]sched.Usage{}
 	mac := model.Job{ID: "ios", Needs: model.Needs{Cores: 2, MemMB: 4096, Features: []string{"darwin"}}}
-	if got := explainWaitReason(mac, ms, usage, "", nil, false, now); got != "waits for build-mac to be used again" {
+	if got := explainWaitReason(mac, ms, usage, "", nil, false, now); got != "waits for build-mac to be used again (its Run jobs here is off; takt machine set build-mac --jobs on turns it on)" {
 		t.Fatalf("wait reason %q", got)
 	}
 	// Every machine stopped, no feature asked.
 	ms[0].PausedSince = now
 	plain := model.Job{ID: "any", Needs: model.Needs{Cores: 1, MemMB: 512}}
-	if got := explainWaitReason(plain, ms, usage, "", nil, false, now); got != "waits for workstation or build-mac to be used again" {
+	if got := explainWaitReason(plain, ms, usage, "", nil, false, now); got != "waits for workstation or build-mac to be used again (their Run jobs here is off; takt machine set <machine> --jobs on turns it on)" {
 		t.Fatalf("wait reason %q", got)
 	}
 	// A --here job only the coordinator's machine runs names it by its hostname.
 	here := model.Job{ID: "here", Here: true, Needs: model.Needs{Cores: 1, MemMB: 512, Features: []string{"on:workstation"}}}
-	if got := explainWaitReason(here, ms, usage, "", nil, false, now); got != "waits for workstation to be used again" {
+	if got := explainWaitReason(here, ms, usage, "", nil, false, now); got != "waits for workstation to be used again (its Run jobs here is off; takt machine set workstation --jobs on turns it on)" {
 		t.Fatalf("wait reason %q", got)
 	}
 	// With one machine free, what holds it says more; the stopped one comes last.

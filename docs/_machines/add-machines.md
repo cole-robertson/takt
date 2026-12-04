@@ -24,7 +24,7 @@ It checks that the host reaches the coordinator, installs Takt there for the who
 
 Without SSH, run the installer on the machine and approve the code it shows (see [Install Takt](/install/)), or paste the line `takt join-command` prints.
 
-To try a machine before it takes the fleet's jobs, print the line with `--not-used`, test it with `takt run --machine <name> -- <command>` from the coordinator's machine, then turn it on:
+To try a machine before it takes the fleet's jobs, print the line with `--not-used`, test it with `takt run --machine <name> -- <command>` from the coordinator's machine, then turn it on. Until then it holds its own `--here` jobs too, and their wait reason says so:
 
 ```sh
 takt machine set <name> --jobs on

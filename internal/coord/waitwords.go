@@ -103,8 +103,15 @@ func refusalWords(j model.Job, n model.Needs, machines []model.MachineStatus, us
 		for i, m := range stopped {
 			names[i] = machineLabelFor(m.Machine)
 		}
+		// Run jobs here off holds a --here job too (a machine joined
+		// --not-used, or one its person stopped): say what turns
+		// it on, so a person who sent one there isn't left guessing.
+		target, its := "<machine>", "their"
+		if len(names) == 1 {
+			target, its = names[0], "its"
+		}
 		return waitWords{
-			why:   "waits for " + joinOr(names) + " to be used again",
+			why:   "waits for " + joinOr(names) + " to be used again (" + its + " Run jobs here is off; takt machine set " + target + " --jobs on turns it on)",
 			short: "Waits for " + joinOr(names) + " to run jobs again",
 		}
 	}
