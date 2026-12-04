@@ -126,11 +126,20 @@ func planWSL(p *winPrep, s winPrepState) {
 			// The inbox WSL of an older Windows knows no --no-distribution:
 			// its features are turned on directly then, and the worker says
 			// after the restart if WSL still wants wsl --update.
-			PS: "wsl.exe --install --no-distribution; if ($LASTEXITCODE -ne 0) { $global:LASTEXITCODE = 0; Enable-WindowsOptionalFeature -Online -FeatureName Microsoft-Windows-Subsystem-Linux, VirtualMachinePlatform -All -NoRestart | Out-Null }"})
+			PS: wslReadable("wsl.exe --install --no-distribution") + "; if ($LASTEXITCODE -ne 0) { $global:LASTEXITCODE = 0; Enable-WindowsOptionalFeature -Online -FeatureName Microsoft-Windows-Subsystem-Linux, VirtualMachinePlatform -All -NoRestart | Out-Null }"})
 		p.Restart = true
 	case w.VMP == 1 && w.Known && !w.Hypervisor:
 		p.Restart = true
 	}
+}
+
+// wslReadable is PowerShell that runs a wsl.exe command line and prints
+// what it says readably. The stub that installs WSL, and the inbox WSL,
+// write UTF-16 whatever WSL_UTF8 says, which Windows PowerShell reads in
+// the console's code page: every letter followed by a NUL, shown as a
+// space. The NULs and the blank lines they leave go; its exit code stays.
+func wslReadable(cmd string) string {
+	return cmd + ` 2>&1 | ForEach-Object { "$_" -replace '\x00', '' } | Where-Object { $_.Trim() } | Write-Host`
 }
 
 // adminScript is the PowerShell the elevated step runs: each step in turn,

@@ -33,6 +33,9 @@ func TestWindowsPrepOnABareMachine(t *testing.T) {
 	if !p.Restart || len(p.Skip) != 0 {
 		t.Errorf("restart %v, left out %q", p.Restart, p.Skip)
 	}
+	if s := adminScript(p.Admin, `C:\t\result.txt`); !strings.Contains(s, `wsl.exe --install --no-distribution 2>&1 | ForEach-Object { "$_" -replace '\x00', '' }`) {
+		t.Errorf("WSL's UTF-16 output isn't made readable:\n%s", s)
+	}
 	if strings.Contains(adminScript(p.Admin, `C:\t\result.txt`), "Defender") || strings.Contains(adminScript(p.Admin, `C:\t\result.txt`), "MpPreference") {
 		t.Error("the administrator step touches Defender")
 	}
