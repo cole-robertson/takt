@@ -17,7 +17,7 @@ func TestInstallCommandForEachSystem(t *testing.T) {
 		{"linux", "ID=alpine\n", "sudo apk add git"},
 		{"linux", "ID=\"opensuse-tumbleweed\"\nID_LIKE=\"opensuse suse\"\n", "sudo zypper install git"},
 		{"darwin", "", "xcode-select --install (Apple's Command Line Tools), or brew install git"},
-		{"windows", "", "winget install --id Git.Git -e --scope user"},
+		{"windows", "", "winget install --id Git.Git -e --scope user --source winget"},
 	} {
 		if got := InstallCommandFor(c.goos, c.release); got != c.want {
 			t.Errorf("%s %q: %q, want %q", c.goos, c.release, got, c.want)

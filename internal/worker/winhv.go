@@ -131,7 +131,7 @@ const (
 	whpxEnableFix  = "Enable-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform -All (in PowerShell as administrator), then restart Windows"
 	whpxRestartFix = "restart Windows; if it still doesn't run, bcdedit /set hypervisorlaunchtype auto (as administrator), then restart again"
 	firmwareFix    = "turn virtualization (Intel VT-x or AMD-V/SVM) on in the firmware settings"
-	qemuWingetFix  = "winget install -e --id SoftwareFreedomConservancy.QEMU (it asks for administrator approval once)"
+	qemuWingetFix  = "winget install -e --id SoftwareFreedomConservancy.QEMU --source winget (it asks for administrator approval once)"
 	qemuScoopFix   = "scoop install qemu"
 	qemuSiteFix    = "install QEMU for Windows from https://qemu.weilnetz.de/w64/"
 )

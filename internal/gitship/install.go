@@ -8,6 +8,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"takt.now/takt/internal/paths"
 )
 
 // lookPath and macDeveloperDir stand in for the machine in tests.
@@ -50,6 +52,17 @@ func InstallCommand() string {
 	return InstallCommandFor(runtime.GOOS, string(release))
 }
 
+// WindowsInstallCommand installs Git for Windows from winget's own source
+// (a new Windows' Microsoft Store source often fails, and winget then
+// refuses to pick one): for the whole machine when Takt runs for it, since
+// Takt's own account must find it, else for the person alone.
+func WindowsInstallCommand(system bool) string {
+	if system {
+		return "in PowerShell as administrator: winget install --id Git.Git -e --scope machine --source winget"
+	}
+	return "winget install --id Git.Git -e --scope user --source winget"
+}
+
 // InstallCommandFor is the command that installs git on goos, given
 // /etc/os-release's text on Linux, or each family's when it can't tell.
 func InstallCommandFor(goos, release string) string {
@@ -57,7 +70,8 @@ func InstallCommandFor(goos, release string) string {
 	case "darwin":
 		return "xcode-select --install (Apple's Command Line Tools), or brew install git"
 	case "windows":
-		return "winget install --id Git.Git -e --scope user"
+		_, system := paths.SystemInstall()
+		return WindowsInstallCommand(system)
 	}
 	const (
 		arch   = "sudo pacman -Syu --needed git"

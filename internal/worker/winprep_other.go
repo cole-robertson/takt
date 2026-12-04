@@ -7,6 +7,12 @@ import (
 	"io"
 )
 
+// WindowsSetupPlan is a Windows machine's (winprep_windows.go).
+func WindowsSetupPlan(system bool) ([]string, bool) { return nil, false }
+
+// WindowsRestartPending is a Windows machine's (winprep_windows.go).
+func WindowsRestartPending() bool { return false }
+
 // PrepareWindows is a Windows machine's setup (winprep_windows.go).
 func PrepareWindows(out io.Writer) bool {
 	fmt.Fprintln(out, "takt: this sets up Windows machines only")

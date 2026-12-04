@@ -98,7 +98,10 @@ func readWHPXHost() whpxHost {
 		h.QEMUWHPX = qemuHasWHPX(h.QEMU)
 	}
 	_, err := exec.LookPath("winget")
-	h.Winget = err == nil
+	// Takt's own account (a system install's service) has no winget of
+	// its own, but the administrator who installs QEMU for it does: the
+	// fix it gives is winget's, the installer's own.
+	h.Winget = err == nil || system
 	_, err = exec.LookPath("scoop")
 	h.Scoop = err == nil || fileExists(filepath.Join(os.Getenv("USERPROFILE"), "scoop", "shims", "scoop.cmd"))
 	return h

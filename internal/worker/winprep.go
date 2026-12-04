@@ -1,7 +1,10 @@
 package worker
 
 import (
+	"fmt"
 	"strings"
+
+	"takt.now/takt/internal/gitship"
 )
 
 // A Windows machine's setup (takt setup on a Windows coordinator, or the
@@ -35,6 +38,9 @@ type winPrepStep struct {
 	Why  string   // what needs it
 	Argv []string // run as the user (User steps)
 	PS   string   // a PowerShell line, run elevated (Admin steps)
+	// Fix is the command a person runs when the step failed; IfFails is
+	// what a failure means when it is no fault (nothing to fix).
+	Fix, IfFails string
 }
 
 // winPrep is what a Windows machine's setup does: User steps as the user,
@@ -49,12 +55,40 @@ type winPrep struct {
 
 func (p winPrep) empty() bool { return len(p.User)+len(p.Admin) == 0 && !p.Restart }
 
+// windowsRebootPendingKey is the registry key (under HKLM) Windows keeps
+// while a feature it turned on waits for a restart.
+const windowsRebootPendingKey = `SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending`
+
+// WindowsRebootPendingPS is that, as PowerShell's Test-Path reads it.
+const WindowsRebootPendingPS = `Test-Path 'HKLM:\` + windowsRebootPendingKey + `'`
+
+// items are what p installs or turns on, as a plan a person reads before
+// they approve it: "QEMU (it runs Windows jobs' VMs)".
+func (p winPrep) items() []string {
+	var out []string
+	for _, st := range append(append([]winPrepStep{}, p.User...), p.Admin...) {
+		out = append(out, st.What+" ("+st.Why+")")
+	}
+	return out
+}
+
 // gitWithoutWinget is what setup says when it can't install Git for
 // Windows: winget is missing, or not yet usable (a new Windows registers
 // it for a user a few minutes after their first sign-in).
 const gitWithoutWinget = "Git for Windows (jobs get their code with it): winget isn't available here yet, so install Git for Windows from https://git-scm.com, then run takt doctor"
 
-const wingetFlags = "-e --silent --accept-package-agreements --accept-source-agreements --disable-interactivity"
+// wingetFlags install from winget's own source: on a new Windows the
+// Microsoft Store source often fails (a certificate error), and winget
+// then refuses to choose between the sources that answered.
+const wingetFlags = "-e --source winget --silent --accept-package-agreements --accept-source-agreements --disable-interactivity"
+
+// wingetReadable is PowerShell that runs a winget command line and prints
+// what it says without its progress bars and spinners, which come out as
+// mojibake in Windows PowerShell; its exit code stays.
+func wingetReadable(cmd string) string {
+	return "[Console]::OutputEncoding = [Text.Encoding]::UTF8; " + cmd +
+		` 2>&1 | ForEach-Object { "$_" } | Where-Object { $_ -notmatch '[\u2580-\u259F]' -and $_ -notmatch '^\s*[-\\|/]?\s*$' } | Write-Host`
+}
 
 // planWindowsPrep says what a Windows machine with s needs done.
 func planWindowsPrep(s winPrepState) winPrep {
@@ -62,10 +96,10 @@ func planWindowsPrep(s winPrepState) winPrep {
 	if !s.Git {
 		if s.Winget && s.System {
 			p.Admin = append(p.Admin, winPrepStep{What: "Git for Windows", Why: "jobs get their code with it",
-				PS: "winget install --id Git.Git --scope machine " + wingetFlags})
+				PS: wingetReadable("winget install --id Git.Git --scope machine " + wingetFlags), Fix: gitship.WindowsInstallCommand(true)})
 		} else if s.Winget {
 			p.User = append(p.User, winPrepStep{What: "Git for Windows, for you only", Why: "jobs get their code with it",
-				Argv: append([]string{"winget", "install", "--id", "Git.Git", "--scope", "user"}, strings.Fields(wingetFlags)...)})
+				Argv: append([]string{"winget", "install", "--id", "Git.Git", "--scope", "user"}, strings.Fields(wingetFlags)...), Fix: gitship.WindowsInstallCommand(false)})
 		} else {
 			p.Skip = append(p.Skip, gitWithoutWinget)
 		}
@@ -84,7 +118,10 @@ func planWindowsPrep(s winPrepState) winPrep {
 	}
 	for _, line := range strings.Split(s.WakeFix, "\n") {
 		if line = strings.TrimSpace(line); strings.HasPrefix(line, "powercfg") || strings.HasPrefix(line, "Enable-NetAdapterPowerManagement") {
-			p.Admin = append(p.Admin, winPrepStep{What: "wake-on-LAN settings", Why: "Takt can put this machine to sleep when idle and wake it for work", PS: line})
+			p.Admin = append(p.Admin, winPrepStep{What: "wake-on-LAN settings", Why: "Takt can put this machine to sleep when idle and wake it for work", PS: line,
+				// A machine whose adapters can't wake it (a VM, Wi-Fi only)
+				// refuses the setting even to an administrator.
+				IfFails: "no network adapter here can wake this machine, so Takt won't put it to sleep when idle"})
 		}
 	}
 	return p
@@ -109,7 +146,7 @@ func planWHPX(p *winPrep, s winPrepState) {
 			if s.System {
 				scope = " --scope machine" // for the service account: never in the administrator's own profile
 			}
-			p.Admin = append(p.Admin, winPrepStep{What: "QEMU", Why: "it runs Windows jobs' VMs", PS: "winget install --id SoftwareFreedomConservancy.QEMU " + wingetFlags + scope})
+			p.Admin = append(p.Admin, winPrepStep{What: "QEMU", Why: "it runs Windows jobs' VMs", PS: wingetReadable("winget install --id SoftwareFreedomConservancy.QEMU " + wingetFlags + scope), Fix: qemuWingetFix})
 		default:
 			p.Skip = append(p.Skip, "QEMU (it runs Windows jobs' VMs): no winget or Scoop here; "+qemuSiteFix)
 		}
@@ -131,6 +168,46 @@ func planWSL(p *winPrep, s winPrepState) {
 	case w.VMP == 1 && w.Known && !w.Hypervisor:
 		p.Restart = true
 	}
+}
+
+// prepReport says how a Windows machine's setup went: what failed, with
+// the command that fixes it; what works only after a restart; and what is
+// still missing. p is the plan it ran, failed what failed in it (by What,
+// with why), after the plan for the machine as it is now.
+func prepReport(p, after winPrep, failed map[string]string) []string {
+	var out []string
+	steps := map[string]winPrepStep{}
+	for _, st := range append(append([]winPrepStep{}, p.User...), p.Admin...) {
+		steps[st.What] = st
+		why, bad := failed[st.What]
+		switch {
+		case !bad:
+		case st.IfFails != "":
+			out = append(out, "takt: "+st.IfFails)
+		case st.Fix != "":
+			out = append(out, fmt.Sprintf("takt: %s didn't install (%s). Install it yourself: %s", st.What, why, st.Fix))
+		default:
+			out = append(out, fmt.Sprintf("takt: %s didn't install (%s)", st.What, why))
+		}
+	}
+	var later []string
+	for _, st := range append(append([]winPrepStep{}, after.User...), after.Admin...) {
+		if _, said := failed[st.What]; said || steps[st.What].IfFails != "" {
+			continue
+		}
+		if _, ran := steps[st.What]; ran && p.Restart {
+			later = append(later, st.What)
+			continue
+		}
+		out = append(out, fmt.Sprintf("takt: still missing: %s (%s)", st.What, st.Why))
+	}
+	if len(later) > 0 {
+		out = append(out, "takt: works after a restart of Windows: "+strings.Join(later, ", "))
+	}
+	for _, s := range after.Skip {
+		out = append(out, "takt: left out: "+s)
+	}
+	return out
 }
 
 // wslReadable is PowerShell that runs a wsl.exe command line and prints

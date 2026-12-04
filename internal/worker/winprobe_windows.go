@@ -12,6 +12,7 @@ import (
 
 	"golang.org/x/sys/windows/registry"
 
+	"takt.now/takt/internal/gitship"
 	"takt.now/takt/internal/model"
 	"takt.now/takt/internal/paths"
 )
@@ -34,7 +35,7 @@ func readiness(m model.Machine) []model.ReadyItem {
 	return append([]model.ReadyItem{{
 		What:     "Git for Windows",
 		Detail:   "not installed; Windows jobs are checked out with it",
-		Fix:      "winget install --id Git.Git -e --scope user",
+		Fix:      gitship.InstallCommandFor("windows", ""),
 		Blocking: true,
 	}}, vms...)
 }

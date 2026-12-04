@@ -80,3 +80,44 @@ func TestWindowsPrepForTheWholeMachine(t *testing.T) {
 		t.Errorf("admin step:\n%s", script)
 	}
 }
+
+// winget installs from its own source, quietly: a fresh Windows' broken
+// Microsoft Store source makes it refuse to choose one otherwise, and its
+// progress bars are mojibake in Windows PowerShell.
+func TestWindowsPrepWingetFromItsOwnSource(t *testing.T) {
+	p := planWindowsPrep(winPrepState{System: true, Arch: "amd64", Winget: true,
+		WHPX: whpxHost{Known: true, FirmwareVirt: true, Platform: true, Hypervisor: true}, WSL: wslHost{Exe: true, Installed: true, VMP: 1, Hypervisor: true, Known: true}})
+	script := adminScript(p.Admin, `C:\t\r.txt`)
+	if strings.Count(script, "--source winget") != 2 || !strings.Contains(script, "[Console]::OutputEncoding = [Text.Encoding]::UTF8") || !strings.Contains(script, `-notmatch '[\u2580-\u259F]'`) {
+		t.Errorf("admin step:\n%s", script)
+	}
+	for _, st := range p.Admin {
+		if !strings.Contains(st.Fix, "--source winget") {
+			t.Errorf("%s: fix %q", st.What, st.Fix)
+		}
+	}
+}
+
+// The report separates what failed, with its fix, from what works after
+// a restart; a wake setting the hardware refuses is no failure.
+func TestWindowsPrepReport(t *testing.T) {
+	bare := winPrepState{System: true, Arch: "amd64", Winget: true,
+		WHPX:    whpxHost{Known: true, FirmwareVirt: true},
+		WSL:     wslHost{Exe: true},
+		WakeFix: "powercfg /deviceenablewake \"Ethernet\""}
+	p := planWindowsPrep(bare)
+	failed := map[string]string{"Git for Windows": "exit -1978335138", "wake-on-LAN settings": "exit 1"}
+	lines := strings.Join(prepReport(p, planWindowsPrep(bare), failed), "\n")
+	for _, want := range []string{
+		"takt: Git for Windows didn't install (exit -1978335138). Install it yourself: in PowerShell as administrator: winget install --id Git.Git -e --scope machine --source winget",
+		"takt: no network adapter here can wake this machine, so Takt won't put it to sleep when idle",
+		"takt: works after a restart of Windows: the Windows Hypervisor Platform feature, QEMU, WSL 2 and the Virtual Machine Platform feature",
+	} {
+		if !strings.Contains(lines, want) {
+			t.Errorf("lacks %q:\n%s", want, lines)
+		}
+	}
+	if strings.Contains(lines, "or failed above") || strings.Count(lines, "Git for Windows") != 1 || strings.Contains(lines, "wake-on-LAN settings failed") {
+		t.Errorf("report:\n%s", lines)
+	}
+}
