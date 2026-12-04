@@ -4,6 +4,7 @@ import (
 	_ "embed"
 	"fmt"
 	"strings"
+	"time"
 )
 
 // WindowsSystemScript is the PowerShell that installs Takt for the whole
@@ -58,23 +59,80 @@ func WindowsSystemJoinLine(exe, version, person string, joinArgs []string) strin
 		psQuote(dir), psQuote(version), psQuote(person), strings.Join(q, ","))
 }
 
+// WindowsConsentWait is how long WindowsElevated waits for someone to
+// approve Windows' administrator prompt before it gives up.
+const WindowsConsentWait = 5 * time.Minute
+
 // WindowsElevated is PowerShell that runs cmd as an administrator: at
 // once when this PowerShell is one, else through one User Account Control
-// prompt, showing what it printed and failing when it failed.
-func WindowsElevated(cmd string) string {
-	full := "$code = 0; try { " + cmd + " } catch { Write-Host $_.Exception.Message; $code = 1 }; exit $code"
-	return `$takt_admin = (New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)` + "\r\n" +
-		`if ($takt_admin) { ` + cmd + ` } else {` + "\r\n" +
-		`  Write-Host 'takt: Windows asks you once to let Takt install for the whole machine (User Account Control)'` + "\r\n" +
-		`  $takt_log = Join-Path ([IO.Path]::GetTempPath()) ('takt-system-' + [Guid]::NewGuid().ToString('N') + '.log')` + "\r\n" +
-		`  $takt_full = "Start-Transcript -Path '$takt_log' | Out-Null; " + ` + psQuote(full) + ` + "; Stop-Transcript | Out-Null"` + "\r\n" +
-		`  $takt_enc = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($takt_full))` + "\r\n" +
-		`  try { $takt_p = Start-Process powershell.exe -Verb RunAs -Wait -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', $takt_enc }` + "\r\n" +
-		`  catch { throw "takt: installing for the whole machine needs an administrator once, and Windows didn't get one ($($_.Exception.Message)); run the installer with TAKT_USER=1 to install for yourself alone" }` + "\r\n" +
-		`  if (Test-Path $takt_log) { Get-Content $takt_log | Where-Object { $_ -notmatch '^\*+$|^(Windows PowerShell transcript|Start time|End time|Username|RunAs User|Configuration Name|Machine|Host Application|Process ID|PS|CLRVersion|BuildVersion|WSManStackVersion|SerializationVersion|Transcript started)' } | Write-Host; Remove-Item -Force $takt_log }` + "\r\n" +
-		`  if ($takt_p.ExitCode -ne 0) { throw "takt: the administrator step failed (exit $($takt_p.ExitCode))" }` + "\r\n" +
-		`}` + "\r\n"
+// prompt, showing what it printed and failing when it failed. what says
+// what the administrator is for ("install Takt for the whole machine");
+// retry says how to try again.
+//
+// Windows shows a prompt asked for from a window that isn't in front as a
+// flashing shield on the taskbar, so it says so while it waits, and gives
+// up after WindowsConsentWait. Asking blocks until someone answers, so the
+// request runs on a thread of its own, and the elevated PowerShell first
+// claims a ticket file this one made: once this one gives up and takes the
+// ticket back, a prompt approved later runs nothing, so a timeout never
+// leaves the machine half set up. The elevated window isn't hidden.
+func WindowsElevated(cmd, what, retry string) string {
+	return windowsElevated(cmd, what, retry, int(WindowsConsentWait/time.Second))
 }
+
+func windowsElevated(cmd, what, retry string, waitSecs int) string {
+	full := "$code = 0; try { " + cmd + " } catch { Write-Host $_.Exception.Message; $code = 1 }; Stop-Transcript | Out-Null; exit $code"
+	within := fmt.Sprintf("%d minutes", waitSecs/60)
+	if waitSecs < 120 {
+		within = fmt.Sprintf("%d seconds", waitSecs)
+	}
+	nothing := "Nothing was changed on this machine. " + retry
+	s := strings.NewReplacer(
+		"@CMD@", cmd,
+		"@FULL@", psQuote(full),
+		"@ASK@", psQuote("takt: Windows asks once for an administrator, to "+what+" (User Account Control)."),
+		"@WAIT@", fmt.Sprint(waitSecs),
+		"@TIMEOUT@", psQuote("takt: nobody approved the administrator prompt within "+within+", so Takt stopped waiting. "+nothing+" If the prompt is still open, answering it now changes nothing."),
+		"@NOTHING@", psQuote(nothing),
+		"@RETRY@", psQuote(retry),
+	).Replace(windowsElevatedPS)
+	return strings.ReplaceAll(s, "\n", "\r\n")
+}
+
+// windowsElevatedPS is WindowsElevated's PowerShell, its @NAMES@ filled in.
+const windowsElevatedPS = `$takt_admin = (New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+if ($takt_admin) { @CMD@ } else {
+  Write-Host @ASK@
+  Write-Host 'takt: Approve the administrator prompt (it may be behind this window: look for a flashing shield on the taskbar).'
+  $takt_q = { "'" + ($args[0] -replace "'", "''") + "'" }
+  $takt_id = [Guid]::NewGuid().ToString('N')
+  $takt_log = Join-Path ([IO.Path]::GetTempPath()) ('takt-system-' + $takt_id + '.log')
+  $takt_go = Join-Path ([IO.Path]::GetTempPath()) ('takt-system-' + $takt_id + '.ticket')
+  [IO.File]::WriteAllText($takt_go, '')
+  $takt_full = "try { [IO.File]::Move($(& $takt_q $takt_go), $(& $takt_q ($takt_go + '.taken'))) } catch { exit 3 }; Remove-Item -Force -LiteralPath $(& $takt_q ($takt_go + '.taken')); Start-Transcript -Path $(& $takt_q $takt_log) | Out-Null; " + @FULL@
+  $takt_enc = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($takt_full))
+  $takt_rs = [PowerShell]::Create()
+  [void]$takt_rs.AddScript('param($a) Start-Process powershell.exe -Verb RunAs -PassThru -ErrorAction Stop -ArgumentList $a').AddArgument(@('-NoProfile', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', $takt_enc))
+  $takt_h = $takt_rs.BeginInvoke()
+  $takt_deadline = (Get-Date).AddSeconds(@WAIT@)
+  while (-not $takt_h.IsCompleted -and (Get-Date) -lt $takt_deadline) { Start-Sleep -Milliseconds 250 }
+  if (-not $takt_h.IsCompleted) {
+    $takt_back = $false
+    try { [IO.File]::Move($takt_go, $takt_go + '.expired'); Remove-Item -Force -LiteralPath ($takt_go + '.expired'); $takt_back = $true } catch { }
+    if ($takt_back) { throw @TIMEOUT@ }
+    while (-not $takt_h.IsCompleted) { Start-Sleep -Milliseconds 250 }
+  }
+  $takt_p = $null
+  try { $takt_p = @($takt_rs.EndInvoke($takt_h))[0] } catch { $takt_err = $_.Exception; if ($takt_err.InnerException) { $takt_err = $takt_err.InnerException } }
+  if (-not $takt_p) {
+    Remove-Item -Force -LiteralPath $takt_go -ErrorAction SilentlyContinue
+    throw ("takt: Windows didn't get an administrator (" + $takt_err.Message + "). " + @NOTHING@)
+  }
+  $takt_p.WaitForExit()
+  if (Test-Path $takt_log) { Get-Content $takt_log | Where-Object { $_ -notmatch '^\*+$|^(Windows PowerShell transcript|Start time|End time|Username|RunAs User|Configuration Name|Machine|Host Application|Process ID|PS|CLRVersion|BuildVersion|WSManStackVersion|SerializationVersion|Transcript started|Transcript ended)' } | Write-Host; Remove-Item -Force $takt_log }
+  if ($takt_p.ExitCode -ne 0) { throw ("takt: the administrator step failed (exit " + $takt_p.ExitCode + "). " + @RETRY@) }
+}
+`
 
 // WindowsSystemUninstallLine removes a system install, and the files
 // alsoRemove names (the agent skills takt setup installed).

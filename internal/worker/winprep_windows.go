@@ -13,6 +13,7 @@ import (
 
 	"golang.org/x/sys/windows"
 
+	"takt.now/takt/internal/install"
 	"takt.now/takt/internal/paths"
 	"takt.now/takt/internal/power"
 )
@@ -101,12 +102,16 @@ func runAdminSteps(out io.Writer, steps []winPrepStep) {
 	if windows.GetCurrentProcessToken().IsElevated() {
 		cmd = exec.Command("powershell.exe", args...)
 	} else {
-		quoted := make([]string, len(args))
-		for i, a := range args {
-			quoted[i] = "'" + strings.ReplaceAll(a, "'", "''") + "'"
+		// One prompt, brought up from this console and given up on after
+		// a few minutes (install.WindowsElevated); the script it runs is
+		// the one above.
+		elevate := filepath.Join(dir, "elevate.ps1")
+		run := "& '" + strings.ReplaceAll(script, "'", "''") + "'"
+		if err := os.WriteFile(elevate, []byte(install.WindowsElevated(run, "turn on what this machine's jobs and VMs need", "Run takt worker prepare-windows to try again.")), 0o600); err != nil {
+			fmt.Fprintln(out, "takt:", err)
+			return
 		}
-		cmd = exec.Command("powershell.exe", "-NoProfile", "-Command",
-			"Start-Process powershell.exe -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList "+strings.Join(quoted, ","))
+		cmd = exec.Command("powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", elevate)
 	}
 	cmd.Stdout, cmd.Stderr = out, out
 	runErr := cmd.Run()

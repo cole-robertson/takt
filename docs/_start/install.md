@@ -83,7 +83,7 @@ A package installs the program only. Then `takt setup` starts a fleet on this ma
 
 ## What the installer asks
 
-1. **For the whole machine?** On Linux and Windows, Takt runs as a service that starts at boot with nobody logged in, so it asks for an administrator once. Answer no, or pass `--user`, to install it for you alone. On a Mac it installs for you, since macOS VMs run only from a login.
+1. **For the whole machine?** On Linux and Windows, Takt runs as a service that starts at boot with nobody logged in, so it asks for an administrator once. On Windows that's a User Account Control prompt, which may open behind the window as a flashing shield on the taskbar; if nobody approves it within 5 minutes, the installer stops, changes nothing, and says how to try again. Answer no, or pass `--user`, to install it for you alone. On a Mac it installs for you, since macOS VMs run only from a login.
 2. **Join or start?** It looks for a fleet on your network and your tailnet. It offers to join one, to start a new fleet here, or to take a join code.
 3. **Approval.** Joining shows a short code, like `K7P-4QX`. Approve it on the coordinator's dashboard, or there with `takt approve K7P-4QX`, after checking it's the code this machine shows. Requests expire after 15 minutes.
 4. **This machine.** Its name, whether it runs the fleet's jobs, auto-sleep, and Interactive mode (on by default for laptops).

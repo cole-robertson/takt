@@ -26,7 +26,7 @@ import (
 
 // ErrNotJoined is what every call says on a machine that is neither the
 // coordinator nor joined to one.
-var ErrNotJoined = errors.New("this machine isn't part of a Takt fleet; run the join command from the coordinator (takt join-command)")
+var ErrNotJoined = errors.New("this machine isn't part of a Takt fleet yet. If you were setting Takt up here, setup didn't finish: run the installer again. To join a fleet, run takt join-command on its coordinator and run the line it prints here")
 
 // ClientPath is where the coordinator serves its client API on the port
 // workers dial in on, behind a joined machine's token.

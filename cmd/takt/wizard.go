@@ -2,8 +2,10 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/tls"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -56,15 +58,16 @@ import (
 const wizardContinue = 10
 
 type wizard struct {
-	in      *bufio.Reader
-	out     io.Writer
-	yes     bool
-	name    string
-	fleet   string // join the found fleet by this name or address
-	script  string // Windows: where to write the PowerShell the installer runs
-	system  bool   // Takt runs for the whole machine (sysinstall)
-	person  string // who runs the installer (Unix: under sudo or pkexec, sysinstall.InvokingUser)
-	answers struct {
+	in       *bufio.Reader
+	out      io.Writer
+	yes      bool
+	name     string
+	fleet    string // join the found fleet by this name or address
+	script   string // Windows: where to write the PowerShell the installer runs
+	scripted bool   // something was written there: it runs after this wizard ends
+	system   bool   // Takt runs for the whole machine (sysinstall)
+	person   string // who runs the installer (Unix: under sudo or pkexec, sysinstall.InvokingUser)
+	answers  struct {
 		jobs, autoSleep, interactive, agents string // "on", "off" or "" to ask
 	}
 	teach  bool   // teach this machine's coding agents (skill + MCP)
@@ -577,7 +580,7 @@ func (w *wizard) joinByApproval(o offer) {
 			urls := append([]string{"https://" + o.addr}, a.URLs...)
 			w.join(link.WorkerConfig{URL: urls[0], URLs: urls, Token: a.Token, Pin: o.pin, Name: name}, o.name)
 			w.proveIt(coord.NewClient(""), name)
-			w.summary(name, o.name, jobs, autoSleep, interactive)
+			w.closing(func() { w.summary(name, o.name, jobs, autoSleep, interactive) })
 			return
 		case "denied":
 			fatal(fmt.Errorf("%s denied this machine", o.name))
@@ -599,9 +602,10 @@ func (w *wizard) joinWithCode(code string) {
 	w.teach = w.yesNo("Teach your coding agents to use Takt? (skill + MCP)", true, w.answers.agents)
 	w.join(cfg, "the coordinator")
 	w.proveIt(coord.NewClient(""), cfg.Name)
-	w.say("\ntakt: %s is in the fleet; coding agents: %s. Its settings are on the coordinator: takt machine set %s ... there, or the dashboard's ⋯ menu.", cfg.Name, w.agents, cfg.Name)
-	w.sayNext(false)
-	w.windowsWorkerTask()
+	w.closing(func() {
+		w.say("\ntakt: %s is in the fleet; coding agents: %s. Its settings are on the coordinator: takt machine set %s ... there, or the dashboard's ⋯ menu.", cfg.Name, w.agents, cfg.Name)
+		w.sayNext(false)
+	})
 }
 
 // join makes this machine a worker of cfg's coordinator.
@@ -676,6 +680,11 @@ func (w *wizard) finishNewFleet(stateDir string) {
 		time.Sleep(time.Second)
 	}
 	cancel()
+	if runtime.GOOS == "windows" && !coordinatorRuns(stateDir) {
+		// The installer's PowerShell step before this one didn't start it:
+		// its administrator prompt was declined or timed out, or it failed.
+		fatal(windowsSetupUnfinished)
+	}
 	name := cleanName(worker.DefaultMachineName())
 	if w.name != "" {
 		name = cleanName(w.name)
@@ -706,7 +715,7 @@ func (w *wizard) finishNewFleet(stateDir string) {
 	}
 	ensureCommandLineTools(w.out, hasTTY())
 	w.proveIt(client, name)
-	w.summary(name, "", jobs, false, interactive)
+	w.closing(func() { w.summary(name, "", jobs, false, interactive) })
 }
 
 // systemAccountArg names the services' account for Install-TaktSystem when
@@ -744,8 +753,46 @@ func (w *wizard) writeSystemScript(cmd string) {
 		fatal(err)
 	}
 	defer f.Close()
-	_, _ = f.WriteString(install.WindowsElevated(cmd))
+	_, _ = f.WriteString(install.WindowsElevated(cmd, "install Takt for the whole machine", windowsRetry))
+	w.scripted = true
 }
+
+// closing says the wizard's closing words: at once, or, when the
+// installer still has PowerShell of this wizard's to run (a Windows task
+// or the administrator step), at the end of it, so they come only once
+// that has worked. The script stops at the first step that fails.
+func (w *wizard) closing(say func()) {
+	if !w.scripted {
+		say()
+		return
+	}
+	out := w.out
+	var buf bytes.Buffer
+	w.out = &buf
+	say()
+	w.out = out
+	f, err := os.OpenFile(w.script, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		fatal(err)
+	}
+	defer f.Close()
+	_, _ = f.WriteString(closingScript(buf.String()))
+}
+
+// closingScript is PowerShell that prints text. It carries the text as
+// base64 of its UTF-8, since Windows PowerShell reads a script file
+// without a byte order mark in the system's code page.
+func closingScript(text string) string {
+	return "Write-Host ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" +
+		base64.StdEncoding.EncodeToString([]byte(strings.TrimRight(text, "\n"))) + "')))\r\n"
+}
+
+// windowsRetry is how to try a Windows setup again that didn't finish.
+const windowsRetry = "To try again, run the installer again: irm https://takt.now/install.ps1 | iex (or the join line you were given). To install Takt for you alone, with no administrator, run $env:TAKT_USER = '1' first."
+
+// windowsSetupUnfinished is what the wizard's second step says when the
+// administrator step it waited for didn't install anything.
+var windowsSetupUnfinished = errors.New("setup didn't finish: no Takt coordinator runs on this machine yet. " + windowsRetry)
 
 // windowsWorkerTask has the installer register this machine's worker task.
 func (w *wizard) windowsWorkerTask() {
@@ -777,7 +824,10 @@ func (w *wizard) writeScript(taskLine, superviseArgs, checkCmd string) {
 	} else {
 		check = "$up = [bool](Get-CimInstance Win32_Process -Filter \"Name='takt-worker.exe'\" | Where-Object { $_.CommandLine -match 'supervise$' })"
 	}
-	s := taskLine + "\r\nStart-Sleep -Seconds 5\r\n" + check + "\r\n" +
+	// A task that doesn't register stops the script, and the installer
+	// with it, before anything says Takt is set up.
+	s := "try { & { $PSDefaultParameterValues = @{ '*:ErrorAction' = 'Stop' }; $ErrorActionPreference = 'Stop'; " + taskLine + " } } catch { throw ('takt: registering the Scheduled Task failed: ' + $_.Exception.Message + '. Takt isn''t set up yet; run takt install-wizard to try again') }" +
+		"\r\nStart-Sleep -Seconds 5\r\n" + check + "\r\n" +
 		"if (-not $up) { Start-Process -WindowStyle Hidden -FilePath " + q(filepath.Join(dir, "takt-worker.exe")) + " -ArgumentList " + strings.Join(args, ",") + " }\r\n"
 	f, err := os.OpenFile(w.script, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
@@ -785,6 +835,7 @@ func (w *wizard) writeScript(taskLine, superviseArgs, checkCmd string) {
 	}
 	defer f.Close()
 	_, _ = f.WriteString(s)
+	w.scripted = true
 }
 
 func onOff(b bool) string {

@@ -45,3 +45,37 @@ func TestWindowsSystemScript(t *testing.T) {
 		t.Errorf("the password is used in more places than expected: %d", strings.Count(s, "$plain"))
 	}
 }
+
+// The elevated step brings its prompt up where it can be seen, says where
+// to look while it waits, gives up after a while, and then runs nothing,
+// even when someone approves the prompt later.
+func TestWindowsElevated(t *testing.T) {
+	s := WindowsElevated("Install-TaktSystem -Coordinator", "install Takt for the whole machine", "Run the installer again.")
+	for _, want := range []string{
+		"if ($takt_admin) { Install-TaktSystem -Coordinator } else {",
+		"Approve the administrator prompt (it may be behind this window",
+		"Start-Process powershell.exe -Verb RunAs -PassThru",
+		"$takt_rs.BeginInvoke()",
+		"(Get-Date).AddSeconds(300)",
+		"nobody approved the administrator prompt within 5 minutes",
+		"Nothing was changed on this machine. Run the installer again.",
+		"catch { exit 3 }", // the elevated side runs nothing without the ticket
+		"'.expired'",       // this side takes it back when it gives up
+		"try { Install-TaktSystem -Coordinator } catch",
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("the elevated step lacks %q:\n%s", want, s)
+		}
+	}
+	for _, bad := range []string{"Hidden", "-Wait", "@CMD@", "@FULL@", "\u2014"} {
+		if strings.Contains(s, bad) {
+			t.Errorf("the elevated step has %q", bad)
+		}
+	}
+	if strings.Contains(strings.ReplaceAll(s, "\r\n", ""), "\n") {
+		t.Error("the elevated step has a bare line feed")
+	}
+	if short := windowsElevated("x", "y", "z", 20); !strings.Contains(short, "within 20 seconds") {
+		t.Errorf("a short wait says it in seconds:\n%s", short)
+	}
+}
