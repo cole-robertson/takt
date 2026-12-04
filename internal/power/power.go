@@ -1,7 +1,8 @@
 // Package power tells whether a machine can be put to sleep and woken over
-// the network, and sends the packet that wakes it. Takt only reads these
-// settings, never changes them: when something is off, it says what's off and
-// the exact command that turns it on.
+// the network, and sends the packet that wakes it. A whole-machine install
+// turns these settings on where it can (sysinstall's power setup); the
+// worker only reads them, and when something is still off says what's off
+// and what turns it on.
 package power
 
 import (
@@ -38,7 +39,19 @@ type Info struct {
 	// cloud VM that no magic packet wakes, so Takt neither sleeps it nor
 	// offers Wake-on-LAN fixes for it.
 	Virtual string `json:"virtual,omitempty"`
+
+	// Unfixable is why no setting can make it sleep and wake, in a few
+	// words ("no built-in Ethernet"): the dashboard then shows no Auto-sleep
+	// at all, only this.
+	Unfixable string `json:"unfixable,omitempty"`
 }
+
+// The short reasons nothing can make a machine sleep and wake.
+const (
+	NoBuiltInEthernet = "no built-in Ethernet"
+	NoWiredEthernet   = "no wired Ethernet"
+	CardCantWake      = "its Ethernet card can't wake it"
+)
 
 // CloudVMReason is why Takt won't sleep a virtual machine.
 const CloudVMReason = "a cloud VM can't be woken by Wake-on-LAN"
@@ -216,8 +229,9 @@ func MacPortName(out, device string) string {
 // -g` (pm) and the default route's interface. A Mac wakes only through its
 // built-in Ethernet; one that has none (most laptops) can't be woken at all,
 // so it gets the reason and no fix: no model list needed, the Mac lists its
-// own ports.
-func MacWakeProblems(ports, pm, iface string) (reasons, fixes []string) {
+// own ports. A laptop listens on the charger only (pmset -c), so it doesn't
+// drain its battery.
+func MacWakeProblems(ports, pm, iface string, laptop bool) (reasons, fixes []string) {
 	builtIn := MacBuiltInEthernet(ports)
 	if builtIn == "" {
 		return []string{"this Mac has no built-in Ethernet port, and a Mac wakes over the network only through one, never over Wi-Fi or a USB adapter"}, nil
@@ -231,9 +245,41 @@ func MacWakeProblems(ports, pm, iface string) (reasons, fixes []string) {
 	}
 	if !PmsetWomp(pm) {
 		reasons = append(reasons, `"Wake for network access" is off`)
-		fixes = append(fixes, "sudo pmset -a womp 1")
+		fixes = append(fixes, "sudo pmset "+PmsetWompScope(laptop)+" womp 1")
 	}
 	return reasons, fixes
+}
+
+// PmsetWompScope is the pmset flag "Wake for network access" is set with:
+// the charger only on a laptop (-c), so it doesn't drain the battery
+// listening, every power source on a desktop (-a).
+func PmsetWompScope(laptop bool) string {
+	if laptop {
+		return "-c"
+	}
+	return "-a"
+}
+
+// MacHasBattery reads `pmset -g batt`: whether this Mac has a battery, a
+// laptop.
+func MacHasBattery(batt string) bool { return strings.Contains(batt, "InternalBattery") }
+
+// PmsetCustomWomp reads `pmset -g custom`: womp under each power source
+// ("AC Power", "Battery Power"), "0" or "1".
+func PmsetCustomWomp(out string) map[string]string {
+	got := map[string]string{}
+	source := ""
+	for _, line := range strings.Split(out, "\n") {
+		t := strings.TrimSpace(line)
+		if strings.HasSuffix(t, ":") && !strings.HasPrefix(line, " ") {
+			source = strings.TrimSuffix(t, ":")
+			continue
+		}
+		if f := strings.Fields(t); len(f) == 2 && f[0] == "womp" && source != "" {
+			got[source] = f[1]
+		}
+	}
+	return got
 }
 
 // MacBuiltInEthernet finds the built-in Ethernet port's device, if any.
@@ -290,18 +336,26 @@ func isBuiltInEthernet(port string) bool {
 	return strings.HasPrefix(p, "ethernet") && !strings.Contains(p, "usb") && !strings.Contains(p, "thunderbolt") && !strings.Contains(p, "adapter")
 }
 
-// PolkitSuspendRule lets user suspend the machine without a password, as a
-// background service must.
-func PolkitSuspendRule(user string) string {
-	return fmt.Sprintf(`sudo tee /etc/polkit-1/rules.d/50-takt-suspend.rules >/dev/null <<'EOF'
-polkit.addRule(function(action, subject) {
+// SuspendRulePath is where the polkit rule that lets Takt's worker suspend
+// the machine lives.
+const SuspendRulePath = "/etc/polkit-1/rules.d/50-takt-suspend.rules"
+
+// SuspendRule is that rule's body: user may suspend the machine without a
+// password, as a background service must.
+func SuspendRule(user string) string {
+	return fmt.Sprintf(`polkit.addRule(function(action, subject) {
   if ((action.id == "org.freedesktop.login1.suspend" ||
        action.id == "org.freedesktop.login1.suspend-multiple-sessions") &&
       subject.user == %q) {
     return polkit.Result.YES;
   }
 });
-EOF`, user)
+`, user)
+}
+
+// PolkitSuspendRule is the command that writes SuspendRule for user.
+func PolkitSuspendRule(user string) string {
+	return "sudo tee " + SuspendRulePath + " >/dev/null <<'EOF'\n" + SuspendRule(user) + "EOF"
 }
 
 // broadcastOf returns the IPv4 broadcast address of iface's LAN.

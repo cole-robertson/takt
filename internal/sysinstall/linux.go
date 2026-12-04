@@ -164,6 +164,16 @@ func Install(o Options) (paths.System, Result, error) {
 	if err := writePolkit(sys); err != nil {
 		res.Notes = append(res.Notes, err.Error())
 	}
+	// So Takt can sleep it when idle and wake it for work, once someone
+	// turns auto-sleep on: never the coordinator's machine, which never
+	// sleeps (power_linux.go).
+	if !coordinator {
+		changed, notes := applyPower(sys)
+		if len(changed) > 0 {
+			o.printf("set up so Takt can put this machine to sleep and wake it (auto-sleep stays off until you turn it on): %s", strings.Join(changed, ", "))
+		}
+		res.Notes = append(res.Notes, notes...)
+	}
 
 	// The group reaches the people's sessions only from their next login:
 	// until then ACLs and the polkit rule name them, so they use Takt now.
@@ -405,6 +415,7 @@ func Uninstall(keepAccount bool, out func(string)) error {
 		}
 	}
 	_ = systemctl("daemon-reload")
+	revertPower(sys, out) // before its record in the state goes
 	removeTree := func(p string) {
 		if p == "" || !exists(p) {
 			return

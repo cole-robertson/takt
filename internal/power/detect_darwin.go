@@ -13,6 +13,11 @@ import (
 // a magic packet wakes it through.
 func Detect() *Info {
 	info := &Info{CanSuspend: true} // pmset sleepnow needs no password
+	if virt := Virtual(); virt != "" {
+		info.Virtual = virt
+		info.Reason = CloudVMReason
+		return info
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	out, _ := exec.CommandContext(ctx, "route", "-n", "get", "default").Output()
@@ -32,7 +37,11 @@ func Detect() *Info {
 	if hw := MacHardwareAddress(string(ports), info.Iface); PlausibleMAC(hw) {
 		info.MAC = hw
 	}
-	reasons, fixes := MacWakeProblems(string(ports), string(pm), info.Iface)
+	batt, _ := exec.CommandContext(ctx, "pmset", "-g", "batt").Output()
+	reasons, fixes := MacWakeProblems(string(ports), string(pm), info.Iface, MacHasBattery(string(batt)))
+	if MacBuiltInEthernet(string(ports)) == "" {
+		info.Unfixable = NoBuiltInEthernet
+	}
 	if len(reasons) == 0 && info.MAC != "" {
 		info.Wakeable = true
 		return info

@@ -46,6 +46,10 @@ type setupPlan struct {
 	// opens its port in; "" for none.
 	firewall string
 	git      string // a Windows machine without Git for Windows: "winget" installs it, "manual" can't
+	// power is what setup changes so Takt can sleep and wake a worker here
+	// (sysinstall.PowerPlan); "" for nothing. Never on the coordinator's
+	// machine, which never sleeps.
+	power string
 }
 
 // lines are the plan's items, one thing each, in the words a person
@@ -88,6 +92,13 @@ func (p setupPlan) lines() []string {
 		line := fmt.Sprintf("TCP port %d opened in %s, so your other machines reach the coordinator", sysinstall.CoordinatorPort, p.firewall)
 		if p.role != roleNew {
 			line = fmt.Sprintf("TCP port %d opened in %s if this machine starts a fleet, so your other machines reach its coordinator", sysinstall.CoordinatorPort, p.firewall)
+		}
+		out = append(out, line)
+	}
+	if p.system && p.power != "" && p.role != roleNew {
+		line := p.power
+		if p.role == roleUnknown {
+			line += ", if this machine joins a fleet"
 		}
 		out = append(out, line)
 	}
@@ -461,9 +472,12 @@ func (w *wizard) plan(system bool, role string) setupPlan {
 			person = u.Username
 		}
 	}
-	firewall := ""
+	firewall, pw := "", ""
 	if system && runtime.GOOS == "linux" {
 		firewall = sysinstall.ActiveFirewall() // Linux's install opens the coordinator's port in it
+	}
+	if system {
+		pw = sysinstall.PowerPlan()
 	}
 	return setupPlan{
 		goos:     runtime.GOOS,
@@ -474,6 +488,7 @@ func (w *wizard) plan(system bool, role string) setupPlan {
 		clt:      !commandLineToolsPresent(),
 		firewall: firewall,
 		git:      windowsGitPlan(),
+		power:    pw,
 	}
 }
 

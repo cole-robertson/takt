@@ -68,6 +68,14 @@ func TestSetupPlanOtherMachines(t *testing.T) {
 			[]string{"Git for Windows, which jobs need (winget install --id Git.Git -e)"}, []string{"git-scm.com"}},
 		{setupPlan{goos: "windows", system: true, role: roleJoin, git: "manual"}, false,
 			[]string{"winget isn't available yet: install Git for Windows from https://git-scm.com, then run takt doctor"}, []string{"winget install"}},
+		// The power setup is said before the password, for a worker only:
+		// the coordinator's machine never sleeps.
+		{setupPlan{goos: "linux", system: true, role: roleJoin, power: "let this machine be woken over the network and put to sleep when idle"}, false,
+			[]string{"· let this machine be woken over the network and put to sleep when idle\n"}, nil},
+		{setupPlan{goos: "linux", system: true, power: "let this machine be woken over the network and put to sleep when idle"}, false,
+			[]string{"put to sleep when idle, if this machine joins a fleet"}, nil},
+		{setupPlan{goos: "linux", system: true, role: roleNew, power: "let this machine be woken over the network and put to sleep when idle"}, false,
+			nil, []string{"woken over the network"}},
 	}
 	for i, c := range cases {
 		say, out := collect()

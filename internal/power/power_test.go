@@ -213,16 +213,42 @@ func TestACloudVMSaysWakeOnLANCantWakeIt(t *testing.T) {
 // on a USB adapter or Wi-Fi) can't be woken, and gets no fix to chase.
 func TestMacWakeProblemsFromTheMacsOwnPorts(t *testing.T) {
 	air := "Hardware Port: Wi-Fi\nDevice: en0\nEthernet Address: 1a:2b:3c:4d:5e:6f\n\nHardware Port: USB 10/100/1G/2.5G LAN\nDevice: en7\nEthernet Address: 2a:2b:3c:4d:5e:6f\n"
-	reasons, fixes := MacWakeProblems(air, " womp 1\n", "en7")
+	reasons, fixes := MacWakeProblems(air, " womp 1\n", "en7", true)
 	if len(fixes) != 0 || len(reasons) != 1 || !strings.Contains(reasons[0], "no built-in Ethernet port") {
 		t.Errorf("no built-in Ethernet: reasons %q, fixes %q", reasons, fixes)
 	}
 	mini := "Hardware Port: Ethernet\nDevice: en0\nEthernet Address: 3a:2b:3c:4d:5e:6f\n\nHardware Port: Wi-Fi\nDevice: en1\nEthernet Address: 4a:2b:3c:4d:5e:6f\n"
-	reasons, fixes = MacWakeProblems(mini, " womp 0\n", "en1")
+	reasons, fixes = MacWakeProblems(mini, " womp 0\n", "en1", false)
 	if len(fixes) != 2 || !strings.Contains(fixes[0], "built-in Ethernet port (en0)") || fixes[1] != "sudo pmset -a womp 1" {
 		t.Errorf("on Wi-Fi with Ethernet built in: reasons %q, fixes %q", reasons, fixes)
 	}
-	if reasons, fixes = MacWakeProblems(mini, " womp 1\n", "en0"); len(reasons)+len(fixes) != 0 {
+	if reasons, fixes = MacWakeProblems(mini, " womp 1\n", "en0", false); len(reasons)+len(fixes) != 0 {
 		t.Errorf("on its built-in Ethernet with womp on: reasons %q, fixes %q", reasons, fixes)
+	}
+}
+
+// A MacBook listens for magic packets on the charger only; a desktop on
+// every power source.
+func TestMacLaptopWakesOnTheChargerOnly(t *testing.T) {
+	book := "Hardware Port: Ethernet\nDevice: en0\nEthernet Address: 3a:2b:3c:4d:5e:6f\n"
+	if _, fixes := MacWakeProblems(book, " womp 0\n", "en0", true); len(fixes) != 1 || fixes[0] != "sudo pmset -c womp 1" {
+		t.Errorf("laptop: %q", fixes)
+	}
+	if !MacHasBattery("Now drawing from 'AC Power'\n -InternalBattery-0 (id=1234)\t100%; charged;") || MacHasBattery("Now drawing from 'AC Power'\n") {
+		t.Error("MacHasBattery")
+	}
+	custom := "Battery Power:\n Sleep On Power Button 1\n womp                 0\n sleep                1\nAC Power:\n womp                 1\n sleep                0\n"
+	got := PmsetCustomWomp(custom)
+	if got["AC Power"] != "1" || got["Battery Power"] != "0" {
+		t.Errorf("PmsetCustomWomp: %v", got)
+	}
+}
+
+// The rule a whole-machine install writes is the one the per-user fix tells
+// a person to write.
+func TestSuspendRuleIsTheFix(t *testing.T) {
+	fix := PolkitSuspendRule("takt")
+	if !strings.Contains(fix, SuspendRule("takt")) || !strings.HasPrefix(fix, "sudo tee "+SuspendRulePath) || !strings.HasSuffix(fix, "\nEOF") {
+		t.Fatalf("%q", fix)
 	}
 }

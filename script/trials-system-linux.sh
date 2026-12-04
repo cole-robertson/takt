@@ -132,6 +132,9 @@ expect operator-acl-builds 'user:ann:rwx'
 expect operator-acl-config 'user:ann:r--'
 vm operator-restarts 'systemctl restart takt-worker.service && systemctl is-active takt-worker.service'
 vm services-active 'systemctl is-active takt.service takt-worker.service'
+# The coordinator's machine never sleeps: no suspend rule here.
+vm coordinator-no-suspend-rule 'sudo test -e /etc/polkit-1/rules.d/50-takt-suspend.rules && echo has-suspend-rule || echo no-suspend-rule'
+expect coordinator-no-suspend-rule-none no-suspend-rule
 vm worker-account 'ps -o user= -p "$(systemctl show -p MainPID --value takt-worker.service)"'
 expect worker-runs-as-takt takt
 vm user-units-gone 'systemctl --user list-unit-files "takt*.service" --no-legend | wc -l'
@@ -287,6 +290,14 @@ if [ -n "$line" ]; then
   BYSTANDER=$(printf '%s\n' "$OUT" | tail -1)
   vm joined-setup "$P takt setup"
   expect joined-says-worker-of "this machine is a worker of https://10.0.2.2:7743"
+  # A worker: the plan says, and setup writes, the rule that lets Takt's
+  # worker suspend it (this VM has no card to wake it by: no Wake-on-LAN,
+  # and no failure either).
+  expect joined-plans-suspend-rule "a rule that lets Takt put this machine to sleep"
+  vm joined-suspend-rule 'sudo cat /etc/polkit-1/rules.d/50-takt-suspend.rules'
+  expect joined-suspend-rule-for-takt 'subject.user == "takt"'
+  vm joined-repair-idempotent 'sudo takt system repair; sudo cat /var/lib/takt/state/power.json 2>/dev/null || echo no-power-record'
+  expect joined-no-wol-record-in-a-vm no-power-record
   case $OUT in *"job(s) run in"*) rec joined-no-stale-wait FAIL 0 "the move waited for a runner that had ended" ;; *) rec joined-no-stale-wait ok 0 "" ;; esac
   vm joined-bystander "kill -0 $BYSTANDER && echo bystander-alive; kill $BYSTANDER"
   expect joined-bystander-untouched "bystander-alive"
@@ -297,6 +308,9 @@ if [ -n "$line" ]; then
   expect joined-serve-says-why "belongs to the fleet of https://10.0.2.2:7743"
   expect joined-serve-exit "exit=78"
   vm joined-uninstall "$P takt uninstall --remove-account"
+  expect joined-uninstall-says-rule "removed /etc/polkit-1/rules.d/50-takt-suspend.rules"
+  vm joined-suspend-rule-gone 'sudo test -e /etc/polkit-1/rules.d/50-takt-suspend.rules && echo suspend-rule-left || echo suspend-rule-gone'
+  expect joined-suspend-rule-removed suspend-rule-gone
 else
   rec joined-per-user FAIL 0 "the other fleet printed no join line"
 fi
