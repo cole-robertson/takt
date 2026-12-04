@@ -3156,7 +3156,7 @@ function render(st) {
     const sessHTML = m.online ? sessionRows(m) : '';
     setHTML(laneEl.querySelector('.jobrows'), rows.length || sessHTML
       ? rows.map(renderJobRow).join('') + sessHTML
-      : (m.online ? `<div class="tl-empty">${st === 'ready' ? 'Idle' : st === 'jobs off' ? 'Jobs off: runs nothing until Run jobs here is on again (its ⋯ menu)' : 'Takes no jobs until it is ready'}</div>` : '')); // the head already says since when it is offline
+      : (m.online ? `<div class="tl-empty">${st === 'ready' ? 'Idle' : st === 'jobs off' ? 'Jobs off: runs nothing until Run jobs here is on again (its ⋯ menu)' : st === 'asleep' ? 'Going to sleep: Takt wakes it when a job needs it' : 'Takes no jobs until it is ready'}</div>` : '')); // the head already says since when it is offline
   });
 
   existingLanes.forEach((el, name) => { if (!seenMachines.has(name)) el.remove(); });

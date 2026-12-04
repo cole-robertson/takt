@@ -137,6 +137,14 @@ func TestDashboardMobileNoHorizontalOverflow(t *testing.T) {
 		Power: &power.Info{Wakeable: true, CanSuspend: true}, AutoSleep: true,
 	}
 	_ = c.store.UpsertMachine(sleeper)
+	// A machine Takt just put to sleep, still connected for a few seconds:
+	// it is going to sleep, not getting ready.
+	dozing := model.Machine{
+		Name: "dozing", OS: "linux", Arch: "amd64", Cores: 4, MemTotalMB: 16000, MemAvailMB: 12000,
+		Online: true, LastProbeAt: now, AsleepSince: now.Add(-10 * time.Second),
+		Power: &power.Info{Wakeable: true, CanSuspend: true}, AutoSleep: true,
+	}
+	_ = c.store.UpsertMachine(dozing)
 	// A FileVault Mac that shut down: it waits for someone to log in.
 	air := model.Machine{
 		Name: "macbook-air", OS: "darwin", Arch: "arm64", Cores: 8, MemTotalMB: 16384, MemAvailMB: 12000,
@@ -428,7 +436,7 @@ document.getElementById('f').addEventListener('load', () => {
         const btn = (n) => lane(n) && lane(n).querySelector('.lane-head .stats-btn');
         const lbls = (n) => lane(n) ? [...lane(n).querySelectorAll('.alloc .alloc-lbl')].map(e => e.textContent).join(',') : 'missing';
         return { gpuBtn: btn('gpu-box') ? btn('gpu-box').textContent : 'missing', laptopBtn: btn('laptop') ? btn('laptop').textContent : 'missing',
-          laptopStats: shown(lane('laptop') && lane('laptop').querySelector('.lane-stats')), statsFirst: !!lane('laptop') && !!(lane('laptop').querySelector('.lane-stats').compareDocumentPosition(lane('laptop').querySelector('.alloc')) & Node.DOCUMENT_POSITION_FOLLOWING), laptopDrawer: shown(lane('laptop') && lane('laptop').querySelector('.oma-drawer')), gpuLbls: lbls('gpu-box'),
+          dozingLine: lane('dozing') ? text(lane('dozing').querySelector('.tl-empty')) : 'missing', laptopStats: shown(lane('laptop') && lane('laptop').querySelector('.lane-stats')), statsFirst: !!lane('laptop') && !!(lane('laptop').querySelector('.lane-stats').compareDocumentPosition(lane('laptop').querySelector('.alloc')) & Node.DOCUMENT_POSITION_FOLLOWING), laptopDrawer: shown(lane('laptop') && lane('laptop').querySelector('.oma-drawer')), gpuLbls: lbls('gpu-box'),
           stacked: fd.querySelectorAll('.oma-stack').length, gpuCap: lane('gpu-box') ? text(lane('gpu-box').querySelector('.alloc')) : 'missing' };
       })(),
       statesOK: !!scope('mac-studio').querySelector('.dot.warn') && /45%%/.test(scope('mac-studio').textContent)
@@ -740,6 +748,7 @@ type layoutResult struct {
 		GPUBtn, LaptopBtn, GPULbls, GPUCap string
 		LaptopStats, LaptopDrawer          bool
 		StatsFirst                         bool
+		DozingLine                         string
 		Stacked                            int
 	} `json:"card"`
 	Needs struct {
@@ -940,6 +949,7 @@ func measure(t *testing.T, chromeBin, base, view string, width int, theme string
 		cd := m.Card
 		check(cd.LaptopStats, "laptop's stats strip is hidden: a machine's stats always show")
 		check(cd.StatsFirst, "laptop's stats strip isn't above its reservation bars")
+		check(cd.DozingLine == "Going to sleep: Takt wakes it when a job needs it", "a machine going to sleep says %q", cd.DozingLine)
 		check(cd.GPUBtn == "Hide history" && cd.LaptopBtn == "History" && !cd.LaptopDrawer, "History buttons %q and %q, laptop history shown %v: want gpu-box open, laptop closed", cd.GPUBtn, cd.LaptopBtn, cd.LaptopDrawer)
 		check(cd.GPULbls == "CPU,Memory" && cd.Stacked > 0, "gpu-box bar labels %q, %d stats labels written downwards: want the strip's labels vertical", cd.GPULbls, cd.Stacked)
 		check(strings.Contains(cd.GPUCap, "10 of 12 cores reserved · 90% busy") && strings.Contains(cd.GPUCap, "of 32G reserved · 23.4G free"), "gpu-box bars say %q", cd.GPUCap)
@@ -968,8 +978,8 @@ func measure(t *testing.T, chromeBin, base, view string, width int, theme string
 
 	q := m.Queue
 	check(q.Rooms == 1 && q.RoomText == "3 jobs wait for room Show machines", "%d shared lines, %q, want one counting the 3 jobs", q.Rooms, q.RoomText)
-	check(len(q.RoomParts) == 2 && strings.HasPrefix(q.RoomParts[0], "tower: 0 of 4 cores free") && strings.HasPrefix(q.RoomParts[1], "gpu-box: 2 of 12 cores free") && q.RoomClosed,
-		"a click on the room line shows %q, want tower's and gpu-box's room, and a second click hides it", q.RoomParts)
+	check(len(q.RoomParts) == 3 && strings.HasPrefix(q.RoomParts[0], "tower: 0 of 4 cores free") && strings.HasPrefix(q.RoomParts[1], "gpu-box: 2 of 12 cores free") && strings.HasPrefix(q.RoomParts[2], "dozing: asleep since") && q.RoomClosed,
+		"a click on the room line shows %q, want tower's and gpu-box's room, dozing asleep, and a second click hides it", q.RoomParts)
 	// Each job says why it waits in a sentence about the job, never in red.
 	check(q.SharedOwnWhy == 3 && q.SharedWhyText == "Waits for 8 free cores", "a job waiting for the shared room says %q", q.SharedWhyText)
 	check(strings.Count(q.Canary, "gpu-box") == 1 && strings.Contains(q.Canary, "Waits for 6 free cores on gpu-box") && !strings.Contains(q.Canary, "cores free ("),
