@@ -50,9 +50,8 @@ const (
 	// the boot task that starts a job's own worker.
 	winImageFormat = 2
 
-	// winMinFreeGB is what a build needs: the ISO (8 GB), the drivers, and
-	// the installed image (about 25 GB) with room to spare.
-	winMinFreeGB = 60
+	// winMinFreeGB is what a build needs (model.WindowsImageMinFreeGB).
+	winMinFreeGB = model.WindowsImageMinFreeGB
 )
 
 // windowsVMsWanted says whether this machine runs Windows VMs: it can

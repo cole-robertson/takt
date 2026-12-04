@@ -640,6 +640,23 @@ func (m Machine) Capabilities() []Capability {
 	return caps
 }
 
+// WindowsImageMinFreeGB is the free disk a machine needs to get its
+// Windows image: the ISO (8 GB), the drivers, and the installed image
+// (about 25 GB) with room to spare.
+const WindowsImageMinFreeGB = 60
+
+// FreeGBForImages is the free disk, in GB, where m keeps its VM images (its
+// cache's disk, as last probed), or -1 when it never said.
+func (m Machine) FreeGBForImages() int {
+	if m.WorkDisk != nil && m.WorkDisk.SizeBytes > 0 {
+		return int(m.WorkDisk.FreeBytes >> 30)
+	}
+	if m.FreeDiskGB > 0 {
+		return m.FreeDiskGB
+	}
+	return -1
+}
+
 // WindowsVMsWhyNot says why m can't run Windows VMs, or "" when it can:
 // they need an x86_64 machine with Linux and KVM, or Windows with QEMU on
 // the Windows Hypervisor Platform, where what its worker says is missing

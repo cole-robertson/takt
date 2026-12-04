@@ -150,6 +150,12 @@ func migrateWindowsVMs(m *model.Machine) bool {
 		if m.WindowsVMsWhyNot() != "" {
 			return false
 		}
+		// Nor with too little disk for the image: on, they would only
+		// warn that it doesn't fit, to someone who never asked for them.
+		// They come on once it has room; turned on by hand, they say so.
+		if free := m.FreeGBForImages(); free >= 0 && free < model.WindowsImageMinFreeGB {
+			return false
+		}
 		on := true
 		m.WindowsVMs = &on
 		fmt.Fprintf(os.Stderr, "takt: Windows VMs on for %s, whose setup installed what they need\n", m.Name)
