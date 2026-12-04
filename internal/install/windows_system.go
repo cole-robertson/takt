@@ -157,7 +157,11 @@ if ($takt_admin) { @CMD@ } else {
 // WindowsSystemUninstallLine removes a system install, and the files
 // alsoRemove names (the agent skills takt setup installed).
 func WindowsSystemUninstallLine(exe string, alsoRemove []string) string {
-	line := windowsSystemPrelude(exe) + "Uninstall-TaktSystem"
+	return windowsSystemPrelude(exe) + uninstallCall(alsoRemove)
+}
+
+func uninstallCall(alsoRemove []string) string {
+	line := "Uninstall-TaktSystem"
 	if len(alsoRemove) > 0 {
 		q := make([]string, len(alsoRemove))
 		for i, p := range alsoRemove {
@@ -166,4 +170,18 @@ func WindowsSystemUninstallLine(exe string, alsoRemove []string) string {
 		line += " -AlsoRemove " + strings.Join(q, ", ")
 	}
 	return line
+}
+
+// WindowsSystemUninstallScript is the PowerShell takt uninstall runs, as
+// an administrator, to remove a system install itself: the script, then
+// Uninstall-TaktSystem, sparing the takt.exe with process id spare that
+// waits for it, which it moves to spareTo when it is one of the install's
+// own (that folder goes). keepAccount keeps Takt's account.
+func WindowsSystemUninstallScript(alsoRemove []string, keepAccount bool, spare int, spareTo string) string {
+	call := uninstallCall(alsoRemove)
+	if keepAccount {
+		call += " -KeepAccount"
+	}
+	call += fmt.Sprintf(" -Spare %d -SpareTo %s", spare, psQuote(spareTo))
+	return WindowsSystemScript + "\r\n" + call + "\r\n"
 }

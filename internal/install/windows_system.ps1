@@ -417,7 +417,13 @@ function Install-TaktSystem {
 function Uninstall-TaktSystem {
   param(
     [switch]$KeepAccount, # keep the takt account
-    [string[]]$AlsoRemove = @() # the agent skills takt setup installed for the person
+    [string[]]$AlsoRemove = @(), # the agent skills takt setup installed for the person
+    # The takt.exe that runs this (takt uninstall): it waits for it, so it
+    # is spared, and moved out of the folder that goes, to $SpareTo,
+    # which it deletes once it ends (Windows moves a running program, but
+    # won't delete it).
+    [int]$Spare = 0,
+    [string]$SpareTo = ''
   )
   $ErrorActionPreference = 'Continue'
   Assert-TaktAdmin
@@ -432,10 +438,14 @@ function Uninstall-TaktSystem {
       Write-Host "takt: removed the service $s"
     }
   }
-  $ours = { @(Get-Process -Name takt, takt-worker -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($L.Root, [StringComparison]::OrdinalIgnoreCase) -and $_.Id -ne $PID }) }
+  $ours = { @(Get-Process -Name takt, takt-worker -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($L.Root, [StringComparison]::OrdinalIgnoreCase) -and $_.Id -ne $PID -and $_.Id -ne $Spare }) }
   $deadline = (Get-Date).AddSeconds(20)
   while ((Get-Date) -lt $deadline -and (& $ours).Count -gt 0) { Start-Sleep -Milliseconds 500 }
   & $ours | ForEach-Object { Stop-Process -Id $_.Id -Force }
+  if ($Spare -and $SpareTo) {
+    $sp = Get-Process -Id $Spare -ErrorAction SilentlyContinue
+    if ($sp -and $sp.Path -and $sp.Path.StartsWith($L.Root, [StringComparison]::OrdinalIgnoreCase)) { Move-Item -Force -LiteralPath $sp.Path -Destination $SpareTo -ErrorAction SilentlyContinue }
+  }
   $user = Get-LocalUser -Name $L.Account -ErrorAction SilentlyContinue
   if ($user -and $user.Description -ne $about) { $user = $null } # not Takt's: it stays
   # The account's Linux VM (its WSL distro) goes as that account.

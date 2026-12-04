@@ -228,14 +228,13 @@ if ($line) {
   Check 'join-keeps-account' ($svc.StartName -eq ".\$account" -and $svc.State -eq 'Running') "takt-worker: $($svc.StartName), $($svc.State)"
 } else { Rec 'join-line' 'FAIL' 0 'takt join-command printed no PowerShell line' }
 
-# 8. Uninstall, then look for anything left.
-Step 'uninstall-prints-line' { & $takt uninstall }
-$line = ($Out -split "`r?`n" | Where-Object { $_ -match 'Uninstall-TaktSystem' } | Select-Object -First 1)
-if ($line) {
-  Set-Location $env:TEMP
-  Step 'uninstall' { Invoke-Expression $line.Trim() }
-} else { Rec 'uninstall' 'FAIL' 0 'takt uninstall printed no line' }
-Start-Sleep 2
+# 8. Uninstall, then look for anything left. takt uninstall, run by an
+# administrator, removes it itself: no line to paste, and the takt.exe it
+# runs from (the install's own) leaves with the rest.
+Set-Location $env:TEMP
+Step 'uninstall' { & $takt uninstall }
+Check 'uninstall-does-it-itself' ($Out -match 'Takt is gone from this machine' -and $Out -notmatch 'In PowerShell run as administrator') 'takt uninstall printed a line to run instead of removing Takt'
+Start-Sleep 5
 $left = @()
 foreach ($s in 'takt-worker', 'takt-coordinator') { if (Get-Service -Name $s -ErrorAction SilentlyContinue) { $left += "service $s" } }
 if (Get-LocalUser -Name $account -ErrorAction SilentlyContinue) { $left += "account $account" }
@@ -270,9 +269,9 @@ $svc = Get-CimInstance Win32_Service -Filter "Name='takt-worker'"
 Check 'wizard-service-as-account' ($svc.StartName -eq ".\$account" -and $svc.State -eq 'Running') "takt-worker: $($svc.StartName), $($svc.State)"
 $takt = "$env:ProgramData\takt\bin\takt.exe"
 Check 'wizard-machine-online' (WaitFor 90 { ((& $takt status 2>$null | Out-String -Width 4096) -split "`n" | Where-Object { $_ -match '^  \S' -and $_ -notmatch 'offline|Here \(|queued|here ' }).Count -gt 0 }) 'no machine online after the wizard'
-Step 'wizard-uninstall-prints-line' { & $takt uninstall }
-$line = ($Out -split "`r?`n" | Where-Object { $_ -match 'Uninstall-TaktSystem' } | Select-Object -First 1)
-if ($line) { Set-Location $env:TEMP; Step 'wizard-uninstall' { Invoke-Expression $line.Trim() } } else { Rec 'wizard-uninstall' 'FAIL' 0 'takt uninstall printed no line' }
+Set-Location $env:TEMP
+Step 'wizard-uninstall' { & $takt uninstall }
+Start-Sleep 5
 Check 'wizard-nothing-left' (-not (Get-Service -Name takt-worker -ErrorAction SilentlyContinue) -and -not (Test-Path "$env:ProgramData\takt")) 'the wizard install left services or files'
 }
 

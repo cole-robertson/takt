@@ -406,8 +406,11 @@ func setupWindowsSystem(exe string) {
 	fmt.Println("It makes the local account takt, moves your own Takt install (its Scheduled Tasks, worker key, database and caches) into %ProgramData%\\takt, and registers the services takt-coordinator and takt-worker. takt setup --user sets Takt up for you alone instead, at your logon.")
 }
 
-// uninstallWindowsSystem is takt uninstall on a Windows system install.
-func uninstallWindowsSystem(exe string) {
+// uninstallWindowsSystem is takt uninstall on a Windows system install: it
+// removes it itself, as an administrator (one User Account Control prompt
+// unless it is one already), as the installer installed it. Should that
+// fail, it gives the line that does it.
+func uninstallWindowsSystem(exe string, keepAccount bool) {
 	home, _ := os.UserHomeDir()
 	gone, agentNotes := install.RemoveAgents(home) // the MCP servers Takt added: takt.exe takes those back itself
 	for _, g := range gone {
@@ -420,9 +423,16 @@ func uninstallWindowsSystem(exe string) {
 	for _, rel := range install.SkillTargets {
 		skills = append(skills, filepath.Join(home, filepath.FromSlash(rel)))
 	}
-	fmt.Printf("In PowerShell run as administrator, run this to remove Takt from this machine:\n\n  %s\n\n", install.WindowsSystemUninstallLine(exe, skills))
-	fmt.Println("It removes Takt's services, %ProgramData%\\takt, its folder on the PATH and the account takt with its Linux VM (add -KeepAccount to keep the account). Windows features Takt's setup turned on (the Hypervisor Platform, the Virtual Machine Platform, WSL), Git for Windows and QEMU stay, as other programs may use them.")
-	fmt.Println("A coordinator forgets a machine with takt remove <machine>; this one goes offline until then.")
+	spareTo := filepath.Join(os.TempDir(), fmt.Sprintf("takt-uninstalled-%d.exe", os.Getpid()))
+	script := install.WindowsSystemUninstallScript(skills, keepAccount, os.Getpid(), spareTo)
+	if err := runWindowsSystemUninstall(script, spareTo); err != nil {
+		line := install.WindowsSystemUninstallLine(exe, skills)
+		if keepAccount {
+			line += " -KeepAccount"
+		}
+		fmt.Fprintf(os.Stderr, "\ntakt: Takt is still on this machine: %v. To remove it, in PowerShell run as administrator, run:\n\n  %s\n\n", err, line)
+		os.Exit(1)
+	}
 }
 
 // moveToUser is sudo takt setup --user on a Mac set up for the whole

@@ -30,6 +30,25 @@ func TestWindowsElevatedHidesCaughtErrorsFromItsTranscript(t *testing.T) {
 	}
 }
 
+// takt uninstall on a whole-machine Windows install printed a line for an
+// administrator's PowerShell, even to one: it runs this itself now. The
+// takt.exe that waits for it is spared and moved out of the folder that
+// goes, which it couldn't be deleted from while it runs.
+func TestWindowsSystemUninstallScript(t *testing.T) {
+	s := WindowsSystemUninstallScript([]string{`C:\Users\a\.claude\skills\takt`}, true, 4242, `C:\Users\a\AppData\Local\Temp\takt-uninstalled-4242.exe`)
+	if !strings.HasPrefix(s, WindowsSystemScript) {
+		t.Fatal("the script doesn't define Uninstall-TaktSystem first")
+	}
+	if !strings.HasSuffix(s, "\r\nUninstall-TaktSystem -AlsoRemove 'C:\\Users\\a\\.claude\\skills\\takt' -KeepAccount -Spare 4242 -SpareTo 'C:\\Users\\a\\AppData\\Local\\Temp\\takt-uninstalled-4242.exe'\r\n") {
+		t.Fatalf("call: %q", s[len(WindowsSystemScript):])
+	}
+	for _, want := range []string{"[int]$Spare = 0", "-and $_.Id -ne $Spare })", "Move-Item -Force -LiteralPath $sp.Path -Destination $SpareTo"} {
+		if !strings.Contains(WindowsSystemScript, want) {
+			t.Errorf("Uninstall-TaktSystem lacks %q", want)
+		}
+	}
+}
+
 // The script is what installs the services: it must name them as the
 // worker's service mode does, run them as the account, and never put a
 // password anywhere but the service control manager and the account.

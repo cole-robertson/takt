@@ -414,20 +414,32 @@ func runConfig(args []string) {
 	fmt.Printf("takt: wrote %s from takt.toml; check it, then delete takt.toml\n", path)
 }
 
-// runUninstall removes Takt from this machine; on Windows it prints the
-// PowerShell line that does, as takt setup prints the ones that set it up.
+// runUninstall removes Takt from this machine; on a Windows system install
+// it runs the PowerShell that does as an administrator, as the installer
+// ran the one that set it up.
 func runUninstall(args []string) {
 	if _, ok := paths.SystemInstall(); ok && runtime.GOOS != "windows" {
 		systemUninstall(args)
 		return
 	}
-	if len(args) > 0 {
-		fatal(usageErr("uninstall", fmt.Sprintf("takes no arguments here, not %q (--keep-account and --remove-account are for Takt set up for the whole machine)", strings.Join(args, " "))))
-	}
 	exe, _ := os.Executable()
 	if _, ok := paths.SystemInstall(); ok && runtime.GOOS == "windows" {
-		uninstallWindowsSystem(exe)
+		keep := false
+		for _, a := range args {
+			switch strings.TrimLeft(a, "-") {
+			case "keep-account":
+				keep = true
+			case "remove-account":
+				keep = false
+			default:
+				fatal(usageErr("uninstall", fmt.Sprintf("takes --keep-account or --remove-account, not %q", a)))
+			}
+		}
+		uninstallWindowsSystem(exe, keep)
 		return
+	}
+	if len(args) > 0 {
+		fatal(usageErr("uninstall", fmt.Sprintf("takes no arguments here, not %q (--keep-account and --remove-account are for Takt set up for the whole machine)", strings.Join(args, " "))))
 	}
 	if runtime.GOOS == "windows" {
 		home, _ := os.UserHomeDir()
