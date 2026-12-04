@@ -19,6 +19,8 @@ import (
 // on gpubox", "Waits for mac-builder to wake"; see waitsentence.go).
 type waitWords struct {
 	why, room, short string
+	// n is what the job reserves once placed: its learned size, clamped.
+	n model.Needs
 }
 
 // waitWordsFor says why queued job j waits. waking is the scheduler's own
@@ -44,6 +46,7 @@ func waitWordsFor(j model.Job, machines []model.MachineStatus, used map[string]s
 	}
 	n, clampNote := sched.ClampNeeds(plain, used, j, sched.EffectiveNeeds(j, history), now)
 	w := refusalWords(j, n, machines, used, now)
+	w.n = n
 	if clampNote != "" {
 		w.why, w.room = clampNote+"; "+w.why, ""
 	}

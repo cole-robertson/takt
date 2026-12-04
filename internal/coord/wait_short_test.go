@@ -90,3 +90,21 @@ func TestWaitShortSaysWhyInOneSentence(t *testing.T) {
 		t.Errorf("live memory short: %q", got)
 	}
 }
+
+// A queued job shows the size it will reserve, which history can make
+// bigger than it asked, so its card agrees with its reason.
+func TestWaitWordsCarryTheSizeTheJobWillReserve(t *testing.T) {
+	ms := []model.MachineStatus{
+		{Machine: model.Machine{Name: "workstation", OS: "linux", Cores: 16, MemTotalMB: 65536, MemAvailMB: 60000, Online: true, Features: []string{"linux"}}},
+	}
+	usage := map[string]sched.Usage{"workstation": {Cores: 16, MemMB: 60000, Jobs: 3}}
+	j := model.Job{ID: "a", Kind: "app: system tests", SnapshotRef: "refs/x", Needs: model.Needs{Cores: 4, MemMB: 9216}}
+	history := map[string]model.HistoryStats{"app: system tests": {Kind: "app: system tests", Samples: 5, SizeRuns: 5, PassCount: 5, PeakMemMB: 18000, P95MemMB: 18000}}
+	w := waitWordsFor(j, ms, usage, "", history, false, time.Now())
+	if w.n.MemMB <= j.Needs.MemMB {
+		t.Fatalf("reserves %d MB, want more than the 9216 MB asked (it peaked at 18000)", w.n.MemMB)
+	}
+	if w.n.MemMB != sched.EffectiveNeeds(j, history).MemMB {
+		t.Errorf("reserves %d MB, scheduler sizes it %d MB", w.n.MemMB, sched.EffectiveNeeds(j, history).MemMB)
+	}
+}

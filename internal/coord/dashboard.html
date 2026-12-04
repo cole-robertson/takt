@@ -2557,8 +2557,8 @@ function renderQueue(queued, nowMs) {
   const compact = view === 'compact';
   return imageNotes(queued) + sharedHTML + queued.map(j => {
     const pcls = prioCls[j.priority] || 'p1';
-    const cores = (j.needs && j.needs.cores) || 1;
-    const mem = (j.needs && j.needs.mem_mb) || 512;
+    const cores = j.reserved_cores || (j.needs && j.needs.cores) || 1;
+    const mem = j.reserved_mem_mb || (j.needs && j.needs.mem_mb) || 512;
     const waited = j.created_at ? Math.max(0, (nowMs - Date.parse(j.created_at)) / 1000) : 0;
     const why = j.wait_short || j.wait_reason || 'Waits';
     const whyHTML = `<span class="q-why" title="${esc(j.wait_reason || why)}">${esc(why)}</span>`;

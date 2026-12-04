@@ -207,8 +207,12 @@ func writeQueue(w io.Writer, st model.StatusSummary, caller model.Caller, verbos
 		row := []string{q.Priority.String(), clip(q.Kind, 32), q.Project}
 		if verbose {
 			size := "auto-sized"
-			if q.Needs.Cores > 0 || q.Needs.MemMB > 0 {
-				size = fmt.Sprintf("%d cores, %s", q.Needs.Cores, gb(q.Needs.MemMB))
+			cores, mem := q.Needs.Cores, q.Needs.MemMB
+			if q.ReservedMemMB > 0 {
+				cores, mem = q.ReservedCores, q.ReservedMemMB
+			}
+			if cores > 0 || mem > 0 {
+				size = fmt.Sprintf("%d cores, %s", cores, gb(mem))
 			}
 			row = append([]string{q.ID}, append(row, size)...)
 		}

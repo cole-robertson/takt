@@ -1752,6 +1752,9 @@ func (c *Coordinator) Status() (model.StatusSummary, error) {
 		}
 		w := waitWordsFor(queued[i], ms, usageByMachine, held[queued[i].ID], history, draining, now)
 		queued[i].WaitReason, queued[i].WaitRoom, queued[i].WaitShort = w.why, w.room, w.short
+		// What it will reserve, which a learned size can make more or
+		// less than it asked: the queue shows this, beside its reason.
+		queued[i].ReservedMemMB, queued[i].ReservedCores = w.n.MemMB, w.n.Cores
 	}
 	for i, r := range running {
 		if r.VM == "" {
