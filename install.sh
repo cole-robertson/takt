@@ -196,6 +196,8 @@ case ":${PATH}:" in
       # Read and written as the registry keeps it, so %VARS% in it stay.
       powershell.exe -NoProfile -Command "\$k = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', \$true); \$p = [string]\$k.GetValue('Path', '', 'DoNotExpandEnvironmentNames'); if (-not ((\$p -split ';') -contains '$WIN_DIR')) { \$k.SetValue('Path', (@('$WIN_DIR') + @(\$p -split ';' | Where-Object { \$_ })) -join ';', 'ExpandString'); [Environment]::SetEnvironmentVariable('TAKT_PATH_CHANGED', \$null, 'User') }; \$k.Close()"
       echo "Added $(cygpath -w "$INSTALL_DIR") to your PATH: new windows find takt."
+    elif [ "$OS" = darwin ] && [ -z "$NO_WIZARD" ]; then
+      : # the wizard adds it to your shell's PATH as it ends, and says what to type in this window
     else
       echo "Note: ${INSTALL_DIR} is not on your PATH; add it (export PATH=\"${INSTALL_DIR}:\$PATH\"), or run ${INSTALL_DIR}/takt."
     fi

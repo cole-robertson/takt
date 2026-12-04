@@ -67,6 +67,9 @@ func Uninstall(exe string, running func() bool) (removed, notes []string, err er
 				notes = append(notes, "Tart's VM images in ~/.tart stay: rm -rf ~/.tart removes them")
 			}
 		}
+		for _, p := range RemoveShellPath(home) {
+			removed = append(removed, "Takt's PATH line from "+p)
+		}
 	}
 	gone = append(gone, ownDirs(home, &notes)...)
 	for _, rel := range SkillTargets {

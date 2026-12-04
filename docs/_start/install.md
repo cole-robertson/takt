@@ -105,6 +105,12 @@ Each line was checked on Arch, Fedora 45, Debian 13 and Ubuntu 26.04. Docker's o
 | No systemd | Install with `--user` and start `takt serve` and `takt worker serve` yourself. |
 | cgroup v1 | Takt warns that agent sessions' memory guarantees may not apply. |
 
+## macOS notes
+
+| Situation | What to know |
+| :--- | :--- |
+| `takt` on your PATH | Takt installs to `~/.local/bin`, which a new Mac's shells don't look in. The installer and the join line add it to your login shell's PATH (`~/.zprofile` for zsh, the Mac's default) and print the `export PATH=...` line for the window you are in; new Terminal windows find `takt`. For a shell Takt doesn't know, it says which folder to add. `takt uninstall` takes the line out again. |
+
 ## Update Takt
 
 Update the coordinator's machine. The workers follow it.

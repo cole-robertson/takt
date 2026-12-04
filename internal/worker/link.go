@@ -156,6 +156,8 @@ func runJoin(args []string) int {
 	if hint := ContainersSetupHint(); hint != "" {
 		fmt.Println(hint)
 	}
+	exe, _ := os.Executable()
+	install.SayShellPath(os.Stdout, exe) // a Mac: the join line put takt in ~/.local/bin
 	return 0
 }
 

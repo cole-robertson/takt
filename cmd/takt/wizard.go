@@ -118,6 +118,7 @@ func runWizard(args []string) {
 	if !*cont && !*elevated && role == roleUnknown {
 		if in, ok := findInstalled(coord.DefaultStateDir()); ok {
 			w.update(in, *from)
+			w.sayPath()
 			return
 		}
 	}
@@ -137,6 +138,14 @@ func runWizard(args []string) {
 	default:
 		w.choose(stateDir)
 	}
+	w.sayPath()
+}
+
+// sayPath puts takt on the person's PATH on a Mac, last, so what to type
+// in this window is the last thing they read (install.SayShellPath).
+func (w *wizard) sayPath() {
+	exe, _ := os.Executable()
+	install.SayShellPath(w.out, exe)
 }
 
 func (w *wizard) say(format string, a ...any) { fmt.Fprintf(w.out, format+"\n", a...) }
