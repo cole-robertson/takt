@@ -111,7 +111,7 @@ func gpuRuntimeReadiness(m model.Machine) (model.ReadyItem, bool) {
 			What: "GPU",
 			Detail: g.Model + " is here, but Docker can't pass it to jobs; cuda and nvenc jobs go elsewhere until it can. " +
 				"Restarting Docker stops the container jobs running here, so run it when the machine is quiet. " +
-				"It needs the NVIDIA Container Toolkit (Arch: sudo pacman -S --needed nvidia-container-toolkit; Fedora, Debian and Ubuntu: from NVIDIA's own repository)",
+				"It needs the NVIDIA Container Toolkit (Arch: sudo pacman -Syu --needed nvidia-container-toolkit; Fedora, Debian and Ubuntu: from NVIDIA's own repository)",
 			Fix: "sudo nvidia-ctk runtime configure --runtime=docker && sudo systemctl restart docker",
 		}, true
 	}
@@ -429,7 +429,7 @@ func buildxPresent() bool {
 
 // DockerInstall installs Docker with Compose and buildx from each
 // distribution family's own packages.
-const DockerInstall = "Arch: sudo pacman -S --needed docker docker-compose docker-buildx; Fedora: sudo dnf install moby-engine docker-compose docker-buildx; Debian/Ubuntu: sudo apt install docker.io docker-compose-v2 docker-buildx"
+const DockerInstall = "Arch: sudo pacman -Syu --needed docker docker-compose docker-buildx; Fedora: sudo dnf install moby-engine docker-compose docker-buildx; Debian/Ubuntu: sudo apt install docker.io docker-compose-v2 docker-buildx"
 
 // restartUserServices is how the worker or coordinator picks up a group:
 // they run as this user's systemd services, which outlive a logout.
@@ -438,7 +438,7 @@ const restartUserServices = "reboot, or run sudo systemctl restart user@$(id -u)
 // BuildxMissing is the readiness item for Docker without buildx.
 func BuildxMissing() model.ReadyItem {
 	return model.ReadyItem{What: "Docker buildx", Detail: "missing; Takt builds images with BuildKit", Blocking: true,
-		Fix: "Arch: sudo pacman -S --needed docker-buildx; Fedora: sudo dnf install docker-buildx (docker-buildx-plugin with Docker's own packages); Debian/Ubuntu: sudo apt install docker-buildx"}
+		Fix: "Arch: sudo pacman -Syu --needed docker-buildx; Fedora: sudo dnf install docker-buildx (docker-buildx-plugin with Docker's own packages); Debian/Ubuntu: sudo apt install docker-buildx"}
 }
 
 // DockerProblem turns docker info's error into what's wrong and its fix.

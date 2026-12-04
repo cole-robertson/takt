@@ -100,7 +100,7 @@ func winPackages(distro string, missing []string) ([]string, string) {
 	case "fedora":
 		return pkgs, "sudo dnf install " + strings.Join(pkgs, " ")
 	}
-	return pkgs, "sudo pacman -S --needed " + strings.Join(pkgs, " ")
+	return pkgs, "sudo pacman -Syu --needed " + strings.Join(pkgs, " ")
 }
 
 // ovmfPairs are UEFI firmware images and their variable templates, as the

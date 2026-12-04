@@ -86,7 +86,7 @@ curl -fsSL https://takt.now/install | sh -s -- --join <code>           # join wi
 Install Docker and git first, then log in again so the group change applies:
 
 ```sh
-sudo pacman -S --needed git docker docker-compose docker-buildx                     # Arch
+sudo pacman -Syu --needed git docker docker-compose docker-buildx                  # Arch
 sudo dnf install git moby-engine docker-compose docker-buildx                      # Fedora
 sudo apt update && sudo apt install git docker.io docker-compose docker-buildx     # Debian
 sudo apt update && sudo apt install git docker.io docker-compose-v2 docker-buildx  # Ubuntu

@@ -60,7 +60,7 @@ func InstallCommandFor(goos, release string) string {
 		return "winget install --id Git.Git -e --scope user"
 	}
 	const (
-		arch   = "sudo pacman -S --needed git"
+		arch   = "sudo pacman -Syu --needed git"
 		fedora = "sudo dnf install git"
 		debian = "sudo apt update && sudo apt install git"
 		alpine = "sudo apk add git"

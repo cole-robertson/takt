@@ -123,8 +123,8 @@ func TestWindowsHostNeedsSetupWithTheFix(t *testing.T) {
 		check winHostCheck
 		fix   string
 	}{
-		{winHostCheck{KVMWritable: true, Missing: []string{"virsh", "virtqemud"}, Distro: " arch"}, "sudo pacman -S --needed libvirt"},
-		{winHostCheck{KVMWritable: true, Missing: []string{"virsh", "virtqemud", "qemu-system-x86_64", "qemu-img", "OVMF"}, Distro: " arch"}, "sudo pacman -S --needed libvirt qemu-system-x86 qemu-img edk2-ovmf"},
+		{winHostCheck{KVMWritable: true, Missing: []string{"virsh", "virtqemud"}, Distro: " arch"}, "sudo pacman -Syu --needed libvirt"},
+		{winHostCheck{KVMWritable: true, Missing: []string{"virsh", "virtqemud", "qemu-system-x86_64", "qemu-img", "OVMF"}, Distro: " arch"}, "sudo pacman -Syu --needed libvirt qemu-system-x86 qemu-img edk2-ovmf"},
 		{winHostCheck{KVMWritable: true, Missing: []string{"virsh", "OVMF"}, Distro: " ubuntu debian"}, "sudo apt install libvirt-clients ovmf"},
 		{winHostCheck{KVMWritable: true, Missing: []string{"qemu-img"}, Distro: " fedora"}, "sudo dnf install qemu-img"},
 		{winHostCheck{KVMWritable: false, User: "alice", Distro: " arch"}, "sudo usermod -aG kvm alice"},
