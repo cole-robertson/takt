@@ -42,6 +42,11 @@ func TestWriteStatusOwnJobsFirst(t *testing.T) {
 	if strings.Contains(out, "SECRET") || strings.Contains(out, "--secret") {
 		t.Errorf("shows another's command line:\n%s", out)
 	}
+	// A --here job runs on the machine that started it, maybe not the one
+	// asking: its row names that machine, never "Running here".
+	if !strings.Contains(out, "on box") || strings.Contains(out, "Running here") {
+		t.Errorf("a --here job's row doesn't name its machine:\n%s", out)
+	}
 
 	b.Reset()
 	writeStatus(&b, st, model.Caller{Dir: "/work/empty"}, now, false)

@@ -228,11 +228,13 @@ func writeQueue(w io.Writer, st model.StatusSummary, caller model.Caller, verbos
 			here = append(here, r)
 		}
 	}
+	// A --here job runs on the machine that started it, which needn't be
+	// the one asking (a worker sees the coordinator's): each row names it.
 	if len(here) > 0 {
-		fmt.Fprintf(w, "\nRunning here, in their own checkouts (%d)\n", len(here))
+		fmt.Fprintf(w, "\nRunning with --here, each in its own checkout on the machine that started it (%d)\n", len(here))
 		var h table
 		for _, j := range here {
-			h.add(j.ID, clip(j.Kind, 32), j.Project)
+			h.add(j.ID, clip(j.Kind, 32), j.Project, "on "+j.Machine)
 		}
 		h.write(w, "  ")
 	}
