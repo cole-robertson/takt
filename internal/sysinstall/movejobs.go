@@ -43,20 +43,92 @@ func RunningPersonJobs(person string) []PersonJob {
 	if err != nil {
 		return nil
 	}
-	return runningJobsIn(personRuntimeDir(home), pidAlive)
+	return runningJobsIn(personRuntimeDir(home), runnerAlive)
 }
 
-func pidAlive(pid int) bool {
-	if pid <= 0 {
+// runnerAlive says whether the runner that wrote its pid file at written
+// still runs: a process holds that pid, and it started then. A runtime
+// directory outlives a runner that was killed (a move stops them, a reboot
+// ends them), and after a reboot its pid soon belongs to another process:
+// the move would wait for that process, then signal it and its process
+// group. The worker tells its own runners the same way
+// (worker.liveRunnerPID).
+func runnerAlive(pid int, written time.Time) bool {
+	if pid <= 1 {
 		return false
 	}
-	err := syscall.Kill(pid, 0)
-	return err == nil || err == syscall.EPERM
+	if err := syscall.Kill(pid, 0); err != nil && err != syscall.EPERM {
+		return false
+	}
+	started, ok := processStarted(pid)
+	if !ok {
+		return true // can't tell: it may be the runner
+	}
+	return startedWhenWritten(started, written)
+}
+
+// startedWhenWritten says whether a process that started at started can be
+// the runner whose pid file was written at written: the runner writes it as
+// it starts.
+func startedWhenWritten(started, written time.Time) bool {
+	d := written.Sub(started)
+	return d >= -5*time.Second && d <= 30*time.Second
+}
+
+// processStarted is when process pid started: from /proc on Linux, else
+// from ps.
+func processStarted(pid int) (time.Time, bool) {
+	if runtime.GOOS == "linux" {
+		stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+		if err != nil {
+			return time.Time{}, false
+		}
+		boot, err := os.ReadFile("/proc/stat")
+		if err != nil {
+			return time.Time{}, false
+		}
+		return parseProcStart(string(stat), string(boot))
+	}
+	out, err := exec.Command("ps", "-o", "lstart=", "-p", strconv.Itoa(pid)).Output()
+	if err != nil {
+		return time.Time{}, false
+	}
+	t, err := time.ParseInLocation("Mon Jan 2 15:04:05 2006", strings.Join(strings.Fields(string(out)), " "), time.Local)
+	return t, err == nil
+}
+
+// parseProcStart reads a Linux process's start from its /proc/<pid>/stat
+// (field 22: clock ticks, USER_HZ 100, after boot) and /proc/stat (btime:
+// the boot, in seconds since the epoch).
+func parseProcStart(stat, procStat string) (time.Time, bool) {
+	// The command name, field 2, is in parentheses and may hold spaces.
+	i := strings.LastIndexByte(stat, ')')
+	if i < 0 {
+		return time.Time{}, false
+	}
+	fields := strings.Fields(stat[i+1:]) // field 3 on
+	if len(fields) < 20 {
+		return time.Time{}, false
+	}
+	ticks, err := strconv.ParseInt(fields[19], 10, 64)
+	if err != nil {
+		return time.Time{}, false
+	}
+	for _, line := range strings.Split(procStat, "\n") {
+		if v, ok := strings.CutPrefix(line, "btime "); ok {
+			btime, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
+			if err != nil {
+				return time.Time{}, false
+			}
+			return time.Unix(btime, 0).Add(time.Duration(ticks) * 10 * time.Millisecond), true
+		}
+	}
+	return time.Time{}, false
 }
 
 // runningJobsIn reads a runtime directory's jobs: those with no result yet
 // whose runner still lives.
-func runningJobsIn(root string, alive func(int) bool) []PersonJob {
+func runningJobsIn(root string, alive func(pid int, written time.Time) bool) []PersonJob {
 	entries, err := os.ReadDir(root)
 	if err != nil {
 		return nil
@@ -75,9 +147,11 @@ func runningJobsIn(root string, alive func(int) bool) []PersonJob {
 		if err != nil || json.Unmarshal(raw, &req) != nil || req.JobID == "" {
 			continue
 		}
-		pidRaw, _ := os.ReadFile(filepath.Join(dir, "pid"))
+		pidFile := filepath.Join(dir, "pid")
+		pidRaw, _ := os.ReadFile(pidFile)
 		pid, _ := strconv.Atoi(strings.TrimSpace(string(pidRaw)))
-		if !alive(pid) {
+		st, err := os.Stat(pidFile)
+		if err != nil || !alive(pid, st.ModTime()) {
 			continue
 		}
 		out = append(out, PersonJob{JobID: req.JobID, Attempt: req.Attempt, Key: e.Name(), Dir: dir, PID: pid})
@@ -105,7 +179,7 @@ func StopPersonJobs(person string, jobs []PersonJob) {
 		}
 	}
 	for i := 0; i < 50; i++ { // its processes end, and free what they held (a port)
-		if len(runningJobsIn(personJobsRoot(jobs), pidAlive)) == 0 && !cgroupsBusy(uid, jobs) {
+		if len(runningJobsIn(personJobsRoot(jobs), runnerAlive)) == 0 && !cgroupsBusy(uid, jobs) {
 			return
 		}
 		time.Sleep(200 * time.Millisecond)

@@ -236,8 +236,16 @@ line=$(fleet join-command --host 10.0.2.2 2>/dev/null | grep -m1 '^ *curl ' | se
 if [ -n "$line" ]; then
   vm joined-per-user "$P $line --user --name joined"
   if waitfor 90 sh -c "TAKT_STATE_DIR=$FLEET $TAKT_BIN status | grep -E '^  joined ' | grep -vq offline"; then rec joined-online ok 0 ""; else rec joined-online FAIL 0 "joined isn't online in the other fleet"; fi
+  # A runtime directory a killed runner left (the dev server's, stopped by
+  # the first move), whose pid another process holds now, as after a
+  # reboot: the move neither waits for that process nor signals it.
+  vm joined-stale-run 'd=$HOME/.cache/takt/jobs/stale-r0; mkdir -p $d; echo "{\"job_id\":\"stale\",\"attempt\":0}" >$d/req.json; setsid sleep 3000 >/dev/null 2>&1 </dev/null & p=$!; echo $p >$d/pid; touch -d "2 hours ago" $d/pid; echo $p'
+  BYSTANDER=$(printf '%s\n' "$OUT" | tail -1)
   vm joined-setup "$P takt setup"
   expect joined-says-worker-of "this machine is a worker of https://10.0.2.2:7743"
+  case $OUT in *"job(s) run in"*) rec joined-no-stale-wait FAIL 0 "the move waited for a runner that had ended" ;; *) rec joined-no-stale-wait ok 0 "" ;; esac
+  vm joined-bystander "kill -0 $BYSTANDER && echo bystander-alive; kill $BYSTANDER"
+  expect joined-bystander-untouched "bystander-alive"
   vm joined-no-coordinator 'systemctl is-active takt-worker.service; test -e /etc/systemd/system/takt.service && echo has-a-coordinator-unit; pgrep -u takt -f "takt serve" >/dev/null && echo a-coordinator-runs; true'
   case $OUT in *has-a-coordinator-unit* | *a-coordinator-runs*) rec joined-stays-a-worker FAIL 0 "a coordinator was installed or runs" ;; *active*) rec joined-stays-a-worker ok 0 "" ;; *) rec joined-stays-a-worker FAIL 0 "the worker service isn't active" ;; esac
   if waitfor 90 sh -c "TAKT_STATE_DIR=$FLEET $TAKT_BIN status | grep -E '^  joined ' | grep -vq offline"; then rec joined-online-after-move ok 0 ""; else rec joined-online-after-move FAIL 0 "joined isn't back in the other fleet"; fi
