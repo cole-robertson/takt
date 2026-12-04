@@ -52,6 +52,8 @@ The image is keyed by a hash of the setup, so every checkout with the same setup
 
 A Windows PC can join too, with the line `takt join-command --windows` prints, pasted into PowerShell there (see [Add machines](/add-machines/#join)). The join line sets it up: Git for Windows, and, after one explained administrator prompt, what its VMs need. It runs Windows jobs natively, faster than a VM boots, and Takt prefers it when it has room. A PC without WSL says "WSL isn't installed: Linux jobs won't run here" on its card, with the command that installs it, and Linux jobs run elsewhere. Windows sleeps an idle PC after 15 minutes by default; see [A Windows PC between jobs](/sleep-and-wake/#a-windows-pc-between-jobs).
 
+A coordinator on Windows opens TCP port 7743 in Windows Firewall, for private and public networks, under the rule "Takt coordinator (TCP 7743)", before it first listens, so Windows doesn't ask about it and the other machines reach it on a network Windows calls Public. Uninstalling Takt removes the rule. A coordinator installed for you alone (`TAKT_USER=1`) has no administrator to add it: allow it when Windows asks, on private and public networks.
+
 | On a Windows machine | Runs in |
 | :--- | :--- |
 | Windows jobs | Natively, as Takt's account, in a Job Object |

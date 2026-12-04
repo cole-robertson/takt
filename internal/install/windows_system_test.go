@@ -31,6 +31,8 @@ func TestWindowsSystemScript(t *testing.T) {
 		"'takt-worker', 'worker service'", "'takt-coordinator', 'worker service coordinator'",
 		"SeServiceLogonRight", "start= auto", "sc.exe failure",
 		"`\"users`\": [", "-PasswordNeverExpires", "SpecialAccounts\\UserList",
+		"-LocalPort 7743 -Profile Domain, Private, Public -Action Allow", "    Set-TaktFirewallRule\n    Start-Service -Name 'takt-coordinator'", "Set-TaktFirewallRule -Remove",
+		"function Test-TaktWSL", "if ($user -and (Test-TaktWSL))",
 	} {
 		if !strings.Contains(s, want) {
 			t.Errorf("the script lacks %q", want)

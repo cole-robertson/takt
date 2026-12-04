@@ -105,6 +105,18 @@ function Test-TaktWSL {
   return [bool]($env:ProgramFiles -and (Test-Path (Join-Path $env:ProgramFiles 'WSL\wsl.exe')))
 }
 
+# The coordinator's port, open to the fleet's other machines on every
+# network profile: Windows calls a new network Public, and blocks inbound
+# connections there unless a rule allows them. Made before the coordinator
+# first listens, so Windows never asks about it; uninstall removes it.
+function Set-TaktFirewallRule([switch]$Remove) {
+  if (-not (Get-Command New-NetFirewallRule -ErrorAction SilentlyContinue)) { return }
+  Remove-NetFirewallRule -Name 'takt-coordinator' -ErrorAction SilentlyContinue
+  if ($Remove) { return }
+  New-NetFirewallRule -Name 'takt-coordinator' -DisplayName 'Takt coordinator (TCP 7743)' -Description 'Lets the other machines of your Takt fleet reach its coordinator on this machine. Takt removes it when it is uninstalled.' -Direction Inbound -Protocol TCP -LocalPort 7743 -Profile Domain, Private, Public -Action Allow | Out-Null
+  Write-Host 'takt: opened TCP 7743 in Windows Firewall for the fleet''s other machines (rule "Takt coordinator (TCP 7743)", on private and public networks)'
+}
+
 # Invoke-TaktNative runs a program: what it writes to stderr is output, never
 # an error that stops this script (Windows PowerShell 5.1 turns it into one
 # under $ErrorActionPreference = 'Stop').
@@ -365,6 +377,7 @@ function Install-TaktSystem {
   $exe = Join-Path $L.Bin 'takt.exe'
   $config = Join-Path $L.State 'worker.json'
   if ($runCoordinator) {
+    Set-TaktFirewallRule
     Start-Service -Name 'takt-coordinator'
     $sock = Join-Path $L.Run 'coord.sock'
     $deadline = (Get-Date).AddSeconds(60)
@@ -429,6 +442,10 @@ function Uninstall-TaktSystem {
     } catch {
       Write-Host "takt: couldn't ask WSL as $($L.Account) ($($_.Exception.Message)); its distro goes with the account's profile"
     }
+  }
+  if ((Get-Command Get-NetFirewallRule -ErrorAction SilentlyContinue) -and (Get-NetFirewallRule -Name 'takt-coordinator' -ErrorAction SilentlyContinue)) {
+    Set-TaktFirewallRule -Remove
+    Write-Host 'takt: removed the Windows Firewall rule "Takt coordinator (TCP 7743)"'
   }
   Edit-TaktPath ([Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SYSTEM\CurrentControlSet\Control\Session Manager\Environment', $true)) $L.Bin -Remove
   [Environment]::SetEnvironmentVariable('TAKT_PATH_CHANGED', $null, 'Machine')
