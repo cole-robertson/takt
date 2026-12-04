@@ -77,4 +77,4 @@ Secrets are sealed to the one worker that runs the job; the coordinator only rel
 
 ## Updates
 
-Workers update themselves to the coordinator's build, fetched over the pinned connection; a worker never installs a build its coordinator didn't serve. Deploying a build from source with `script/deploy-local` first runs canary jobs with it on every kind of machine in the fleet, and makes it live only when they pass.
+Workers update themselves to the coordinator's build, fetched over the pinned connection; a worker never installs a build its coordinator didn't serve. On Linux, a whole-machine install's worker service runs `takt system repair` as root before each start, so a worker that updated itself puts back the sudo rule, polkit rules and slices its new build expects; it changes only a file that differs from what that build writes. Deploying a build from source with `script/deploy-local` first runs canary jobs with it on every kind of machine in the fleet, and makes it live only when they pass.

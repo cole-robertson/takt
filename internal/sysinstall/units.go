@@ -62,7 +62,10 @@ Wants=network-online.target user@%[2]d.service
 [Service]
 User=%[1]s
 Group=%[1]s
-%[3]sExecStart=%[4]s worker serve
+%[3]s# As root (+) before each start, and never holding it up (-): put back the
+# sudo rule, polkit rule and slice an update to this build may need.
+ExecStartPre=-+%[4]s system repair
+ExecStart=%[4]s worker serve
 Restart=always
 RestartSec=3
 # %[5]d: this machine was removed from its fleet. It stays stopped until it

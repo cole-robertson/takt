@@ -631,11 +631,12 @@ func writeSudoers(sys paths.System) error {
 	if _, err := os.Stat("/etc/sudoers.d"); err != nil {
 		return errors.New("sudo isn't installed, so --here jobs run as Takt's account, not as you: install sudo, then run the installer again")
 	}
-	// Only a sudo set to require a terminal needs the rule to lift it;
-	// sudo-rs rejects the setting outright.
-	sudoV, _ := exec.Command("env", "LC_ALL=C", "sudo", "-V").CombinedOutput()
+	body, err := sudoersBody(sys)
+	if err != nil {
+		return err
+	}
 	tmp := sudoersPath + ".new"
-	if err := os.WriteFile(tmp, []byte(SudoersRule(sys.Account, sys.Users, sudoRequiresTTY(string(sudoV)))), 0o440); err != nil {
+	if err := os.WriteFile(tmp, body, 0o440); err != nil {
 		return err
 	}
 	// Checked by the visudo that comes with the sudo installed (sudo-rs

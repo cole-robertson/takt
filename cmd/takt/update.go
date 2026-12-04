@@ -216,6 +216,7 @@ func systemUpdate(out io.Writer) {
 	for _, n := range res.Notes {
 		fmt.Fprintln(out, "takt: note: "+n)
 	}
+	repairSystem(sys, out) // the container slice and its rule, which Install leaves to setup
 	coordV := ""
 	if !in.coordinator {
 		coordV = coordinatorVersion("") // the coordinator it joined, over its link

@@ -14,6 +14,9 @@ func TestWorkerUnit(t *testing.T) {
 	for _, want := range []string{
 		"User=takt\n", "Group=takt\n",
 		"ExecStart=/usr/local/lib/takt/takt worker serve\n",
+		// A worker that updates itself repairs the machine's setup as root
+		// on its next start, without that ever stopping it from starting.
+		"ExecStartPre=-+/usr/local/lib/takt/takt system repair\n",
 		"Environment=XDG_RUNTIME_DIR=/run/user/975\n",
 		"Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/975/bus\n",
 		"Environment=HOME=/var/lib/takt\n",

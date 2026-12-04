@@ -5,9 +5,11 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 
@@ -155,11 +157,46 @@ func setupContainersSlice(sys paths.System) {
 	_ = worker.RunSetupInteractive([]string{"--user", sys.Account})
 }
 
+// repairSystem puts back what a whole-machine install set up as root and
+// a program update doesn't touch, changing only what differs from what
+// this build writes, and says what it changed.
+func repairSystem(sys paths.System, out io.Writer) {
+	changed, notes := sysinstall.Repair(sys)
+	if runtime.GOOS == "linux" && containersSliceStale(sys, "/") {
+		setupContainersSlice(sys)
+		changed = append(changed, "/etc/systemd/system/"+worker.ContainersSlice)
+	}
+	for _, c := range changed {
+		fmt.Fprintln(out, "takt: repaired "+c)
+	}
+	for _, n := range notes {
+		fmt.Fprintln(out, "takt: note: "+n)
+	}
+}
+
+// containersSliceStale says whether takt-containers.slice or its polkit
+// rule under root is missing or differs from this build's, where polkit
+// is installed (setupContainersSlice needs it).
+func containersSliceStale(sys paths.System, root string) bool {
+	if _, err := os.Stat(filepath.Join(root, "etc", "polkit-1")); err != nil {
+		return false
+	}
+	for path, want := range map[string]string{
+		filepath.Join(root, "etc", "systemd", "system", worker.ContainersSlice):       worker.ContainersSliceUnit(),
+		filepath.Join(root, "etc", "polkit-1", "rules.d", "50-takt-containers.rules"): worker.PolkitRule(sys.Account),
+	} {
+		if got, err := os.ReadFile(path); err != nil || string(got) != want {
+			return true
+		}
+	}
+	return false
+}
+
 // runSystem is `takt system`: install (what the join line runs under sudo)
 // and add-user.
 func runSystem(args []string) {
 	if len(args) == 0 {
-		fatal(usageErr("system", "say what to do: install, update or add-user"))
+		fatal(usageErr("system", "say what to do: install, update, repair or add-user"))
 	}
 	switch args[0] {
 	case "install":
@@ -208,6 +245,18 @@ func runSystem(args []string) {
 			fatal(errors.New("updating Takt for the whole machine needs an administrator: sudo takt system update"))
 		}
 		systemUpdate(os.Stdout)
+	case "repair":
+		// takt-worker.service runs this as root before each start: an update
+		// replaces the program only, so the root-owned setup an older build
+		// wrote (the sudo rule, polkit rules, slices) is put back here.
+		if os.Geteuid() != 0 {
+			fatal(errors.New("repairing Takt's setup for the whole machine needs an administrator: sudo takt system repair"))
+		}
+		sys, ok := paths.SystemInstall()
+		if !ok {
+			fatal(fmt.Errorf("Takt isn't installed for the whole machine here"))
+		}
+		repairSystem(sys, os.Stdout)
 	case "command-line-tools":
 		// A Mac's setup, as root: Apple's Command Line Tools, so jobs
 		// have a real git (macclt.go). As the person (the join line runs
