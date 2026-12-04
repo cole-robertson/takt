@@ -3,8 +3,21 @@ package worker
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
+
+// The --here refusal's way out said "TAKT_USER=1 before the installer":
+// it gives the exact line now, after the uninstall it needs (the installer
+// run over a whole-machine install updates that).
+func TestHereRefusalGivesTheExactInstallLine(t *testing.T) {
+	if !strings.HasSuffix(HereRefusedOnWindowsSystem, "takt uninstall, then in PowerShell: $env:TAKT_USER=1; irm https://takt.now/install.ps1 | iex") {
+		t.Fatalf("%q", HereRefusedOnWindowsSystem)
+	}
+	if strings.Contains(HereRefusedOnWindowsSystem, "before the installer") {
+		t.Fatalf("%q", HereRefusedOnWindowsSystem)
+	}
+}
 
 // A staged supervisor goes in place for the next logon, the running one
 // moved aside under a name of its own; an install from before versions

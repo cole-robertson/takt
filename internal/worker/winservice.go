@@ -42,8 +42,13 @@ const (
 
 // HereRefusedOnWindowsSystem is why a --here job doesn't run on a Windows
 // system install: the worker is a service of Takt's account, which can't
-// act as the person in their checkout.
-const HereRefusedOnWindowsSystem = "--here jobs don't run in your folders on this Windows machine: Takt runs here as a service of its own account, which can't act as you. Run the job without --here, in a git project (Takt ships your changes to it), or install Takt for you alone (TAKT_USER=1 before the installer) to use --here"
+// act as the person in their checkout. Its way out is the exact line, for
+// the PowerShell the person is in: the installer run again over a
+// whole-machine install updates it, so takt uninstall comes first.
+const HereRefusedOnWindowsSystem = "--here jobs don't run in your folders on this Windows machine: Takt runs here as a service of its own account, which can't act as you. Run the job without --here, in a git project (Takt ships your changes to it). To use --here, install Takt for you alone instead: takt uninstall, then in PowerShell: $env:TAKT_USER=1; irm " + WindowsInstallURL + " | iex"
+
+// WindowsInstallURL is Takt's installer for Windows.
+const WindowsInstallURL = "https://takt.now/install.ps1"
 
 // HereRefused says why a --here job in dir can't run on this machine: on
 // Windows, where Takt runs for the whole machine, its worker is a service
