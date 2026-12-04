@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -158,5 +159,15 @@ func TestAWorkerFallsBackToTheNextAddressAndRemembersIt(t *testing.T) {
 	}
 	if got := (WorkerConfig{URL: "a"}).Addresses(); len(got) != 1 || got[0] != "a" {
 		t.Fatalf("an old config's addresses: %v", got)
+	}
+}
+
+// A join by approval saved the address it asked at and then the
+// coordinator's list, which had it again: the worker logged each address
+// twice and dialed a dead one twice before the next.
+func TestAddressesListEachOnce(t *testing.T) {
+	cfg := WorkerConfig{URL: "https://a:7743", URLs: []string{"https://a:7743", "https://a:7743", "", "https://b:7743", "https://a:7743"}}
+	if got := cfg.Addresses(); !slices.Equal(got, []string{"https://a:7743", "https://b:7743"}) {
+		t.Fatalf("addresses %v", got)
 	}
 }

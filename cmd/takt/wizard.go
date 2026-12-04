@@ -598,8 +598,9 @@ func (w *wizard) joinByApproval(o offer) {
 		}
 		switch a.State {
 		case "approved":
-			urls := append([]string{"https://" + o.addr}, a.URLs...)
-			w.join(link.WorkerConfig{URL: urls[0], URLs: urls, Token: a.Token, Pin: o.pin, Name: name}, o.name)
+			cfg := link.WorkerConfig{URL: "https://" + o.addr, URLs: append([]string{"https://" + o.addr}, a.URLs...), Token: a.Token, Pin: o.pin, Name: name}
+			cfg.URLs = cfg.Addresses() // the address asked at is in the coordinator's list too
+			w.join(cfg, o.name)
 			w.proveIt(coord.NewClient(""), name)
 			w.closing(func() { w.summary(name, o.name, jobs, autoSleep, interactive) })
 			return

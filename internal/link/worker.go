@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os/exec"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -51,10 +52,22 @@ var ErrStuck = errors.New("couldn't reach the coordinator for a while; restartin
 
 // Addresses lists where to reach the coordinator, best first.
 func (c WorkerConfig) Addresses() []string {
-	if len(c.URLs) > 0 {
-		return c.URLs
+	if len(c.URLs) == 0 {
+		return []string{c.URL}
 	}
-	return []string{c.URL}
+	// Each once: a join by approval listed the address it asked at, then
+	// the coordinator's own list, which has it again, and the worker
+	// logged and dialed the same address twice.
+	out := make([]string, 0, len(c.URLs))
+	for _, u := range c.URLs {
+		if u != "" && !slices.Contains(out, u) {
+			out = append(out, u)
+		}
+	}
+	if len(out) == 0 {
+		return []string{c.URL}
+	}
+	return out
 }
 
 // Serve keeps the worker connected: it dials, serves the coordinator's
