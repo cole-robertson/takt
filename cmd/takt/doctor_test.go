@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"takt.now/takt/internal/install"
 	"takt.now/takt/internal/model"
@@ -110,5 +111,25 @@ func TestProjectChecksOutsideAProject(t *testing.T) {
 	project, got := projectChecks(t.TempDir())
 	if project != "" || len(got) != 1 || got[0].Status != checkInfo {
 		t.Errorf("%q %+v", project, got)
+	}
+}
+
+// A coordinator with no git takes no project's snapshot, so every project
+// job fails while its machines look ready: doctor calls it a problem, and
+// status says it under the machines, each with what installs it.
+func TestCoordinatorWithoutGit(t *testing.T) {
+	if _, ok := coordinatorGitCheck(model.StatusSummary{}); ok {
+		t.Error("a coordinator with git got a check")
+	}
+	fix := "in PowerShell as administrator: winget install --id Git.Git -e --scope machine --source winget"
+	st := model.StatusSummary{CoordinatorGitFix: "install Git for Windows (" + fix + "), then open a new window"}
+	c, ok := coordinatorGitCheck(st)
+	if !ok || c.Status != checkProblem || !strings.Contains(c.Fix, fix) || !strings.Contains(c.Message, "no git") {
+		t.Errorf("%+v", c)
+	}
+	var b strings.Builder
+	writeStatus(&b, st, model.Caller{}, time.Now(), false)
+	if !strings.Contains(b.String(), "! The coordinator has no git, so no job from a project starts: install Git for Windows") {
+		t.Errorf("status:\n%s", b.String())
 	}
 }

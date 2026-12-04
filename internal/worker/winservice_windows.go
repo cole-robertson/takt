@@ -16,6 +16,7 @@ import (
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 
+	"takt.now/takt/internal/gitship"
 	"takt.now/takt/internal/model"
 	"takt.now/takt/internal/paths"
 )
@@ -186,19 +187,8 @@ func refreshPath() {
 	if exe, err := os.Executable(); err == nil {
 		parts = append(parts, filepath.Dir(exe))
 	}
-	path := strings.Join(parts, ";")
-	os.Setenv("PATH", path)
-	if _, err := exec.LookPath("git"); err != nil {
-		for _, d := range []string{
-			filepath.Join(os.Getenv("LOCALAPPDATA"), "Programs", "Git", "cmd"),
-			filepath.Join(os.Getenv("ProgramFiles"), "Git", "cmd"),
-		} {
-			if _, err := os.Stat(filepath.Join(d, "git.exe")); err == nil {
-				os.Setenv("PATH", path+";"+d)
-				break
-			}
-		}
-	}
+	os.Setenv("PATH", strings.Join(parts, ";"))
+	gitship.FindGit()
 }
 
 // serveOS is what serving needs on Windows: the worker above its jobs'

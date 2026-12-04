@@ -74,6 +74,12 @@ func TestWindowsSystemScript(t *testing.T) {
 			t.Errorf("the script has %q", bad)
 		}
 	}
+	// Git for Windows and the rest are installed before either service
+	// starts, so the services find git from their first job.
+	prep := strings.Index(s, "& $exe worker prepare-windows")
+	if prep < 0 || prep > strings.Index(s, "Start-Service -Name 'takt-coordinator'") || prep > strings.Index(s, "Start-Service -Name 'takt-worker'") {
+		t.Error("prepare-windows doesn't run before the services start")
+	}
 	if strings.Count(s, "$plain") > 6 {
 		t.Errorf("the password is used in more places than expected: %d", strings.Count(s, "$plain"))
 	}

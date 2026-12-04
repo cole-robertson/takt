@@ -12,8 +12,9 @@ import (
 // Mac without the Command Line Tools has only a stub: "git init there"
 // can't help, so Takt says what to install instead.
 func TestGitMissing(t *testing.T) {
-	oldLook, oldDev := lookPath, macDeveloperDir
-	t.Cleanup(func() { lookPath, macDeveloperDir = oldLook, oldDev })
+	oldLook, oldDev, oldDirs := lookPath, macDeveloperDir, windowsGitDirs
+	t.Cleanup(func() { lookPath, macDeveloperDir, windowsGitDirs = oldLook, oldDev, oldDirs })
+	windowsGitDirs = func() []string { return nil }
 	none := func(string) (string, error) { return "", errors.New("not found") }
 	some := func(string) (string, error) { return "/usr/bin/git", nil }
 

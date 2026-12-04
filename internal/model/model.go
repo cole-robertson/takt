@@ -1092,6 +1092,10 @@ type StatusSummary struct {
 	// on the coordinator's machine has Takt's skill, so a new session of
 	// it knows Takt.
 	AgentsTaught bool `json:"agents_taught,omitempty"`
+	// CoordinatorGitFix is how to install git on the coordinator's machine
+	// when it has none: it takes no project's snapshot without it, so no
+	// job from a project starts. Empty when it has git.
+	CoordinatorGitFix string `json:"coordinator_git_fix,omitempty"`
 }
 
 // PairPending is a machine asking to join, as status shows it.

@@ -1,10 +1,10 @@
 package main
 
 import (
-	"os"
 	"os/exec"
-	"path/filepath"
 	"runtime"
+
+	"takt.now/takt/internal/gitship"
 )
 
 // windowsGitPlan says how setup gets Git for Windows, which jobs check
@@ -15,19 +15,8 @@ func windowsGitPlan() string {
 	if runtime.GOOS != "windows" {
 		return ""
 	}
-	if _, err := exec.LookPath("git"); err == nil {
+	if gitship.FindGit() {
 		return ""
-	}
-	for _, env := range []string{"ProgramFiles", "LOCALAPPDATA"} {
-		dir := os.Getenv(env)
-		if dir == "" {
-			continue
-		}
-		for _, sub := range []string{`Git\cmd\git.exe`, `Programs\Git\cmd\git.exe`} {
-			if _, err := os.Stat(filepath.Join(dir, sub)); err == nil {
-				return ""
-			}
-		}
 	}
 	if _, err := exec.LookPath("winget"); err == nil {
 		return "winget"

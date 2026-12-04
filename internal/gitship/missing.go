@@ -1,6 +1,7 @@
 package gitship
 
 import (
+	"errors"
 	"os"
 	"runtime"
 )
@@ -26,4 +27,15 @@ func gitMissing(goos, release string) (bool, string) {
 		return true, "install Git for Windows (" + InstallCommandFor(goos, release) + "), then open a new window"
 	}
 	return true, "install git (" + InstallCommandFor(goos, release) + ")"
+}
+
+// needGit is the error for this machine having no git to run, nil when it
+// has: a coordinator without it takes no snapshot, and says what installs it
+// rather than that an executable isn't in %PATH%.
+func needGit() error {
+	if FindGit() {
+		return nil
+	}
+	_, install := GitMissing()
+	return errors.New("this machine has no git: " + install)
 }

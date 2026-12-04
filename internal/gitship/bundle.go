@@ -145,6 +145,7 @@ func CutOff(err error) bool {
 
 func writeBundle(ctx context.Context, dir string, refs, known []string, w io.Writer) error {
 	args := append(append(append(append(ownRepoArgs(dir), bundleMemory...), "bundle", "create", "-q", "-"), refs...), negate(known)...)
+	FindGit()
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Stdout = w
 	var stderr bytes.Buffer
@@ -227,6 +228,9 @@ func SetRef(bareRepo, ref, sha string) error {
 }
 
 func ensureBare(bareRepo string) error {
+	if err := needGit(); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(filepath.Dir(bareRepo), 0o755); err != nil {
 		return err
 	}

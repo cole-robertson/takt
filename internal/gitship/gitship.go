@@ -184,6 +184,9 @@ func SnapshotCommit(repoRoot string) (string, error) {
 // Uses an advisory flock around bare repo creation so parallel `takt run` calls in a fresh
 // repo never race on `git init --bare`.
 func PushSnapshot(repoRoot, bareRepoPath, refName, commitSHA string) error {
+	if err := needGit(); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(filepath.Dir(bareRepoPath), 0o755); err != nil {
 		return err
 	}
@@ -397,6 +400,7 @@ func ownRepoArgs(dir string) []string {
 }
 
 func runGitEnv(dir string, env []string, args ...string) error {
+	FindGit()
 	cmd := exec.Command("git", append(ownRepoArgs(dir), args...)...)
 	cmd.Env = env
 	var stderr bytes.Buffer
@@ -408,6 +412,7 @@ func runGitEnv(dir string, env []string, args ...string) error {
 }
 
 func outputGitEnv(dir string, env []string, args ...string) (string, error) {
+	FindGit()
 	cmd := exec.Command("git", append(ownRepoArgs(dir), args...)...)
 	cmd.Env = env
 	var stdout, stderr bytes.Buffer

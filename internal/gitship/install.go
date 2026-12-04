@@ -31,6 +31,9 @@ func Installed() bool {
 }
 
 func installed(goos string) bool {
+	if !findGit(goos) {
+		return false
+	}
 	path, err := lookPath("git")
 	if err != nil {
 		return false

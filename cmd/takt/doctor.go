@@ -212,6 +212,9 @@ func machineChecks(stateDir string) []check {
 		}
 		out = append(out, mk("version", checkWarning, fmt.Sprintf("This takt is %s, and the coordinator runs %s.", model.BuildVersion, st.CoordinatorVersion), fix))
 	}
+	if c, ok := coordinatorGitCheck(st); ok {
+		out = append(out, c)
+	}
 
 	var me *model.MachineStatus
 	for _, name := range thisMachineNames() {
@@ -256,6 +259,18 @@ func machineChecks(stateDir string) []check {
 		}
 	}
 	return append(out, readinessChecks(me.Readiness)...)
+}
+
+// coordinatorGitCheck is the problem of a coordinator with no git: it takes
+// no project's snapshot, so every job from a project fails at once, while
+// its machines look ready.
+func coordinatorGitCheck(st model.StatusSummary) (check, bool) {
+	if st.CoordinatorGitFix == "" {
+		return check{}, false
+	}
+	return check{Section: "machine", Name: "coordinator git", Status: checkProblem,
+		Message: "The coordinator has no git, so no job from a project starts: it takes their code with git.",
+		Fix:     st.CoordinatorGitFix}, true
 }
 
 // readinessChecks are a machine's readiness notes as checks: what needs a

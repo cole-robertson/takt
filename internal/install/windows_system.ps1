@@ -380,10 +380,18 @@ function Install-TaktSystem {
   }
   Remove-Variable plain, secure
 
-  # 9. Start: the coordinator, this machine's worker joined to it (or to
+  # 9. What this machine's jobs and VMs need, for the whole machine, before
+  # either service starts: Git for Windows first, so the services find it
+  # from their first job (they find it later too: gitship.FindGit).
+  # Then start: the coordinator, this machine's worker joined to it (or to
   # the coordinator the join line names), then the worker.
   $exe = Join-Path $L.Bin 'takt.exe'
   $config = Join-Path $L.State 'worker.json'
+  $prepared = $false
+  if ($runCoordinator -or $JoinArgs.Count -gt 0 -or (Test-Path $config)) {
+    Invoke-TaktNative { & $exe worker prepare-windows } | Write-Host
+    $prepared = $true
+  }
   if ($runCoordinator) {
     Set-TaktFirewallRule
     Start-Service -Name 'takt-coordinator'
@@ -401,8 +409,7 @@ function Install-TaktSystem {
   }
   if (Test-Path $config) {
     Invoke-TaktNative { & icacls.exe $config /grant "*${personSid}:R" /Q } | Out-Null # the person's takt reaches the coordinator with it
-    # What this machine's jobs and VMs need, for the whole machine.
-    Invoke-TaktNative { & $exe worker prepare-windows } | Write-Host
+    if (-not $prepared) { Invoke-TaktNative { & $exe worker prepare-windows } | Write-Host }
     Start-Service -Name 'takt-worker'
   } else {
     $notes += 'the worker joins with the line takt join-command prints on the coordinator'

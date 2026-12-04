@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -17,6 +16,7 @@ import (
 
 	"golang.org/x/sys/windows"
 
+	"takt.now/takt/internal/gitship"
 	"takt.now/takt/internal/model"
 )
 
@@ -71,7 +71,7 @@ func probeMemory() (totalMB, availMB int, psi float64) {
 
 func probeFeatures() []string {
 	feats := []string{runtime.GOOS, runtime.GOARCH}
-	if _, err := exec.LookPath("git"); err == nil {
+	if gitship.FindGit() {
 		feats = append(feats, "git") // jobs are checked out with it (nativeWindowsRefusal)
 	}
 	if windowsVMReady() {

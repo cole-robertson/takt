@@ -23,6 +23,8 @@ import (
 	"unicode/utf16"
 
 	"golang.org/x/crypto/ssh"
+
+	"takt.now/takt/internal/gitship"
 )
 
 // Takt talks to its Windows VMs over SSH: the image's OpenSSH Server, on a
@@ -199,6 +201,7 @@ func shipToWindows(ctx context.Context, cl *ssh.Client, repos []winRepo, script 
 // shallowGitDir makes dst a depth-1 .git of checkout's HEAD (detached) and
 // of origin/<baseBranch>.
 func shallowGitDir(checkout, dst, baseBranch string) error {
+	gitship.FindGit()
 	_ = os.RemoveAll(dst)
 	git := func(args ...string) error {
 		cmd := exec.Command("git", append([]string{"-c", "safe.directory=*", "-C", dst}, args...)...)

@@ -17,6 +17,7 @@ import (
 
 	"takt.now/takt/internal/config"
 	"takt.now/takt/internal/coord"
+	"takt.now/takt/internal/gitship"
 	"takt.now/takt/internal/install"
 	"takt.now/takt/internal/link"
 	mcpserver "takt.now/takt/internal/mcp"
@@ -60,6 +61,11 @@ func main() {
 	}
 	if !cmd.passthrough {
 		args = stripVerbose(args)
+	}
+	if runtime.GOOS == "windows" {
+		// A window or service started before Git for Windows was
+		// installed still finds it (gitship.FindGit).
+		gitship.FindGit()
 	}
 	stateDir := os.Getenv("TAKT_STATE_DIR")
 	coord.UseForWindowsImages(stateDir)
