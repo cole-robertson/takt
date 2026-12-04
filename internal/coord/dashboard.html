@@ -705,7 +705,7 @@ header {
 .q-room-btn:hover .q-room-more { color: var(--text); }
 .q-room-parts { margin: 6px 0 0; padding: 0; list-style: none; font: 500 11px/1.5 "JetBrains Mono", monospace; display: grid; gap: 2px; }
 .q-room-lbl { font-weight: 600; color: var(--text); }
-.q-room.q-image { background: var(--amber-soft); border-color: transparent; color: var(--text); }
+.q-noimage, .jrow-meta .q-noimage { flex: 1 1 100%; display: block; color: var(--muted); font-family: "Inter", sans-serif; font-size: 12px; white-space: normal; }
 /* Compact queue: one line per job. */
 .q-item.q-line { padding: 5px 9px 5px 8px; border-left: 4px solid var(--prio-c); border-radius: 7px; }
 .q-line.p0 { --prio-c: var(--prio-0); }
@@ -2528,23 +2528,12 @@ document.addEventListener('click', (e) => {
   roomOpen = !roomOpen;
   if (lastStatus) render(lastStatus);
 });
-// imageNotes says, once per machine, how many queued jobs can run only
-// there because their project has no image (Takt made them --here).
-function imageNotes(queued) {
-  const by = new Map();
-  queued.forEach(j => {
-    const on = j.no_image && ((j.needs && j.needs.features) || []).find(f => f.startsWith('on:'));
-    if (!on) return;
-    const m = on.slice(3);
-    if (!by.has(m)) by.set(m, { n: 0, projects: new Set() });
-    by.get(m).n++;
-    by.get(m).projects.add(j.project || 'a project');
-  });
-  return [...by].map(([m, { n, projects }]) => {
-    const ps = [...projects];
-    const names = ps.length > 1 ? ps.slice(0, -1).join(', ') + ' and ' + ps[ps.length - 1] : ps[0];
-    return `<div class="q-room q-image"><span class="q-room-lbl">${n} ${n === 1 ? 'job' : 'jobs'} can run only on ${esc(m)}:</span> ${esc(names)} ${ps.length === 1 ? 'has' : 'have'} no image. Add a .devcontainer to run ${n === 1 ? 'it' : 'them'} on every machine.</div>`;
-  }).join('');
+// noImageWhy says, on the job itself, that it can run only on one machine
+// because its project has no image (Takt made it --here), and the fix.
+function noImageWhy(j) {
+  const on = j.no_image && ((j.needs && j.needs.features) || []).find(f => f.startsWith('on:'));
+  if (!on) return '';
+  return `<span class="q-noimage">Runs only on ${esc(on.slice(3))}: ${esc(j.project || 'its project')} has no image. Add a .devcontainer to run it on every machine.</span>`;
 }
 function renderQueue(queued, nowMs) {
   const byRoom = new Map();
@@ -2557,7 +2546,7 @@ function renderQueue(queued, nowMs) {
       ? `<ul class="q-room-parts">${shared.split(' · ').map(p => `<li>${esc(p)}</li>`).join('')}</ul>` : ''}</div>`
     : '';
   const compact = view === 'compact';
-  return imageNotes(queued) + sharedHTML + queued.map(j => {
+  return sharedHTML + queued.map(j => {
     const pcls = prioCls[j.priority] || 'p1';
     const cores = j.reserved_cores || (j.needs && j.needs.cores) || 1;
     const mem = j.reserved_mem_mb || (j.needs && j.needs.mem_mb) || 512;
@@ -2574,13 +2563,13 @@ function renderQueue(queued, nowMs) {
         ${sizeHTML(cores, mem)}
         <span class="q-line-wait">${fmtDur(waited)}</span>
       </div>
-      <div class="q-line-why">${whyHTML}</div>
+      <div class="q-line-why">${whyHTML}${noImageWhy(j)}</div>
       ${jobDetails(j, null)}
     </div>`;
     }
     return jobRow(j, {
       m: null, here: !!j.here, cls: 'q-item',
-      meta: `${whyHTML}${sizeHTML(cores, mem)}<span>wait ${fmtDur(waited)}</span>`,
+      meta: `${whyHTML}${sizeHTML(cores, mem)}<span>wait ${fmtDur(waited)}</span>${noImageWhy(j)}`,
     });
   }).join('');
 }

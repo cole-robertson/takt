@@ -508,8 +508,8 @@ document.getElementById('f').addEventListener('load', () => {
     // quiet line, with which machine is how full behind a click.
     const q = fd.getElementById('q-list');
     const qRow = (id) => q.querySelector('[data-job-id="20261129-033000-' + id + '"]');
-    const rooms = [...q.querySelectorAll('.q-room:not(.q-image)')];
-    const images = [...q.querySelectorAll('.q-image')];
+    const rooms = [...q.querySelectorAll('.q-room')];
+    const images = [...q.querySelectorAll('[data-job-id] .q-noimage')];
     const lines = [...q.querySelectorAll('.q-line')];
     res.queue = {
       rooms: rooms.length, roomText: text(rooms[0]), images: images.map(text),
@@ -934,9 +934,10 @@ func measure(t *testing.T, chromeBin, base, view string, width int, theme string
 		"canary's row %q, want \"Waits for 6 free cores on gpu-box\"", q.Canary)
 	check(q.Calm, "a queue reason or the room line is in a warning colour")
 	check(len(q.CutWhy) == 0, "queue reasons cut short: %q", q.CutWhy)
-	// Jobs tied to one machine for lack of an image: one note for them all.
-	check(len(q.Images) == 1 && q.Images[0] == "3 jobs can run only on tower: shop and blog have no image. Add a .devcontainer to run them on every machine.",
-		"the no-image note %q", q.Images)
+	// Jobs tied to one machine for lack of an image say so on the job, not
+	// in a note apart from it.
+	check(len(q.Images) == 3 && q.Images[0] == "Runs only on tower: shop has no image. Add a .devcontainer to run it on every machine." && q.Images[1] == "Runs only on tower: blog has no image. Add a .devcontainer to run it on every machine.",
+		"the no-image lines %q", q.Images)
 	// The compact queue line leaves who asked to the details.
 	check((view == "compact" || strings.Contains(q.Worktree, "Claude · takt")) && !strings.Contains(q.Worktree, "agent-ad88") && !strings.Contains(q.Worktree, "pBZ"),
 		"worktree job %q, want Claude and the project takt, not the worktree or the pane", q.Worktree)
