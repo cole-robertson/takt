@@ -337,9 +337,12 @@ func runMachineSetup(args []string) {
 	}
 	if err := joinOwnWorker(coord.DefaultStateDir()); err != nil {
 		fmt.Fprintf(os.Stderr, "takt: this machine's worker didn't join: %v (run takt setup again once the coordinator is up)\n", err)
-	} else if hint := worker.ContainersSetupHint(); hint != "" {
+		return
+	}
+	if hint := worker.ContainersSetupHint(); hint != "" {
 		fmt.Println(hint)
 	}
+	fmt.Println("\nJoin your other machines: takt join <host> over SSH, or run the installer there (curl -fsSL https://takt.now/install | sh) and approve it here.")
 }
 
 // setupWindows says how to start Takt's services on Windows, where takt.exe

@@ -13,7 +13,8 @@ import (
 )
 
 // Init sets up the coordinator service and the coding agents' skill and
-// MCP server, and says how to join other machines.
+// MCP server. Its callers say how to join other machines once the install
+// has finished: on Windows the services start only after it returns.
 func Init(binPath string) error { _, err := InitWith(binPath, true); return err }
 
 // InitWith is Init, teaching the coding agents only when agents is true;
@@ -62,7 +63,6 @@ func InitWith(binPath string, agents bool) (AgentSetup, error) {
 		}
 	}
 
-	fmt.Println("\nJoin your other machines: takt join <host> over SSH, or run the installer there (curl -fsSL https://takt.now/install | sh) and approve it here.")
 	return res, nil
 }
 
