@@ -276,7 +276,7 @@ Global options:
 
 Add a machine to the fleet over SSH, in one step.
 
-Run it on the coordinator's machine. takt join uses your own SSH config and keys. It checks that the host can reach the coordinator, installs Takt there with a join token already approved, and waits until the machine is online.
+Run it on the coordinator's machine. takt join uses your own SSH config and keys. It checks that the host can reach the coordinator, trying each address the coordinator answers at, installs Takt there with a join token already approved, and waits until the machine is online.
 
 Without SSH, run takt join-command and paste its line on the other machine.
 
@@ -318,7 +318,7 @@ Global options:
 
 Print the line that joins another machine to this fleet.
 
-Paste the line on the other machine. It works once. takt join-command also prints a join code for the one-line installer, which asks for one.
+Paste the line on the other machine as it is. It works once. It names the coordinator by its IP address, which needs nothing on the other machine, and the worker also tries the coordinator's other addresses, its .local and tailnet names among them. takt join-command also prints a join code for the one-line installer, which asks for one.
 
 ```text
 Usage:

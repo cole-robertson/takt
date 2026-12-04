@@ -262,7 +262,7 @@ func joinHost(ctx context.Context, client joinClient, r sshRunner, name string, 
 	}
 	probeOpts := opts
 	probeOpts.Probe = true
-	probe, _, err := client.JoinCommand(ctx, probeOpts)
+	probe, hosts, err := client.JoinCommand(ctx, probeOpts)
 	if err != nil {
 		return err
 	}
@@ -273,6 +273,13 @@ func joinHost(ctx context.Context, client joinClient, r sshRunner, name string, 
 	if !r.tunnel {
 		fmt.Fprintf(out, "takt: checking that %s reaches the coordinator at %s…\n", r.host, plan.base)
 		_, err := r.output(ctx, plan.check)
+		if err != nil && opts.Host == "" {
+			// A host on the tailnet, say, doesn't reach the LAN address:
+			// the coordinator's other addresses may do.
+			if h, ok := reachableHost(ctx, client, r, kind, hosts, plan.base, probeOpts, out); ok {
+				opts.Host, err = h, nil
+			}
+		}
 		if err != nil && !(r.tty && kind == "unix" && askYes(fmt.Sprintf("%s\nJoin it through an SSH tunnel this coordinator keeps open instead?", unreachableHint(r.host, plan.base, !client.Remote(), err)))) {
 			return unreachableHint(r.host, plan.base, !client.Remote(), err)
 		}
@@ -329,6 +336,30 @@ func joinHost(ctx context.Context, client joinClient, r sshRunner, name string, 
 		}
 		time.Sleep(time.Second)
 	}
+}
+
+// reachableHost is the first of the coordinator's other addresses (hosts,
+// but not checked, the one already tried) that the host reaches.
+func reachableHost(ctx context.Context, client joinClient, r sshRunner, kind string, hosts []string, checked string, probeOpts coord.JoinOptions, out io.Writer) (string, bool) {
+	for _, h := range hosts {
+		probeOpts.Host = h
+		lines, _, err := client.JoinCommand(ctx, probeOpts)
+		if err != nil {
+			return "", false
+		}
+		p, err := planJoin(kind, lines, "", false, false, false)
+		if err != nil {
+			return "", false
+		}
+		if p.base == checked {
+			continue
+		}
+		fmt.Fprintf(out, "takt: trying %s…\n", p.base)
+		if _, err := r.output(ctx, p.check); err == nil {
+			return h, true
+		}
+	}
+	return "", false
 }
 
 // localNetworkMarkers are where a Mac's worker says macOS keeps it off the

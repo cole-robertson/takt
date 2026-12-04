@@ -291,7 +291,7 @@ var commands = []*command{
 		name: "join", group: "Machines",
 		summary: "Add a machine over SSH",
 		about:   "Add a machine to the fleet over SSH, in one step.",
-		details: "Run it on the coordinator's machine. takt join uses your own SSH config and keys. It checks that the host can reach the coordinator, installs Takt there with a join token already approved, and waits until the machine is online." +
+		details: "Run it on the coordinator's machine. takt join uses your own SSH config and keys. It checks that the host can reach the coordinator, trying each address the coordinator answers at, installs Takt there with a join token already approved, and waits until the machine is online." +
 			"\n\nWithout SSH, run takt join-command and paste its line on the other machine.",
 		examples: []string{
 			"takt join build-box",
@@ -309,7 +309,7 @@ var commands = []*command{
 		name: "join-command", group: "Machines",
 		summary: "Print the line that adds a machine without SSH",
 		about:   "Print the line that joins another machine to this fleet.",
-		details: "Paste the line on the other machine. It works once. takt join-command also prints a join code for the one-line installer, which asks for one.",
+		details: "Paste the line on the other machine as it is. It works once. It names the coordinator by its IP address, which needs nothing on the other machine, and the worker also tries the coordinator's other addresses, its .local and tailnet names among them. takt join-command also prints a join code for the one-line installer, which asks for one.",
 		usage:   []string{"takt join-command [--windows] [--not-used] [--host ADDRESS]"},
 		flags:   func(fs *flag.FlagSet) { defineJoinCommandFlags(fs) },
 		options: []optionGroup{{"The line", []string{"windows", "not-used", "host ADDRESS"}}},

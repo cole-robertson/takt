@@ -144,6 +144,41 @@ func TestJoinLineWithAHostFirst(t *testing.T) {
 	}
 }
 
+// A fresh Linux server resolves no .local name (no avahi, no mDNS in
+// resolved), so the line a person pastes leads with an IP address, the
+// LAN's before the tailnet's; the name stays among the addresses the worker
+// tries.
+func TestJoinLineLeadsWithAnAddress(t *testing.T) {
+	for _, c := range []struct{ hosts, want string }{
+		{"vma.local,10.10.0.1,192.168.1.5,vma.tail1234.ts.net,100.101.102.103", "10.10.0.1"},
+		{"vma.local,vma.tail1234.ts.net,100.101.102.103", "100.101.102.103"},
+		{"vma.local,[fd00::5]", "[fd00::5]"},
+		{"vma.local", "vma.local"},
+	} {
+		if got := firstAddress(strings.Split(c.hosts, ",")); got != c.want {
+			t.Errorf("%s: %s, want %s", c.hosts, got, c.want)
+		}
+	}
+	c, err := New(Config{StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	port := serveLink(t, c)
+	t.Setenv("TAKT_LINK_HOSTS", "")
+	t.Setenv("TAKT_LINK_HOST", "")
+	hosts := linkHosts()
+	want := firstAddress(hosts)
+	lines, _, err := c.joinLine(JoinOptions{})
+	if err != nil || !strings.Contains(lines.Sh, "https://"+net.JoinHostPort(strings.Trim(want, "[]"), port)+"/install ") {
+		t.Fatalf("line %q, want %s first among %v: %v", lines.Sh, want, hosts, err)
+	}
+	got := joinHosts(JoinOptions{})
+	if got[0] != want || len(got) != len(hosts) {
+		t.Fatalf("hosts %v, want %s first and all of %v", got, want, hosts)
+	}
+}
+
 // An older coordinator ignores --not-used and --host: its line would join a
 // machine that takes fleet jobs at once, so the client refuses it.
 func TestJoinOptionsNeedACoordinatorThatKnowsThem(t *testing.T) {

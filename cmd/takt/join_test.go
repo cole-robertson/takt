@@ -28,7 +28,7 @@ case $cmd in
   "uname -s") [ "$FAKE_OS" = windows ] && { echo "'uname' is not recognized" >&2; exit 1; }; echo Linux ;;
   powershell*PSVersion*) [ "$FAKE_OS" = windows ] && echo 5 || exit 127 ;;
   cat*local-network-blocked*) [ -n "$FAKE_LOCALNET" ] && echo "allow takt in System Settings"; true ;;
-  *"/version") [ -n "$FAKE_UNREACHABLE" ] && { echo "curl: (7) Failed to connect" >&2; exit 7; }; echo 0.1.0 ;;
+  *"/version") case $cmd in *"${FAKE_REACHES:-no address}"*) echo 0.1.0; exit 0 ;; esac; [ -n "$FAKE_UNREACHABLE" ] && { echo "curl: (7) Failed to connect" >&2; exit 7; }; echo 0.1.0 ;;
   *) echo "Installed takt 0.1.0"; echo "takt worker: joined" ;;
 esac
 `
@@ -38,6 +38,9 @@ type fakeJoinClient struct {
 	joined  bool
 	lastOpt coord.JoinOptions
 	tunnel  *coord.Tunnel
+	// hosts, when set, are the coordinator's addresses, and a line asked
+	// for one of them (Host) fetches the installer from it.
+	hosts []string
 }
 
 // Remote: the coordinator elsewhere, so no firewall here is looked at.
@@ -60,10 +63,17 @@ func (f *fakeJoinClient) JoinCommand(_ context.Context, o coord.JoinOptions) (co
 		f.joined = true // the install that follows joins it
 	}
 	f.lastOpt = o
+	base, hosts := "coord.example", []string{"coord.example"}
+	if f.hosts != nil {
+		base, hosts = f.hosts[0], f.hosts
+		if o.Host != "" {
+			base = o.Host
+		}
+	}
 	return coord.JoinLines{
-		Sh:         "curl -fsSk --pinnedpubkey 'sha256//K=' https://coord.example:7743/install | sh -s -- --token " + tok,
-		PowerShell: "iex (New-Object Net.WebClient).DownloadString('https://coord.example:7743/install.ps1');Join-Takt -Token " + tok,
-	}, []string{"coord.example"}, nil
+		Sh:         "curl -fsSk --pinnedpubkey 'sha256//K=' https://" + base + ":7743/install | sh -s -- --token " + tok,
+		PowerShell: "iex (New-Object Net.WebClient).DownloadString('https://" + base + ":7743/install.ps1');Join-Takt -Token " + tok,
+	}, hosts, nil
 }
 
 func (f *fakeJoinClient) Machines(context.Context) ([]model.Machine, error) {
@@ -126,6 +136,28 @@ func TestJoinOverSSHUnreachable(t *testing.T) {
 	}
 	if f.minted != 0 {
 		t.Error("a token was minted for a host that can't use it")
+	}
+}
+
+// A host that doesn't reach the coordinator's LAN address (it is on the
+// tailnet, say) joins through the first other address it reaches.
+func TestJoinOverSSHTriesTheOtherAddresses(t *testing.T) {
+	r, log := fakeRunner(t, "linux", true)
+	t.Setenv("FAKE_REACHES", "https://coord.tail.example:7743/")
+	f := &fakeJoinClient{hosts: []string{"192.168.1.20", "coord.local", "coord.tail.example", "100.64.0.7"}}
+	var out bytes.Buffer
+	if err := joinHost(context.Background(), f, r, "vps-1", coord.JoinOptions{}, &out, 5*time.Second); err != nil {
+		t.Fatal(err, out.String())
+	}
+	calls, _ := os.ReadFile(log)
+	if !strings.Contains(string(calls), "https://coord.tail.example:7743/install | sh -s -- --token SECRET-TOKEN --name vps-1") || f.minted != 1 {
+		t.Errorf("install (%d tokens): %s", f.minted, calls)
+	}
+	if strings.Contains(string(calls), "100.64.0.7") {
+		t.Errorf("kept trying after an address worked: %s", calls)
+	}
+	if !strings.Contains(out.String(), "trying https://coord.local:7743") || !strings.Contains(out.String(), "vps-1 joined") {
+		t.Errorf("output: %s", out.String())
 	}
 }
 

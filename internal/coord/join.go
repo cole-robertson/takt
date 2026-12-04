@@ -254,11 +254,6 @@ func (t *tokenStore) revoke(name string) bool {
 	return found
 }
 
-// linkHost is the name workers reach the coordinator by.
-func linkHost() string {
-	return linkHosts()[0]
-}
-
 // linkHosts are every name and address workers can reach the coordinator
 // at, best first: TAKT_LINK_HOSTS (or TAKT_LINK_HOST) when set, else its
 // .local name, its LAN addresses and, when Tailscale is up, its Tailscale
@@ -428,11 +423,35 @@ type JoinOptions struct {
 
 var joinHostChars = regexp.MustCompile(`^[A-Za-z0-9._:\[\]%-]+$`)
 
+// joinLineHost is the address a join line fetches the installer from when
+// it isn't told one: an IP address, the LAN's before the tailnet's, as it
+// needs nothing on the other machine. A fresh Linux server has no mDNS, so
+// a line naming the coordinator's .local name failed there with "Could not
+// resolve host"; the worker still tries that name, and every other address,
+// after it. Addresses set in TAKT_LINK_HOSTS keep their order.
+func joinLineHost() string {
+	hosts := linkHosts()
+	if os.Getenv("TAKT_LINK_HOSTS") != "" || os.Getenv("TAKT_LINK_HOST") != "" {
+		return hosts[0]
+	}
+	return firstAddress(hosts)
+}
+
+// firstAddress is the first IP address in hosts, else the first host.
+func firstAddress(hosts []string) string {
+	for _, h := range hosts {
+		if net.ParseIP(strings.Trim(h, "[]")) != nil {
+			return h
+		}
+	}
+	return hosts[0]
+}
+
 // joinBase is the URL the join line fetches the installer from: host (with
-// the link port when it names none), else the coordinator's best address.
+// the link port when it names none), else joinLineHost.
 func joinBase(host, port string) (string, error) {
 	if host == "" {
-		return "https://" + net.JoinHostPort(linkHost(), port), nil
+		return "https://" + net.JoinHostPort(joinLineHost(), port), nil
 	}
 	if !joinHostChars.MatchString(host) {
 		return "", fmt.Errorf("--host %q: give a name or address, with a port or not (vpn-gateway.example or 100.64.0.7:7743)", host)
@@ -449,13 +468,14 @@ func (c *Coordinator) JoinCommand(opts JoinOptions) (JoinLines, error) {
 	return lines, err
 }
 
-// joinHosts are the addresses a join line's worker tries, the one it was
-// asked to use first.
+// joinHosts are the addresses a join line's worker tries, the one the line
+// fetches the installer from first.
 func joinHosts(opts JoinOptions) []string {
-	if opts.Host == "" {
-		return linkHosts()
+	first := opts.Host
+	if first == "" {
+		first = joinLineHost()
 	}
-	return splitHosts(opts.Host + "," + strings.Join(linkHosts(), ","))
+	return splitHosts(first + "," + strings.Join(linkHosts(), ","))
 }
 
 // joinSelf is the worker config that joins this coordinator's own machine
