@@ -58,6 +58,13 @@ func canRunList(features []string) string {
 	return strings.Join(out, ", ")
 }
 
+// joinedCanRun is the join summary's "can run" line for m: its
+// capabilities, then its size as takt status shows it (2.9 GB, never the
+// whole gigabytes that read as 2 GB there).
+func joinedCanRun(m model.Machine) string {
+	return fmt.Sprintf("%s (%d cores, %s)", canRunList(m.Features), m.Cores, gb(m.MemTotalMB))
+}
+
 // sshQuiet keeps ssh's own chatter ("Connection to ... closed." after a
 // command with a terminal) out of Takt's output; its errors still show.
 const sshQuiet = "-oLogLevel=ERROR"
@@ -361,7 +368,7 @@ func joinHost(ctx context.Context, client joinClient, r sshRunner, name string, 
 	if plan, err = planJoin(kind, lines, name, r.noAgents, r.perUser, r.whole); err != nil {
 		return err
 	}
-	where := "for the whole machine (sudo there asks for your password once)"
+	where := "for the whole machine" // its installer says when sudo there asks for a password
 	if r.perUser {
 		where = "for your login there"
 	}
@@ -383,7 +390,7 @@ func joinHost(ctx context.Context, client joinClient, r sshRunner, name string, 
 					fmt.Fprintf(out, "takt: %s joined; it runs jobs now\n", name)
 				}
 				if len(m.Features) > 0 {
-					fmt.Fprintf(out, "  can run: %s (%d cores, %d GB)\n", canRunList(m.Features), m.Cores, m.MemTotalMB/1024)
+					fmt.Fprintf(out, "  can run: %s\n", joinedCanRun(m))
 				}
 				return nil
 			}

@@ -81,7 +81,7 @@ func (f *fakeJoinClient) Machines(context.Context) ([]model.Machine, error) {
 	if !f.joined {
 		return []model.Machine{{Name: "coord", Online: true}}, nil
 	}
-	return []model.Machine{{Name: "coord", Online: true}, {Name: "vps-1", Online: true, Cores: 4, MemTotalMB: 8192, Features: []string{"linux", "amd64", "docker"}}}, nil
+	return []model.Machine{{Name: "coord", Online: true}, {Name: "vps-1", Online: true, Cores: 4, MemTotalMB: 2970, Features: []string{"linux", "amd64", "docker"}}}, nil
 }
 
 func fakeRunner(t *testing.T, osKind string, unreachable bool) (sshRunner, string) {
@@ -124,8 +124,13 @@ func TestJoinOverSSH(t *testing.T) {
 		t.Fatal(err, out.String())
 	}
 	calls, _ := os.ReadFile(log)
-	if !strings.Contains(out.String(), "vps-1 joined; it runs jobs now") || !strings.Contains(out.String(), "linux, amd64, docker") {
+	// Its size as takt status shows it (2.9 GB, not 2 GB).
+	if !strings.Contains(out.String(), "vps-1 joined; it runs jobs now") || !strings.Contains(out.String(), "linux, amd64, docker (4 cores, 2.9 GB)") {
 		t.Errorf("output: %s", out.String())
+	}
+	// The installer there says when sudo asks for a password: once.
+	if strings.Contains(out.String(), "password") {
+		t.Errorf("takt join speaks for sudo too: %s", out.String())
 	}
 	if strings.Contains(out.String(), "SECRET-TOKEN") {
 		t.Error("the token was printed")
