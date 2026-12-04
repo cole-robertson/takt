@@ -276,7 +276,7 @@ func AddUser(name string) error {
 // writePolkit writes the rule that lets Takt's people restart its services.
 func writePolkit(sys paths.System) error {
 	if _, err := os.Stat(filepath.Dir(filepath.Dir(polkitPath))); err != nil {
-		return errors.New("polkit isn't installed: restarting Takt's services (a deploy does) needs sudo")
+		return errors.New("polkit isn't installed: restarting Takt's services (an update does) needs sudo")
 	}
 	_ = os.MkdirAll(filepath.Dir(polkitPath), 0o755)
 	if err := os.WriteFile(polkitPath, []byte(PolkitRule(sys.Account, sys.Users)), 0o644); err != nil {
