@@ -403,8 +403,8 @@ header {
 .oma-fig.warn strong { color: var(--amber); }
 .oma-fig.hot strong { color: var(--red); }
 .oma-sep { width: 1px; height: 22px; background: var(--line); flex-shrink: 0; }
-/* The Stats button at the right of a machine's head: its live figures and
-   their history stay closed until asked for. */
+/* The History button at the right of a machine's head: its figures'
+   history stays closed until asked for; the figures themselves always show. */
 .lane-head .stats-btn { margin-left: auto; color: var(--muted); }
 .lane-head .stats-btn[aria-expanded="true"] { color: var(--text); border-color: var(--muted); }
 .oma-drawer {
@@ -1740,7 +1740,7 @@ function spawnExitChip(machineName, label, state) {
 const expandedStats = new Set();
 const initExpand = new URLSearchParams(location.search).get('expand');
 if (initExpand) initExpand.split(',').forEach(x => x && expandedStats.add(x));
-// A machine's Stats button opens and closes its live figures.
+// A machine's History button opens and closes its figures' history.
 document.addEventListener('click', (e) => {
   const b = e.target.closest && e.target.closest('.stats-btn[data-stats]');
   if (!b) return;
@@ -2185,7 +2185,7 @@ function allocParts(m, rows) {
 
 // A machine's two bars, CPU and memory: each job's reservation a segment,
 // and beside it how full the machine is, with what it really uses while it
-// is online. The rest of its figures are behind its Stats button.
+// is online. Its live figures show under them, always.
 function renderAlloc(m, rows) {
   const a = allocParts(m, rows);
   const num = (s) => `<span class="num">${esc(s)}</span>`;
@@ -3083,7 +3083,7 @@ function render(st) {
           <span class="lane-name">${esc(machineLabel(m))}</span>${m.os ? `<span class="os-tag">${esc(osLabel(m))}</span>` : ''}
           ${offLabel ? `<span class="offline-tag">${esc(offLabel)}</span>` : ''}${stateTag}${usedTag}${machineCtls(m)}
         </span>
-      </div>${m.online ? `<button class="wake-btn stats-btn" type="button" data-stats="${esc(m.name)}" aria-expanded="${expandedStats.has(m.name)}" title="Its live figures and their history">${expandedStats.has(m.name) ? 'Hide stats' : 'Stats'}</button>` : ''}`);
+      </div>${m.online ? `<button class="wake-btn stats-btn" type="button" data-stats="${esc(m.name)}" aria-expanded="${expandedStats.has(m.name)}" title="Its figures over the last minutes">${expandedStats.has(m.name) ? 'Hide history' : 'History'}</button>` : ''}`);
 
     let menuEl = laneEl.querySelector('.menu-slot');
     if (!menuEl) {
@@ -3108,12 +3108,12 @@ function render(st) {
       powerEl.dataset.html = powerHTML;
     }
 
-    // Its live figures with their history, and the cards under them, only
-    // once its Stats button is pressed.
+    // Its live figures, always (Carmine: never hide a machine's stats);
+    // their history graphs once its History button is pressed.
     const open = m.online && expandedStats.has(m.name);
     const statsEl = laneEl.querySelector('.lane-stats');
-    statsEl.style.display = open ? '' : 'none';
-    setHTML(statsEl, open ? renderOmaStrip(m) : '');
+    statsEl.style.display = m.online ? '' : 'none';
+    setHTML(statsEl, m.online ? renderOmaStrip(m) : '');
     const drawerEl = laneEl.querySelector('.oma-drawer');
     drawerEl.classList.toggle('open', open);
     setHTML(drawerEl, open ? renderOmaDrawer(m) : '');
