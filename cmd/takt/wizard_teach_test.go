@@ -41,3 +41,41 @@ func TestTheWizardAsksToTeachAgentsOnlyWhenItFindsSome(t *testing.T) {
 		t.Fatalf("--no-agents: asked %q, teach %v", out.String(), w.teach)
 	}
 }
+
+// A new Windows fleet asked whether to run jobs here and whether someone
+// uses the machine after its administrator step had finished: the first
+// step asks them with the other questions now, and the second step
+// (install-wizard --continue) takes the answers without asking again.
+func TestWindowsQuestionsComeBeforeTheAdministratorStep(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("PATH", t.TempDir())
+	script := filepath.Join(t.TempDir(), "tasks.ps1")
+	var out strings.Builder
+	first := &wizard{out: &out, script: script, in: bufio.NewReader(strings.NewReader("n\ny\n"))}
+	first.askBeforeContinue()
+	if !strings.Contains(out.String(), "Run the fleet's jobs on this machine?") || !strings.Contains(out.String(), "Do you use this machine yourself") {
+		t.Fatalf("not asked in the first step: %q", out.String())
+	}
+
+	out.Reset()
+	second := &wizard{out: &out, script: script, in: bufio.NewReader(strings.NewReader(""))}
+	second.loadAnswers()
+	jobs, _, interactive := second.settings(true)
+	if out.String() != "" {
+		t.Errorf("the second step asked again: %q", out.String())
+	}
+	if jobs || interactive == nil || !*interactive {
+		t.Errorf("answers lost: jobs %v, interactive %v", jobs, interactive)
+	}
+	if _, err := os.Stat(answersPath(script)); !os.IsNotExist(err) {
+		t.Error("the answers file stays behind")
+	}
+
+	// No script, no second step: nothing kept, and nothing read.
+	none := &wizard{out: &out, yes: true}
+	none.askBeforeContinue()
+	none.loadAnswers()
+	if none.answers.jobs != "" {
+		t.Errorf("answers from nowhere: %+v", none.answers)
+	}
+}

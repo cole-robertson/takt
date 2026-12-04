@@ -130,6 +130,9 @@ func runWizard(args []string) {
 	if *script != "" {
 		_ = os.Remove(*script)
 	}
+	if *cont {
+		w.loadAnswers() // asked in the first step, before its administrator prompt
+	}
 	// Run again where Takt runs already, the installer updates it.
 	if !*cont && !*elevated && role == roleUnknown {
 		if in, ok := findInstalled(coord.DefaultStateDir()); ok {
@@ -707,6 +710,7 @@ func (w *wizard) startNewFleet(stateDir string) {
 			fatal(err)
 		}
 		if sys, ok := paths.SystemInstall(); !ok || !coordinatorRuns(sys.State) {
+			w.askBeforeContinue()
 			w.writeSystemScript(install.WindowsSystemSetupLine(exe, model.BuildVersion, windowsMe()) + systemAccountArg())
 			os.Exit(wizardContinue)
 		}
@@ -720,6 +724,7 @@ func (w *wizard) startNewFleet(stateDir string) {
 		if !coordinatorRuns(stateDir) {
 			// Installed for the person alone, nothing opens its port first.
 			w.say("\nWhen the coordinator starts, Windows Firewall may ask about Takt: allow it on private networks only, so your other machines reach it.")
+			w.askBeforeContinue()
 			w.writeScript(install.WindowsCoordinatorTask(filepath.Dir(exe)), "worker supervise coordinator", "takt.exe status")
 			os.Exit(wizardContinue) // the installer runs the script, then --continue
 		}
@@ -778,6 +783,48 @@ func (w *wizard) finishNewFleet(stateDir string) {
 	w.proveIt(client, name)
 	w.closing(func() { w.summary(name, "", jobs, false, interactive) })
 }
+
+// askBeforeContinue asks this machine's questions in a new Windows fleet's
+// first step, with the others and before its administrator prompt, and
+// keeps the answers beside the installer's script for the second step
+// (install-wizard --continue), which applies them: asked there, they came
+// after the administrator step had finished.
+func (w *wizard) askBeforeContinue() {
+	if w.script == "" {
+		return // no second step: takt setup asks again when run once the coordinator is up
+	}
+	jobs, _, interactive := w.settings(true)
+	a := w.answers
+	a.jobs, a.agents, a.interactive = onOff(jobs), onOff(w.teach), ""
+	if interactive != nil {
+		a.interactive = onOff(*interactive)
+	}
+	raw, _ := json.Marshal(map[string]string{"jobs": a.jobs, "interactive": a.interactive, "agents": a.agents})
+	_ = os.WriteFile(answersPath(w.script), raw, 0o600)
+}
+
+// loadAnswers takes the answers askBeforeContinue kept, as if they were
+// passed as flags, so the second step asks nothing again.
+func (w *wizard) loadAnswers() {
+	if w.script == "" {
+		return
+	}
+	p := answersPath(w.script)
+	raw, err := os.ReadFile(p)
+	_ = os.Remove(p)
+	var a map[string]string
+	if err != nil || json.Unmarshal(raw, &a) != nil {
+		return
+	}
+	for key, to := range map[string]*string{"jobs": &w.answers.jobs, "interactive": &w.answers.interactive, "agents": &w.answers.agents} {
+		if v := a[key]; (v == "on" || v == "off") && *to == "" {
+			*to = v
+		}
+	}
+}
+
+// answersPath is where the first step keeps its answers for the second.
+func answersPath(script string) string { return script + ".answers.json" }
 
 // systemAccountArg names the services' account for Install-TaktSystem when
 // TAKT_SYSTEM_ACCOUNT says another than takt (a machine whose own user is
