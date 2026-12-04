@@ -343,12 +343,21 @@ func lastTaktLine(out string) string {
 	return strings.TrimSuffix(last, ".")
 }
 
+// hasServiceManager says whether something here starts the worker for a
+// per-user install; tests replace it.
+var hasServiceManager = worker.HasServiceManager
+
 // firstJob runs the installer's first job on this machine (name), through
 // the client that reaches its fleet. On Windows the services start after
 // the wizard ends (its installer's PowerShell starts them), so none runs.
 func (w *wizard) firstJob(client *coord.Client, name string) firstJobResult {
 	if runtime.GOOS == "windows" {
 		return firstJobResult{skipped: "Windows starts Takt's services once this installer ends"}
+	}
+	if !w.system && !hasServiceManager() {
+		// A container, say: nothing starts the worker, so a first job would
+		// only wait its minute and fail.
+		return firstJobResult{skipped: "nothing starts its worker on this machine (it has no systemd user manager): run takt worker serve, and keep it running"}
 	}
 	prog, _ := os.Executable()
 	asPerson := ""

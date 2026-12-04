@@ -253,3 +253,20 @@ func TestInstallScriptDryRun(t *testing.T) {
 		t.Errorf("a dry run made %s", installDir)
 	}
 }
+
+// A per-user install where nothing starts the worker (a container with no
+// systemd user manager) runs no first job: it would only wait its minute
+// and fail. It says how to start the worker instead.
+func TestFirstJobSkippedWhereNothingStartsTheWorker(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows skips the first job for its own reason")
+	}
+	old := hasServiceManager
+	hasServiceManager = func() bool { return false }
+	t.Cleanup(func() { hasServiceManager = old })
+	w := &wizard{}
+	res := w.firstJob(nil, "box")
+	if res.cause != "" || !strings.Contains(res.skipped, "takt worker serve") {
+		t.Fatalf("got %+v, want it skipped with how to start the worker", res)
+	}
+}
