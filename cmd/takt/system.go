@@ -451,6 +451,9 @@ func uninstallWindowsSystem(exe string, keepAccount bool) {
 	if local := os.Getenv("LOCALAPPDATA"); local != "" && err == nil {
 		// %LOCALAPPDATA%\takt goes once nothing but empty folders is left
 		// in it: it stayed, empty, after its bin folder went.
+		// The person's takt run leaves its snapshot locks there
+		// (coord.snapshotLockDir): empty files, of no use once Takt is gone.
+		_ = os.RemoveAll(filepath.Join(local, "takt", "snapshot-locks"))
 		if dir := filepath.Join(local, "takt"); removeEmptyTree(dir) {
 			fmt.Printf("takt: removed %s\n", dir)
 		}
