@@ -25,7 +25,7 @@ func TestAHereJobOnANotUsedMachineSaysHowToTurnItOn(t *testing.T) {
 		t.Fatal("a --here job ran on a machine whose Run jobs here is off")
 	}
 	got := explainWaitReason(here, ms, map[string]sched.Usage{}, "", nil, false, now)
-	if !strings.HasPrefix(got, "waits for fresh to be used again") || !strings.Contains(got, "takt machine set fresh --jobs on") {
+	if !strings.HasPrefix(got, "waits for fresh to run jobs again") || !strings.Contains(got, "takt machine set fresh --jobs on") {
 		t.Fatalf("wait reason %q", got)
 	}
 }

@@ -8,6 +8,18 @@ import (
 	"takt.now/takt/internal/model"
 )
 
+// A machine with Run jobs here off is "jobs off" in takt status, the name
+// doctor, join-command and the dashboard use, never "stopped".
+func TestMachineStateLineJobsOff(t *testing.T) {
+	since := time.Now().Add(-time.Hour)
+	if got := machineStateLine(model.Machine{Online: true, PausedSince: since}); !strings.HasPrefix(got, "jobs off since ") {
+		t.Errorf("online, jobs off: %q", got)
+	}
+	if got := machineStateLine(model.Machine{OfflineSince: since, PausedSince: since}); !strings.HasSuffix(got, ", jobs off") || strings.Contains(got, "stopped") {
+		t.Errorf("offline, jobs off: %q", got)
+	}
+}
+
 // takt status lists the caller's own jobs before anything else, and other
 // people's by name and project, never their command lines.
 func TestWriteStatusOwnJobsFirst(t *testing.T) {

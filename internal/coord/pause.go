@@ -48,10 +48,10 @@ func (c *Coordinator) StopUsing(name string, on bool) (PauseResult, error) {
 	switch {
 	case on && !m.Paused():
 		m.PausedSince = time.Now()
-		fmt.Fprintf(os.Stderr, "takt: stopped using %s\n", m.Name)
+		fmt.Fprintf(os.Stderr, "takt: jobs off on %s\n", m.Name)
 	case !on && m.Paused():
 		m.PausedSince = time.Time{}
-		fmt.Fprintf(os.Stderr, "takt: using %s again\n", m.Name)
+		fmt.Fprintf(os.Stderr, "takt: jobs on for %s again\n", m.Name)
 	default:
 		return PauseResult{Machine: m}, nil
 	}

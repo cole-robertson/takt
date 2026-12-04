@@ -106,7 +106,7 @@ func statusSummary(st model.StatusSummary, caller model.Caller, limit int, now t
 	}
 	section("Other running jobs", running)
 	section("Other queued jobs", queued)
-	b.WriteString("\nFor one machine or job, call status with machine or job_id. A stopped machine was taken out of use by a person: never use it yourself.")
+	b.WriteString("\nFor one machine or job, call status with machine or job_id. A machine with jobs off had Run jobs here turned off by a person: never turn it on yourself.")
 	return b.String()
 }
 

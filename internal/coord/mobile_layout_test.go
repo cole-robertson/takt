@@ -24,7 +24,7 @@ import (
 //     Sleep's place while asleep), Interactive, then the ⋯ menu button; "Can't
 //     auto-sleep" as a small label that opens a card with each fix, Copy and
 //     Check again; none of the sleep controls on the coordinator's machine;
-//     a machine not used says "not used" on its row, never "stopped since";
+//     a machine not used says "jobs off" on its row, never "stopped since";
 //     a cloud VM's card says only that Wake-on-LAN can't wake it, with no
 //     fix and no Check again, and it shows no Interactive setup note
 //   - the ⋯ menu under the machine's head: Run jobs here, Containers, and
@@ -392,7 +392,7 @@ document.getElementById('f').addEventListener('load', () => {
       cantOK: (() => { const b = head('mac-studio') && head('mac-studio').querySelector('.cant-sleep'); return shown(b) && b.getAttribute('aria-expanded') === 'false' && !scope('mac-studio').querySelector('.power-card'); })(),
       pausedOK: (() => {
         const s = scope('thinkpad');
-        return !!s && !!s.querySelector('.dot.paused') && !/stopped since/.test(s.textContent) && s.querySelectorAll('.jrow').length === 0;
+        return !!s && !!s.querySelector('.dot.paused') && !/stopped since|not used/.test(s.textContent) && s.querySelectorAll('.jrow').length === 0;
       })(),
       keepOK: !!scope('laptop') && !!scope('laptop').querySelector('.strip .keep') && !scope('gpu-box').querySelector('.strip .keep'),
       powerOK: cardOK(scope('thinkpad'), head('thinkpad')),
@@ -473,7 +473,7 @@ document.getElementById('f').addEventListener('load', () => {
     res.menu = {
       open: shown(gm) && menuBtnOf('gpu-box').getAttribute('aria-expanded') === 'true' && !!(menuBtnOf('gpu-box').compareDocumentPosition(gm) & fw.Node.DOCUMENT_POSITION_FOLLOWING),
       gpu: menuRows(gm),
-      notUsed: (() => { const t = scope('thinkpad') && scope('thinkpad').querySelector('.paused-tag'); return shown(t) && t.textContent === 'not used'; })() && !scope('gpu-box').querySelector('.paused-tag'),
+      notUsed: (() => { const t = scope('thinkpad') && scope('thinkpad').querySelector('.paused-tag'); return shown(t) && t.textContent === 'jobs off'; })() && !scope('gpu-box').querySelector('.paused-tag'),
     };
     // Toggling Windows VMs asks the coordinator and says what it does;
     // Escape closes the menu and gives its button the focus back.
@@ -837,7 +837,7 @@ func measure(t *testing.T, chromeBin, base, view string, width int, theme string
 	check(mm.GPU == "Run jobs here(on),Containers,Windows VMs(on)", "gpu-box's menu %q", mm.GPU)
 	check(mm.Mac == "Run jobs here(on),Containers,macOS VMs(on),Linux VM for containers(on)", "mac-studio's menu %q", mm.Mac)
 	check(mm.Thinkpad == "Run jobs here(off)", "thinkpad's menu starts %q, want Run jobs here off", mm.Thinkpad)
-	check(mm.NotUsed, "thinkpad's row doesn't say \"not used\", or gpu-box's does")
+	check(mm.NotUsed, "thinkpad's row doesn't say \"jobs off\", or gpu-box's does")
 	check(mm.Toggled, "turning Windows VMs off from the menu didn't ask the coordinator and say the image is deleted")
 	check(mm.Escape, "Escape didn't close the menu and focus its button")
 	check(mm.Outside, "a click outside didn't close the menu")
@@ -878,7 +878,7 @@ func measure(t *testing.T, chromeBin, base, view string, width int, theme string
 	zen, old, render := m.LongHeads[0], m.LongHeads[1], m.LongHeads[2]
 	if view == "full" {
 		check(strings.Contains(zen, "asleep since yesterday 23:14 · won't wake"), "zenbook-windows's head %q", zen)
-		check(strings.Contains(old, "offline since 30 Nov 23:50") && strings.Contains(old, "not used"), "workstation-old's head %q", old)
+		check(strings.Contains(old, "offline since 30 Nov 23:50") && strings.Contains(old, "jobs off"), "workstation-old's head %q", old)
 	} else {
 		check(strings.Contains(zen, "zenbook-windows asleep"), "zenbook-windows's line %q", zen)
 		check(strings.Contains(old, "offline since 30 Nov 23:50"), "workstation-old's line %q", old)

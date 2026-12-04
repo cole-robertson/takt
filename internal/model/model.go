@@ -495,7 +495,7 @@ const (
 	StateGettingReady   = "getting ready"
 	StateNeedsSetup     = "needs setup"
 	StateAsleep         = "asleep"
-	StateMachineStopped = "stopped"
+	StateMachineStopped = "jobs off"
 	StateWaitingLogin   = "waiting for login"
 	StateWaitingUnlock  = "waiting for disk unlock"
 	StateOff            = "off"

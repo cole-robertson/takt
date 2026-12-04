@@ -183,7 +183,7 @@ func TestAHereJobWaitsForItsStoppedMachineAndRunsWhenUsedAgain(t *testing.T) {
 		_, stopping := c.requeueing[j.ID]
 		return !stopping
 	})
-	want := "waits for workstation to be used again (its Run jobs here is off; takt machine set workstation --jobs on turns it on)"
+	want := "waits for workstation to run jobs again (its Run jobs here is off; takt machine set workstation --jobs on turns it on)"
 	waitFor(t, "the wait reason "+want, 20*time.Second, func() bool { return reason() == want })
 	waitFor(t, "the first run's process to end", 10*time.Second, func() bool { return processGone(t, filepath.Join(dir, "pid")) })
 	time.Sleep(500 * time.Millisecond) // several ticks: it still waits, and never on gpubox

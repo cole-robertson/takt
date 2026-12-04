@@ -24,7 +24,7 @@ func TestAPausedMachineTakesNoNewJobs(t *testing.T) {
 	if len(actions) != 3 {
 		t.Fatalf("want all three on workstation, got %+v", actions)
 	}
-	if r := explainRefusal(*gpubox, Usage{}, cwwJobs(now, 1)[0], model.Needs{Cores: 6, MemMB: 4096}, now); !strings.HasPrefix(r, "stopped since ") {
+	if r := explainRefusal(*gpubox, Usage{}, cwwJobs(now, 1)[0], model.Needs{Cores: 6, MemMB: 4096}, now); !strings.HasPrefix(r, "jobs off since ") {
 		t.Fatalf("refusal for a paused machine: %q", r)
 	}
 }

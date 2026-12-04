@@ -1229,7 +1229,7 @@ document.addEventListener('click', async (e) => {
   try {
     const { ok, out } = await postJSON(on ? '/api/pause' : '/api/resume', { machine: name });
     if (ok) {
-      patchMachine(name, { paused_since: on ? out.paused_since : '0001-01-01T00:00:00Z', state: on ? 'stopped' : '' });
+      patchMachine(name, { paused_since: on ? out.paused_since : '0001-01-01T00:00:00Z', state: on ? 'jobs off' : '' });
     } else {
       btn.textContent = out.error || (on ? 'Turning off failed' : 'Turning on failed');
     }
@@ -1552,7 +1552,7 @@ function vmDiskTag(m) {
     `<span class="warn-tag vm-disk-tag" title="${esc(`${d.name}: ${fmtMem(Math.round(d.free_bytes / 1048576))} of ${fmtMem(Math.round(d.size_bytes / 1048576))} free at ${fmtHHMM(d.at)}`)}">${esc(d.name)} ${vmDiskPct(d)}% free</span>`).join('');
 }
 function notUsedTag(m) {
-  return `<span class="paused-tag" title="${esc(`Not used since ${fmtHHMM(m.paused_since)}: Takt runs nothing here. Turn Run jobs here on in its ⋯ menu`)}">not used</span>`;
+  return `<span class="paused-tag" title="${esc(`Jobs off since ${fmtHHMM(m.paused_since)}: Takt runs nothing here. Turn Run jobs here on in its ⋯ menu`)}">jobs off</span>`;
 }
 // What a machine runs besides containers, as its capabilities say, with a
 // line on what each does.
@@ -2440,8 +2440,8 @@ function machineState(m) {
   const off = shutDown && !waitLogin && !asleep;
   const offLabel = !m.online && !asleep ? (waitLogin ? `waiting for ${m.system_service ? 'disk unlock' : 'login'} since ${fmtHHMM(m.shut_down_at)}` : off ? `off since ${fmtHHMM(m.shut_down_at)}` : (offAt ? `offline since ${offAt}` : 'offline')) : '';
   const paused = !!(m.paused_since && !m.paused_since.startsWith('0001'));
-  const st = m.state || (m.online ? (paused ? 'stopped' : 'ready') : 'offline');
-  const dotClass = st === 'ready' ? '' : (st === 'getting ready' || st === 'needs setup') ? 'warn' : st === 'asleep' ? 'asleep' : st === 'stopped' ? 'paused' : waitLogin ? 'warn' : 'offline';
+  const st = m.state || (m.online ? (paused ? 'jobs off' : 'ready') : 'offline');
+  const dotClass = st === 'ready' ? '' : (st === 'getting ready' || st === 'needs setup') ? 'warn' : st === 'asleep' ? 'asleep' : st === 'jobs off' ? 'paused' : waitLogin ? 'warn' : 'offline';
   return { offLabel, st, dotClass, waitLogin, asleep, off, paused };
 }
 
@@ -2469,7 +2469,7 @@ function renderCompact(running, machines, nowMs) {
       // A click on it shows what it waits for, and each fix, under the row.
       stateTag = `<span class="warn-tag" data-fix="${esc(m.name)}" role="button" tabindex="0" aria-expanded="${fixOpen.has(m.name)}" title="${esc(tip)}">${esc(st)}${prog ? ' ' + Math.round(prog.percent) + '%' : ''}</span>`;
     }
-    const count = rows.length ? `<strong>${rows.length}</strong> ${rows.length === 1 ? 'job' : 'jobs'}` : (st === 'stopped' ? 'No jobs' : 'Idle');
+    const count = rows.length ? `<strong>${rows.length}</strong> ${rows.length === 1 ? 'job' : 'jobs'}` : (st === 'jobs off' ? 'No jobs' : 'Idle');
     const fixes = fixOpen.has(m.name) && (m.readiness || []).length ? `<div class="ready-list">${m.readiness.map(renderReadyItem).join('')}</div>` : '';
     const card = (fixes || '') + powerCardHTML(m);
     const menu = menuHTML(m);
@@ -2610,14 +2610,14 @@ function setHTML(el, html) {
 }
 
 // Machine order. Machines come in groups, top to bottom: working or ready;
-// getting ready or needing setup; asleep; not used; offline or waiting for
+// getting ready or needing setup; asleep; jobs off; offline or waiting for
 // login. Within a group they keep the order someone dragged them into,
 // which the coordinator keeps (status's order), so every browser shows the
 // same; machines never placed come after, the coordinator's own machine
 // first, then by name. takt status sorts the same way (model.SortMachines).
 function machineGroup(m) {
   const st = machineState(m).st;
-  return st === 'ready' ? 0 : (st === 'getting ready' || st === 'needs setup') ? 1 : st === 'asleep' ? 2 : st === 'stopped' ? 3 : 4;
+  return st === 'ready' ? 0 : (st === 'getting ready' || st === 'needs setup') ? 1 : st === 'asleep' ? 2 : st === 'jobs off' ? 3 : 4;
 }
 const isCoordinatorMachine = (m) => !!m.coordinator;
 function orderMachines(machines, order) {
@@ -3084,7 +3084,7 @@ function render(st) {
     const sessHTML = m.online ? sessionRows(m) : '';
     setHTML(laneEl.querySelector('.jobrows'), rows.length || sessHTML
       ? rows.map(renderJobRow).join('') + sessHTML
-      : (m.online ? `<div class="tl-empty">${st === 'ready' ? 'Idle' : st === 'stopped' ? 'Not used: runs nothing until Run jobs here is on again (its ⋯ menu)' : 'Takes no jobs until it is ready'}</div>` : '')); // the head already says since when it is offline
+      : (m.online ? `<div class="tl-empty">${st === 'ready' ? 'Idle' : st === 'jobs off' ? 'Jobs off: runs nothing until Run jobs here is on again (its ⋯ menu)' : 'Takes no jobs until it is ready'}</div>` : '')); // the head already says since when it is offline
   });
 
   existingLanes.forEach((el, name) => { if (!seenMachines.has(name)) el.remove(); });

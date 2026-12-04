@@ -157,7 +157,7 @@ func awaySentence(label string, r sched.Refusal) string {
 		return "Waits for " + label + " to wake"
 	case "won't wake":
 		return "Waits for " + label + ", which won't wake"
-	case "stopped":
+	case "jobs off":
 		return "Waits for " + label + " to run jobs again"
 	case "offline":
 		return "Waits for " + label + " to come back online"

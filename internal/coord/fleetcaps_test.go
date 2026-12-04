@@ -84,7 +84,7 @@ func TestFleetCapabilitiesAcrossAMixedFleet(t *testing.T) {
 			t.Errorf("ultrabook is asleep and wakeable: %q", m.State)
 		}
 	}
-	if r := routeOn(any, "laptop"); r == nil || r.Reason != "not used for jobs" || !r.AskUser || r.Setting != "" ||
+	if r := routeOn(any, "laptop"); r == nil || r.Reason != "jobs off" || !r.AskUser || r.Setting != "" ||
 		!strings.HasPrefix(r.Command, "takt machine set laptop --jobs on") || !strings.Contains(r.Command, "Run jobs here") {
 		t.Errorf("laptop: %+v", r)
 	}
@@ -139,7 +139,7 @@ func TestFleetCapabilitiesAcrossAMixedFleet(t *testing.T) {
 		"cuda           available: flow\n",
 		"rocm           unavailable: no machine has an AMD GPU that ROCm supports\n",
 		"possible:  tower: Windows VMs are off; run takt machine set tower --windows on\n",
-		"possible:  laptop: not used for jobs; run takt machine set laptop --jobs on",
+		"possible:  laptop: jobs off; run takt machine set laptop --jobs on",
 		"ultrabook (asleep, Takt wakes it)",
 		"on host:   laptop, tower\n",
 	} {

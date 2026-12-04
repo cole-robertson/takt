@@ -73,7 +73,7 @@ func TestStatusSummaryStaysSmallOnABusyFleet(t *testing.T) {
 	for _, want := range []string{
 		"60 machines", "300 running", "500 queued",
 		"- box01: ready, linux/amd64, free 16 of 24 cores, 29.3G of 60.0G, 5 running",
-		"box11: stopped",
+		"box11: jobs off",
 		"box07: getting ready, linux/amd64, free 16 of 24 cores, 29.3G of 60.0G, 5 running; Windows image: xxx",
 		"- and 20 more",
 		"Your jobs (from /work/mine), newest first:",
@@ -131,7 +131,7 @@ func TestStatusDetails(t *testing.T) {
 func TestStatusToolAnswersASummary(t *testing.T) {
 	cs, _ := agentSession(t)
 	text, isErr := callText(t, cs, "status", nil)
-	if isErr || !strings.Contains(text, "machines") || !strings.Contains(text, "- kvmbox: ready") || !strings.Contains(text, "laptop: stopped") {
+	if isErr || !strings.Contains(text, "machines") || !strings.Contains(text, "- kvmbox: ready") || !strings.Contains(text, "laptop: jobs off") {
 		t.Fatalf("status: %v\n%s", isErr, text)
 	}
 	text, isErr = callText(t, cs, "status", map[string]any{"machine": "gpubox"})

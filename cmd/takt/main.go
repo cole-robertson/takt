@@ -1342,7 +1342,7 @@ func runStopUsing(stateDir, name string, on bool) {
 	m := res.Machine
 	label := displayMachineName(m)
 	if !on {
-		fmt.Printf("takt: using %s again; it takes jobs\n", label)
+		fmt.Printf("takt: jobs on for %s again; it takes jobs\n", label)
 		return
 	}
 	requeued := "nothing was running there"
@@ -1351,7 +1351,7 @@ func runStopUsing(stateDir, name string, on bool) {
 	} else if res.Requeued > 1 {
 		requeued = fmt.Sprintf("the %d jobs running there went back to the queue", res.Requeued)
 	}
-	fmt.Printf("takt: stopped using %s since %s: Takt runs nothing there and doesn't sleep or wake it; %s. takt machine set %s --jobs on lets it run jobs again\n",
+	fmt.Printf("takt: jobs off on %s since %s: Takt runs nothing there and doesn't sleep or wake it; %s. takt machine set %s --jobs on lets it run jobs again\n",
 		label, sched.SinceClock(m.PausedSince, time.Now()), requeued, m.Name)
 }
 
@@ -1376,10 +1376,10 @@ func machineStateLine(m model.Machine) string {
 			state = "offline"
 		}
 		if m.Paused() {
-			state += ", stopped"
+			state += ", jobs off"
 		}
 	} else if m.Paused() {
-		state = "stopped since " + sched.SinceClock(m.PausedSince, time.Now())
+		state = "jobs off since " + sched.SinceClock(m.PausedSince, time.Now())
 	} else if st := m.MachineState(); st != model.StateReady {
 		state = st
 	}

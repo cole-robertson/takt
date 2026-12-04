@@ -121,7 +121,7 @@ func TestCapabilitiesTool(t *testing.T) {
 	if r := routeOn(by["windows"], "kvmbox"); r == nil || r.Setting != "windows" || r.Command != "takt machine set kvmbox --windows on" {
 		t.Errorf("windows: %+v", by["windows"])
 	}
-	if r := routeOn(by["browser"], "laptop"); r == nil || !r.AskUser || r.Reason != "not used for jobs" {
+	if r := routeOn(by["browser"], "laptop"); r == nil || !r.AskUser || r.Reason != "jobs off" {
 		t.Errorf("browser: %+v", by["browser"])
 	}
 	if routeOn(by["windows"], "gpubox") != nil || availableOn(by["windows"], "gpubox") {

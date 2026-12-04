@@ -87,7 +87,7 @@ func refusePin(machines []model.Machine, j model.Job) error {
 			return fmt.Errorf("%s is a Windows job's own VM, which runs only that job; ask for --feature windows instead", m.Name)
 		}
 		if m.Paused() && j.Submitter != "" {
-			return fmt.Errorf("%s is not used (Run jobs here is off), so it takes a job sent to it with --machine only from the coordinator's machine: run this there, or turn Run jobs here on first (takt machine set %s --jobs on)", m.Name, m.Name)
+			return fmt.Errorf("%s has jobs off (Run jobs here is off), so it takes a job sent to it with --machine only from the coordinator's machine: run this there, or turn Run jobs here on first (takt machine set %s --jobs on)", m.Name, m.Name)
 		}
 		return nil
 	}

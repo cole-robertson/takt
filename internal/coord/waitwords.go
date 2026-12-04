@@ -113,7 +113,7 @@ func refusalWords(j model.Job, n model.Needs, machines []model.MachineStatus, us
 			target, its = names[0], "its"
 		}
 		return waitWords{
-			why:   "waits for " + joinOr(names) + " to be used again (" + its + " Run jobs here is off; takt machine set " + target + " --jobs on turns it on)",
+			why:   "waits for " + joinOr(names) + " to run jobs again (" + its + " Run jobs here is off; takt machine set " + target + " --jobs on turns it on)",
 			short: "Waits for " + joinOr(names) + " to run jobs again",
 		}
 	}
@@ -196,7 +196,7 @@ func refusalWords(j model.Job, n model.Needs, machines []model.MachineStatus, us
 	// Several could: each one's state, the ones only short of room first
 	// (they take it soonest), and what the job needs the first time it
 	// differs. The ones that can't take it as things are come last, in
-	// short ("laptop: stopped since 18:01", without what to do about it).
+	// short ("laptop: jobs off since 18:01", without what to do about it).
 	var parts, roomParts []string
 	saidNeed := map[string]bool{}
 	for _, busy := range []bool{true, false} {
@@ -230,7 +230,7 @@ func refusalWords(j model.Job, n model.Needs, machines []model.MachineStatus, us
 }
 
 // shortState is a machine's refusal in a word or two: "full", "asleep",
-// "off", "stopped".
+// "off", "jobs off".
 func shortState(r sched.Refusal) string {
 	s := r.State
 	switch {
@@ -238,8 +238,8 @@ func shortState(r sched.Refusal) string {
 		return "asleep"
 	case strings.HasPrefix(s, "can't be woken"):
 		return "won't wake"
-	case strings.HasPrefix(s, "stopped"):
-		return "stopped"
+	case strings.HasPrefix(s, "jobs off"):
+		return "jobs off"
 	case s == "offline":
 		return "offline"
 	case strings.HasPrefix(s, "off since"):

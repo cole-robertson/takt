@@ -48,7 +48,7 @@ func TestWaitReasonNamesEveryMachineByItsName(t *testing.T) {
 	ms = append(ms, model.MachineStatus{Machine: model.Machine{Name: "notebook", OS: "linux", Cores: 16, MemTotalMB: 32768, Online: true,
 		Features: []string{"linux"}, Docker: &model.DockerEngine{CPUs: 16, MemMB: 32768}, PausedSince: now.Add(-time.Hour)}})
 	whyAll, roomAll := waitReason(j, ms, usage, "", nil, false, now)
-	if !strings.HasPrefix(whyAll, want+" · notebook: stopped since ") || strings.Contains(whyAll, "again") || roomAll != room {
+	if !strings.HasPrefix(whyAll, want+" · notebook: jobs off since ") || strings.Contains(whyAll, "again") || roomAll != room {
 		t.Fatalf("with a stopped machine: %q, room %q", whyAll, roomAll)
 	}
 	ms = ms[:3]

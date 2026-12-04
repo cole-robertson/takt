@@ -58,4 +58,4 @@ takt machine set laptop --jobs off
 takt machine set laptop --jobs on
 ```
 
-Or turn **Run jobs here** off in its ⋯ menu on the dashboard. Its running jobs go back to the queue under the same id, uncounted as failures, and run elsewhere. Takt runs nothing on a stopped machine and doesn't sleep or wake it until someone uses it again.
+Or turn **Run jobs here** off in its ⋯ menu on the dashboard. Its running jobs go back to the queue under the same id, uncounted as failures, and run elsewhere. `takt status` and the dashboard say **jobs off**: Takt runs nothing there and doesn't sleep or wake it until someone turns Run jobs here on again.
