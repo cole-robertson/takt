@@ -768,3 +768,9 @@ awk -F'|' '
     line[key] = line[key] sprintf("  %-24s %-5s %6ss  %s\n", $3, $4, $5, $6) }
   END { for (i = 1; i <= n; i++) { k = order[i]; printf "%s: %s\n%s\n", k, (bad[k] ? bad[k] " not ok" : "all ok"), line[k] } }
 ' "$results"
+# A step that failed fails the trials, so an exit status of 0 means every
+# step passed (WARN is a note, not a failure).
+if grep -q '^TRIAL|[^|]*|[^|]*|FAIL|' "$results"; then
+  echo "trials: some steps failed (see above)" >&2
+  exit 1
+fi
