@@ -536,6 +536,8 @@ func (w *wizard) dryRun(role string, perUser, whole bool) {
 	}
 	w.say("")
 	w.plan(system, role).print(w.say, true)
+	w.system = system
+	w.sayMacNotes(name)
 	if runtime.GOOS != "windows" {
 		w.say("Then it would run a first job here, to check that it works.")
 	}

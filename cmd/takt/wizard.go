@@ -620,6 +620,7 @@ func (w *wizard) joinWithCode(code string) {
 // join makes this machine a worker of cfg's coordinator.
 func (w *wizard) join(cfg link.WorkerConfig, coordinator string) {
 	cfg.VMsByDefault = runtime.GOOS == "windows"
+	w.sayMacNotes(cfg.Name)
 	if w.system && runtime.GOOS == "windows" {
 		// The installer's PowerShell, as an administrator, installs the
 		// services and joins as the account (Install-TaktSystem).
@@ -651,6 +652,11 @@ func (w *wizard) join(cfg link.WorkerConfig, coordinator string) {
 // startNewFleet makes this machine the coordinator.
 func (w *wizard) startNewFleet(stateDir string) {
 	exe, _ := os.Executable()
+	if w.name != "" {
+		w.sayMacNotes(cleanName(w.name))
+	} else {
+		w.sayMacNotes(cleanName(worker.DefaultMachineName()))
+	}
 	if w.system && runtime.GOOS != "windows" {
 		w.finishNewFleet(w.installSystem(true))
 		return
