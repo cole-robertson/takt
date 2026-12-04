@@ -63,7 +63,11 @@ func TestSetupPlanOtherMachines(t *testing.T) {
 		{setupPlan{goos: "darwin", system: true, role: roleNew, person: "ann"}, false,
 			[]string{"two LaunchDaemons, now.takt.coordinator and now.takt.worker, started at boot", "you (ann) in the group takt"}, nil},
 		{setupPlan{goos: "windows", system: true, role: roleNew, person: `PC\ann`}, false,
-			[]string{"two Windows services, takt-coordinator (the coordinator) and takt-worker", "User Account Control"}, []string{"sudo", "group takt"}},
+			[]string{"two Windows services, takt-coordinator (the coordinator) and takt-worker", "User Account Control"}, []string{"sudo", "group takt", "Git"}},
+		{setupPlan{goos: "windows", system: true, role: roleJoin, git: "winget"}, false,
+			[]string{"Git for Windows, which jobs need (winget install --id Git.Git -e)"}, []string{"git-scm.com"}},
+		{setupPlan{goos: "windows", system: true, role: roleJoin, git: "manual"}, false,
+			[]string{"winget isn't available yet: install Git for Windows from https://git-scm.com, then run takt doctor"}, []string{"winget install"}},
 	}
 	for i, c := range cases {
 		say, out := collect()

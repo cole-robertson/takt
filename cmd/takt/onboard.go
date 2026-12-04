@@ -44,6 +44,7 @@ type setupPlan struct {
 	// firewall is the active firewall (firewalld, ufw) a coordinator here
 	// opens its port in; "" for none.
 	firewall string
+	git      string // a Windows machine without Git for Windows: "winget" installs it, "manual" can't
 }
 
 // lines are the plan's items, one thing each, in the words a person
@@ -98,6 +99,9 @@ func (p setupPlan) lines() []string {
 	if p.clt {
 		out = append(out, "Apple's Command Line Tools, which jobs need for git")
 	}
+	if p.git == "winget" {
+		out = append(out, "Git for Windows, which jobs need (winget install --id Git.Git -e)")
+	}
 	return out
 }
 
@@ -115,6 +119,9 @@ func (p setupPlan) print(w func(string, ...any), would bool) {
 	}
 	for _, l := range p.lines() {
 		w("  · %s", l)
+	}
+	if p.git == "manual" {
+		w("Git for Windows, which jobs need, isn't here, and winget isn't available yet: install Git for Windows from https://git-scm.com, then run takt doctor.")
 	}
 	switch {
 	case p.system && p.goos == "windows":
@@ -448,6 +455,7 @@ func (w *wizard) plan(system bool, role string) setupPlan {
 		agents:   agentsHere(w.answers.agents != "off", w.person),
 		clt:      !commandLineToolsPresent(),
 		firewall: firewall,
+		git:      windowsGitPlan(),
 	}
 }
 

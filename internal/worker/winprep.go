@@ -49,6 +49,11 @@ type winPrep struct {
 
 func (p winPrep) empty() bool { return len(p.User)+len(p.Admin) == 0 && !p.Restart }
 
+// gitWithoutWinget is what setup says when it can't install Git for
+// Windows: winget is missing, or not yet usable (a new Windows registers
+// it for a user a few minutes after their first sign-in).
+const gitWithoutWinget = "Git for Windows (jobs get their code with it): winget isn't available here yet, so install Git for Windows from https://git-scm.com, then run takt doctor"
+
 const wingetFlags = "-e --silent --accept-package-agreements --accept-source-agreements --disable-interactivity"
 
 // planWindowsPrep says what a Windows machine with s needs done.
@@ -62,7 +67,7 @@ func planWindowsPrep(s winPrepState) winPrep {
 			p.User = append(p.User, winPrepStep{What: "Git for Windows, for you only", Why: "jobs get their code with it",
 				Argv: append([]string{"winget", "install", "--id", "Git.Git", "--scope", "user"}, strings.Fields(wingetFlags)...)})
 		} else {
-			p.Skip = append(p.Skip, "Git for Windows (jobs get their code with it): this Windows has no winget; install it from https://git-scm.com/download/win")
+			p.Skip = append(p.Skip, gitWithoutWinget)
 		}
 	}
 	// Virtualization off in the firmware stops both kinds of VM, and only
