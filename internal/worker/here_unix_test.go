@@ -18,7 +18,7 @@ func TestShellArgvAsPerson(t *testing.T) {
 		t.Fatalf("as the worker: %q", got)
 	}
 	got := shellArgv("echo \"$HOME\" ${#x}", "ann", "/home/ann/w", nil)
-	if !slices.Equal(got[:7], []string{"sudo", "-n", "-E", "-H", "-u", "ann", "--"}) || !slices.Equal(got[8:11], []string{"worker", "here-shell", "/home/ann/w"}) {
+	if !slices.Equal(got[:6], []string{"sudo", "-n", "-H", "-u", "ann", "--"}) || !slices.Equal(got[7:11], []string{"worker", "here-shell", "--env-stdin", "/home/ann/w"}) {
 		t.Fatalf("as ann: %q", got)
 	}
 	for _, w := range got {

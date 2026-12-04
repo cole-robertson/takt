@@ -146,6 +146,18 @@ vm status "$P takt status"
 # 3. Jobs: --here as the person, in their checkout; a container job as takt.
 vm here-job "$P cd ~/proj && takt run --here --name 'here as the person' -- sh -c 'echo here-user=\$(id -un) here-home=\$HOME'"
 expect here-job-as-person "here-user=ann"
+# The job's environment reaches it as the person, whatever sudo passes on
+# (sudo-rs ignores -E).
+vm here-job-env "$P cd ~/proj && takt run --here --env TRIAL_VAR=reached --name 'here env' -- sh -c 'echo trial-var=\$TRIAL_VAR job-id=\${TAKT_JOB_ID:+set}'"
+expect here-job-env-reached "trial-var=reached"
+expect here-job-id-reached "job-id=set"
+# The sudo rule names no requiretty, which sudo-rs (Ubuntu's sudo from
+# 26.04) rejects, and sudo-rs takes it: it checks out with visudo-rs and
+# lets takt run a command as ann.
+vm sudoers-sudo-rs 'sudo grep -q requiretty /etc/sudoers.d/takt && echo has-requiretty || echo no-requiretty; sudo apt-get install -y -qq sudo-rs >/dev/null 2>&1; sudo visudo-rs -cf /etc/sudoers.d/takt; echo "sudo-rs-runs-as=$(sudo -u takt sudo-rs -n -u ann -- id -un)"'
+expect sudoers-no-requiretty "no-requiretty"
+expect sudoers-sudo-rs-parses "parsed OK"
+expect sudoers-sudo-rs-runs "sudo-rs-runs-as=ann"
 # A --here job over its cap is stopped whole and retried with more memory,
 # where it passes: the worker finds the job's cgroup in the takt account's
 # user manager. (tail -n 1 keeps all 300M of zeros, which have no newline.)

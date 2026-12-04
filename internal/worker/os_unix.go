@@ -3,6 +3,7 @@
 package worker
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -333,6 +334,11 @@ func Exec(ctx context.Context, req ExecRequest, out io.Writer) (result ExecResul
 	defer hd.close()
 	if hd != nil {
 		cmd.Env = append(cmd.Env, hd.env())
+	}
+	if req.runAs != "" {
+		// here-shell reads the job's environment from its input, as sudo
+		// passes on little of it (shellArgv).
+		cmd.Stdin = bytes.NewReader(hereEnvInput(cmd.Env))
 	}
 	cmd.Stdout = out
 	cmd.Stderr = out

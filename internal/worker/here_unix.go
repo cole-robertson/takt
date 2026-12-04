@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -14,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+
+	"golang.org/x/sys/unix"
 
 	"takt.now/takt/internal/model"
 	"takt.now/takt/internal/paths"
@@ -68,7 +71,10 @@ func hereRunAs(dir string) (string, error) {
 // the way (sudo, or a systemd-run that expands them, see systemdrun) can
 // change them. session (the job's model.HereSessionEnv pairs) goes as a
 // word of its own too, so the job reaches the person's display and bus
-// whatever sudo resets.
+// whatever sudo resets. The rest of the job's environment reaches
+// here-shell on its standard input (hereEnvInput), never through sudo:
+// sudo-rs (Ubuntu's sudo from 26.04) ignores -E, and older sudo-rs also
+// --preserve-env.
 func shellArgv(command, runAs, dir string, session []string) []string {
 	if runAs == "" {
 		return []string{"sh", "-c", command}
@@ -78,13 +84,70 @@ func shellArgv(command, runAs, dir string, session []string) []string {
 		exe = "takt"
 	}
 	// -n: never ask for a password (the installer's rule lets the worker
-	// in); -E keeps the job's environment, -H gives it their HOME.
-	argv := []string{"sudo", "-n", "-E", "-H", "-u", runAs, "--", exe, "worker", "here-shell", dir,
+	// in); -H gives it their HOME.
+	argv := []string{"sudo", "-n", "-H", "-u", runAs, "--", exe, "worker", "here-shell", envOnStdin, dir,
 		base64.RawURLEncoding.EncodeToString([]byte(command))}
 	if len(session) > 0 {
 		argv = append(argv, base64.RawURLEncoding.EncodeToString([]byte(strings.Join(session, "\x00"))))
 	}
 	return argv
+}
+
+// envOnStdin tells here-shell that the job's environment comes on its
+// standard input.
+const envOnStdin = "--env-stdin"
+
+// hereEnvInput is what the worker writes to here-shell's standard input:
+// env, NUL-separated, without what sudo sets for the person (their HOME,
+// USER and the like, and PATH, which here-shell builds from sudo's).
+func hereEnvInput(env []string) []byte {
+	var b strings.Builder
+	for _, kv := range env {
+		k, _, ok := strings.Cut(kv, "=")
+		if !ok || strings.ContainsRune(kv, 0) || personsOwnEnv(k) {
+			continue
+		}
+		b.WriteString(kv)
+		b.WriteByte(0)
+	}
+	return []byte(b.String())
+}
+
+// personsOwnEnv is a variable sudo sets for the person a job runs as.
+func personsOwnEnv(k string) bool {
+	switch k {
+	case "HOME", "USER", "LOGNAME", "SHELL", "MAIL", "PATH":
+		return true
+	}
+	return strings.HasPrefix(k, "SUDO_")
+}
+
+// withJobEnv is sudo's environment for the person with the job's
+// variables (from hereEnvInput) over it, the person's own kept.
+func withJobEnv(base []string, input []byte) []string {
+	job := map[string]string{}
+	var order []string
+	for _, kv := range strings.Split(string(input), "\x00") {
+		k, v, ok := strings.Cut(kv, "=")
+		if !ok || k == "" || personsOwnEnv(k) {
+			continue
+		}
+		if _, seen := job[k]; !seen {
+			order = append(order, k)
+		}
+		job[k] = v // the last one wins, as in exec's environment
+	}
+	out := make([]string, 0, len(base)+len(order))
+	for _, kv := range base {
+		k, _, _ := strings.Cut(kv, "=")
+		if _, ok := job[k]; !ok {
+			out = append(out, kv)
+		}
+	}
+	for _, k := range order {
+		out = append(out, k+"="+job[k])
+	}
+	return out
 }
 
 // splitSession splits a job's env into its session variables
@@ -100,14 +163,29 @@ func splitSession(env []string) (session, rest []string) {
 	return session, rest
 }
 
-// runHereShell is `takt worker here-shell <dir> <command, base64url>
+// runHereShell is `takt worker here-shell [--env-stdin] <dir> <command, base64url>
 // [<session NAME=value pairs, NUL-separated, base64url>]`, run as the person
 // by sudo: their tool folders first on PATH, their runtime directory rather
 // than the worker's, their session's display and bus when the job brought
 // them, in dir, then sh -c the command.
 func runHereShell(args []string) int {
+	env := os.Environ()
+	if len(args) > 0 && args[0] == envOnStdin {
+		args = args[1:]
+		input, err := io.ReadAll(io.LimitReader(os.Stdin, 64<<20))
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "takt worker here-shell: reading the job's environment:", err)
+			return 2
+		}
+		env = withJobEnv(env, input)
+		// The job itself gets no input, as any job.
+		if null, err := os.Open(os.DevNull); err == nil {
+			_ = unix.Dup2(int(null.Fd()), 0)
+			_ = null.Close()
+		}
+	}
 	if len(args) != 2 && len(args) != 3 {
-		fmt.Fprintln(os.Stderr, "usage: takt worker here-shell <dir> <command, base64url> [<session env, base64url>]")
+		fmt.Fprintln(os.Stderr, "usage: takt worker here-shell [--env-stdin] <dir> <command, base64url> [<session env, base64url>]")
 		return 2
 	}
 	command, err := base64.RawURLEncoding.DecodeString(args[1])
@@ -136,7 +214,7 @@ func runHereShell(args []string) int {
 	if err != nil {
 		sh = "/bin/sh"
 	}
-	return execShell(sh, string(command), hereEnv(os.Environ(), os.Getenv("HOME"), os.Getuid(), session))
+	return execShell(sh, string(command), hereEnv(env, os.Getenv("HOME"), os.Getuid(), session))
 }
 
 // hereEnv is env for a job run as the person whose HOME is home: their
