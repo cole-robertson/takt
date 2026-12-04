@@ -120,8 +120,15 @@ func TestExecStopsAPlainJobAtItsCap(t *testing.T) {
 	systemdScopes = func() bool { return false }
 	t.Cleanup(func() { systemdScopes = oldScopes })
 	oldMem := capProcsMemKB
+	// The cap check may run before the shell has started both sleeps; a
+	// tree of one process over the cap is stopped alone, and this test is
+	// about stopping every process of it. So the memory counts only once
+	// the whole tree (the shell and its two sleeps) is there.
 	capProcsMemKB = func(pids []int) map[int]int64 {
 		out := map[int]int64{}
+		if len(pids) < 3 {
+			return out
+		}
 		for _, p := range pids {
 			out[p] = 2 << 20
 		}
