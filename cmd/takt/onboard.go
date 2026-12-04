@@ -180,8 +180,8 @@ func nextSteps(agents []string, codexTrust, newFleet, tryJob bool) []string {
 	return steps
 }
 
-// wrap breaks s into lines of at most width characters.
-func wrap(s string, width int) []string {
+// wrapLines breaks s into lines of at most width characters.
+func wrapLines(s string, width int) []string {
 	var lines []string
 	line := ""
 	for _, word := range strings.Fields(s) {
@@ -295,13 +295,13 @@ func checkFirstJob(ctx context.Context, env firstJobEnv, name string) firstJobRe
 		res.fix = "takt status says what it waits for."
 	case strings.Contains(out, "coordinator unreachable"):
 		res.cause = "takt couldn't reach the coordinator from here"
-		res.fix = "takt status says whether the coordinator is up."
+		res.fix = "takt doctor says whether the coordinator is up, and what to do if it isn't."
 	case err != nil:
 		res.cause = lastTaktLine(out)
 		if res.cause == "" {
 			res.cause = err.Error()
 		}
-		res.fix = "takt status shows this machine and what it still needs."
+		res.fix = "takt doctor checks this machine and says what it still needs."
 	default:
 		res.took = took
 	}

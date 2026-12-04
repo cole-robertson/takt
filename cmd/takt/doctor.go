@@ -17,6 +17,7 @@ import (
 	"takt.now/takt/internal/install"
 	"takt.now/takt/internal/model"
 	"takt.now/takt/internal/paths"
+	"takt.now/takt/internal/worker"
 )
 
 // takt doctor: read-only checks of this machine, its coding agents and the
@@ -222,9 +223,8 @@ func machineChecks(stateDir string) []check {
 // localNetworkNote says what to do when macOS keeps this Mac's worker off
 // the local network, "" when it doesn't. A worker that connects says so
 // itself, as a readiness note; one that never connects leaves only its
-// marker file.
-// TODO(merge): worker.LocalNetworkNote, from the installer's branch.
-var localNetworkNote = func() string { return "" }
+// marker file. A variable, so tests can set it.
+var localNetworkNote = worker.LocalNetworkNote
 
 func localNetworkChecks() []check {
 	if note := localNetworkNote(); note != "" {

@@ -101,7 +101,7 @@ func TestAgentNamesAndLists(t *testing.T) {
 	if got := orList([]string{"A", "B", "C"}); got != "A, B or C" {
 		t.Errorf("orList: %q", got)
 	}
-	if got := wrap("Start a new Claude Code or Codex session. Open ones don't know about Takt yet.", 56); len(got) != 2 || len(got[0]) > 56 {
+	if got := wrapLines("Start a new Claude Code or Codex session. Open ones don't know about Takt yet.", 56); len(got) != 2 || len(got[0]) > 56 {
 		t.Errorf("wrap: %q", got)
 	}
 }

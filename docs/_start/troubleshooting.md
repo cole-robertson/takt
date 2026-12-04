@@ -7,7 +7,7 @@ description: The usual problems with Takt, one per heading, each with the comman
 
 # When something goes wrong
 
-Start with `takt status`. It lists every machine, what each still needs with the command that fixes it, and why each queued job waits.
+Start with `takt doctor`. It checks this machine, its coding agents and the project you run it in, and gives the command that fixes each problem. It only reads, and exits 1 when it finds one. `takt status` lists every machine, what each still needs, and why each queued job waits.
 
 ## A job stays queued
 
@@ -35,7 +35,7 @@ Wake-on-LAN must be on in its firmware and its network settings, and the dashboa
 
 ## A Mac can't reach the fleet
 
-macOS may keep apps off the local network until you allow them. Takt says so when it happens: allow `takt` in System Settings > Privacy & Security > Local Network.
+macOS may keep apps off the local network until you allow them. The installer and `takt doctor` say so when it happens: allow `takt` in System Settings > Privacy & Security > Local Network.
 
 ## "coordinator unreachable; running here"
 
@@ -55,4 +55,4 @@ Takt removes what it keeps on its own schedule and leaves 15% of each disk free.
 
 ## Still stuck
 
-Open an [issue on GitHub](https://github.com/crmne/takt/issues) with `takt version` and the output of `takt status`.
+Open an [issue on GitHub](https://github.com/crmne/takt/issues) with `takt version` and the output of `takt doctor` and `takt status`.

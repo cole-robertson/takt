@@ -97,8 +97,8 @@ func defineJoinCommandFlags(fs *flag.FlagSet) *joinCommandOptions {
 
 type setupOptions struct {
 	perUser, noAgents, asCoordinator, whole, dryRun *bool
-	cache                                   *string
-	move                                    moveFlags
+	cache                                           *string
+	move                                            moveFlags
 }
 
 func defineSetupFlags(fs *flag.FlagSet) *setupOptions {
@@ -406,7 +406,7 @@ var commands = []*command{
 		name: "doctor", group: "Setup",
 		summary: "Check this machine, its agents and this project",
 		about:   "Check this machine, its coding agents and this project.",
-		details: "takt doctor checks that this takt matches the coordinator, that this machine's worker is connected and ready, that each coding agent has Takt's skill, MCP server and hook, and that this project has an image. Each problem comes with the command that fixes it." +
+		details: "takt doctor checks that this takt matches the coordinator, that this machine's worker is connected and ready, that each coding agent has Takt's skill, MCP server and hooks (as takt skill status reports them), and that this project has an image. Each problem comes with the command that fixes it." +
 			"\n\nIt only reads. It exits 1 when it finds a problem.",
 		usage:   []string{"takt doctor [--json]"},
 		flags:   func(fs *flag.FlagSet) { defineJSONFlag(fs) },

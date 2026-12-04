@@ -537,7 +537,7 @@ Global options:
 
 Check this machine, its coding agents and this project.
 
-takt doctor checks that this takt matches the coordinator, that this machine's worker is connected and ready, that each coding agent has Takt's skill, MCP server and hook, and that this project has an image. Each problem comes with the command that fixes it.
+takt doctor checks that this takt matches the coordinator, that this machine's worker is connected and ready, that each coding agent has Takt's skill, MCP server and hooks (as takt skill status reports them), and that this project has an image. Each problem comes with the command that fixes it.
 
 It only reads. It exits 1 when it finds a problem.
 
@@ -578,6 +578,10 @@ Who it runs for:
                       worker belongs to another fleet
   --no-agents         Don't install Takt's skill and MCP server for this
                       machine's coding agents
+
+Before changing anything:
+  --dry-run           Say what takt setup would set up here, and change
+                      nothing
 
 Where it keeps things:
   --cache DIR         For the whole machine: keep Takt's cache (images,

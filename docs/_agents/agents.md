@@ -9,8 +9,6 @@ description: What Claude Code, Codex and other coding agents do with Takt, how t
 
 Installing Takt teaches the coding agents it finds on that machine. Each gets a skill that tells it when and how to use Takt, Takt's MCP server, and [two hooks](/hook/): one that protects each session as it starts and tells the agent about the fleet, and one that moves heavy commands into Takt jobs. The skill comes with Takt and carries its version, so updating Takt updates it.
 
-**Give every project an image.** Without one, its jobs run only on the machine that sent them, and your other machines sit idle. The skill tells the agent to check first and add a `.devcontainer/` when there is none. See [Project images](/images/).
-
 | You ask | The agent |
 | :--- | :--- |
 | "Add rate limiting and run the tests." | Writes the code, runs `takt run --name "api: tests" -- go test ./...`, waits, and reads the result line. |
@@ -79,7 +77,7 @@ Codex (found)
 | `foreign` | Something else is at that path, and Takt leaves it alone |
 | `unsupported` | This agent has no such thing |
 
-It ends with the command that fixes what it found, and exits 1 when something needs fixing. `--json` gives the same for scripts. `takt hook check` checks the hooks alone.
+It ends with the command that fixes what it found, and exits 1 when something needs fixing. `--json` gives the same for scripts. `takt hook check` checks the hooks alone, and `takt doctor` runs the same checks along with this machine's and the project's.
 
 Then ask your agent to run the project's tests. It should run them with `takt run`, and the job shows up in `takt status` and on the dashboard.
 

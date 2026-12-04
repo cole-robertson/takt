@@ -831,7 +831,7 @@ func (w *wizard) sayNext(newFleet bool) {
 	w.say("")
 	w.say("  Next:")
 	for i, step := range nextSteps(agents, trust, newFleet, !w.firstRan) {
-		for j, line := range wrap(step, 58) {
+		for j, line := range wrapLines(step, 58) {
 			if j == 0 {
 				w.say("  %d. %s", i+1, line)
 			} else {
