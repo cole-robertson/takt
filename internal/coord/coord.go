@@ -1777,6 +1777,7 @@ func (c *Coordinator) Status() (model.StatusSummary, error) {
 	}
 	return model.StatusSummary{
 		CoordinatorVersion: model.BuildVersion,
+		AgentsTaught:       agentsTaught(),
 		Machines:           ms,
 		Order:              order,
 		Running:            running,

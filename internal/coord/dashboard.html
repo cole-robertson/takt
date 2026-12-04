@@ -2922,7 +2922,9 @@ function renderFirstRun(st, machines) {
   const steps = [
     { done: jobs.length > 0, html: `Run a first job: <code>takt run -- echo hello</code> <button class="wake-btn fr-copy" type="button" data-text="takt run -- echo hello">Copy</button>` },
     { done: machines.length > 1, html: `Add a machine: <code>takt join &lt;host&gt;</code> from here, or run the installer there` },
-    { done: jobs.some(j => agentHarnesses.has(requester(j).name)), html: `Start a new agent session. It already knows Takt.` },
+    { done: jobs.some(j => agentHarnesses.has(requester(j).name)), html: st.agents_taught
+      ? `Start a new agent session. It already knows Takt.`
+      : `Teach your coding agents Takt: <code>takt skill install</code>, then start a new session.` },
   ];
   const young = machines.length <= 1 || !jobs.length;
   const show = !firstRunHidden && young && steps.some(s => !s.done) && machines.length > 0;

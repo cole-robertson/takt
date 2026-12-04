@@ -23,6 +23,12 @@ import (
 // With TAKT_DASHBOARD_SHOTS set it also saves screenshots.
 func TestDashboardFirstRun(t *testing.T) {
 	chromeBin := chromium(t)
+	// No coding agent here has Takt's skill: the third step says how to
+	// teach them, never that a new session knows Takt.
+	t.Setenv("HOME", t.TempDir())
+	taught.Lock()
+	taught.at = time.Time{}
+	taught.Unlock()
 	c, _ := oneMachineFleet(t)
 	mux := http.NewServeMux()
 	mux.HandleFunc("/fr-check", func(w http.ResponseWriter, r *http.Request) {
@@ -50,6 +56,9 @@ async function run() {
   const copy = panel().querySelector('.fr-copy');
   if (copy) { copy.dispatchEvent(new fw.MouseEvent('click', { bubbles: true })); await new Promise(r => setTimeout(r, 30)); }
   res.copied = clip + ' | ' + (copy ? copy.textContent : 'missing');
+  // Where an agent has Takt's skill, a new session of it knows Takt.
+  fw.render(Object.assign({}, st, { agents_taught: true }));
+  res.taught = look();
   // A job from an agent: the first and third steps tick.
   const job = { id: 'j1', kind: 'hello', command: 'echo hello', requested_by: 'Claude Code (w1:pBV)', state: 'done', priority: 2, needs: { cores: 1, mem_mb: 512 }, created_at: new Date().toISOString() };
   fw.render(Object.assign({}, st, { recent: [job] }));
@@ -102,11 +111,11 @@ async function run() {
 		Steps       []string
 	}
 	type result struct {
-		Error                                string
-		Start, AfterJob, AfterMachine, Again look
-		Hidden                               look
-		NeedsYou                             bool
-		Badge, Copied, Remembered            string
+		Error                                        string
+		Start, Taught, AfterJob, AfterMachine, Again look
+		Hidden                                       look
+		NeedsYou                                     bool
+		Badge, Copied, Remembered                    string
 	}
 	for _, view := range []string{"full", "compact"} {
 		for _, width := range []int{360, 1280} {
@@ -144,8 +153,10 @@ async function run() {
 				wantStart := []string{
 					"todo: Run a first job: takt run -- echo hello Copy",
 					"todo: Add a machine: takt join <host> from here, or run the installer there",
-					"todo: Start a new agent session. It already knows Takt.",
+					"todo: Teach your coding agents Takt: takt skill install, then start a new session.",
 				}
+				check(len(r.Taught.Steps) == 3 && r.Taught.Steps[2] == "todo: Start a new agent session. It already knows Takt.",
+					"with an agent taught: %q", r.Taught.Steps)
 				check(r.Start.Shown && r.Start.Title == "Your fleet is running on build-box." && strings.Join(r.Start.Steps, "\n") == strings.Join(wantStart, "\n"),
 					"a new fleet's panel: shown %v, %q, steps:\n%s", r.Start.Shown, r.Start.Title, strings.Join(r.Start.Steps, "\n"))
 				check(!r.Start.Wide, "the first-run panel reaches past the page's width")

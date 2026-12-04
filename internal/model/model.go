@@ -1088,6 +1088,10 @@ type StatusSummary struct {
 	// Pairs are machines asking to join through the installer, waiting
 	// for someone to approve them with their code.
 	Pairs []PairPending `json:"pairs,omitempty"`
+	// AgentsTaught says whether a coding agent of the people Takt runs for
+	// on the coordinator's machine has Takt's skill, so a new session of
+	// it knows Takt.
+	AgentsTaught bool `json:"agents_taught,omitempty"`
 }
 
 // PairPending is a machine asking to join, as status shows it.
