@@ -1,0 +1,13 @@
+<div class="tk-install{% if include.class %} {{ include.class }}{% endif %}" data-tabs>
+  <div class="tk-tabs" role="tablist">
+    <button type="button" role="tab" aria-selected="true" data-tab="linux" data-os="linux">Linux</button>
+    <button type="button" role="tab" aria-selected="false" data-tab="macos" data-os="macos">macOS</button>
+    <button type="button" role="tab" aria-selected="false" data-tab="windows" data-os="windows">Windows</button>
+  </div>
+  <div class="tk-cmd">
+    <code data-pane="linux">curl -fsSL https://takt.now/install | sh</code>
+    <code data-pane="macos" hidden>curl -fsSL https://takt.now/install | sh</code>
+    <code data-pane="windows" hidden>irm https://takt.now/install.ps1 | iex</code>
+    <button type="button" class="tk-copy">Copy</button>
+  </div>
+</div>

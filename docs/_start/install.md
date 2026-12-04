@@ -15,11 +15,9 @@ description: Install Takt on each machine; the first starts your fleet, the next
 
 2. Run the installer and answer its questions. The defaults are fine.
 
-   ```sh
-   curl -fsSL https://takt.now/install | sh
-   ```
+   {% capture box %}{% include takt/install_box.html class="tk-install-platforms" %}{% endcapture %}{{ box | strip_newlines }}
 
-   Before it asks for sudo, it lists what it will set up. `--dry-run` prints that plan and changes nothing.
+   Before it asks for an administrator, it lists what it will set up. `--dry-run` prints that plan and changes nothing.
 
 3. Watch the first job. The installer runs one on this machine and says where it ran: `First job ran here in 1.4s.`
 
@@ -36,24 +34,6 @@ description: Install Takt on each machine; the first starts your fleet, the next
 To add another machine, run the same installer there, or `takt join <host>` from here. See [Add machines](/add-machines/). Your own first job: [Your first job](/first-job/).
 
 Each project needs an image, a `.devcontainer/` or a `Dockerfile`, for its jobs to run on any of your machines. Your agent adds one when a project has none: see [Project images](/images/).
-
-## Your platform
-
-<div class="tk-install tk-install-platforms" data-tabs>
-  <div class="tk-tabs" role="tablist">
-    <button type="button" role="tab" aria-selected="true" data-tab="linux" data-os="linux">Linux</button>
-    <button type="button" role="tab" aria-selected="false" data-tab="macos" data-os="macos">macOS</button>
-    <button type="button" role="tab" aria-selected="false" data-tab="windows" data-os="windows">Windows</button>
-  </div>
-  <div class="tk-cmd">
-    <code data-pane="linux">curl -fsSL https://takt.now/install | sh</code>
-    <code data-pane="macos" hidden>curl -fsSL https://takt.now/install | sh</code>
-    <code data-pane="windows" hidden>irm https://takt.now/install.ps1 | iex</code>
-    <button type="button" class="tk-copy">Copy</button>
-  </div>
-</div>
-
-<script src="{{ '/assets/js/takt-tabs.js' | relative_url }}" defer></script>
 
 ## Requirements
 
@@ -150,3 +130,5 @@ takt uninstall
 It removes Takt's services, folders and programs, and the agent skills and MCP servers it added. For a whole-machine install it asks before removing the `takt` account. On Windows it prints the PowerShell line that does it.
 
 `takt remove <machine>` on the coordinator forgets a machine and uninstalls its worker when it next connects.
+
+<script src="{{ '/assets/js/takt-tabs.js' | relative_url }}" defer></script>
