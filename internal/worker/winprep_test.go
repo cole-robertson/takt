@@ -122,6 +122,40 @@ func TestWindowsPrepReport(t *testing.T) {
 	}
 }
 
+// A whole-machine install on a Windows without winget (seen: a fresh
+// Windows 11) printed PowerShell's raw "'winget' is not recognized" error,
+// then a winget command: it says what a per-user install says instead,
+// planned so or found so in the administrator step.
+func TestWindowsPrepWithoutWingetSaysTheSameForTheWholeMachine(t *testing.T) {
+	want := "takt: left out: QEMU (it runs Windows jobs' VMs): no winget or Scoop here; install QEMU for Windows from https://qemu.weilnetz.de/w64/"
+	for _, system := range []bool{false, true} {
+		s := winPrepState{System: system, Arch: "amd64", Git: true,
+			WHPX: whpxHost{Known: true, FirmwareVirt: true, Platform: true, Hypervisor: true},
+			WSL:  wslHost{Exe: true, Installed: true, VMP: 1, Hypervisor: true, Known: true}}
+		p := planWindowsPrep(s)
+		if len(p.Admin) != 0 {
+			t.Errorf("system %v: a winget step without winget: %s", system, prepWhats(p.Admin))
+		}
+		if lines := strings.Join(prepReport(p, planWindowsPrep(s), nil), "\n"); lines != want {
+			t.Errorf("system %v: %q", system, lines)
+		}
+	}
+	// Planned with winget, which the administrator's PowerShell then lacks.
+	s := winPrepState{System: true, Arch: "amd64", Winget: true,
+		WHPX: whpxHost{Known: true, FirmwareVirt: true, Platform: true, Hypervisor: true},
+		WSL:  wslHost{Exe: true, Installed: true, VMP: 1, Hypervisor: true, Known: true}}
+	p := planWindowsPrep(s)
+	if script := adminScript(p.Admin, `C:\t\r.txt`); !strings.Contains(script, "if (-not (Get-Command winget -ErrorAction SilentlyContinue)) { throw '"+noWinget+"' }") {
+		t.Errorf("admin step:\n%s", script)
+	}
+	after := s
+	after.Winget = false
+	lines := strings.Join(prepReport(p, planWindowsPrep(after), map[string]string{"QEMU": noWinget, "Git for Windows": noWinget}), "\n")
+	if strings.Count(lines, want) != 1 || !strings.Contains(lines, "takt: left out: "+gitWithoutWinget) || strings.Contains(lines, "didn't install") || strings.Contains(lines, "winget install") {
+		t.Errorf("report:\n%s", lines)
+	}
+}
+
 // When WSL's own installer fails (seen: a fresh Windows 11 whose stub
 // printed "not installed", then the features went on), setup said WSL
 // works after a restart while takt doctor asked for wsl --install: setup

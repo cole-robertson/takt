@@ -2,6 +2,7 @@ package worker
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"takt.now/takt/internal/gitship"
@@ -44,7 +45,14 @@ type winPrepStep struct {
 	// IfPartly is what the step says when it failed with partlyDone: it
 	// did what it could another way, and a person may have one more step.
 	IfPartly string
+	// WithoutWinget is what a winget step left out when the elevated step
+	// found no winget (noWinget), as setup words it when it plans none.
+	WithoutWinget string
 }
+
+// noWinget is the failure of a winget step that found no winget: a fresh
+// Windows may have none yet, or none for the administrator.
+const noWinget = "no winget"
 
 // partlyDone is the failure a step reports when its own way failed and it
 // did part of its work another way (IfPartly says what is left).
@@ -84,6 +92,10 @@ func (p winPrep) items() []string {
 // it for a user a few minutes after their first sign-in).
 const gitWithoutWinget = "Git for Windows (jobs get their code with it): winget isn't available here yet, so install Git for Windows from https://git-scm.com, then run takt doctor"
 
+// qemuWithoutInstaller is what setup says when nothing here can install
+// QEMU: the same words for a per-user and a whole-machine install.
+const qemuWithoutInstaller = "QEMU (it runs Windows jobs' VMs): no winget or Scoop here; " + qemuSiteFix
+
 // wingetFlags install from winget's own source: on a new Windows the
 // Microsoft Store source often fails (a certificate error), and winget
 // then refuses to choose between the sources that answered.
@@ -91,9 +103,10 @@ const wingetFlags = "-e --source winget --silent --accept-package-agreements --a
 
 // wingetReadable is PowerShell that runs a winget command line and prints
 // what it says without its progress bars and spinners, which come out as
-// mojibake in Windows PowerShell; its exit code stays.
+// mojibake in Windows PowerShell; its exit code stays. Without winget it
+// fails with noWinget, never PowerShell's own error about the name.
 func wingetReadable(cmd string) string {
-	return "[Console]::OutputEncoding = [Text.Encoding]::UTF8; " + cmd +
+	return "if (-not (Get-Command winget -ErrorAction SilentlyContinue)) { throw '" + noWinget + "' }; [Console]::OutputEncoding = [Text.Encoding]::UTF8; " + cmd +
 		` 2>&1 | ForEach-Object { "$_" } | Where-Object { $_ -notmatch '[\u2580-\u259F]' -and $_ -notmatch '^\s*[-\\|/]?\s*$' } | Write-Host`
 }
 
@@ -103,7 +116,7 @@ func planWindowsPrep(s winPrepState) winPrep {
 	if !s.Git {
 		if s.Winget && s.System {
 			p.Admin = append(p.Admin, winPrepStep{What: "Git for Windows", Why: "jobs get their code with it",
-				PS: wingetReadable("winget install --id Git.Git --scope machine " + wingetFlags), Fix: gitship.WindowsInstallCommand(true)})
+				PS: wingetReadable("winget install --id Git.Git --scope machine " + wingetFlags), Fix: gitship.WindowsInstallCommand(true), WithoutWinget: gitWithoutWinget})
 		} else if s.Winget {
 			p.User = append(p.User, winPrepStep{What: "Git for Windows, for you only", Why: "jobs get their code with it",
 				Argv: append([]string{"winget", "install", "--id", "Git.Git", "--scope", "user"}, strings.Fields(wingetFlags)...), Fix: gitship.WindowsInstallCommand(false)})
@@ -153,9 +166,9 @@ func planWHPX(p *winPrep, s winPrepState) {
 			if s.System {
 				scope = " --scope machine" // for the service account: never in the administrator's own profile
 			}
-			p.Admin = append(p.Admin, winPrepStep{What: "QEMU", Why: "it runs Windows jobs' VMs", PS: wingetReadable("winget install --id SoftwareFreedomConservancy.QEMU " + wingetFlags + scope), Fix: qemuWingetFix})
+			p.Admin = append(p.Admin, winPrepStep{What: "QEMU", Why: "it runs Windows jobs' VMs", PS: wingetReadable("winget install --id SoftwareFreedomConservancy.QEMU " + wingetFlags + scope), Fix: qemuWingetFix, WithoutWinget: qemuWithoutInstaller})
 		default:
-			p.Skip = append(p.Skip, "QEMU (it runs Windows jobs' VMs): no winget or Scoop here; "+qemuSiteFix)
+			p.Skip = append(p.Skip, qemuWithoutInstaller)
 		}
 	}
 }
@@ -194,6 +207,8 @@ func prepReport(p, after winPrep, failed map[string]string) []string {
 		why, bad := failed[st.What]
 		switch {
 		case !bad:
+		case why == noWinget && st.WithoutWinget != "":
+			out = append(out, "takt: left out: "+st.WithoutWinget)
 		case why == partlyDone && st.IfPartly != "":
 			out = append(out, "takt: "+st.IfPartly)
 		case st.IfFails != "":
@@ -219,7 +234,9 @@ func prepReport(p, after winPrep, failed map[string]string) []string {
 		out = append(out, "takt: works after a restart of Windows: "+strings.Join(later, ", "))
 	}
 	for _, s := range after.Skip {
-		out = append(out, "takt: left out: "+s)
+		if line := "takt: left out: " + s; !slices.Contains(out, line) {
+			out = append(out, line)
+		}
 	}
 	return out
 }

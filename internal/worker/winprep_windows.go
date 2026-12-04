@@ -50,7 +50,11 @@ func readWindowsPrepState() winPrepState {
 	s := winPrepState{Arch: runtime.GOARCH, WHPX: detectWHPXHostFresh(true), WSL: detectWSLHostFresh(true)}
 	_, err := exec.LookPath("git")
 	s.Git = err == nil || gitBinDir() != ""
-	s.Winget, s.Scoop = s.WHPX.Winget, s.WHPX.Scoop
+	// Setup runs as the person installing, whose winget is what installs
+	// for the machine; the host check's guess for a service account (it
+	// has none of its own) would plan a winget step with no winget here.
+	_, err = exec.LookPath("winget")
+	s.Winget, s.Scoop = err == nil, s.WHPX.Scoop
 	_, s.System = paths.SystemInstall()
 	if info := power.Detect(); info != nil && !info.Wakeable {
 		s.WakeFix = info.Fix
