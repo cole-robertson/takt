@@ -80,8 +80,28 @@ func WindowsElevated(cmd, what, retry string) string {
 	return windowsElevated(cmd, what, retry, int(WindowsConsentWait/time.Second))
 }
 
+// WindowsElevatedVar is WindowsElevated for a command a PowerShell variable
+// holds when it runs (varName without its $, such as cmd): what the join
+// line builds from its own download folder and arguments.
+func WindowsElevatedVar(varName, what, retry string) string {
+	return windowsElevatedVar(varName, what, retry, int(WindowsConsentWait/time.Second))
+}
+
+func windowsElevatedVar(varName, what, retry string, waitSecs int) string {
+	v := "$" + varName
+	full := "('$code = 0; try { ' + " + v + " + ' } catch { Write-Host $_.Exception.Message; $code = 1 }; Stop-Transcript | Out-Null; exit $code')"
+	return elevatedScript("Invoke-Expression "+v, full, what, retry, waitSecs)
+}
+
 func windowsElevated(cmd, what, retry string, waitSecs int) string {
 	full := "$code = 0; try { " + cmd + " } catch { Write-Host $_.Exception.Message; $code = 1 }; Stop-Transcript | Out-Null; exit $code"
+	return elevatedScript(cmd, psQuote(full), what, retry, waitSecs)
+}
+
+// elevatedScript fills windowsElevatedPS: cmd runs here when this
+// PowerShell is an administrator; full is a PowerShell expression for what
+// the elevated PowerShell runs.
+func elevatedScript(cmd, full, what, retry string, waitSecs int) string {
 	within := fmt.Sprintf("%d minutes", waitSecs/60)
 	if waitSecs < 120 {
 		within = fmt.Sprintf("%d seconds", waitSecs)
@@ -89,7 +109,7 @@ func windowsElevated(cmd, what, retry string, waitSecs int) string {
 	nothing := "Nothing was changed on this machine. " + retry
 	s := strings.NewReplacer(
 		"@CMD@", cmd,
-		"@FULL@", psQuote(full),
+		"@FULL@", full,
 		"@ASK@", psQuote("takt: Windows asks once for an administrator, to "+what+" (User Account Control)."),
 		"@WAIT@", fmt.Sprint(waitSecs),
 		"@TIMEOUT@", psQuote("takt: nobody approved the administrator prompt within "+within+", so Takt stopped waiting. "+nothing+" If the prompt is still open, answering it now changes nothing."),

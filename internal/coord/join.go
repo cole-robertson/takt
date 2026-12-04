@@ -30,6 +30,7 @@ import (
 
 	"takt.now/takt/internal/worker"
 
+	"takt.now/takt/internal/install"
 	"takt.now/takt/internal/link"
 	"takt.now/takt/internal/model"
 	"takt.now/takt/internal/paths"
@@ -679,8 +680,14 @@ func (c *Coordinator) serveInstallerPS1(w http.ResponseWriter, r *http.Request) 
 		"KeyPrefix": prefix,
 		"KeyHash":   hash,
 		"Version":   model.BuildVersion,
+		"Elevate":   installPS1Elevate,
 	})
 }
+
+// installPS1Elevate is the join line's administrator step: $cmd, which
+// installs Takt for the whole machine, run as an administrator.
+var installPS1Elevate = install.WindowsElevatedVar("cmd", "install Takt for the whole machine (it runs from boot, as an account of its own)",
+	"To try again, run the line again. To install Takt for you alone, with no administrator, add -User at its end.")
 
 // BinDir holds the takt binaries the coordinator serves to workers,
 // takt-<os>-<arch>, put there by script/deploy-local.

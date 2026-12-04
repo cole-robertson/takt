@@ -65,23 +65,10 @@ function Join-Takt {
         $cmd = "(& $(& $q (Join-Path $tmp 'takt.exe')) system script) -join [Environment]::NewLine | Invoke-Expression; " +
           "Install-TaktSystem -Source $(& $q $tmp) -Version '[[.Version]]' -Person $(& $q $me) -JoinArgs @($(($join | ForEach-Object { & $q $_ }) -join ','))"
         if ($Account) { $cmd += " -Account $(& $q $Account)" }
-        $admin = (New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-        if ($admin) {
-          Invoke-Expression $cmd
-        } else {
-          Write-Host 'takt: Takt installs for the whole machine (it runs from boot, as an account of its own); Windows asks you once to let it (User Account Control)'
-          $log = Join-Path $tmp 'install.log'
-          $full = "Start-Transcript -Path $(& $q $log) | Out-Null; `$code = 0; try { $cmd } catch { Write-Host `$_.Exception.Message; `$code = 1 } finally { Stop-Transcript | Out-Null }; exit `$code"
-          $enc = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($full))
-          try {
-            $p = Start-Process powershell.exe -Verb RunAs -Wait -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', $enc
-          } catch {
-            throw "takt install: installing for the whole machine needs an administrator once, and Windows didn't get one ($($_.Exception.Message)). Run the line in PowerShell as administrator, or add -User at its end to install for yourself alone."
-          }
-          if (Test-Path $log) { Get-Content $log | Where-Object { $_ -notmatch '^\*+$|^(Windows PowerShell transcript|Start time|End time|Username|RunAs User|Configuration Name|Machine|Host Application|Process ID|PSVersion|PSEdition|PSCompatibleVersions|BuildVersion|CLRVersion|WSManStackVersion|PSRemotingProtocolVersion|SerializationVersion|Transcript started)' } | Write-Host }
-          if ($p.ExitCode -ne 0) { throw "takt install: the administrator step failed (exit $($p.ExitCode))" }
-        }
-      } finally {
+        # As an administrator: at once when this PowerShell is one, else
+        # through one prompt, which may open behind this window; after a few
+        # minutes without an answer it stops and changes nothing.
+[[.Elevate]]      } finally {
         Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
       }
       $machineBin = Join-Path $env:ProgramData 'takt\bin'

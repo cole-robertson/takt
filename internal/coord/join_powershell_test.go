@@ -91,4 +91,14 @@ func TestWindowsJoinLinePinsTheCoordinatorsKey(t *testing.T) {
 	if strings.Contains(body, "—") {
 		t.Fatal("an em dash in the installer")
 	}
+	// Its administrator step is the one the installer uses: no hidden
+	// window, a note that the prompt may be behind this one, a time limit.
+	for _, want := range []string{"if ($takt_admin) { Invoke-Expression $cmd } else {", "' + $cmd + '", "it may be behind this window", "nobody approved the administrator prompt within 5 minutes", "add -User at its end"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the join line's administrator step lacks %q", want)
+		}
+	}
+	if strings.Contains(body, "WindowStyle Hidden -ArgumentList '-NoProfile'") || strings.Contains(body, "RunAs -Wait") {
+		t.Error("the join line still asks from a hidden window, with no time limit")
+	}
 }

@@ -81,3 +81,18 @@ func TestWindowsElevated(t *testing.T) {
 		t.Errorf("a short wait says it in seconds:\n%s", short)
 	}
 }
+
+// The join line builds its command at run time: the elevated PowerShell
+// gets the variable's value, and an administrator runs it at once.
+func TestWindowsElevatedVar(t *testing.T) {
+	s := WindowsElevatedVar("cmd", "install Takt", "Run the line again.")
+	for _, want := range []string{
+		"if ($takt_admin) { Invoke-Expression $cmd } else {",
+		`Out-Null; " + ('$code = 0; try { ' + $cmd + ' } catch`,
+		"Nothing was changed on this machine. Run the line again.",
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("lacks %q:\n%s", want, s)
+		}
+	}
+}
