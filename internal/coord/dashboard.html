@@ -384,10 +384,17 @@ header {
   align-items: center;
   gap: 6px;
 }
-/* What a figure is, written across like any other label. */
-.oma-lbl {
-  font: 500 11px/1 "Inter", sans-serif;
+/* What a figure is, its letters written downwards so the whole strip
+   fits on a line or two. */
+.oma-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  font: 700 7.5px/1 "JetBrains Mono", monospace;
+  letter-spacing: 0.02em;
   color: var(--muted);
+  width: 9px;
   flex-shrink: 0;
 }
 .oma-graph { display: block; flex-shrink: 0; }
@@ -399,6 +406,14 @@ header {
   font-variant-numeric: tabular-nums;
 }
 .oma-fig strong { color: var(--text); font-weight: 600; }
+/* Each figure keeps its width as its numbers change (a disk going from
+   0 B/s to 10.2 M/s), so the strip never jumps. */
+.oma-fig.f-cpu { min-width: 8ch; }
+.oma-fig.f-mem { min-width: 17ch; }
+.oma-fig.f-gpu { min-width: 15ch; }
+.oma-fig.f-dsk { min-width: 21ch; }
+.oma-fig.f-vm { min-width: 9ch; }
+.oma-fig.f-net { min-width: 10ch; }
 .oma-fig .sub { font-size: 10px; color: var(--muted); }
 .oma-fig.warn strong { color: var(--amber); }
 .oma-fig.hot strong { color: var(--red); }
@@ -869,7 +884,7 @@ header {
   }
   .oma-sep { display: none; }
   .oma-mod { min-width: 0; gap: 5px; }
-  .oma-fig { min-width: 0; overflow: hidden; }
+  .oma-fig, .lane-stats .oma-fig { min-width: 0; overflow: hidden; }
   .oma-fig strong, .oma-fig .sub { white-space: normal; overflow-wrap: break-word; }
   .oma-drawer.open { grid-template-columns: minmax(0, 1fr); padding: 10px; gap: 8px; }
   .oma-rings { gap: 6px; justify-content: space-between; }
@@ -1883,8 +1898,8 @@ function svgMiniRing(pct, color, title) {
   </svg>`;
 }
 
-function stackLbl(label) {
-  return `<span class="oma-lbl">${label}</span>`;
+function stackLbl(letters) {
+  return `<span class="oma-stack">${letters.split('').map(c => `<span>${c}</span>`).join('')}</span>`;
 }
 
 // A card's name with its vendor, once: "NVIDIA GeForce RTX 3090", "AMD Radeon RX 570".
@@ -1967,13 +1982,13 @@ function renderOmaStrip(m) {
     <span class="oma-mod" title="CPU: ${cpuTot}% (${Math.round(t.cpu_user_pct||0)}% user, ${Math.round(t.cpu_sys_pct||0)}% system)${loadStr ? ' · load ' + loadStr : ''}">
       ${stackLbl('CPU')}
       ${svgHistoryGraph([cpuU, cpuS], ['var(--oma-s1)', 'var(--oma-s2)'], { ceiling: 100, width: 42, height: 22 })}
-      <span class="oma-fig"><strong>${cpuTot}%</strong>${loadStr ? `<span class="sub">load ${loadStr}</span>` : ''}</span>
+      <span class="oma-fig f-cpu"><strong>${cpuTot}%</strong>${loadStr ? `<span class="sub">load ${loadStr}</span>` : ''}</span>
     </span>
     <span class="oma-sep"></span>
     <span class="oma-mod" title="Memory: ${fmtMem(usedMemMB)}/${fmtMem(m.mem_total_mb)} used (${fmtMem(m.mem_avail_mb)} free)${pressure ? ' · ' + esc(pressure.tip) : ''}">
-      ${stackLbl('Memory')}
+      ${stackLbl('MEM')}
       ${svgHistoryGraph([memP], ['var(--oma-s1)'], { ceiling: 100, width: 42, height: 22 })}
-      <span class="oma-fig ${pressure ? pressure.cls : ''}"><strong>${memPct}% · ${fmtMem(m.mem_avail_mb)} free</strong>${pressure ? `<span class="sub">${esc(pressure.text)}</span>` : ''}</span>
+      <span class="oma-fig f-mem ${pressure ? pressure.cls : ''}"><strong>${memPct}% · ${fmtMem(m.mem_avail_mb)} free</strong>${pressure ? `<span class="sub">${esc(pressure.text)}</span>` : ''}</span>
     </span>`;
 
   // Every card: the history graph is the first one's (the telemetry ring
@@ -1987,7 +2002,7 @@ function renderOmaStrip(m) {
       html += `
       <span class="oma-mod" title="${esc(tip)}">
         ${stackLbl('GPU')}
-        <span class="oma-fig"><strong>${esc(caps || 'unused')}</strong><span class="sub">${esc(gpuShort(g))}</span></span>
+        <span class="oma-fig f-gpu"><strong>${esc(caps || 'unused')}</strong><span class="sub">${esc(gpuShort(g))}</span></span>
       </span>`;
       return;
     }
@@ -1996,7 +2011,7 @@ function renderOmaStrip(m) {
       <span class="oma-mod" title="${esc(tip)} · ${g.util_pct||0}% load · ${g.shared || !g.mem_mb ? 'memory' : 'VRAM'} ${vram}${g.temp_c ? ' · ' + g.temp_c + '°C' : ''}">
         ${stackLbl('GPU')}
         ${i === 0 ? svgHistoryGraph([gpuU], ['var(--oma-s3)'], { ceiling: 100, width: 36, height: 22 }) : ''}
-        <span class="oma-fig"><strong>${g.util_pct||0}%${i > 0 ? ' · ' + esc(gpuShort(g)) : ''}</strong><span class="sub">${vram}${g.temp_c ? ' · ' + g.temp_c + '°' : ''}</span></span>
+        <span class="oma-fig f-gpu"><strong>${g.util_pct||0}%${i > 0 ? ' · ' + esc(gpuShort(g)) : ''}</strong><span class="sub">${vram}${g.temp_c ? ' · ' + g.temp_c + '°' : ''}</span></span>
       </span>`;
   });
 
@@ -2006,9 +2021,9 @@ function renderOmaStrip(m) {
   html += `
     <span class="oma-sep"></span>
     <span class="oma-mod" title="${disk ? `Disk I/O: read ${fmtRate(t.disk_read_bps)} / write ${fmtRate(t.disk_write_bps)} · ` : ''}${m.free_disk_gb||0}G free">
-      ${stackLbl('Disk')}
-      ${disk ? svgMirrorGraph(dskR, dskW, 'var(--oma-s3)', 'var(--oma-s4)', { width: 36, height: 22, floor: 1024 * 512 }) : ''}
-      <span class="oma-fig"><strong>${m.free_disk_gb||0}G free</strong>${disk ? `<span class="sub">R ${fmtRate(t.disk_read_bps)} · W ${fmtRate(t.disk_write_bps)}</span>` : ''}</span>
+      ${stackLbl('DSK')}
+      ${disk ? svgMirrorGraph(dskR, dskW, 'var(--oma-s3)', 'var(--oma-s4)', { width: 36, height: 22, floor: 1024 * 512 }) : '<span class="oma-graph" style="width:36px;height:22px"></span>'}
+      <span class="oma-fig f-dsk"><strong>${m.free_disk_gb||0}G free</strong>${disk ? `<span class="sub">R ${fmtRate(t.disk_read_bps)} · W ${fmtRate(t.disk_write_bps)}</span>` : ''}</span>
     </span>`;
   (m.vm_disks || []).forEach(d => {
     const pct = vmDiskPct(d);
@@ -2016,15 +2031,15 @@ function renderOmaStrip(m) {
     <span class="oma-sep"></span>
     <span class="oma-mod" title="${esc(`${d.name}'s disk: ${fmtMem(Math.round(d.free_bytes / 1048576))} of ${fmtMem(Math.round(d.size_bytes / 1048576))} free at ${fmtHHMM(d.at)}`)}">
       ${stackLbl('VM')}
-      <span class="oma-fig${pct < vmDiskShortPct ? ' warn' : ''}"><strong>${pct}% free</strong><span class="sub">${esc(d.name)}</span></span>
+      <span class="oma-fig f-vm${pct < vmDiskShortPct ? ' warn' : ''}"><strong>${pct}% free</strong><span class="sub">${esc(d.name)}</span></span>
     </span>`;
   });
   if (netKnown(t)) html += `
     <span class="oma-sep"></span>
     <span class="oma-mod" title="Network: up ${fmtRate(t.net_tx_bps)} / down ${fmtRate(t.net_rx_bps)}">
-      ${stackLbl('Network')}
+      ${stackLbl('NET')}
       ${svgMirrorGraph(netTx, netRx, 'var(--oma-s2)', 'var(--oma-s1)', { width: 36, height: 22, floor: 10240 })}
-      <span class="oma-fig"><strong>↓ ${fmtRate(t.net_rx_bps)}</strong><span class="sub">↑ ${fmtRate(t.net_tx_bps)}</span></span>
+      <span class="oma-fig f-net"><strong>↓ ${fmtRate(t.net_rx_bps)}</strong><span class="sub">↑ ${fmtRate(t.net_tx_bps)}</span></span>
     </span>`;
   html += `
     `;

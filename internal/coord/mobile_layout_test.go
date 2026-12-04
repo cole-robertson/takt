@@ -906,7 +906,7 @@ func measure(t *testing.T, chromeBin, base, view string, width int, theme string
 		cd := m.Card
 		check(cd.LaptopStats, "laptop's stats strip is hidden: a machine's stats always show")
 		check(cd.GPUBtn == "Hide history" && cd.LaptopBtn == "History" && !cd.LaptopDrawer, "History buttons %q and %q, laptop history shown %v: want gpu-box open, laptop closed", cd.GPUBtn, cd.LaptopBtn, cd.LaptopDrawer)
-		check(cd.GPULbls == "CPU,Memory" && cd.Stacked == 0, "gpu-box bar labels %q, %d labels written downwards", cd.GPULbls, cd.Stacked)
+		check(cd.GPULbls == "CPU,Memory" && cd.Stacked > 0, "gpu-box bar labels %q, %d stats labels written downwards: want the strip's labels vertical", cd.GPULbls, cd.Stacked)
 		check(strings.Contains(cd.GPUCap, "10 of 12 cores reserved · 90% busy") && strings.Contains(cd.GPUCap, "of 32G reserved · 23.4G free"), "gpu-box bars say %q", cd.GPUCap)
 		check(m.StaleOK, "offline mac-builder still shows its last-known figures")
 	} else {
