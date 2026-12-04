@@ -94,7 +94,12 @@ func startBackground(b background, argv ...string) (pid int, err error) {
 		return 0, fmt.Errorf("start %s: %w", b.unit, err)
 	}
 	pid = cmd.Process.Pid
-	return pid, cmd.Process.Release()
+	// Reap it when it ends: a zombie still answers kill(pid, 0), so a stop
+	// would wait out all of StopGrace for a runner that had already ended
+	// (and isDetachedRunnerAlive would call it alive). If the worker ends
+	// first, init reaps it.
+	go func() { _ = cmd.Wait() }()
+	return pid, nil
 }
 
 // withUserBus is env with the way to the user bus at bus that systemd-run

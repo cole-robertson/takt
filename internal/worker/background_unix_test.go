@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -71,5 +72,26 @@ func TestStartBackgroundRunsItselfWhenTheUserBusIsUnreachable(t *testing.T) {
 	}
 	if _, err := startBackground(background{unit: "takt-push-x", slice: "takt.slice"}, "/bin/true"); err == nil || !strings.Contains(err.Error(), "already exists") {
 		t.Errorf("another failure: %v", err)
+	}
+}
+
+// A runner the worker started itself (no systemd) is reaped when it ends:
+// left a zombie it still answered kill(pid, 0), so stopping a job whose
+// run had already ended waited all of StopGrace, and the job stayed
+// "going back to the queue: Takt is stopping it" for those 10 seconds.
+func TestStartBackgroundReapsWhatItStartsItself(t *testing.T) {
+	oldBus := backgroundBus
+	t.Cleanup(func() { backgroundBus = oldBus })
+	backgroundBus = func() string { return "" }
+	pid, err := startBackground(background{unit: "takt-runner-x"}, "/bin/true")
+	if err != nil || pid <= 0 {
+		t.Fatalf("start: pid %d, %v", pid, err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for syscall.Kill(pid, 0) == nil {
+		if time.Now().After(deadline) {
+			t.Fatalf("pid %d still answers 5s after it ended: never reaped", pid)
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }
