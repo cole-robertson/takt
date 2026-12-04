@@ -157,6 +157,17 @@ func setupContainersSlice(sys paths.System) {
 	_ = worker.RunSetupInteractive([]string{"--user", sys.Account})
 }
 
+// rootJoinArgs are takt worker join's arguments for takt system install,
+// as root. --no-agents: root has none of the person's coding agents, which
+// are taught as the person instead, so their line says it once.
+func rootJoinArgs(url, urls, pin, token, name string) []string {
+	join := []string{"join", "--url", url, "--urls", urls, "--pin", pin, "--token", token, "--no-agents"}
+	if name != "" {
+		join = append(join, "--name", name)
+	}
+	return join
+}
+
 // repairSystem puts back what a whole-machine install set up as root and
 // a program update doesn't touch, changing only what differs from what
 // this build writes, and says what it changed.
@@ -227,11 +238,7 @@ func runSystem(args []string) {
 		setupContainersSlice(sys)
 		ensureCommandLineTools(os.Stdout, false) // a Mac: as root already, so no prompt
 		if *token != "" {
-			join := []string{"join", "--url", *url, "--urls", *urls, "--pin", *pin, "--token", *token}
-			if *name != "" {
-				join = append(join, "--name", *name)
-			}
-			if code := worker.RunCLI(join); code != 0 {
+			if code := worker.RunCLI(rootJoinArgs(*url, *urls, *pin, *token, *name)); code != 0 {
 				os.Exit(code)
 			}
 		}

@@ -42,9 +42,13 @@ type sshRunner struct {
 	tunnelPort int
 }
 
+// sshQuiet keeps ssh's own chatter ("Connection to ... closed." after a
+// command with a terminal) out of Takt's output; its errors still show.
+const sshQuiet = "-oLogLevel=ERROR"
+
 // output runs cmd on the host and returns what it printed.
 func (r sshRunner) output(ctx context.Context, cmd string) (string, error) {
-	c := exec.CommandContext(ctx, r.bin, r.host, cmd)
+	c := exec.CommandContext(ctx, r.bin, sshQuiet, r.host, cmd)
 	var out, errb bytes.Buffer
 	c.Stdout, c.Stderr = &out, &errb
 	err := c.Run()
@@ -60,7 +64,7 @@ func (r sshRunner) output(ctx context.Context, cmd string) (string, error) {
 
 // stream runs cmd on the host with its output on out.
 func (r sshRunner) stream(ctx context.Context, cmd string, out io.Writer) error {
-	args := []string{r.host, cmd}
+	args := []string{sshQuiet, r.host, cmd}
 	if r.tty {
 		args = append([]string{"-t"}, args...)
 	}

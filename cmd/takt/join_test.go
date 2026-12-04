@@ -125,6 +125,13 @@ func TestJoinOverSSH(t *testing.T) {
 	if !strings.Contains(string(calls), "curl -fsSk --max-time 10 --pinnedpubkey 'sha256//K=' https://coord.example:7743/version") {
 		t.Errorf("no reachability check: %s", calls)
 	}
+	// Every remote step runs ssh quietly: its "Connection to ... closed."
+	// never lands between Takt's lines.
+	for _, call := range strings.Split(strings.TrimSuffix(string(calls), "---\n"), "---\n") {
+		if !strings.HasPrefix(call, "-G\n") && !strings.HasPrefix(call, "-oLogLevel=ERROR\n") && !strings.HasPrefix(call, "-t\n-oLogLevel=ERROR\n") {
+			t.Errorf("ssh run without -oLogLevel=ERROR:\n%s", call)
+		}
+	}
 }
 
 // A host that can't reach the coordinator is told why, and gets no token.
