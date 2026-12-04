@@ -84,20 +84,36 @@ func TestShipProjectOutsideGitRunsHere(t *testing.T) {
 	}
 }
 
-// The installer's first job, takt run -- echo hello where a terminal opens,
-// was told to "Run git init there" in the home folder. It now hears one
-// line: the home folder isn't a project, and what one would give it.
-func TestShipProjectInTheHomeFolder(t *testing.T) {
+// takt run -- echo hello from the home folder, the first job the installer
+// suggests, was told to git init the home folder and add a .devcontainer
+// to it. It runs here with one line that says how to use the other
+// machines, with or without git.
+func TestAJobFromTheHomeFolderGetsNoProjectAdvice(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	for _, path := range []string{os.Getenv("PATH"), t.TempDir()} {
+		t.Setenv("PATH", path)
+		for _, dir := range []string{home, filepath.Dir(home)} {
+			ctx, notes := WithNotes(context.Background())
+			j := model.Job{Command: "echo hello", WorkDir: dir}
+			if _, err := ShipProject(ctx, NewClient(t.TempDir()), nil, &j); err != nil {
+				t.Fatal(err)
+			}
+			text := strings.Join(notes.Lines(), "\n")
+			if !j.Here || len(notes.Lines()) != 1 || strings.Contains(text, "git init") || strings.Contains(text, "devcontainer") || !strings.Contains(text, "Run takt inside a project") {
+				t.Fatalf("%s: here=%v notes %q", dir, j.Here, text)
+			}
+		}
+	}
+	// A folder in it is a project to be: the advice stays.
 	ctx, notes := WithNotes(context.Background())
-	j := model.Job{Command: "echo hello", WorkDir: home}
+	j := model.Job{Command: "true", WorkDir: t.TempDir()}
 	if _, err := ShipProject(ctx, NewClient(t.TempDir()), nil, &j); err != nil {
 		t.Fatal(err)
 	}
-	text := strings.Join(notes.Lines(), "\n")
-	if !j.Here || len(notes.Lines()) != 1 || !strings.Contains(text, "isn't a project, so this job runs here") || strings.Contains(text, "git init") || strings.Contains(text, "devcontainer") {
-		t.Fatalf("here=%v notes %q", j.Here, text)
+	if text := strings.Join(notes.Lines(), "\n"); strings.Contains(text, "Run takt inside a project") {
+		t.Fatalf("a project folder: %q", text)
 	}
 }
 
