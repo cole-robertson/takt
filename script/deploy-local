@@ -100,7 +100,10 @@ done
 
 STATUS=$("$CLI" status)
 echo "$STATUS"
-if ! echo "$STATUS" | grep -q "Coordinator: ${VER}  Client: ${VER}"; then
+VERSIONS=$("$CLI" version --json | tr -d ' \n')
+# takt version --json: this build's version first, then the coordinator's.
+if ! echo "$VERSIONS" | grep -q "^{\"version\":\"${VER}\"" ||
+  ! echo "$VERSIONS" | grep -q "\"coordinator\":{\"version\":\"${VER}\""; then
   echo "ERROR: version mismatch after deploy (expected Coordinator: ${VER}  Client: ${VER})" >&2
   exit 1
 fi
