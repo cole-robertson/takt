@@ -429,6 +429,7 @@ func (w *wizard) proveIt(client *coord.Client, name string) {
 	r := w.firstJob(client, name)
 	r.say(w.say)
 	w.firstRan = r.ok()
+	w.firstFailed = r.cause != ""
 }
 
 // personHome is the home of the person the installer works for: person's

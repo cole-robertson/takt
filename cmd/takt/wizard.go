@@ -73,7 +73,8 @@ type wizard struct {
 	teach  bool   // teach this machine's coding agents (skill + MCP)
 	agents string // what they got, for the summary
 
-	firstRan bool // the first job ran here and ended well
+	firstRan    bool // the first job ran here and ended well
+	firstFailed bool // the first job ran here and failed (not skipped)
 }
 
 func runWizard(args []string) {
@@ -873,13 +874,23 @@ func onOff(b bool) string {
 	return "off"
 }
 
+// setUpHeadline opens the installer's summary. A first job that failed
+// here means Takt isn't set up yet, whatever got installed: it says so, and
+// where to look.
+func setUpHeadline(name string, firstFailed bool) string {
+	if firstFailed {
+		return "Takt is installed on " + name + ", but the first job failed: takt doctor says why."
+	}
+	return "Takt is set up on " + name + "."
+}
+
 func (w *wizard) summary(name, coordinator string, jobs, autoSleep bool, interactive *bool) {
 	in := "as Takt decides (on for laptops)"
 	if interactive != nil {
 		in = onOff(*interactive)
 	}
 	w.say("\n────────────────────────────────────────")
-	w.say("  Takt is set up on %s.", name)
+	w.say("  %s", setUpHeadline(name, w.firstFailed))
 	if coordinator == "" {
 		w.say("  Fleet:        a new one; this machine runs its coordinator")
 		w.say("  Dashboard:    http://127.0.0.1:7742")

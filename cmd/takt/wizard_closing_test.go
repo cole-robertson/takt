@@ -10,6 +10,17 @@ import (
 	"testing"
 )
 
+// A first job that failed here means Takt isn't set up: the summary never
+// opens with "set up" then, and says where to look.
+func TestSetUpHeadline(t *testing.T) {
+	if got := setUpHeadline("pc", false); got != "Takt is set up on pc." {
+		t.Errorf("first job ran: %q", got)
+	}
+	if got := setUpHeadline("pc", true); strings.Contains(got, "set up") || !strings.Contains(got, "first job failed") || !strings.Contains(got, "takt doctor") {
+		t.Errorf("first job failed: %q", got)
+	}
+}
+
 // On Windows the installer runs the wizard's PowerShell after the wizard
 // ends: the closing summary goes at the end of that script, after the task
 // registration that stops it when it fails, never on screen before it.
