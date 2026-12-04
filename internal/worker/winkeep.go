@@ -128,6 +128,13 @@ func windowsReadiness() []model.ReadyItem {
 		return nil
 	}
 	if item, bad := windowsHostProblem(); bad {
+		if !windowsVMsAsked() {
+			// On only by default, until the coordinator decides (off,
+			// without an image): nobody asked for Windows VMs here, so
+			// status doesn't tell them to install libvirt. takt
+			// capabilities says how, for someone who wants them.
+			return nil
+		}
 		return []model.ReadyItem{item}
 	}
 	dir := windowsImageDir()

@@ -95,6 +95,14 @@ func windowsVMsOn() bool {
 	return *c.WindowsVMs
 }
 
+// windowsVMsAsked says whether this machine's Windows VMs are on because
+// the coordinator said so (someone turned them on, or it kept the image it
+// had), not only by default before it decided.
+func windowsVMsAsked() bool {
+	c := readCapabilities()
+	return c.WindowsVMs != nil && *c.WindowsVMs
+}
+
 // macOSVMsOn says whether this Mac runs macOS jobs in VMs: on unless turned off.
 func macOSVMsOn() bool {
 	return macOSVMsWanted() && macOSVMsBlocked() == "" && vmsUnsupported() == ""

@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"takt.now/takt/internal/model"
 )
 
 // The settings the coordinator sends are kept for the probe and the image
@@ -187,5 +189,39 @@ func TestUndecidedWindowsVMsKeepTheImage(t *testing.T) {
 	}
 	if _, err := os.Stat(disk); err == nil {
 		t.Fatal("an explicit off kept the image")
+	}
+}
+
+// A Debian machine that had just joined showed "! Windows VMs: sudo apt
+// install libvirt-clients ..." in takt status before the coordinator
+// decided its Windows VMs (off, with no image): nobody had asked for them.
+// What a host lacks for them is said only once they are turned on.
+func TestWindowsHostToolsOnlyOnceAskedFor(t *testing.T) {
+	t.Setenv("TAKT_CACHE_DIR", t.TempDir())
+	t.Setenv("TAKT_WINDOWS_VMS", "")
+	oldKick := kickWindowsImage
+	kickWindowsImage = func() {}
+	defer func() { kickWindowsImage = oldKick }()
+	winHostMu.Lock()
+	winHostItm, winHostBad, winHostAt, winHostDone = model.ReadyItem{What: "Windows VMs", Fix: "sudo apt install libvirt-clients"}, true, time.Now().Add(time.Hour), true
+	winHostMu.Unlock()
+	defer func() {
+		winHostMu.Lock()
+		winHostDone = false
+		winHostMu.Unlock()
+	}()
+	if windowsVMsAsked() || len(windowsReadiness()) != 0 {
+		t.Fatalf("undecided: asked %v, readiness %v", windowsVMsAsked(), windowsReadiness())
+	}
+	on := true
+	ApplyCapabilities(Capabilities{WindowsVMs: &on})
+	if !windowsVMsAsked() {
+		t.Fatal("turned on, not asked")
+	}
+	if !windowsVMsCapable() {
+		t.Skip("no /dev/kvm here: the rest needs a host that could run them")
+	}
+	if items := windowsReadiness(); len(items) != 1 || items[0].Fix != "sudo apt install libvirt-clients" {
+		t.Fatalf("turned on: %v", items)
 	}
 }
