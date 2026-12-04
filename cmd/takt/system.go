@@ -424,8 +424,33 @@ func uninstallWindowsSystem(exe string, keepAccount bool) {
 		skills = append(skills, filepath.Join(home, filepath.FromSlash(rel)))
 	}
 	spareTo := filepath.Join(os.TempDir(), fmt.Sprintf("takt-uninstalled-%d.exe", os.Getpid()))
+	// The installer's own copy of takt, in the person's
+	// %LOCALAPPDATA%\takt\bin, goes too, and the folder with it when that
+	// leaves it empty. When this takt.exe is that copy (the installer's
+	// window finds it first), it moves out of the folder first: Windows
+	// renames a running program, but won't delete it, and it is deleted
+	// once this ends.
+	copyBin, running := installerCopy(exe, os.Getenv("LOCALAPPDATA"))
+	if running && os.Rename(exe, spareTo) != nil {
+		running = false // it stays, and says so below
+	}
+	if copyBin != "" {
+		skills = append(skills, copyBin)
+	}
 	script := install.WindowsSystemUninstallScript(skills, keepAccount, os.Getpid(), spareTo)
-	if err := runWindowsSystemUninstall(script, spareTo); err != nil {
+	err := runWindowsSystemUninstall(script, spareTo)
+	if err != nil && running {
+		_ = os.Rename(spareTo, exe) // Takt stays: so does its copy, for the line below
+	}
+	if copyBin != "" && err == nil {
+		removeFromUserPath(copyBin)
+		if _, serr := os.Stat(copyBin); serr == nil {
+			fmt.Printf("takt: %s stays (in use): it is the installer's copy of takt; delete it once nothing runs from it\n", copyBin)
+		} else if os.Remove(filepath.Dir(copyBin)) == nil {
+			fmt.Printf("takt: removed %s\n", filepath.Dir(copyBin))
+		}
+	}
+	if err != nil {
 		line := install.WindowsSystemUninstallLine(exe, skills)
 		if keepAccount {
 			line += " -KeepAccount"
@@ -433,6 +458,22 @@ func uninstallWindowsSystem(exe string, keepAccount bool) {
 		fmt.Fprintf(os.Stderr, "\ntakt: Takt is still on this machine: %v. To remove it, in PowerShell run as administrator, run:\n\n  %s\n\n", err, line)
 		os.Exit(1)
 	}
+}
+
+// installerCopy is the folder in localAppData where install.ps1 put its
+// own copy of takt (takt\bin: it runs the wizard from there), "" when
+// there is none, and whether exe, this takt, is that copy. The rest of
+// takt in localAppData stays: a per-user install's state, or a cache on
+// another disk that setup said it left there.
+func installerCopy(exe, localAppData string) (bin string, running bool) {
+	if localAppData == "" {
+		return "", false
+	}
+	bin = filepath.Join(localAppData, "takt", "bin")
+	if st, err := os.Stat(bin); err != nil || !st.IsDir() {
+		return "", false
+	}
+	return bin, strings.HasPrefix(strings.ToLower(filepath.Clean(exe)), strings.ToLower(bin)+string(filepath.Separator))
 }
 
 // moveToUser is sudo takt setup --user on a Mac set up for the whole

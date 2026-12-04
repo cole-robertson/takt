@@ -273,6 +273,9 @@ Set-Location $env:TEMP
 Step 'wizard-uninstall' { & $takt uninstall }
 Start-Sleep 5
 Check 'wizard-nothing-left' (-not (Get-Service -Name takt-worker -ErrorAction SilentlyContinue) -and -not (Test-Path "$env:ProgramData\takt")) 'the wizard install left services or files'
+# The installer's own copy of takt goes too, and leaves the person's PATH.
+$up = [string]([Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment').GetValue('Path', '', 'DoNotExpandEnvironmentNames'))
+Check 'wizard-installer-copy-gone' (-not (Test-Path "$env:LOCALAPPDATA\takt\bin") -and $up -notmatch 'AppData\\Local\\takt\\bin') "$env:LOCALAPPDATA\takt\bin, or it on the PATH, stays after uninstall"
 }
 
 Stop-Process -Id $serve.Id -Force -ErrorAction SilentlyContinue

@@ -9,11 +9,46 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 
 	"takt.now/takt/internal/install"
 )
+
+// removeFromUserPath takes dir out of the person's PATH in the registry,
+// keeping its kind (%VARS% stay unexpanded), and tells Windows the
+// environment changed, as install.ps1 put it there.
+func removeFromUserPath(dir string) {
+	k, err := registry.OpenKey(registry.CURRENT_USER, "Environment", registry.QUERY_VALUE|registry.SET_VALUE)
+	if err != nil {
+		return
+	}
+	defer k.Close()
+	p, kind, err := k.GetStringValue("Path")
+	if err != nil {
+		return
+	}
+	var keep []string
+	for _, e := range strings.Split(p, ";") {
+		if e != "" && !strings.EqualFold(strings.TrimRight(e, `\`), strings.TrimRight(dir, `\`)) {
+			keep = append(keep, e)
+		}
+	}
+	if next := strings.Join(keep, ";"); next != p {
+		if kind == registry.EXPAND_SZ {
+			_ = k.SetExpandStringValue("Path", next)
+		} else {
+			_ = k.SetStringValue("Path", next)
+		}
+		// WM_SETTINGCHANGE "Environment", as .NET's SetEnvironmentVariable
+		// sends it, so new windows read the PATH again.
+		env, _ := windows.UTF16PtrFromString("Environment")
+		var res uintptr
+		_, _, _ = windows.NewLazySystemDLL("user32.dll").NewProc("SendMessageTimeoutW").Call(0xffff, 0x001A, 0, uintptr(unsafe.Pointer(env)), 0x0002, 5000, uintptr(unsafe.Pointer(&res)))
+	}
+}
 
 // runWindowsSystemUninstall runs script (install.WindowsSystemUninstallScript)
 // as an administrator: here when this takt is elevated already, else
