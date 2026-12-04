@@ -447,7 +447,7 @@ func runUninstall(args []string) {
 	stateDir := coord.DefaultStateDir()
 	in, _ := findInstalled(stateDir)
 	cfg, joined := worker.JoinedTo() // read before it goes, to tell its coordinator after
-	joined = joined && !in.coordinator
+	joined = joined && !in.coordinator && !coordinatorHere(cfg)
 	removed, notes, err := install.Uninstall(exe, func() bool { return coordinatorRuns(stateDir) })
 	if err != nil {
 		fatal(err)

@@ -348,7 +348,7 @@ func systemUninstall(args []string) {
 		*keep = strings.HasPrefix(strings.ToLower(strings.TrimSpace(line)), "n")
 	}
 	cfg, joined := worker.JoinedTo() // read before it goes, to tell its coordinator after
-	joined = joined && !hasSystemCoordinator(sys)
+	joined = joined && !hasSystemCoordinator(sys) && !coordinatorHere(cfg)
 	if err := sysinstall.Uninstall(*keep, func(s string) { fmt.Println("takt: " + s) }); err != nil {
 		fatal(err)
 	}

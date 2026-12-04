@@ -66,3 +66,16 @@ func TestPersonLeftovers(t *testing.T) {
 		t.Errorf("the link and the config: %v", got)
 	}
 }
+
+// A coordinator on this machine goes with the uninstall: nobody is left to
+// tell, and the uninstall shouldn't end on a connection error to itself.
+func TestCoordinatorHere(t *testing.T) {
+	for url, want := range map[string]bool{
+		"https://127.0.0.1:7743": true, "https://localhost:7743": true, "https://[::1]:7743": true,
+		"https://192.168.1.20:7743": false, "https://chalk.local:7743": false, "": false,
+	} {
+		if got := coordinatorHere(link.WorkerConfig{URL: url}); got != want {
+			t.Errorf("%q: got %v, want %v", url, got, want)
+		}
+	}
+}

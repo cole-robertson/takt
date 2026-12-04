@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"os/exec"
@@ -39,6 +40,22 @@ func coordinatorHost(cfg link.WorkerConfig) string {
 		return u.Hostname()
 	}
 	return "its machine"
+}
+
+// coordinatorHere says whether cfg's coordinator is on this machine (a
+// loopback address): it goes with this uninstall, so there is no one left
+// to tell, even where its coordinator was started by hand.
+func coordinatorHere(cfg link.WorkerConfig) bool {
+	u, err := url.Parse(cfg.URL)
+	if err != nil {
+		return false
+	}
+	h := u.Hostname()
+	if h == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(h)
+	return ip != nil && ip.IsLoopback()
 }
 
 // personLeftovers are what Takt put in a person's home that a
