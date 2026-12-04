@@ -246,6 +246,10 @@ func RunExec(ctx context.Context, req ExecRequest, out io.Writer) ExecResult {
 
 // runExec is RunExec once the secrets are open: it picks the runner.
 func runExec(ctx context.Context, req ExecRequest, wrappedOut io.Writer) ExecResult {
+	// Windows' own idle timer never sleeps a machine while it runs a job,
+	// whatever kind: native, in a VM, a container in WSL, or --here. A
+	// closed lid still wins (keepSystemAwake). Elsewhere it does nothing.
+	defer holdAwakeWhile()()
 	if req.SnapshotRef != "" && req.RepoID != "" {
 		if req.Container != nil {
 			return runContainerJob(ctx, req, wrappedOut)

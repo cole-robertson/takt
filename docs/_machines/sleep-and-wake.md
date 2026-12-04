@@ -21,6 +21,14 @@ Packets don't cross routers, so another awake machine on the same network sends 
 
 Takt reads each machine's power settings and never changes them. When a machine can't be woken or can't suspend, the dashboard says why and shows the exact fix to copy. Takt never sleeps the coordinator's machine or a machine running jobs, and doesn't sleep Windows machines or cloud VMs.
 
+## A Windows PC between jobs
+
+A Windows worker keeps the PC awake while it runs any job. Between jobs, Windows' own power plan decides, and out of the box it sleeps a PC after 15 minutes idle, even plugged in, which takes it out of the fleet until someone wakes it. The machine's card then has a note that says so. To keep the PC in the fleet, set sleep when plugged in to Never in Settings, System, Power, or run:
+
+```powershell
+powercfg /change standby-timeout-ac 0
+```
+
 ## Closing a laptop's lid
 
 Closing the lid always wins over Takt's jobs. A Windows worker keeps the machine awake while it runs jobs, and lets go the moment the lid closes, so Windows does what its lid action says.
