@@ -141,18 +141,31 @@ var wslRootfs = map[string]struct{ URL, SHA256 string }{
 const (
 	wslInstallFix = "wsl --install --no-distribution (in PowerShell or cmd as administrator, once; it also turns the Virtual Machine Platform on), then restart Windows"
 	wslVMPFix     = "wsl --install --no-distribution (as administrator; it turns the Virtual Machine Platform on), then restart Windows"
-	wslUpdateFix  = "wsl --update (as administrator), then restart Windows"
+	wslUpdateFix  = "wsl --update (in PowerShell as administrator, once)"
+	// wslRestartFix is all there is to do while Windows waits for the
+	// restart that finishes what setup turned on.
+	wslRestartFix = "restart Windows"
+	// wslWaitsForRestart is what WSL lacks then.
+	wslWaitsForRestart = "WSL waits for the restart Windows needs to finish setting it up"
 )
 
 // wslMissingNote is a Windows machine's note while WSL isn't installed and
-// its Linux VM is off: Linux jobs go elsewhere, and the command installs it.
-func wslMissingNote() model.ReadyItem {
-	return model.ReadyItem{
+// its Linux VM is off: Linux jobs go elsewhere, and the command installs it,
+// or, while Windows waits for a restart, that restart.
+func wslMissingNote(h wslHost) model.ReadyItem {
+	it := model.ReadyItem{
 		What:   "WSL",
 		Detail: "WSL isn't installed: Linux jobs won't run here",
 		Fix:    "wsl --install --no-distribution (in PowerShell as administrator), then restart Windows",
 		Info:   true,
 	}
+	switch {
+	case h.RestartPending:
+		it.Detail, it.Fix = wslWaitsForRestart+": Linux jobs won't run here until then", wslRestartFix
+	case h.NeedsUpdate:
+		it.Detail, it.Fix = "WSL needs an update before it runs: Linux jobs won't run here", wslUpdateFix
+	}
+	return it
 }
 
 // wslHost is what a Windows machine has of what WSL 2 needs, as a normal
@@ -173,6 +186,12 @@ type wslHost struct {
 	// says CIM could tell.
 	Hypervisor, FirmwareVirt, Known bool
 	Distro                          bool // Takt's distro is imported
+	// NeedsUpdate: WSL's Windows features are on, but WSL itself must be
+	// updated before it runs ("must be updated to the latest version").
+	NeedsUpdate bool
+	// RestartPending: Windows waits for a restart to finish what was
+	// turned on (WindowsRestartPending), WSL's features among it.
+	RestartPending bool
 }
 
 // problem says what h lacks for Takt's WSL 2 distro and what fixes it, in
@@ -190,7 +209,14 @@ func (h wslHost) problem() (missing, fix string) {
 	if firmwareOff {
 		add("virtualization is off in the firmware", firmwareFix)
 	}
+	if h.RestartPending && !firmwareOff && (!h.Installed || h.VMP == 2 || h.WSL2Problem != "" || (h.VMP == 1 && h.Known && !h.Hypervisor)) {
+		// Whatever else it lacks may come with the restart: the install
+		// command now would only ask for the same restart.
+		return wslWaitsForRestart, wslRestartFix
+	}
 	switch {
+	case !h.Installed && h.NeedsUpdate:
+		add("WSL needs an update before it runs", wslUpdateFix)
 	case !h.Installed:
 		add("WSL isn't installed", wslInstallFix)
 	case h.VMP == 2:
@@ -255,6 +281,15 @@ func parseWSLStatus(out string) string {
 		}
 	}
 	return ""
+}
+
+// wslNeedsUpdate says whether wsl.exe's output is WSL's ask to be updated
+// before it runs, as the inbox wsl.exe says once WSL's Windows features are
+// on but WSL itself isn't installed (in English; elsewhere doctor says it
+// isn't installed).
+func wslNeedsUpdate(out string) bool {
+	low := strings.ToLower(out)
+	return strings.Contains(low, "must be updated") || strings.Contains(low, "wsl.exe --update")
 }
 
 // wslNotInstalled says whether wsl.exe's output is the stub's offer to

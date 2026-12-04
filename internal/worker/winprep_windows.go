@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
@@ -32,14 +33,15 @@ func WindowsSetupPlan(system bool) (items, skip []string, restart bool) {
 }
 
 // WindowsRestartPending says whether Windows waits for a restart to finish
-// turning a feature on (what setup's WSL 2 and Hypervisor Platform need).
+// turning a feature on (what setup's WSL 2 and Hypervisor Platform need):
+// Windows' own flag says so, or setup asked for one since Windows started.
 func WindowsRestartPending() bool {
-	k, err := registry.OpenKey(registry.LOCAL_MACHINE, windowsRebootPendingKey, registry.QUERY_VALUE)
-	if err != nil {
-		return false
+	if k, err := registry.OpenKey(registry.LOCAL_MACHINE, windowsRebootPendingKey, registry.QUERY_VALUE); err == nil {
+		k.Close()
+		return true
 	}
-	k.Close()
-	return true
+	boot := time.Now().Add(-windows.DurationSinceBoot())
+	return restartAskedSince(paths.StateDir(), boot)
 }
 
 // PublicNetworks names the networks this machine is on that Windows calls
@@ -115,6 +117,7 @@ func PrepareWindows(out io.Writer) (restart bool) {
 		fmt.Fprintln(out, l)
 	}
 	if p.Restart || after.Restart {
+		recordRestartAsked(paths.StateDir())
 		when := "starts at your next logon"
 		if s.System {
 			when = "starts with Windows" // a service of a system install

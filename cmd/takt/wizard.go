@@ -821,9 +821,9 @@ func (w *wizard) writeSystemScript(cmd string) {
 // windowsSteps are the steps a Windows machine's setup left to the person,
 // first in the summary: Git for Windows when it didn't install, and the
 // restart what setup turned on waits for. wslMissing says WSL itself isn't
-// installed yet: its features may be on, yet WSL's own installer may still
-// have to run after the restart, as takt doctor then says (both steps,
-// so setup and doctor agree).
+// installed yet: its features may be on, yet WSL must still be updated in
+// after the restart, by an administrator, as takt doctor then says (both
+// steps, so setup and doctor agree).
 func windowsSteps(gitMissing, restart, wslMissing, system bool) []string {
 	var steps []string
 	if gitMissing {
@@ -832,7 +832,7 @@ func windowsSteps(gitMissing, restart, wslMissing, system bool) []string {
 	if restart {
 		step := "Restart Windows to finish: what setup turned on (WSL 2, Windows VMs) works after it."
 		if wslMissing {
-			step += " If takt doctor then says WSL isn't installed, run wsl --install --no-distribution in PowerShell as administrator, then restart Windows again."
+			step += " Then run wsl --update in PowerShell as administrator: WSL's installer couldn't install WSL here, and Takt can't do that step for you."
 		}
 		steps = append(steps, step)
 	}
@@ -865,10 +865,12 @@ func publicNetworkStep(names []string) string {
 }
 
 // windowsLeftPS is PowerShell that reads the same when the installer's
-// PowerShell runs, after the administrator step: $takt_git and
-// $takt_restart.
+// PowerShell runs, after the administrator step: $takt_git, $takt_restart,
+// and $takt_wsl, whether WSL itself is in (worker.WSLMissing), which the
+// administrator step may have installed.
 const windowsLeftPS = "$takt_git = [bool](Get-Command git -ErrorAction SilentlyContinue) -or (Test-Path (Join-Path $env:ProgramFiles 'Git\\cmd\\git.exe')) -or (Test-Path (Join-Path $env:LOCALAPPDATA 'Programs\\Git\\cmd\\git.exe'))\r\n" +
-	"$takt_restart = " + worker.WindowsRebootPendingPS + "\r\n"
+	"$takt_restart = " + worker.WindowsRebootPendingPS + "\r\n" +
+	"$takt_wsl = [bool](Get-Service -Name 'WSLService', 'LxssManager' -ErrorAction SilentlyContinue) -or (Test-Path (Join-Path $env:ProgramFiles 'WSL\\wsl.exe'))\r\n"
 
 // closing says the wizard's closing words: at once, or, when the
 // installer still has PowerShell of this wizard's to run (a Windows task
@@ -884,30 +886,30 @@ func (w *wizard) closing(say func()) {
 		say()
 		return
 	}
-	render := func(git, restart bool) string {
+	render := func(git, restart, wsl bool) string {
 		out := w.out
 		var buf bytes.Buffer
 		w.out = &buf
-		w.winGitMissing, w.winRestart = git, restart
+		w.winGitMissing, w.winRestart, w.winWSLMissing = git, restart, wsl
 		say()
 		w.out = out
 		return closingScript(buf.String())
 	}
 	var s string
 	if runtime.GOOS == "windows" || w.windowsScript {
-		// Read now, before an administrator step that may install it: the
-		// words for it are conditional ("if takt doctor then says").
 		if runtime.GOOS == "windows" {
-			w.winWSLMissing = worker.WSLMissing()
 			w.winPublic = worker.PublicNetworks()
 		}
+		r := func(git, restart, wsl bool) string { return strings.TrimSpace(render(git, restart, wsl)) }
 		s = windowsLeftPS +
-			"if ($takt_git -and -not $takt_restart) { " + strings.TrimSpace(render(false, false)) + " }\r\n" +
-			"elseif ($takt_git) { " + strings.TrimSpace(render(false, true)) + " }\r\n" +
-			"elseif (-not $takt_restart) { " + strings.TrimSpace(render(true, false)) + " }\r\n" +
-			"else { " + strings.TrimSpace(render(true, true)) + " }\r\n"
+			"if ($takt_git -and -not $takt_restart) { " + r(false, false, false) + " }\r\n" +
+			"elseif ($takt_git -and $takt_wsl) { " + r(false, true, false) + " }\r\n" +
+			"elseif ($takt_git) { " + r(false, true, true) + " }\r\n" +
+			"elseif (-not $takt_restart) { " + r(true, false, false) + " }\r\n" +
+			"elseif ($takt_wsl) { " + r(true, true, false) + " }\r\n" +
+			"else { " + r(true, true, true) + " }\r\n"
 	} else {
-		s = render(false, false)
+		s = render(false, false, false)
 	}
 	f, err := os.OpenFile(w.script, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {

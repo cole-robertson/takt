@@ -103,6 +103,18 @@ func TestWSLHostProblemAndFix(t *testing.T) {
 			"WSL can't run WSL 2 (WSL2 is not supported with your current machine configuration)", wslVMPFix},
 		{"VMP on, no restart yet", wslHost{Exe: true, Installed: true, VMP: 1, Known: true, FirmwareVirt: true},
 			"the Virtual Machine Platform is on but its hypervisor isn't running", whpxRestartFix},
+		// Setup turned WSL's features on and asked for a restart: before
+		// it, the restart is all there is to do.
+		{"not installed, restart pending", wslHost{Exe: true, VMP: 2, Known: true, FirmwareVirt: true, RestartPending: true},
+			wslWaitsForRestart, "restart Windows"},
+		{"VMP on, restart pending", wslHost{Exe: true, Installed: true, VMP: 1, Known: true, FirmwareVirt: true, RestartPending: true},
+			wslWaitsForRestart, "restart Windows"},
+		{"ready, restart pending for something else", wslHost{Exe: true, Installed: true, VMP: 1, Hypervisor: true, Known: true, RestartPending: true}, "", ""},
+		{"firmware off, restart pending", wslHost{Exe: true, VMP: 2, Known: true, RestartPending: true},
+			"virtualization is off in the firmware; WSL isn't installed", firmwareFix + ", then " + wslInstallFix},
+		// After the restart, the inbox wsl.exe asks to be updated.
+		{"features on, WSL not updated in", wslHost{Exe: true, VMP: 1, Hypervisor: true, Known: true, NeedsUpdate: true},
+			"WSL needs an update before it runs", wslUpdateFix},
 	} {
 		missing, fix := tc.h.problem()
 		if missing != tc.missing || fix != tc.fix {
@@ -116,6 +128,9 @@ func TestWSLHostProblemAndFix(t *testing.T) {
 		if !strings.Contains(f, "wsl --install --no-distribution") || !strings.Contains(f, "administrator") || !strings.Contains(f, "restart Windows") {
 			t.Errorf("fix %q", f)
 		}
+	}
+	if !strings.HasPrefix(wslUpdateFix, "wsl --update") || !strings.Contains(wslUpdateFix, "administrator") || strings.Contains(wslUpdateFix, "restart") {
+		t.Errorf("update fix %q", wslUpdateFix)
 	}
 }
 

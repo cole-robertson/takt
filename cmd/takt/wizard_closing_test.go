@@ -53,10 +53,14 @@ func TestWindowsClosingSaysWhatSetupLeft(t *testing.T) {
 		b, _ := base64.StdEncoding.DecodeString(m[1])
 		texts = append(texts, string(b))
 	}
-	if len(texts) != 4 {
+	if len(texts) != 6 {
 		t.Fatalf("%d variants", len(texts))
 	}
-	ok, restart, noGit := texts[0], texts[1], strings.Join(strings.Fields(texts[2]), " ")
+	ok, restart, noGit := texts[0], texts[1], strings.Join(strings.Fields(texts[3]), " ")
+	// WSL's own step comes only where the administrator step left WSL out.
+	if !strings.Contains(s, "$takt_wsl = ") || strings.Contains(restart, "wsl --update") || !strings.Contains(strings.Join(strings.Fields(texts[2]), " "), "Then run wsl --update in PowerShell as administrator") {
+		t.Errorf("WSL step:\n%s\n%s", restart, texts[2])
+	}
 	if !strings.Contains(ok, "Takt is set up on pc.") || strings.Contains(ok, "Restart Windows") || strings.Contains(ok, "Install Git") {
 		t.Errorf("all there:\n%s", ok)
 	}
@@ -73,11 +77,11 @@ func TestWindowsClosingSaysWhatSetupLeft(t *testing.T) {
 // isn't installed, the restart step says what doctor will ask for after it.
 func TestWindowsRestartStepSaysWSLsOwnInstall(t *testing.T) {
 	plain := strings.Join(windowsSteps(false, true, false, true), " ")
-	if strings.Contains(plain, "wsl --install") {
+	if strings.Contains(plain, "wsl --") {
 		t.Errorf("WSL installed: %q", plain)
 	}
 	both := strings.Join(windowsSteps(false, true, true, true), " ")
-	if !strings.Contains(both, "Restart Windows to finish") || !strings.Contains(both, "If takt doctor then says WSL isn't installed, run wsl --install --no-distribution in PowerShell as administrator, then restart Windows again.") {
+	if !strings.Contains(both, "Restart Windows to finish") || !strings.Contains(both, "Then run wsl --update in PowerShell as administrator") || strings.Count(strings.ToLower(both), "restart") != 1 {
 		t.Errorf("WSL missing: %q", both)
 	}
 }

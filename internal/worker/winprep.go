@@ -2,8 +2,11 @@ package worker
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"takt.now/takt/internal/gitship"
 )
@@ -74,6 +77,24 @@ func (p winPrep) empty() bool { return len(p.User)+len(p.Admin) == 0 && !p.Resta
 // while a feature it turned on waits for a restart.
 const windowsRebootPendingKey = `SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending`
 
+// restartAskedName is the file in Takt's state folder setup writes when it
+// asks for a restart of Windows: until Windows restarts, what waits for it
+// says so, instead of the commands that would only ask for it again.
+const restartAskedName = "windows-restart-asked"
+
+// recordRestartAsked notes in stateDir that setup asked for a restart now.
+func recordRestartAsked(stateDir string) {
+	_ = os.MkdirAll(stateDir, 0o755)
+	_ = os.WriteFile(filepath.Join(stateDir, restartAskedName), []byte(time.Now().UTC().Format(time.RFC3339)+"\n"), 0o644)
+}
+
+// restartAskedSince says whether setup asked, in stateDir, for a restart
+// that hasn't happened: it asked after Windows last started (at boot).
+func restartAskedSince(stateDir string, boot time.Time) bool {
+	st, err := os.Stat(filepath.Join(stateDir, restartAskedName))
+	return err == nil && !boot.IsZero() && st.ModTime().After(boot)
+}
+
 // WindowsRebootPendingPS is that, as PowerShell's Test-Path reads it.
 const WindowsRebootPendingPS = `Test-Path 'HKLM:\` + windowsRebootPendingKey + `'`
 
@@ -86,6 +107,13 @@ func (p winPrep) items() []string {
 	}
 	return out
 }
+
+// wslPartly is what setup says when neither WSL's installer nor winget
+// installed WSL, and only its Windows features are on: after the restart,
+// WSL asks to be updated, which needs an administrator. The step itself is
+// said once, in the installer's summary (windowsSteps), and by takt doctor
+// after the restart.
+const wslPartly = "WSL's installer couldn't install WSL here, so Takt turned its Windows features on instead"
 
 // gitWithoutWinget is what setup says when it can't install Git for
 // Windows: winget is missing, or not yet usable (a new Windows registers
@@ -183,14 +211,20 @@ func planWSL(p *winPrep, s winPrepState) {
 	case !w.Installed || w.VMP == 2 || w.WSL2Problem != "":
 		p.Admin = append(p.Admin, winPrepStep{What: "WSL 2 and the Virtual Machine Platform feature", Why: "container jobs run in a Linux VM of Takt's own in it",
 			// The inbox WSL of an older Windows knows no --no-distribution,
-			// and the stub of a newer one may fail to fetch WSL: its
-			// features are turned on directly then, and the report says
-			// what may be left after the restart (takt doctor's fix). What
-			// wsl.exe prints is captured, never shown raw: Takt says what
-			// it means.
-			PS:       "$wsl = @(" + wslCaptured("wsl.exe --install --no-distribution") + "); if ($LASTEXITCODE -ne 0) { $global:LASTEXITCODE = 0; Enable-WindowsOptionalFeature -Online -FeatureName Microsoft-Windows-Subsystem-Linux, VirtualMachinePlatform -All -NoRestart -WarningAction SilentlyContinue -ErrorAction Stop | Out-Null; throw '" + partlyDone + "' }",
+			// and the stub of a newer one may fail to fetch WSL (seen on a
+			// fresh Windows 11): its features are turned on directly then,
+			// and WSL itself comes from winget's own source, so the one
+			// restart finishes it. Without that, the inbox wsl.exe asks
+			// after the restart to be updated (wsl --update, as
+			// administrator), and the report says so. What wsl.exe and
+			// winget print is captured, never shown raw: Takt says what it
+			// means.
+			PS: "$wsl = @(" + wslCaptured("wsl.exe --install --no-distribution") + "); if ($LASTEXITCODE -ne 0) { $global:LASTEXITCODE = 0; " +
+				"Enable-WindowsOptionalFeature -Online -FeatureName Microsoft-Windows-Subsystem-Linux, VirtualMachinePlatform -All -NoRestart -WarningAction SilentlyContinue -ErrorAction Stop | Out-Null; " +
+				"$got = $false; if (Get-Command winget -ErrorAction SilentlyContinue) { $null = & winget install --id Microsoft.WSL " + wingetFlags + " 2>&1; $got = $LASTEXITCODE -eq 0 }; " +
+				"$global:LASTEXITCODE = 0; if (-not $got) { throw '" + partlyDone + "' } }",
 			Fix:      wslInstallFix,
-			IfPartly: "WSL's installer (wsl --install --no-distribution) didn't install WSL here, so Takt turned its Windows features on instead. Restart Windows; if takt doctor then says WSL isn't installed, run wsl --install --no-distribution in PowerShell as administrator, then restart Windows again"})
+			IfPartly: wslPartly})
 		p.Restart = true
 	case w.VMP == 1 && w.Known && !w.Hypervisor:
 		p.Restart = true

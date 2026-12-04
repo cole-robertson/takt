@@ -108,6 +108,7 @@ func readWSLHost() wslHost {
 		return h
 	}
 	h.Hypervisor, h.FirmwareVirt, h.VMP, h.Known = wslVirt()
+	h.RestartPending = WindowsRestartPending()
 	if !wslServicePresent() {
 		// Only the stub that offers to install WSL is here: asked
 		// anything, it waits a minute for a key press. Never ask it.
@@ -116,6 +117,7 @@ func readWSLHost() wslHost {
 	ctx := context.Background()
 	status, code := wslRun(ctx, 15*time.Second, "--status")
 	h.Installed = code == 0 && !wslNotInstalled(status)
+	h.NeedsUpdate = !h.Installed && wslNeedsUpdate(status)
 	h.WSL2Problem = parseWSLStatus(status)
 	if v, code := wslRun(ctx, 15*time.Second, "--version"); code == 0 {
 		h.Version = parseWSLVersion(v)
@@ -216,7 +218,7 @@ func linuxVMReadiness() []model.ReadyItem {
 	}
 	if !linuxVMOn() {
 		if h := detectWSLHost(); h.Exe && !h.Installed {
-			return []model.ReadyItem{wslMissingNote()}
+			return []model.ReadyItem{wslMissingNote(h)}
 		}
 		return nil
 	}

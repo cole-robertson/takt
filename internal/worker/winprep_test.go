@@ -3,6 +3,7 @@ package worker
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 func prepWhats(steps []winPrepStep) string {
@@ -190,11 +191,38 @@ func TestWindowsPrepSaysWhatWSLStillNeeds(t *testing.T) {
 	if !strings.Contains(script, "-NoRestart -WarningAction SilentlyContinue") || !strings.Contains(script, "throw '"+partlyDone+"'") {
 		t.Errorf("the fallback warns of the restart or hides that it was used:\n%s", script)
 	}
+	// WSL itself comes from winget when its installer fails, so one restart
+	// finishes it (seen: a second restart and wsl --update were needed).
+	if !strings.Contains(script, "winget install --id Microsoft.WSL -e --source winget") || !strings.Contains(script, "if (-not $got) { throw '"+partlyDone+"' }") {
+		t.Errorf("the fallback doesn't install WSL itself:\n%s", script)
+	}
 	lines := strings.Join(prepReport(p, planWindowsPrep(bare), map[string]string{"WSL 2 and the Virtual Machine Platform feature": partlyDone}), "\n")
-	if !strings.Contains(lines, "if takt doctor then says WSL isn't installed, run wsl --install --no-distribution in PowerShell as administrator, then restart Windows again") {
-		t.Errorf("report lacks doctor's step:\n%s", lines)
+	// What is left is said once, in the summary (windowsSteps).
+	if !strings.Contains(lines, "takt: "+wslPartly) || strings.Contains(lines, "wsl --") {
+		t.Errorf("report:\n%s", lines)
 	}
 	if strings.Contains(lines, "works after a restart of Windows: WSL") || strings.Contains(lines, partlyDone) {
 		t.Errorf("report says WSL just works after a restart:\n%s", lines)
+	}
+}
+
+// Right after setup asked for a restart, takt status and doctor said to
+// run WSL's administrator command: setup notes that it asked, and until
+// Windows restarts, what waits for it says so instead.
+func TestRestartAskedUntilWindowsRestarts(t *testing.T) {
+	dir := t.TempDir()
+	boot := time.Now().Add(-time.Hour)
+	if restartAskedSince(dir, boot) {
+		t.Error("pending with nothing asked")
+	}
+	recordRestartAsked(dir)
+	if !restartAskedSince(dir, boot) {
+		t.Error("not pending after setup asked")
+	}
+	if restartAskedSince(dir, time.Now().Add(time.Minute)) {
+		t.Error("still pending after Windows restarted")
+	}
+	if restartAskedSince(dir, time.Time{}) {
+		t.Error("pending with no boot time")
 	}
 }
