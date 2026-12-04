@@ -97,3 +97,14 @@ func TestHashInputsFollowCopies(t *testing.T) {
 		t.Fatalf("got %v want %v", got, want)
 	}
 }
+
+// A job detected on Windows recorded .devcontainer\Dockerfile, which Docker
+// in the Linux VM couldn't open: every path a container carries uses
+// forward slashes, whichever machine detected it.
+func TestContainerPathsUseForwardSlashes(t *testing.T) {
+	c := &model.Container{Source: `.devcontainer\devcontainer.json`, Dockerfile: `.devcontainer\Dockerfile`, Context: `.devcontainer\..`, Compose: []string{`.devcontainer\compose.yml`}}
+	slashPaths(c)
+	if c.Source != ".devcontainer/devcontainer.json" || c.Dockerfile != ".devcontainer/Dockerfile" || c.Context != ".devcontainer/.." || c.Compose[0] != ".devcontainer/compose.yml" {
+		t.Fatalf("paths %+v", c)
+	}
+}

@@ -21,6 +21,25 @@ const AddImage = "Create .devcontainer/devcontainer.json and .devcontainer/Docke
 // project has no image of its own (the job then runs --here).
 // image and dockerfile come from takt.yml and win over detection.
 func Detect(repoRoot, image, dockerfile string) (*model.Container, error) {
+	c, err := detect(repoRoot, image, dockerfile)
+	if c != nil {
+		slashPaths(c)
+	}
+	return c, err
+}
+
+// slashPaths writes c's paths with forward slashes, as every machine
+// reads them: a job detected on Windows had .devcontainer\Dockerfile,
+// which Docker in the Linux VM, or a Linux or Mac worker, can't open.
+func slashPaths(c *model.Container) {
+	slash := func(p string) string { return strings.ReplaceAll(p, `\`, "/") }
+	c.Source, c.Dockerfile, c.Context = slash(c.Source), slash(c.Dockerfile), slash(c.Context)
+	for i, f := range c.Compose {
+		c.Compose[i] = slash(f)
+	}
+}
+
+func detect(repoRoot, image, dockerfile string) (*model.Container, error) {
 	if image != "" {
 		return &model.Container{Source: "takt.yml", Image: image}, nil
 	}
