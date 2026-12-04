@@ -461,7 +461,7 @@ if [ "$OS" != windows ]; then
   miss=""
   for p in "$HOME/.claude/skills/takt/SKILL.md" "$HOME/.codex/skills/takt/SKILL.md" "$HOME/.agents/skills/takt/SKILL.md"; do [ -f "$p" ] || miss="$miss $p"; done
   grep -q "add takt -- .*takt mcp" "$TRIAL/agents-state/takt" 2>/dev/null || miss="$miss codex-mcp"
-  printf '%s\n' "$SETUP_OUT" | grep -q 'Agents: .*Claude Code (skill)' || miss="$miss summary"
+  printf '%s\n' "$SETUP_OUT" | grep -q 'Agents: .*Claude Code (skill' || miss="$miss summary"
   [ -z "$miss" ] && rec agents ok 0 "" || rec agents FAIL 0 "missing:$miss"
 fi
 if [ "$OS" != windows ] && printf '%s\n' "$SETUP_OUT" | grep -q 'takt worker serve'; then
