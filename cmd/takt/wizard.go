@@ -222,7 +222,7 @@ func (w *wizard) wholeMachine(perUser, elevated, whole bool, args []string, role
 	w.say("")
 	w.plan(true, role).print(w.say, false)
 	if runtime.GOOS != "darwin" || whole {
-		w.say("--user installs Takt for you alone instead, with no administrator, running from your login.")
+		w.say("%s", userInstallHint(runtime.GOOS))
 		if !w.yesNo("Continue?", true, "") {
 			return false
 		}
@@ -241,6 +241,16 @@ func (w *wizard) wholeMachine(perUser, elevated, whole bool, args []string, role
 	w.say("takt: asking for an administrator (sudo)")
 	asAdmin(append([]string{"install-wizard", "--system"}, args...))
 	return false
+}
+
+// userInstallHint says how to install Takt for the person alone instead.
+// On Windows the installer runs as irm ... | iex, which passes no flags, so
+// it gives the whole line with TAKT_USER.
+func userInstallHint(goos string) string {
+	if goos == "windows" {
+		return "To install Takt for you alone instead, with no administrator, running from your login: $env:TAKT_USER=1; irm " + worker.WindowsInstallURL + " | iex"
+	}
+	return "--user installs Takt for you alone instead, with no administrator, running from your login."
 }
 
 // installSystem installs Takt for the whole machine (as root, on Linux

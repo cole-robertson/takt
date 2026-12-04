@@ -79,3 +79,14 @@ func TestWindowsQuestionsComeBeforeTheAdministratorStep(t *testing.T) {
 		t.Errorf("answers from nowhere: %+v", none.answers)
 	}
 }
+
+// The --user hint said nothing of how to pass it through irm ... | iex,
+// which takes no flags: on Windows it gives the whole line.
+func TestUserInstallHintOnWindows(t *testing.T) {
+	if got := userInstallHint("windows"); !strings.Contains(got, "$env:TAKT_USER=1; irm https://takt.now/install.ps1 | iex") || strings.Contains(got, "--user") {
+		t.Errorf("windows: %q", got)
+	}
+	if got := userInstallHint("linux"); !strings.HasPrefix(got, "--user installs Takt for you alone") {
+		t.Errorf("linux: %q", got)
+	}
+}
