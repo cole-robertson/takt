@@ -213,7 +213,7 @@ fi
 
 # 6. Uninstall: nothing is left.
 vm uninstall "$P takt uninstall --remove-account"
-vm leftovers 'for p in /etc/takt /var/lib/takt /var/cache/takt /usr/local/lib/takt /usr/local/bin/takt /etc/sudoers.d/takt /etc/polkit-1/rules.d/50-takt.rules /etc/systemd/system/takt.service /etc/systemd/system/takt-worker.service /etc/systemd/system/takt.slice ~/.local/bin/takt; do [ -e "$p" ] || [ -L "$p" ] && echo "left: $p"; done; id takt 2>/dev/null && echo "left: the account"; pgrep -u takt >/dev/null 2>&1 && echo "left: processes of takt"; systemctl list-unit-files "takt*" --no-legend; true'
+vm leftovers 'for p in /etc/takt /var/lib/takt /var/cache/takt /usr/local/lib/takt /usr/local/bin/takt /etc/sudoers.d/takt /etc/polkit-1/rules.d/50-takt.rules /etc/systemd/system/takt.service /etc/systemd/system/takt-worker.service /etc/systemd/system/takt.slice ~/.local/bin/takt; do [ -e "$p" ] || [ -L "$p" ] && echo "left: $p"; done; id takt 2>/dev/null && echo "left: the account"; pgrep -u takt >/dev/null 2>&1 && echo "left: processes of takt"; systemctl list-unit-files "takt*" --no-legend; systemctl list-units "takt*" --no-legend; true'
 case $OUT in *left:* | *takt*) rec nothing-left FAIL 0 "$(printf '%s' "$OUT" | tr '\n' ' ' | cut -c1-140)" ;; *) rec nothing-left ok 0 "" ;; esac
 
 # 7. The one-line installer on a machine with nothing of Takt's, as an agent

@@ -390,7 +390,11 @@ func Uninstall(keepAccount bool, out func(string)) error {
 		return errors.New("Takt isn't installed for the whole machine here")
 	}
 	_ = systemctl("disable", "--now", "takt-worker.service", "takt.service")
-	closeCoordinatorPort(out)                                        // if the install opened it
+	// The slice stays active, with nothing in it, until a reboot unless it
+	// is stopped: after its services, and the container jobs in its
+	// takt-containers.slice.
+	_ = systemctl("stop", "takt.slice")
+	closeCoordinatorPort(out)                                         // if the install opened it
 	_ = exec.Command("loginctl", "disable-linger", sys.Account).Run() // ends its user manager and the scopes in it
 	for _, p := range []string{
 		filepath.Join(unitDir, "takt.service"), filepath.Join(unitDir, "takt-worker.service"), filepath.Join(unitDir, "takt.slice"),
