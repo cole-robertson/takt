@@ -25,7 +25,7 @@ import (
 func runAgents(args []string) {
 	const usage = "usage: takt agents setup [--takt <program>] | takt agents remove"
 	if len(args) == 0 {
-		fatal(fmt.Errorf(usage))
+		fatal(usageErr("agents", usage))
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -57,7 +57,7 @@ func runAgents(args []string) {
 			fmt.Println("takt: " + n)
 		}
 	default:
-		fatal(fmt.Errorf(usage))
+		fatal(usageErr("agents", usage))
 	}
 }
 

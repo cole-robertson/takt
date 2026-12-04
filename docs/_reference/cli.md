@@ -4,115 +4,930 @@ title: CLI
 nav_order: 1
 redirect_from:
   - /cli-and-mcp/
-description: Takt's commands as takt help lists them, the flags of takt run, and where Takt keeps its files.
+description: Every takt command as its help prints it, the codes takt exits with, and where Takt keeps its files.
 ---
+
+<!-- Generated from cmd/takt/commands.go by: go run ./cmd/takt help --reference > docs/_reference/cli.md -->
 
 # CLI
 
-The CLI and the MCP server work on every joined machine. On the coordinator's machine they use its local socket; elsewhere they reach it over TLS with the machine's worker token. `takt <command> -h` prints a command's flags.
+The CLI works on every machine in the fleet. On the coordinator's machine it talks to the coordinator over its local socket. Elsewhere it reaches the coordinator over TLS, with the machine's worker token.
+
+`takt help COMMAND` and `takt COMMAND --help` print what this page says about a command. `-v` makes any command say more, the coordinator's own error details included.
+
+When the coordinator runs another version of Takt than this `takt`, during an update, `takt` says so on stderr: once per process, and once a day per agent session.
+
+```text
+Takt runs your coding agents' builds and tests on every computer you own.
+
+Jobs:
+  run           Run a command as a job and wait for it
+  wait          Wait for a job and print how it ended
+  logs          Print or follow a job's log
+  cancel        Cancel a job
+  artifacts     Copy a finished job's files back
+  status        Your jobs, the machines and the queue
+  capabilities  What jobs can ask for, and where it runs
+
+Machines:
+  join          Add a machine over SSH
+  join-command  Print the line that adds a machine without SSH
+  approve       Let a machine that asked join, or list those asking
+  deny          Turn away a machine that asked to join
+  machine       Change a machine: jobs, auto-sleep, Interactive, VMs
+  sleep         Put a machine to sleep now
+  wake          Wake a machine now
+  remove        Remove a machine from the fleet
+
+Setup:
+  init          Set up this project: say how Takt runs it, write takt.yml
+  doctor        Check this machine, its agents and this project
+  setup         Make this machine the coordinator
+  skill         Install, check or remove Takt's skill for your agents
+  version       Print Takt's version and the coordinator's
+  uninstall     Remove Takt from this machine
+
+Agents:
+  agent         Start an agent session that jobs can't starve
+  protect       Protect a running agent session from jobs
+  hook          The agents' hooks, and whether they run them
+
+Service:
+  drain         Hold new jobs and let running ones finish, before a restart
+  serve         Run the coordinator in the foreground
+  mcp           Run Takt's MCP server on stdio
+
+Run takt help COMMAND for details, or takt help --all for every command.
+Docs: https://takt.now
+```
 
 ## Jobs
 
-```sh
-takt run [flags] -- <cmd>      # run a command, stream its log, exit with its code
-takt run [flags] <job>         # run a job from takt.yml
-takt run --detach ...          # queue it and print its id at once
-takt wait <id>                 # wait for a job and print how it ended
-takt logs <id>                 # print a job's log
-takt logs <id> -f              # follow it until the job ends; exit with its code
-takt logs <id> --until '<re>'  # wait until a line of its log matches, then print it
-takt cancel <id>               # cancel a job: TERM, then KILL 10 s later
-takt status [--json]           # your jobs first, then machines and everyone's queue
-takt capabilities [--json]     # what jobs can ask for, and where it runs
+### takt run
+
+Run a command as a Takt job and wait for it.
+
+Takt ships your working tree, uncommitted changes included, and runs the command in the project's image on whichever machine has room. The log streams here. When the job ends, takt run prints what it used and exits with the command's exit code.
+
+The job's ID comes first, on stderr: "takt: job ID queued". takt wait ID waits for it from anywhere. With --detach, takt run prints "ID STATE" on stdout and returns at once.
+
+A single word that names a job in the project's takt.yml runs that job. Anything else runs as a command.
+
+If the session that ran takt run goes away, Takt cancels its job. A --detach job keeps running on its own.
+
+If no coordinator answers, takt run runs the command here, under the same memory cap, and says so. A coordinator that refuses the job never makes it run here: takt run exits with its reason.
+
+Inside a Takt job, takt run runs its command in that job, under its limits, unless it asks for something that job may lack (a --feature, --here, --detach and the like).
+
+```text
+Examples:
+  takt run --name "api: tests" -- go test ./...
+  takt run --name "ios: tests" --feature xcode -- xcodebuild test
+  takt run --detach --group pr-88 -- npm run lint
+  takt run test                 # the job called test in takt.yml
+
+Usage:
+  takt run [options] -- COMMAND...
+  takt run [options] JOB
+
+What the job needs:
+  --name NAME         Name the job, for its history, sizing and the
+                      dashboard
+  --mem SIZE          Memory to reserve and cap the job at, such as 512M or
+                      4G. Learned from its past runs; 2G for a new name
+  --cores N           Cores to reserve: a share, not a cap. Learned from its
+                      past runs; 1 for a new name
+  --gpu-mem MB        GPU memory it needs, in MB
+  --feature LIST      What it needs, comma-separated: darwin, windows,
+                      xcode, ios-simulator, browser, arm64, amd64, or a GPU
+                      capability (cuda, nvenc, vaapi, vulkan, opengl, rocm,
+                      metal). Never a machine
+  --priority CLASS    P0 landing, P1 checks (the default), P2 explore, P3
+                      idle. A P2 or P3 job that waits 30 minutes moves up
+                      one class
+  --timeout SECONDS   Stop it after this many seconds (default 3600)
+
+Where it runs:
+  --here              Run on this machine, in your checkout as it is. Only
+                      for this machine's running services (a dev server, the
+                      local database, a browser against the local app) or
+                      attached devices. It gets this session's display and
+                      bus, so it can open windows here
+  --machine NAME      Run on this machine only, to test it. Jobs otherwise
+                      say what they need, never a machine
+  --cwd DIR           Run from this directory instead of the current one
+  --with DIR          Build against another local git repository,
+                      uncommitted changes included, placed beside the job's
+                      checkout as it sits here. Repeatable
+
+What it takes and brings back:
+  --env NAME[=VALUE]  Pass NAME, or NAME=VALUE, to the job. Repeatable.
+                      Secrets go in takt.yml
+  --artifact PATH     Copy a file, folder or glob back after the job, passed
+                      or failed. Repeatable. A failed job also brings back
+                      up to 10 screenshots its log names under
+                      tmp/screenshots/ or tmp/capybara/
+
+Alongside other jobs:
+  --group ID          Share a group ID with related jobs: when one fails,
+                      Takt cancels the others
+  --supersede KEY     Cancel older queued or running jobs with this key
+  --no-cache          Run afresh: join no identical running job, and run a
+                      project's Windows setup again even if it failed
+
+Waiting:
+  --detach            Queue it, print its ID and state on stdout, and return
+  --json              With --detach: print the job as JSON instead
+  -q                  With --detach: print only its ID
+
+Global options:
+  -h, --help          Print this help
+  -v, --verbose       Say more, the coordinator's own error details included
 ```
 
-`takt run` first prints the job's id on stderr, as soon as the coordinator has it: `takt: job <id> queued (<name>); waiting here. Elsewhere: takt wait <id>, or takt logs <id> --until <regex>`. `takt run --detach` prints `<id> <state>` on stdout, as before, and the same line with how to wait on stderr. An agent that started a job waits for it with `takt wait <id>`, never by reading its harness's output file or searching `takt status`.
+### takt wait
 
-`takt status` lists your own jobs first, newest first: those running and queued, and the last five that ended, from your checkout (the git top level of the directory you run it in, on this machine) or, when `TAKT_SESSION` is set, from that session. Everyone else's jobs show by name, project and state, never by their command line. `takt status --json` is the whole status, unchanged.
+Wait for a job and print how it ended.
 
-When the coordinator runs another version of Takt than this `takt` (during a deploy), `takt` says so on stderr once per process, and once per agent session: the agent's later commands (the same `TAKT_SESSION`, or the same agent process) don't repeat it for a day.
+takt wait prints one line: the job's ID, its state, its exit code and what it used. It brings back the job's artifacts, then exits with the job's exit code.
 
-`takt logs <id> --follow` (`-f`) prints the log as the job writes it and exits when the job ends, with its exit code (0 for a job that was over already: it prints the log and exits). `takt logs <id> --until '<regex>'` waits for a line partway through a running job, such as a dev server's ready line: it prints the first line that matches and exits 0, while the job runs on. If the job ends first, it says so with how the job ended and the end of its log, and exits 1. With `-f` too, it prints every line up to the match. To wait for a ready line, use `--until`, never a loop of `takt logs` and `sleep`.
+Use it for a job started with takt run --detach, or one whose takt run you lost. It waits through a coordinator restart.
 
-If the agent that ran `takt run` goes away, its job is cancelled; a `--detach` job keeps running on its own. If the coordinator can't be reached at all, `takt run` runs the command here under a memory cap and says so. A coordinator that answers never makes it run here: when it refuses the job, or runs another version of Takt that doesn't understand the request (version skew, such as `unknown field`), `takt run` exits with that reason, both versions, and nothing run.
+```text
+Examples:
+  takt wait 20261203-142210-8c1f3a2e
+  takt wait --json 20261203-142210-8c1f3a2e
 
-Inside a Takt job (the worker sets `TAKT_JOB_ID` in every job), `takt run` runs its command in that job, under its limits, and says so on stderr, instead of queueing a job of its own: a project's `bin/ci` that sends its steps to Takt can itself run as a Takt job. It does so only when the request asks for nothing that job may lack: a `--feature` (`darwin`, `windows`, `cuda`, `browser` and the rest), `--gpu-mem`, `--with`, `--artifact`, `--here`, `--machine` or `--detach` submits a job of its own, as outside a job. Takt puts no `takt` in container or VM jobs, so this applies where `takt` is on the job's path: `--here` jobs and jobs of a project without an image (both run in place on a machine with Takt), and images that install Takt.
+Usage:
+  takt wait [--json] ID
 
-| Flag | Default | Meaning |
-| :--- | :--- | :--- |
-| `--name` | the command | The job's name, for history, sizing and the dashboard. |
-| `--priority` | `P1` | `P0` landing, `P1` checks, `P2` explore, `P3` idle. A P2 or P3 job that waits 30 minutes queues one class higher. |
-| `--cores` | learned, else 1 | Cores to reserve. A CPU weight, not a cap. |
-| `--mem` | learned, else 2G | Memory to reserve and cap the job at (`512M`, `4G`). |
-| `--gpu-mem` | 0 | GPU memory in MB. |
-| `--feature` | none | What the job needs: `darwin`, `windows`, `xcode`, `ios-simulator`, `arm64`, `amd64`, `browser` (a headless Chromium, which a container job gets from its image: install it in the project's `.devcontainer/`, not a production Dockerfile), or a GPU capability (`cuda`, `nvenc`, `vaapi`, `vulkan`, `opengl`, `rocm`, `metal`). Never a machine. |
-| `--here` | off | Run on this machine, in the checkout as it is. Only for its running services or attached devices. It gets the submitting shell's graphical session (`DISPLAY`, `WAYLAND_DISPLAY`, `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS` and the compositor's socket), so it can open windows there; `--env` overrides them. On Linux its Docker containers run under its memory cap and are removed when it ends ([how](/safety/#containers-a---here-job-starts)). A command that looks like a test or build, in a project with an image, naming no path outside the checkout and no local service, gets a one-line hint to leave `--here` out. |
-| `--machine` | none | Run on this machine only, to test it. A machine that isn't used takes it only from the coordinator's machine. |
-| `--detach` | off | Queue it and print its id at once; `takt wait <id>` waits for it. |
-| `--from-hook <what>` | | Set by [the agents' hook](/agents/#the-hook) on a command it moved into a job (`command`, or a git hook and the git command that follows its checks, such as `pre-commit/commit`): the job's first line says so. |
-| `--env` | none | `NAME` or `NAME=VALUE`, repeatable. Secrets go in `takt.yml`. |
-| `--artifact` | none | A path, glob or folder to copy back after the job, passed or failed, repeatable. A failed job also brings back the screenshots its log names under `tmp/screenshots/` or `tmp/capybara/`, up to 10. |
-| `--with` | none | Another local git repository to build against, uncommitted changes included, checked out where it sits relative to this one. Repeatable. See [takt.yml](/takt-yml/#build-against-another-local-repository). |
-| `--group` | none | A group id shared by related jobs: when one fails, the others are cancelled. |
-| `--supersede` | none | Cancel older queued or running jobs with this key. |
-| `--no-cache` | off | Join no identical running job, and run a project's Windows setup again even if it failed before. |
-| `--cwd` | current directory | The working directory. |
-| `--timeout` | 3600 | Seconds. |
+Output:
+  --json              Print JSON instead, which is stable to parse
+
+Global options:
+  -h, --help          Print this help
+  -v, --verbose       Say more, the coordinator's own error details included
+```
+
+### takt logs
+
+Print a job's log, follow it, or wait for a line in it.
+
+Plain takt logs prints the log so far. --follow prints it as the job writes it and exits with the job's code when it ends.
+
+--until waits for a line partway through a running job, such as a dev server's ready line. It prints the first line that matches and exits 0, while the job runs on. If the job ends first, it says how the job ended, prints the end of its log, and exits 1. Use it instead of a loop of takt logs and sleep.
+
+```text
+Examples:
+  takt logs 20261203-142210-8c1f3a2e
+  takt logs 20261203-142210-8c1f3a2e -f
+  takt logs 20261203-142210-8c1f3a2e --until 'Listening on'
+
+Usage:
+  takt logs ID [--follow] [--until REGEX]
+
+How much:
+  --follow            Print the log as the job writes it, and exit with the
+                      job's code when it ends. -f for short
+  --until REGEX       Wait until a line matches this regular expression,
+                      print it, and exit 0. Exits 1 if the job ends first
+
+Global options:
+  -h, --help          Print this help
+  -v, --verbose       Say more, the coordinator's own error details included
+```
+
+### takt cancel
+
+Cancel a job.
+
+A queued job leaves the queue. A running one gets TERM, then KILL 10 seconds later.
+
+```text
+Usage:
+  takt cancel ID
+
+Global options:
+  -h, --help          Print this help
+  -v, --verbose       Say more, the coordinator's own error details included
+```
+
+### takt artifacts
+
+Copy a finished job's --artifact files into its checkout.
+
+takt run and takt wait do this by themselves. Use takt artifacts for a job whose run you lost.
+
+```text
+Usage:
+  takt artifacts ID
+
+Global options:
+  -h, --help          Print this help
+  -v, --verbose       Say more, the coordinator's own error details included
+```
+
+### takt status
+
+Show your jobs, the machines and the queue.
+
+Your own jobs come first: those running and queued, and the last five that ended, from this checkout or, with TAKT_SESSION set, from this agent session. Then each machine, with the cores and memory its jobs have booked. Then everyone else's queue, most urgent first, by name and project, never by command line.
+
+-v adds the full reason each job waits, every queued job, and the fleet's statistics. --json prints the whole status for programs.
+
+```text
+Examples:
+  takt status
+  takt status -v
+  takt status --json
+
+Usage:
+  takt status [-v] [--json]
+
+Output:
+  --json              Print JSON instead, which is stable to parse
+
+Global options:
+  -h, --help          Print this help
+  -v, --verbose       Say more, the coordinator's own error details included
+```
+
+### takt capabilities
+
+Show what jobs can ask for, and which machines can run it.
+
+For each feature a job can name, takt capabilities lists the machines that have it, and for those that could but don't, what they lack and the command that changes it.
+
+```text
+Usage:
+  takt capabilities [--json]
+
+Output:
+  --json              Print JSON instead, which is stable to parse
+
+Global options:
+  -h, --help          Print this help
+  -v, --verbose       Say more, the coordinator's own error details included
+```
 
 ## Machines
 
-```sh
-takt machine set <machine> --jobs on|off            # run jobs there, or nothing (they go back to the queue)
-takt machine set <machine> --auto-sleep on|off      # sleep it when idle, wake it when work needs it
-takt machine set <machine> --interactive on|off     # someone uses it: keep 2 cores and 4 GB free
-takt machine set <machine> --windows|--macos|--linux-vm on|off
-                                                    # run those jobs there in VMs, or not
-takt machine check <machine>                        # read its power settings again
-takt sleep <machine>                                # put a machine to sleep now
-takt wake <machine>                                 # wake a machine now
-takt approve [code]                                 # let a machine join (no code: list those asking)
-takt deny <code>                                    # turn a machine away
-takt remove <machine>                               # remove a machine from the fleet
+### takt join
+
+Add a machine to the fleet over SSH, in one step.
+
+Run it on the coordinator's machine. takt join uses your own SSH config and keys. It checks that the host can reach the coordinator, installs Takt there with a join token already approved, and waits until the machine is online.
+
+Without SSH, run takt join-command and paste its line on the other machine.
+
+```text
+Examples:
+  takt join build-box
+  takt join vps-1 --tunnel
+  takt join laptop --host laptop.tailnet.example --not-used
+
+Usage:
+  takt join HOST [options]
+
+The machine:
+  --name NAME         The machine's name in the fleet (default: the host's
+                      short name)
+  --not-used          Join it with Run jobs here off: Takt sends it no fleet
+                      job until you turn that on
+  --no-agents         Don't install Takt's skill and MCP server for the
+                      coding agents there
+  --user              Install Takt there for your login alone, with no
+                      administrator
+  --whole-machine     On a Mac: install for the whole machine, from boot,
+                      for Linux container jobs only
+
+How it reaches the coordinator:
+  --host ADDRESS      The coordinator address the host dials: a tailnet
+                      name, or a public or tunnel address
+  --tunnel            Join it through a reverse SSH tunnel this coordinator
+                      keeps open, for a host that can't reach it
+  --tunnel-port PORT  The port the tunnel listens on, on the host's
+                      127.0.0.1 (default 7743)
+
+Global options:
+  -h, --help          Print this help
+  -v, --verbose       Say more, the coordinator's own error details included
 ```
 
-A joined machine can change its own settings; the coordinator's machine can change any machine's. A machine running the installer asks to join with a short code: check it shows the same code before you approve it. Requests expire after 15 minutes. `takt remove` revokes the machine, cancels its jobs and closes its tunnel.
+### takt join-command
 
-## Fleet setup
+Print the line that joins another machine to this fleet.
 
-```sh
-takt setup [--no-agents]        # make this machine the coordinator
-takt join <host> [--name <name>] [--not-used] [--host <address>] [--tunnel] [--no-agents]
-                                # join another machine over SSH, in one step
-takt join-command [--windows] [--not-used] [--host <address>]
-                                # print the line that joins another machine
-takt init                       # say how Takt runs this repo; write takt.yml
-takt config migrate             # write takt.yml from this project's takt.toml
-sudo takt machine setup-interactive --user $USER
-                                # once, as root on Linux: containers yield too
-takt drain [--cancel]           # hold new jobs and wait for running ones, for a restart
-takt serve                      # run the coordinator in the foreground
-takt uninstall                  # remove Takt from this machine
-takt version
+Paste the line on the other machine. It works once. takt join-command also prints a join code for the one-line installer, which asks for one.
+
+```text
+Usage:
+  takt join-command [--windows] [--not-used] [--host ADDRESS]
+
+The line:
+  --windows           Print only the Windows (PowerShell) line, on stdout
+  --not-used          Join the machine with Run jobs here off: Takt sends it
+                      no fleet job until you turn that on
+  --host ADDRESS      The coordinator address the machine fetches the
+                      installer from and dials first, such as a tailnet name
+
+Global options:
+  -h, --help          Print this help
+  -v, --verbose       Say more, the coordinator's own error details included
 ```
 
-- **`takt setup`** sets up the coordinator, this machine's worker, the protective slices on Linux, and Takt's skill and MCP server for the coding agents installed here (`--no-agents` skips them). It installs for the whole machine; `--user` installs for you alone.
-- **`takt join <host>`** works from the coordinator's machine, over your own SSH. It checks the host reaches the coordinator, installs Takt there with a one-time token already approved, and waits until it's online. `--tunnel` keeps a reverse SSH tunnel open from the coordinator for a host that can't reach it; `--host` names the address the host dials instead (a tailnet name, say); `--not-used` joins it with Run jobs here off, to test it with `takt run --machine <name>` first.
-- **`takt join-command`** prints a one-line installer and a join code to paste on a machine instead.
+### takt approve
+
+Let a machine that asked to join the fleet in.
+
+A machine running the installer asks to join with a short code, shown on both machines. Approve it only if the codes match. Requests expire after 15 minutes. With no code, takt approve lists the machines asking.
+
+```text
+Examples:
+  takt approve
+  takt approve K7P-4QX
+
+Usage:
+  takt approve [--json]
+  takt approve CODE
+
+Output:
+  --json              Print JSON instead, which is stable to parse
+
+Global options:
+  -h, --help          Print this help
+  -v, --verbose       Say more, the coordinator's own error details included
+```
+
+### takt deny
+
+Turn away a machine that asked to join the fleet.
+
+```text
+Usage:
+  takt deny CODE
+
+Global options:
+  -h, --help          Print this help
+  -v, --verbose       Say more, the coordinator's own error details included
+```
+
+### takt machine
+
+Change how Takt uses a machine.
+
+A joined machine can change its own settings. The coordinator's machine can change any machine's.
+
+```text
+Usage:
+  takt machine set MACHINE OPTION on|off...
+  takt machine check MACHINE
+
+Commands:
+  takt machine set                Turn jobs, auto-sleep, Interactive or VMs on or off
+  takt machine check              Read a machine's power settings again
+  takt machine setup-interactive  Let Interactive mode slow container jobs too (Linux, once, as root)
+
+Global options:
+  -h, --help          Print this help
+  -v, --verbose       Say more, the coordinator's own error details included
+```
+
+### takt machine set
+
+Turn a machine's settings on or off.
+
+Each option takes on or off. On a joined machine, takt machine set --jobs on|off with no machine changes that machine.
+
+```text
+Examples:
+  takt machine set mac-mini --interactive on
+  takt machine set build-box --jobs off
+  takt machine set build-box --windows on --auto-sleep on
+
+Usage:
+  takt machine set MACHINE OPTION on|off...
+
+How Takt uses it:
+  --jobs on|off       Run jobs there, or nothing (its running jobs go back
+                      to the queue)
+  --auto-sleep on|off
+                      Sleep it after 30 idle minutes, and wake it when
+                      queued work needs it
+  --interactive on|off
+                      Someone uses it: Takt keeps 2 cores (1 on 4 or fewer)
+                      and 4 GB free, and runs jobs at the lowest priority
+
+What it runs in VMs:
+  --windows on|off    Run Windows jobs there in VMs (x86_64 Linux with KVM,
+                      or Windows). Off by default. Off deletes its Windows
+                      image
+  --macos on|off      Run macOS jobs there in VMs (a Mac). On by default
+  --linux-vm on|off   Run container jobs in its Linux VM (a Mac, on by
+                      default; Windows, off by default)
+
+Global options:
+  -h, --help          Print this help
+  -v, --verbose       Say more, the coordinator's own error details included
+```
+
+### takt machine check
+
+Read a machine's power settings again, and say whether it can auto-sleep.
+
+```text
+Usage:
+  takt machine check MACHINE
+
+Global options:
+  -h, --help          Print this help
+  -v, --verbose       Say more, the coordinator's own error details included
+```
+
+### takt machine setup-interactive
+
+Let Interactive mode slow down container jobs too.
+
+Run it once, as root, on Linux. Container jobs then start in Takt's own slice, and the worker's user may set its weights.
+
+```text
+Usage:
+  sudo takt machine setup-interactive [--user USER]
+
+Who:
+  --user USER         The user Takt's worker runs as (default: the user who
+                      ran sudo)
+
+Global options:
+  -h, --help          Print this help
+  -v, --verbose       Say more, the coordinator's own error details included
+```
+
+### takt sleep
+
+Put a machine to sleep now.
+
+takt wake MACHINE brings it back. So does queued work that needs it, when auto-sleep is on.
+
+```text
+Usage:
+  takt sleep MACHINE
+
+Global options:
+  -h, --help          Print this help
+  -v, --verbose       Say more, the coordinator's own error details included
+```
+
+### takt wake
+
+Wake a sleeping machine now.
+
+Takt sends the machine a Wake-on-LAN packet and waits for its worker to come back.
+
+```text
+Usage:
+  takt wake MACHINE
+
+Global options:
+  -h, --help          Print this help
+  -v, --verbose       Say more, the coordinator's own error details included
+```
+
+### takt remove
+
+Remove a machine from the fleet.
+
+takt remove revokes the machine, cancels its jobs and closes its tunnel. Its worker uninstalls itself when it next connects, and takt remove says what that leaves behind.
+
+```text
+Usage:
+  takt remove MACHINE
+
+Global options:
+  -h, --help          Print this help
+  -v, --verbose       Say more, the coordinator's own error details included
+```
+
+## Setup
+
+### takt init
+
+Say how Takt runs this project, and write a takt.yml if it has none.
+
+takt init looks for the project's image: a .devcontainer or a Dockerfile. Without one, the project's jobs run only on the machine that sends them. The takt.yml it writes is all comments, to fill in.
+
+It also offers the repository's own Takt files for agents: a pointer to Takt's skill in .claude/skills/takt and a short Takt section in AGENTS.md, so teammates and cloud agents learn Takt from the repository. In a terminal it asks first; --agents adds them without asking, and --no-agents leaves them out. It is safe to run again.
+
+```text
+Usage:
+  takt init [--agents | --no-agents]
+
+Files for agents:
+  --agents            Add or update the repository's Takt files for agents
+                      without asking
+  --no-agents         Don't add or offer the repository's Takt files for
+                      agents
+
+Global options:
+  -h, --help          Print this help
+  -v, --verbose       Say more, the coordinator's own error details included
+```
+
+### takt doctor
+
+Check this machine, its coding agents and this project.
+
+takt doctor checks that this takt matches the coordinator, that this machine's worker is connected and ready, that each coding agent has Takt's skill, MCP server and hook, and that this project has an image. Each problem comes with the command that fixes it.
+
+It only reads. It exits 1 when it finds a problem.
+
+```text
+Usage:
+  takt doctor [--json]
+
+Output:
+  --json              Print JSON instead, which is stable to parse
+
+Global options:
+  -h, --help          Print this help
+  -v, --verbose       Say more, the coordinator's own error details included
+```
+
+### takt setup
+
+Set up this machine as a fleet's coordinator.
+
+takt setup installs the coordinator, this machine's worker, Takt's slices on Linux, and Takt's skill and MCP server for the coding agents here. The installer runs it for you.
+
+By default Takt runs for the whole machine, from boot, as an account of its own: sudo asks once. --user sets it up for you alone. On a Mac it sets Takt up for you by default, because macOS VMs run only from a login. On a Mac set up for the whole machine, sudo takt setup --user moves Takt back to you, keeping its worker, settings and caches.
+
+On a machine whose worker belongs to another fleet, takt setup moves that worker to the machine-wide install and runs no coordinator here, unless you pass --coordinator.
+
+Other machines join with takt join HOST, or by running the installer there.
+
+```text
+Usage:
+  takt setup [options]
+
+Who it runs for:
+  --user              Set Takt up for you alone, with no administrator. It
+                      runs while you are logged in
+  --whole-machine     On a Mac: set Takt up for the whole machine, from
+                      boot, for Linux container jobs only
+  --coordinator       Run a coordinator here even though this machine's
+                      worker belongs to another fleet
+  --no-agents         Don't install Takt's skill and MCP server for this
+                      machine's coding agents
+
+Where it keeps things:
+  --cache DIR         For the whole machine: keep Takt's cache (images,
+                      build caches, VM images) in this folder
+
+Moving from a per-user install:
+  --wait DURATION     How long the move waits for jobs running in your
+                      per-user install to finish
+  --running WHAT      Jobs still running in your per-user install after
+                      --wait: requeue (stop them, they run again after the
+                      move), leave (they run on outside Takt), or wait
+                      (longer); asked on a terminal, else requeue
+  --copy-cache        Copy your per-user install's cache when it can be
+                      neither moved nor copied by reflinks (another file
+                      system), without asking
+
+Global options:
+  -h, --help          Print this help
+  -v, --verbose       Say more, the coordinator's own error details included
+```
+
+### takt skill
+
+Install, check or remove Takt's skill, MCP server and hooks for your coding agents.
+
+```text
+Usage:
+  takt skill install [options]
+  takt skill status [--json]
+  takt skill remove
+  takt skill print
+
+Commands:
+  takt skill install  Write the skill for your agents, with its MCP server and hooks
+  takt skill status   Say what Takt set up for each agent, and what fixes the rest
+  takt skill remove   Remove Takt's skill, MCP server and hooks from your agents
+  takt skill print    Print the skill this takt carries
+
+Global options:
+  -h, --help          Print this help
+  -v, --verbose       Say more, the coordinator's own error details included
+```
+
+### takt skill install
+
+Write Takt's skill for your coding agents, register its MCP server, and add their hooks.
+
+takt skill install writes the skill this takt carries, registers Takt's MCP server, and adds Takt's hooks to Claude Code's ~/.claude/settings.json and Codex's ~/.codex/hooks.json when they are installed. Codex runs the hooks once you trust them in /hooks. It is safe to run again. Start a new agent session afterwards: open ones don't see the change.
+
+```text
+Usage:
+  takt skill install [--agents LIST] [--no-mcp] [--no-hook]
+
+What it installs:
+  --agents LIST       Comma-separated: claude, codex, cursor, antigravity,
+                      agents (the shared ~/.agents folder), or all (every
+                      one found here, the default)
+  --no-mcp            Leave out Takt's MCP server
+  --no-hook           Leave out Takt's hooks: the one that moves heavy shell
+                      commands into Takt jobs, and the one that protects
+                      each session as it starts
+
+Global options:
+  -h, --help          Print this help
+  -v, --verbose       Say more, the coordinator's own error details included
+```
+
+### takt skill status
+
+Say, for each coding agent, the state of Takt's skill, MCP server and hooks.
+
+For each coding agent Takt knows, takt skill status says whether it is found here and the state of Takt's skill, MCP server and hooks for it, then the command that fixes what isn't set up. In a repository, it reports the repository's own Takt files too (takt init --agents).
+
+It only reads. It exits 1 when something needs fixing.
+
+```text
+Usage:
+  takt skill status [--json]
+
+Output:
+  --json              Print JSON instead, which is stable to parse
+
+Global options:
+  -h, --help          Print this help
+  -v, --verbose       Say more, the coordinator's own error details included
+```
+
+### takt skill remove
+
+Remove Takt's skill, MCP server and hooks from every coding agent here.
+
+A skill, hook or MCP server you added yourself stays. takt skill install adds Takt's again.
+
+```text
+Usage:
+  takt skill remove
+
+Global options:
+  -h, --help          Print this help
+  -v, --verbose       Say more, the coordinator's own error details included
+```
+
+### takt skill print
+
+Print the skill this takt carries.
+
+```text
+Usage:
+  takt skill print
+
+Global options:
+  -h, --help          Print this help
+  -v, --verbose       Say more, the coordinator's own error details included
+```
+
+### takt version
+
+Print this takt's version, and the coordinator's.
+
+In a terminal, takt version prints its version, the date of its commit, and the version the coordinator runs. Piped, it prints only its own version, for scripts. --json prints everything.
+
+```text
+Usage:
+  takt version [--json]
+  takt --version
+
+Output:
+  --json              Print JSON instead, which is stable to parse
+
+Global options:
+  -h, --help          Print this help
+  -v, --verbose       Say more, the coordinator's own error details included
+```
+
+### takt uninstall
+
+Remove Takt from this machine.
+
+takt uninstall removes Takt's services, files and program, and what it added for your coding agents. If this machine was a worker of another machine's coordinator, takt remove MACHINE there forgets it.
+
+```text
+Usage:
+  takt uninstall [--keep-account | --remove-account]
+
+The takt account:
+  --keep-account      Keep the takt account (Takt set up for the whole
+                      machine)
+  --remove-account    Remove the takt account without asking (Takt set up
+                      for the whole machine)
+
+Global options:
+  -h, --help          Print this help
+  -v, --verbose       Say more, the coordinator's own error details included
+```
 
 ## Agents
 
-```sh
-takt protect --self             # shield the calling agent session from jobs
-takt agent [flags] -- <cmd>     # start an agent session in a protected scope
-takt skill install|print        # install or print the agent skill, and add the agents' hook
-takt hook pre-tool              # the agents' hook: send heavy shell commands to Takt
-takt hook check                 # say whether the agents here run that hook
-takt mcp                        # the MCP server, on stdio
+### takt agent
+
+Start a coding agent in a protected session.
+
+On Linux, the session gets memory that jobs can't take. When memory runs short, jobs stop first. Elsewhere takt agent runs the command as it is.
+
+```text
+Examples:
+  takt agent -- claude
+  takt agent --mem-max 16G -- codex
+
+Usage:
+  takt agent [options] -- COMMAND...
+
+The session:
+  --name NAME         Name its scope (default: the command's name)
+  --mem-high SIZE     Slow the session down above this much memory, such as
+                      12G
+  --mem-max SIZE      Never let the session use more than this much memory,
+                      such as 16G
+
+Global options:
+  -h, --help          Print this help
+  -v, --verbose       Say more, the coordinator's own error details included
 ```
 
-- **`takt skill install`** writes the skill for `--agents` (`claude`, `codex`, `cursor`, `antigravity`, `agents`, or `all`, the default), and adds [the agents' hook](/agents/#the-hook) to Claude Code's `~/.claude/settings.json` and Codex's `~/.codex/hooks.json` when they are installed. `--no-hook` leaves the hook out.
-- **`takt hook pre-tool`** is what Claude Code and Codex run before each shell command. It reads the hook's JSON on stdin and, when the command starts heavy work in the session, rewrites the command line to run that work as a Takt job in place (`takt run --from-hook ...`), or denies it with the `takt run` line to use where it can't rewrite it. `TAKT_HOOK=deny` in the environment, or `hook: deny` in a project's `takt.yml`, makes it deny instead of rewriting. It always exits 0 and fails open: anything it can't read runs as usual.
-- **`takt hook check`** says, for Claude Code and Codex when they are installed, whether Takt's hook is in their settings and, for Codex, whether Codex has trusted it (it runs a hook only once you have; see [Trusting the hook in Codex](/agents/#trusting-the-hook-in-codex)). It exits 1 when an agent won't run the hook.
+### takt protect
+
+Protect the agent session that runs this command from jobs.
+
+On Linux, takt protect --self moves the calling session into a scope with memory that jobs can't take. Takt's skill asks agents to run it at the start of each session.
+
+```text
+Usage:
+  takt protect --self
+
+Which session:
+  --self              Protect the agent session that runs this command
+
+Global options:
+  -h, --help          Print this help
+  -v, --verbose       Say more, the coordinator's own error details included
+```
+
+### takt hook
+
+Takt's hooks: one moves heavy shell commands into Takt jobs, one protects each session as it starts.
+
+Claude Code and Codex run takt hook pre-tool before each shell command, and takt hook session-start as each session starts. takt hook check says whether they run them.
+
+```text
+Usage:
+  takt hook check [--json]
+  takt hook pre-tool
+  takt hook session-start
+
+Commands:
+  takt hook check          Say whether the agents here run Takt's hooks
+  takt hook pre-tool       The hook itself: agents run it before each shell command
+  takt hook session-start  The session hook: agents run it as each session starts
+
+Global options:
+  -h, --help          Print this help
+  -v, --verbose       Say more, the coordinator's own error details included
+```
+
+### takt hook check
+
+Say whether the coding agents here run Takt's hooks.
+
+For Claude Code and Codex, when they are installed, takt hook check says whether Takt's hooks are in their settings. For Codex, it also says whether Codex trusts them: Codex runs hooks only once you trust them in /hooks. It exits 1 when an agent won't run them.
+
+```text
+Usage:
+  takt hook check [--json]
+
+Output:
+  --json              Print JSON instead, which is stable to parse
+
+Global options:
+  -h, --help          Print this help
+  -v, --verbose       Say more, the coordinator's own error details included
+```
+
+### takt hook pre-tool
+
+The agents' hook: move heavy shell commands into Takt jobs.
+
+Claude Code and Codex run it before each shell command, with the hook's JSON on stdin. When a command starts heavy work in the session, it rewrites the command to run that work as a Takt job (takt run --from-hook ...), or denies it with the takt run line to use instead.
+
+TAKT_HOOK=deny in the environment, or hook: deny in a project's takt.yml, makes it deny instead of rewriting. It always exits 0: anything it can't read runs as usual.
+
+```text
+Usage:
+  takt hook pre-tool < EVENT.json
+
+Global options:
+  -h, --help          Print this help
+  -v, --verbose       Say more, the coordinator's own error details included
+```
+
+### takt hook session-start
+
+The agents' session hook: protect the session, and tell it about the fleet.
+
+Claude Code and Codex run it as each session starts, with the hook's JSON on stdin. On Linux it protects the session as takt protect --self does, and it tells the agent how many machines are ready and whether this project has an image. It always exits 0.
+
+```text
+Usage:
+  takt hook session-start < EVENT.json
+
+Global options:
+  -h, --help          Print this help
+  -v, --verbose       Say more, the coordinator's own error details included
+```
+
+## Service
+
+### takt drain
+
+Hold new jobs and let running ones finish, before a restart.
+
+Until the coordinator restarts, no new job starts. Without a restart, it starts jobs again by itself after 10 minutes. takt drain --cancel does it now.
+
+```text
+Examples:
+  takt drain
+  takt drain --cancel
+
+Usage:
+  takt drain [--cancel]
+
+Undo:
+  --cancel            Start jobs again now
+
+Global options:
+  -h, --help          Print this help
+  -v, --verbose       Say more, the coordinator's own error details included
+```
+
+### takt serve
+
+Run the coordinator in the foreground.
+
+Takt's service runs this. Run it yourself only where no service manager starts it, such as in a container.
+
+```text
+Usage:
+  takt serve [--web ADDRESS] [--link ADDRESS]
+
+Where it listens:
+  --web ADDRESS       Serve the dashboard on this address. Empty turns it
+                      off; 0.0.0.0:7742 shares it
+  --link ADDRESS      Let workers dial in, and fetch the installer, on this
+                      address. Empty turns it off
+
+Global options:
+  -h, --help          Print this help
+  -v, --verbose       Say more, the coordinator's own error details included
+```
+
+### takt mcp
+
+Run Takt's MCP server on stdio.
+
+Coding agents start it themselves: installing Takt registers it with them.
+
+```text
+Usage:
+  takt mcp
+
+Global options:
+  -h, --help          Print this help
+  -v, --verbose       Say more, the coordinator's own error details included
+```
+
+## Exit codes
+
+```text
+takt exits with:
+
+  0    it did what was asked
+  1    it failed
+  2    the command line is wrong: an unknown command, option or argument
+  3    there's no such job, machine or join code
+  4    no coordinator answered, or this machine is in no fleet
+  130  you interrupted it (Ctrl-C)
+
+takt run, takt wait and takt logs -f exit with their job's own code.
+When Takt itself can't run the job, they exit 1 and print a line that
+starts with "takt:" on stderr. takt wait --json says which it was in its
+"outcome": passed, failed, timeout, cancelled or infra.
+```
 
 ## Files
 
@@ -122,4 +937,4 @@ takt mcp                        # the MCP server, on stdio
 | macOS | `~/Library/Application Support/takt` | `~/Library/Caches/takt` |
 | Windows | `%LOCALAPPDATA%\takt\state` | `%LOCALAPPDATA%\takt\cache` |
 
-The state holds `takt.db` (SQLite), job logs, the socket and the worker's key. The cache holds the image registry, build caches, job checkouts and VM images. `TAKT_STATE_DIR` and `TAKT_CACHE_DIR` move them; on Linux set them in `~/.config/environment.d/takt.conf`.
+The state holds `takt.db` (SQLite), job logs, the socket and the worker's key. The cache holds the image registry, build caches, job checkouts and VM images. `TAKT_STATE_DIR` and `TAKT_CACHE_DIR` move them. On Linux, set them in `~/.config/environment.d/takt.conf`.

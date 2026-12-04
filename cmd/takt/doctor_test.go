@@ -1,0 +1,88 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"takt.now/takt/internal/install"
+)
+
+// takt doctor marks each check, gives each problem its fix on the next
+// line, and counts problems and warnings.
+func TestWriteDoctor(t *testing.T) {
+	r := doctorReport{Machine: "build-box", Project: "webapp", Problems: 1, Warnings: 1, Checks: []check{
+		{Section: "machine", Status: checkOK, Message: "Worker connected and ready for jobs"},
+		{Section: "machine", Status: checkProblem, Message: "docker: the takt account can't use Docker", Fix: "sudo usermod -aG docker takt"},
+		{Section: "agents", Status: checkWarning, Message: "Codex: skill outdated, MCP server, hook", Fix: "takt agents setup"},
+		{Section: "project", Status: checkOK, Message: "Image: .devcontainer/devcontainer.json"},
+	}}
+	var b strings.Builder
+	writeDoctor(&b, r)
+	want := `This machine (build-box)
+  ✓ Worker connected and ready for jobs
+  ✗ docker: the takt account can't use Docker
+      sudo usermod -aG docker takt
+
+Coding agents
+  ! Codex: skill outdated, MCP server, hook
+      takt agents setup
+
+This project (webapp)
+  ✓ Image: .devcontainer/devcontainer.json
+
+1 problem, 1 warning.
+`
+	if b.String() != want {
+		t.Errorf("got:\n%s\nwant:\n%s", b.String(), want)
+	}
+}
+
+// A Mac whose worker macOS keeps off the local network says so, with
+// what to allow.
+func TestDoctorLocalNetwork(t *testing.T) {
+	if got := localNetworkChecks(); got != nil {
+		t.Fatalf("no marker: %+v", got)
+	}
+	defer func(f func() string) { localNetworkNote = f }(localNetworkNote)
+	localNetworkNote = func() string { return "macOS keeps takt off the local network" }
+	got := localNetworkChecks()
+	if len(got) != 1 || got[0].Status != checkProblem {
+		t.Errorf("%+v", got)
+	}
+}
+
+// Each agent's skill reads current, outdated or missing, as takt skill
+// status reads it, and an agent without Takt's hooks is a problem with the
+// command that adds them.
+func TestAgentChecks(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("PATH", t.TempDir()) // no agent binaries
+	if got := agentChecks(home, ""); len(got) != 1 || got[0].Status != checkInfo {
+		t.Fatalf("no agents: %+v", got)
+	}
+	skill := filepath.Join(home, install.SkillTargets["claude"], "SKILL.md")
+	if err := os.MkdirAll(filepath.Dir(skill), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(skill, []byte(install.EmbeddedSkillMarkdown+"\nAn older line.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got := agentChecks(home, "")
+	if got[0].Status != checkProblem || !strings.Contains(got[0].Message, "skill outdated") || !strings.Contains(got[0].Message, "no hooks") || got[0].Fix != "takt skill install --agents claude" {
+		t.Errorf("%+v", got[0])
+	}
+	_ = os.WriteFile(skill, []byte(install.SkillMarkdown()), 0o644)
+	if got := agentChecks(home, ""); !strings.Contains(got[0].Message, "skill current") {
+		t.Errorf("%+v", got[0])
+	}
+}
+
+// Outside a git repository, the project section says so and nothing more.
+func TestProjectChecksOutsideAProject(t *testing.T) {
+	project, got := projectChecks(t.TempDir())
+	if project != "" || len(got) != 1 || got[0].Status != checkInfo {
+		t.Errorf("%q %+v", project, got)
+	}
+}

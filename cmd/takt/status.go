@@ -1,0 +1,328 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"takt.now/takt/internal/coord"
+	"takt.now/takt/internal/model"
+	"takt.now/takt/internal/paths"
+)
+
+func runStatus(stateDir string, args []string) {
+	fs := newFlags("status")
+	asJSON := defineJSONFlag(fs)
+	parseFlags("status", fs, args)
+	noArgs("status", fs.Args())
+
+	client := coord.NewClient(stateDir)
+	st, err := client.Status(context.Background())
+	if err != nil {
+		fatal(err)
+	}
+	if *asJSON {
+		printJSON(st)
+		return
+	}
+	if st.CoordinatorVersion != "" && st.CoordinatorVersion != model.BuildVersion {
+		restart := "systemctl --user restart takt.service"
+		if _, ok := paths.SystemInstall(); ok {
+			restart = "systemctl restart takt.service"
+		}
+		coord.SayVersionOnce(fmt.Sprintf("takt: the coordinator runs %s, this is %s; restart it with takt drain && %s", st.CoordinatorVersion, model.BuildVersion, restart))
+	}
+	cwd, _ := os.Getwd()
+	writeStatus(os.Stdout, st, client.Caller(cwd), time.Now(), verbose)
+}
+
+// printJSON prints v as indented JSON on stdout.
+func printJSON(v any) {
+	enc := json.NewEncoder(os.Stdout)
+	enc.SetIndent("", "  ")
+	_ = enc.Encode(v)
+}
+
+// statusOwnEnded is how many of the caller's ended jobs takt status lists.
+const statusOwnEnded = 5
+
+// statusQueueShown is how many of other people's queued jobs takt status
+// lists without -v.
+const statusQueueShown = 10
+
+// writeStatus is takt status: the caller's own jobs first (running,
+// queued, and the last that ended), then the machines, then everyone
+// else's queue by name and project, never their command lines. verbose
+// adds full reasons, every queued job and the fleet's statistics.
+func writeStatus(w io.Writer, st model.StatusSummary, caller model.Caller, now time.Time, verbose bool) {
+	writeOwnJobs(w, st, caller, now, verbose)
+	writeMachines(w, st, verbose)
+	writeQueue(w, st, caller, verbose)
+	if verbose {
+		fmt.Fprintf(w, "\nCoordinator %s, this takt %s\n", st.CoordinatorVersion, model.BuildVersion)
+		fmt.Fprintf(w, "Submit to result (24h): median %.1fs, p90 %.1fs\n", st.MedianSubmitSec, st.P90SubmitSec)
+		fmt.Fprintf(w, "Identical runs shared (24h): %d\n", st.DedupeHits)
+		if len(st.WasteHours) > 0 {
+			keys := make([]string, 0, len(st.WasteHours))
+			for k := range st.WasteHours {
+				keys = append(keys, k)
+			}
+			sort.Strings(keys)
+			fmt.Fprint(w, "Wasted machine-hours (24h):")
+			for _, k := range keys {
+				fmt.Fprintf(w, " %s %.2fh", k, st.WasteHours[k])
+			}
+			fmt.Fprintln(w)
+		}
+	}
+}
+
+func writeOwnJobs(w io.Writer, st model.StatusSummary, caller model.Caller, now time.Time, verbose bool) {
+	from := ""
+	if caller.Dir != "" {
+		from = " (" + filepath.Base(caller.Dir) + ")"
+		if verbose {
+			from = " (from " + caller.Dir + ")"
+		}
+	}
+	mine := caller.Mine(st)
+	if len(mine) == 0 {
+		fmt.Fprintf(w, "Your jobs%s: none running, queued or recent\n", from)
+		return
+	}
+	fmt.Fprintf(w, "Your jobs%s, newest first. takt wait ID waits for one.\n", from)
+	var t table
+	ended := 0
+	for _, j := range mine {
+		if j.State.Terminal() {
+			if ended == statusOwnEnded {
+				break
+			}
+			ended++
+		}
+		name := j.Kind
+		if name == "" {
+			name = j.Command
+		}
+		t.add(j.ID, string(j.State), clip(name, 32), ownJobDetail(j, now, verbose))
+	}
+	t.write(w, "  ")
+}
+
+// ownJobDetail is the end of a job's row: where it runs and for how long,
+// why it waits, or how it ended.
+func ownJobDetail(j model.Job, now time.Time, verbose bool) string {
+	switch {
+	case j.State == model.StateRunning:
+		d := "on " + j.Where()
+		if !j.StartedAt.IsZero() {
+			d += " for " + now.Sub(j.StartedAt).Round(time.Second).String()
+		}
+		return d
+	case j.State == model.StateQueued:
+		return j.Priority.String() + "  " + waitWords(j.WaitReason, verbose)
+	case j.State.Terminal():
+		d := fmt.Sprintf("exit %d", j.ExitCode)
+		if j.State != model.StateDone && j.Reason != "" && j.Reason != d {
+			d = j.Reason
+			if !verbose {
+				d = clip(shortReason(d), 60)
+			}
+		}
+		if !j.EndedAt.IsZero() {
+			d += ", " + now.Sub(j.EndedAt).Round(time.Second).String() + " ago"
+		}
+		return d
+	}
+	return ""
+}
+
+func writeMachines(w io.Writer, st model.StatusSummary, verbose bool) {
+	fmt.Fprintf(w, "\nMachines (%d)\n", len(st.Machines))
+	var t table
+	head := []string{"NAME", "STATE", "CPU", "MEMORY", "JOBS"}
+	if verbose {
+		head = append(head, "FREE NOW", "OS")
+	}
+	t.add(head...)
+	overbooked := false
+	for _, m := range st.Machines {
+		state := machineStateLine(m.Machine)
+		row := []string{displayMachineName(m.Machine), state}
+		if m.Online {
+			cpu := fmt.Sprintf("%d of %d", m.ReservedCores, m.Cores)
+			if m.ReservedCores > m.Cores {
+				cpu += " *"
+				overbooked = true
+			}
+			row = append(row, cpu, gbOf(m.ReservedMemMB, m.MemTotalMB), fmt.Sprint(m.RunningJobs))
+			if verbose {
+				row = append(row, gb(m.MemAvailMB), m.OS+"/"+m.Arch)
+			}
+		}
+		t.add(row...)
+		for _, r := range m.Readiness {
+			mark := "!"
+			if r.Info {
+				mark = "·"
+			}
+			text := r.What + ": " + r.Detail
+			switch {
+			case verbose && r.Fix != "":
+				text += " (fix: " + r.Fix + ")"
+			case r.Fix != "":
+				text = r.What + ": " + r.Fix
+			default:
+				text = clip(text, 100)
+			}
+			t.note("    " + mark + " " + text)
+		}
+	}
+	t.write(w, "  ")
+	if overbooked {
+		fmt.Fprintln(w, "  * More cores booked than the machine has: cores are a share, not a cap.")
+	}
+}
+
+func writeQueue(w io.Writer, st model.StatusSummary, caller model.Caller, verbose bool) {
+	var others []model.Job
+	for _, q := range st.Queued {
+		if !caller.Owns(q) {
+			others = append(others, q)
+		}
+	}
+	fmt.Fprintf(w, "\nQueue: %d running, %d waiting\n", len(st.Running), len(st.Queued))
+	var t table
+	for i, q := range others {
+		if !verbose && i == statusQueueShown {
+			break
+		}
+		row := []string{q.Priority.String(), clip(q.Kind, 32), q.Project}
+		if verbose {
+			size := "auto-sized"
+			if q.Needs.Cores > 0 || q.Needs.MemMB > 0 {
+				size = fmt.Sprintf("%d cores, %s", q.Needs.Cores, gb(q.Needs.MemMB))
+			}
+			row = append([]string{q.ID}, append(row, size)...)
+		}
+		t.add(append(row, waitWords(q.WaitReason, verbose))...)
+	}
+	t.write(w, "  ")
+	if more := len(others) - statusQueueShown; !verbose && more > 0 {
+		fmt.Fprintf(w, "  and %d more: takt status -v lists them all\n", more)
+	}
+	var here []model.Job
+	for _, r := range st.Running {
+		if r.Here && !caller.Owns(r) {
+			here = append(here, r)
+		}
+	}
+	if len(here) > 0 {
+		fmt.Fprintf(w, "\nRunning here, in their own checkouts (%d)\n", len(here))
+		var h table
+		for _, j := range here {
+			h.add(j.ID, clip(j.Kind, 32), j.Project)
+		}
+		h.write(w, "  ")
+	}
+}
+
+// waitWords is why a queued job waits: a few words, or with verbose, the
+// coordinator's whole reason.
+func waitWords(reason string, verbose bool) string {
+	if reason == "" {
+		return "waiting"
+	}
+	if verbose {
+		return reason
+	}
+	return clip(shortReason(reason), 60)
+}
+
+// shortReason is the head of a reason: the words before its first
+// parenthesis or semicolon ("next on build-box (waits for 16 GB ...)" is
+// "next on build-box").
+func shortReason(r string) string {
+	for _, sep := range []string{" (", "; "} {
+		if i := strings.Index(r, sep); i > 0 {
+			r = r[:i]
+		}
+	}
+	return r
+}
+
+// clip cuts s to n characters, ending it with … when it cut.
+func clip(s string, n int) string {
+	if utf8.RuneCountInString(s) <= n {
+		return s
+	}
+	r := []rune(s)
+	return strings.TrimRight(string(r[:n-1]), " ") + "…"
+}
+
+// gb is mb in gigabytes, with one decimal under 10 GB.
+func gb(mb int) string {
+	return gbNumber(mb) + " GB"
+}
+
+// gbOf is "used of total GB".
+func gbOf(used, total int) string {
+	return gbNumber(used) + " of " + gb(total)
+}
+
+func gbNumber(mb int) string {
+	g := float64(mb) / 1024
+	if g < 10 && g != float64(int(g)) {
+		return fmt.Sprintf("%.1f", g)
+	}
+	return fmt.Sprintf("%.0f", g)
+}
+
+// table lines up rows of cells, with notes printed under the row before
+// them.
+type table struct {
+	rows []tableRow
+}
+
+type tableRow struct {
+	cells []string
+	note  string // a line of its own, unaligned
+}
+
+func (t *table) add(cells ...string) { t.rows = append(t.rows, tableRow{cells: cells}) }
+
+func (t *table) note(line string) { t.rows = append(t.rows, tableRow{note: line}) }
+
+func (t *table) write(w io.Writer, indent string) {
+	var widths []int
+	for _, r := range t.rows {
+		for i, c := range r.cells {
+			if i >= len(widths) {
+				widths = append(widths, 0)
+			}
+			widths[i] = max(widths[i], utf8.RuneCountInString(c))
+		}
+	}
+	for _, r := range t.rows {
+		if r.cells == nil {
+			fmt.Fprintln(w, r.note)
+			continue
+		}
+		var b strings.Builder
+		b.WriteString(indent)
+		for i, c := range r.cells {
+			b.WriteString(c)
+			if i < len(r.cells)-1 {
+				b.WriteString(strings.Repeat(" ", widths[i]-utf8.RuneCountInString(c)+2))
+			}
+		}
+		fmt.Fprintln(w, strings.TrimRight(b.String(), " "))
+	}
+}

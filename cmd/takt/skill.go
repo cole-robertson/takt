@@ -1,9 +1,6 @@
 package main
 
 import (
-	"encoding/json"
-	"errors"
-	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -14,19 +11,15 @@ import (
 	"takt.now/takt/internal/worker"
 )
 
-const skillUsage = `usage: takt skill install [--agents LIST] [--no-mcp] [--no-hook]
-       takt skill status [--json]
-       takt skill remove
-       takt skill print`
-
 // takt skill: Takt's skill, MCP server and hooks for the coding agents on
 // this machine.
 func runSkill(args []string) {
 	if len(args) == 0 {
-		fatal(errors.New(skillUsage))
+		fatal(usageErr("skill", "say what to do: install, status, remove or print"))
 	}
 	switch args[0] {
 	case "print":
+		noArgs("skill print", args[1:])
 		fmt.Print(install.SkillMarkdown())
 	case "install":
 		runSkillInstall(args[1:])
@@ -34,10 +27,8 @@ func runSkill(args []string) {
 		runSkillStatus(args[1:])
 	case "remove":
 		runSkillRemove(args[1:])
-	case "-h", "-help", "--help", "help":
-		fmt.Println(skillUsage)
 	default:
-		fatal(fmt.Errorf("there's no takt skill %s\n%s", args[0], skillUsage))
+		fatal(usageErr("skill", fmt.Sprintf("there's no skill command %q: use install, status, remove or print", args[0])))
 	}
 }
 
@@ -71,25 +62,16 @@ func tilde(home, p string) string {
 }
 
 func runSkillInstall(args []string) {
-	fs := flag.NewFlagSet("skill install", flag.ExitOnError)
-	agents := fs.String("agents", "all", "The agents to set up, comma-separated: claude, codex, cursor, antigravity, agents (the shared ~/.agents folder), or all (every one found here)")
-	noMCP := fs.Bool("no-mcp", false, "Don't register Takt's MCP server")
-	noHook := fs.Bool("no-hook", false, "Don't add Takt's hooks (Claude Code, Codex): the one that sends heavy shell commands to Takt, and the one that protects each session as it starts")
-	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: takt skill install [--agents LIST] [--no-mcp] [--no-hook]")
-		fmt.Fprintln(os.Stderr, "Install or update Takt's skill, MCP server and hooks for the coding agents found here. It is safe to run again.")
-		fs.PrintDefaults()
-	}
-	_ = fs.Parse(args)
-	if fs.NArg() > 0 {
-		fs.Usage()
-		os.Exit(2)
-	}
+	fs := newFlags("skill install")
+	o := defineSkillInstallFlags(fs)
+	parseFlags("skill install", fs, args)
+	noArgs("skill install", fs.Args())
+	agents, noMCP, noHook := o.agents, o.noMCP, o.noHook
 	opts := install.AgentInstall{NoMCP: *noMCP, NoHook: *noHook}
 	if keys := install.ChosenAgents([]string{*agents}); !strings.EqualFold(strings.TrimSpace(*agents), "all") {
 		for _, k := range keys {
 			if _, ok := install.SkillTargets[k]; !ok {
-				fatal(fmt.Errorf("there's no agent called %q here; use claude, codex, cursor, antigravity, agents, or all", k))
+				fatal(usageErr("skill install", fmt.Sprintf("there's no agent called %q: use claude, codex, cursor, antigravity, agents, or all", k)))
 			}
 		}
 		opts.Agents = keys
@@ -122,43 +104,24 @@ func runSkillInstall(args []string) {
 // didn't, with the command that fixes it; it exits 1 when something needs
 // fixing.
 func runSkillStatus(args []string) {
-	fs := flag.NewFlagSet("skill status", flag.ExitOnError)
-	asJSON := fs.Bool("json", false, "Print the report as JSON")
-	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: takt skill status [--json]")
-		fmt.Fprintln(os.Stderr, "Say, for each coding agent, whether it is found here and the state of Takt's skill, MCP server and hooks for it, then the command that fixes what isn't set up. In a repository, it reports the repository's own Takt files too (takt init --agents). It reads files only and changes nothing. It exits 1 when something needs fixing.")
-		fs.PrintDefaults()
-	}
-	_ = fs.Parse(args)
-	if fs.NArg() > 0 {
-		fs.Usage()
-		os.Exit(2)
-	}
+	fs := newFlags("skill status")
+	asJSON := defineJSONFlag(fs)
+	parseFlags("skill status", fs, args)
+	noArgs("skill status", fs.Args())
 	home := userHome()
 	r := install.CheckAgents(home, repoRootHere())
 	if *asJSON {
-		enc := json.NewEncoder(os.Stdout)
-		enc.SetIndent("", "  ")
-		_ = enc.Encode(r)
+		printJSON(r)
 	} else {
 		fmt.Print(r.Format(home))
 	}
 	if !r.OK {
-		os.Exit(1)
+		os.Exit(exitFailed)
 	}
 }
 
 func runSkillRemove(args []string) {
-	fs := flag.NewFlagSet("skill remove", flag.ExitOnError)
-	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: takt skill remove")
-		fmt.Fprintln(os.Stderr, "Remove Takt's skill and hooks from every coding agent here, and the MCP servers Takt registered. A skill, hook or MCP server you added yourself stays. takt skill install adds them again.")
-	}
-	_ = fs.Parse(args)
-	if fs.NArg() > 0 {
-		fs.Usage()
-		os.Exit(2)
-	}
+	noArgs("skill remove", args)
 	home := userHome()
 	removed, notes := install.RemoveAgents(home)
 	for _, r := range removed {

@@ -2,7 +2,6 @@ package main
 
 import (
 	"bufio"
-	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -18,19 +17,13 @@ import (
 // takt init: how Takt runs this repository, a commented takt.yml, and,
 // when the person wants it, the repository's own Takt files for agents.
 func runProjectInit(args []string) {
-	fs := flag.NewFlagSet("init", flag.ExitOnError)
-	withAgents := fs.Bool("agents", false, "Add a pointer to Takt's skill in .claude/skills/takt and a Takt section to AGENTS.md, or update them, without asking")
-	noAgents := fs.Bool("no-agents", false, "Don't add or offer the repository's Takt files for agents")
-	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: takt init [--agents | --no-agents]")
-		fmt.Fprintln(os.Stderr, "Say how Takt runs this repository (its devcontainer or Dockerfile), and write a commented takt.yml if there is none.")
-		fmt.Fprintln(os.Stderr, "It also offers to add a pointer to Takt's skill in .claude/skills/takt and a short Takt section to AGENTS.md, so teammates and cloud agents learn Takt from the repository. It is safe to run again.")
-		fs.PrintDefaults()
-	}
-	_ = fs.Parse(args)
-	if fs.NArg() > 0 || *withAgents && *noAgents {
-		fs.Usage()
-		os.Exit(2)
+	fs := newFlags("init")
+	o := defineInitFlags(fs)
+	parseFlags("init", fs, args)
+	noArgs("init", fs.Args())
+	withAgents, noAgents := o.agents, o.noAgents
+	if *withAgents && *noAgents {
+		fatal(usageErr("init", "--agents and --no-agents ask for opposite things: give one"))
 	}
 	target, _ := os.Getwd()
 	root, err := gitship.RepoRoot(target)

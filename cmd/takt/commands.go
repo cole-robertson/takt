@@ -1,0 +1,629 @@
+package main
+
+import (
+	"flag"
+	"fmt"
+	"os"
+
+	"takt.now/takt/internal/coord"
+)
+
+// The flags of each command, defined once: the command parses them, and
+// its help and the CLI reference list them.
+
+type runOptions struct {
+	priority, mem, features, name, cwd, group, supersede, canary, fromHook, machine *string
+	cores, gpuMem, timeout                                                          *int
+	here, noCache, detach, asJSON, quiet                                            *bool
+	artifacts, env, with                                                            stringListFlag
+}
+
+func defineRunFlags(fs *flag.FlagSet) *runOptions {
+	o := &runOptions{}
+	o.name = fs.String("name", "", "Name the job, for its history, sizing and the dashboard")
+	o.mem = fs.String("mem", "", "Memory to reserve and cap the job at, such as 512M or 4G. Learned from its past runs; 2G for a new name")
+	o.cores = fs.Int("cores", 0, "Cores to reserve: a share, not a cap. Learned from its past runs; 1 for a new name")
+	o.gpuMem = fs.Int("gpu-mem", 0, "GPU memory it needs, in MB")
+	o.features = fs.String("feature", "", "What it needs, comma-separated: darwin, windows, xcode, ios-simulator, browser, arm64, amd64, or a GPU capability (cuda, nvenc, vaapi, vulkan, opengl, rocm, metal). Never a machine")
+	o.priority = fs.String("priority", "P1", "P0 landing, P1 checks (the default), P2 explore, P3 idle. A P2 or P3 job that waits 30 minutes moves up one class")
+	o.timeout = fs.Int("timeout", 3600, "Stop it after this many seconds (default 3600)")
+	o.here = fs.Bool("here", false, "Run on this machine, in your checkout as it is. Only for this machine's running services (a dev server, the local database, a browser against the local app) or attached devices. It gets this session's display and bus, so it can open windows here")
+	o.machine = fs.String("machine", "", "Run on this machine only, to test it. Jobs otherwise say what they need, never a machine")
+	o.cwd = fs.String("cwd", "", "Run from this directory instead of the current one")
+	fs.Var(&o.with, "with", "Build against another local git repository, uncommitted changes included, placed beside the job's checkout as it sits here. Repeatable")
+	fs.Var(&o.env, "env", "Pass NAME, or NAME=VALUE, to the job. Repeatable. Secrets go in takt.yml")
+	fs.Var(&o.artifacts, "artifact", "Copy a file, folder or glob back after the job, passed or failed. Repeatable. A failed job also brings back up to 10 screenshots its log names under tmp/screenshots/ or tmp/capybara/")
+	o.group = fs.String("group", "", "Share a group ID with related jobs: when one fails, Takt cancels the others")
+	o.supersede = fs.String("supersede", "", "Cancel older queued or running jobs with this key")
+	o.noCache = fs.Bool("no-cache", false, "Run afresh: join no identical running job, and run a project's Windows setup again even if it failed")
+	o.detach = fs.Bool("detach", false, "Queue it, print its ID and state on stdout, and return")
+	o.asJSON = fs.Bool("json", false, "With --detach: print the job as JSON instead")
+	o.quiet = fs.Bool("q", false, "With --detach: print only its ID")
+	o.canary = fs.String("canary", "", "Run with this staged takt build (Takt's deploy canary)")
+	o.fromHook = fs.String("from-hook", "", "Set by Takt's agent hook when it moved a command into this job")
+	return o
+}
+
+func defineJSONFlag(fs *flag.FlagSet) *bool {
+	return fs.Bool("json", false, "Print JSON instead, which is stable to parse")
+}
+
+type logsOptions struct {
+	follow *bool
+	until  *string
+}
+
+// defineLogsFlags lists takt logs' flags for its help; parseLogsArgs
+// parses them, -f after the job's ID included.
+func defineLogsFlags(fs *flag.FlagSet) *logsOptions {
+	o := &logsOptions{}
+	o.follow = fs.Bool("follow", false, "Print the log as the job writes it, and exit with the job's code when it ends. -f for short")
+	fs.BoolVar(o.follow, "f", false, "")
+	o.until = fs.String("until", "", "Wait until a line matches this regular expression, print it, and exit 0. Exits 1 if the job ends first")
+	return o
+}
+
+type joinOptions struct {
+	name, host                                *string
+	notUsed, noAgents, perUser, whole, tunnel *bool
+	tunnelPort                                *int
+}
+
+func defineJoinFlags(fs *flag.FlagSet) *joinOptions {
+	o := &joinOptions{}
+	o.name = fs.String("name", "", "The machine's name in the fleet (default: the host's short name)")
+	o.notUsed = fs.Bool("not-used", false, "Join it with Run jobs here off: Takt sends it no fleet job until you turn that on")
+	o.host = fs.String("host", "", "The coordinator address the host dials: a tailnet name, or a public or tunnel address")
+	o.tunnel = fs.Bool("tunnel", false, "Join it through a reverse SSH tunnel this coordinator keeps open, for a host that can't reach it")
+	o.tunnelPort = fs.Int("tunnel-port", 7743, "The port the tunnel listens on, on the host's 127.0.0.1 (default 7743)")
+	o.perUser = fs.Bool("user", false, "Install Takt there for your login alone, with no administrator")
+	o.whole = fs.Bool("whole-machine", false, "On a Mac: install for the whole machine, from boot, for Linux container jobs only")
+	o.noAgents = fs.Bool("no-agents", false, "Don't install Takt's skill and MCP server for the coding agents there")
+	return o
+}
+
+type joinCommandOptions struct {
+	windows, notUsed *bool
+	host             *string
+}
+
+func defineJoinCommandFlags(fs *flag.FlagSet) *joinCommandOptions {
+	o := &joinCommandOptions{}
+	o.windows = fs.Bool("windows", false, "Print only the Windows (PowerShell) line, on stdout")
+	o.notUsed = fs.Bool("not-used", false, "Join the machine with Run jobs here off: Takt sends it no fleet job until you turn that on")
+	o.host = fs.String("host", "", "The coordinator address the machine fetches the installer from and dials first, such as a tailnet name")
+	return o
+}
+
+type setupOptions struct {
+	perUser, noAgents, asCoordinator, whole *bool
+	cache                                   *string
+	move                                    moveFlags
+}
+
+func defineSetupFlags(fs *flag.FlagSet) *setupOptions {
+	o := &setupOptions{}
+	o.perUser = fs.Bool("user", false, "Set Takt up for you alone, with no administrator. It runs while you are logged in")
+	o.whole = fs.Bool("whole-machine", false, "On a Mac: set Takt up for the whole machine, from boot, for Linux container jobs only")
+	o.asCoordinator = fs.Bool("coordinator", false, "Run a coordinator here even though this machine's worker belongs to another fleet")
+	o.cache = fs.String("cache", "", "For the whole machine: keep Takt's cache (images, build caches, VM images) in this folder")
+	o.noAgents = fs.Bool("no-agents", false, "Don't install Takt's skill and MCP server for this machine's coding agents")
+	o.move = addMoveFlags(fs)
+	return o
+}
+
+type serveOptions struct{ web, link *string }
+
+func defineServeFlags(fs *flag.FlagSet) *serveOptions {
+	defaultWeb := coord.DefaultWebAddr
+	if envWeb, ok := os.LookupEnv("TAKT_WEB_ADDR"); ok {
+		defaultWeb = envWeb
+	}
+	return &serveOptions{
+		web:  fs.String("web", defaultWeb, "Serve the dashboard on this address. Empty turns it off; 0.0.0.0:7742 shares it"),
+		link: fs.String("link", coord.DefaultLinkAddr, "Let workers dial in, and fetch the installer, on this address. Empty turns it off"),
+	}
+}
+
+type skillInstallOptions struct {
+	agents        *string
+	noMCP, noHook *bool
+}
+
+func defineSkillInstallFlags(fs *flag.FlagSet) *skillInstallOptions {
+	return &skillInstallOptions{
+		agents: fs.String("agents", "all", "Comma-separated: claude, codex, cursor, antigravity, agents (the shared ~/.agents folder), or all (every one found here, the default)"),
+		noMCP:  fs.Bool("no-mcp", false, "Leave out Takt's MCP server"),
+		noHook: fs.Bool("no-hook", false, "Leave out Takt's hooks: the one that moves heavy shell commands into Takt jobs, and the one that protects each session as it starts"),
+	}
+}
+
+type initOptions struct{ agents, noAgents *bool }
+
+func defineInitFlags(fs *flag.FlagSet) *initOptions {
+	return &initOptions{
+		agents:   fs.Bool("agents", false, "Add or update the repository's Takt files for agents without asking"),
+		noAgents: fs.Bool("no-agents", false, "Don't add or offer the repository's Takt files for agents"),
+	}
+}
+
+type machineSetOptions struct {
+	auto, jobs, interactive, windows, macos, linuxVM *string
+}
+
+func defineMachineSetFlags(fs *flag.FlagSet) *machineSetOptions {
+	return &machineSetOptions{
+		jobs:        fs.String("jobs", "", "Run jobs there, or nothing (its running jobs go back to the queue)"),
+		auto:        fs.String("auto-sleep", "", "Sleep it after 30 idle minutes, and wake it when queued work needs it"),
+		interactive: fs.String("interactive", "", "Someone uses it: Takt keeps 2 cores (1 on 4 or fewer) and 4 GB free, and runs jobs at the lowest priority"),
+		windows:     fs.String("windows", "", "Run Windows jobs there in VMs (x86_64 Linux with KVM, or Windows). Off by default. Off deletes its Windows image"),
+		macos:       fs.String("macos", "", "Run macOS jobs there in VMs (a Mac). On by default"),
+		linuxVM:     fs.String("linux-vm", "", "Run container jobs in its Linux VM (a Mac, on by default; Windows, off by default)"),
+	}
+}
+
+type agentOptions struct{ name, memHigh, memMax *string }
+
+func defineAgentFlags(fs *flag.FlagSet) *agentOptions {
+	return &agentOptions{
+		name:    fs.String("name", "", "Name its scope (default: the command's name)"),
+		memHigh: fs.String("mem-high", "", "Slow the session down above this much memory, such as 12G"),
+		memMax:  fs.String("mem-max", "", "Never let the session use more than this much memory, such as 16G"),
+	}
+}
+
+func defineProtectFlags(fs *flag.FlagSet) *bool {
+	return fs.Bool("self", false, "Protect the agent session that runs this command")
+}
+
+func defineDrainFlags(fs *flag.FlagSet) *bool {
+	return fs.Bool("cancel", false, "Start jobs again now")
+}
+
+type uninstallOptions struct{ keep, remove *bool }
+
+func defineUninstallFlags(fs *flag.FlagSet) *uninstallOptions {
+	return &uninstallOptions{
+		keep:   fs.Bool("keep-account", false, "Keep the takt account (Takt set up for the whole machine)"),
+		remove: fs.Bool("remove-account", false, "Remove the takt account without asking (Takt set up for the whole machine)"),
+	}
+}
+
+func defineSetupInteractiveFlags(fs *flag.FlagSet) {
+	fs.String("user", "", "The user Takt's worker runs as (default: the user who ran sudo)")
+}
+
+// commands are takt's commands, in the order takt help lists them.
+var commands = []*command{
+	// Jobs
+	{
+		name: "run", group: "Jobs", passthrough: true,
+		summary: "Run a command as a job and wait for it",
+		about:   "Run a command as a Takt job and wait for it.",
+		details: "Takt ships your working tree, uncommitted changes included, and runs the command in the project's image on whichever machine has room. The log streams here. When the job ends, takt run prints what it used and exits with the command's exit code." +
+			"\n\nThe job's ID comes first, on stderr: \"takt: job ID queued\". takt wait ID waits for it from anywhere. With --detach, takt run prints \"ID STATE\" on stdout and returns at once." +
+			"\n\nA single word that names a job in the project's takt.yml runs that job. Anything else runs as a command." +
+			"\n\nIf the session that ran takt run goes away, Takt cancels its job. A --detach job keeps running on its own." +
+			"\n\nIf no coordinator answers, takt run runs the command here, under the same memory cap, and says so. A coordinator that refuses the job never makes it run here: takt run exits with its reason." +
+			"\n\nInside a Takt job, takt run runs its command in that job, under its limits, unless it asks for something that job may lack (a --feature, --here, --detach and the like).",
+		examples: []string{
+			`takt run --name "api: tests" -- go test ./...`,
+			`takt run --name "ios: tests" --feature xcode -- xcodebuild test`,
+			`takt run --detach --group pr-88 -- npm run lint`,
+			`takt run test                 # the job called test in takt.yml`,
+		},
+		usage: []string{"takt run [options] -- COMMAND...", "takt run [options] JOB"},
+		flags: func(fs *flag.FlagSet) { defineRunFlags(fs) },
+		options: []optionGroup{
+			{"What the job needs", []string{"name NAME", "mem SIZE", "cores N", "gpu-mem MB", "feature LIST", "priority CLASS", "timeout SECONDS"}},
+			{"Where it runs", []string{"here", "machine NAME", "cwd DIR", "with DIR"}},
+			{"What it takes and brings back", []string{"env NAME[=VALUE]", "artifact PATH"}},
+			{"Alongside other jobs", []string{"group ID", "supersede KEY", "no-cache"}},
+			{"Waiting", []string{"detach", "json", "q"}},
+		},
+		internal: []string{"canary", "from-hook"},
+	},
+	{
+		name: "wait", group: "Jobs",
+		summary: "Wait for a job and print how it ended",
+		about:   "Wait for a job and print how it ended.",
+		details: "takt wait prints one line: the job's ID, its state, its exit code and what it used. It brings back the job's artifacts, then exits with the job's exit code." +
+			"\n\nUse it for a job started with takt run --detach, or one whose takt run you lost. It waits through a coordinator restart.",
+		examples: []string{"takt wait 20261203-142210-8c1f3a2e", "takt wait --json 20261203-142210-8c1f3a2e"},
+		usage:    []string{"takt wait [--json] ID"},
+		flags:    func(fs *flag.FlagSet) { defineJSONFlag(fs) },
+		options:  []optionGroup{{"Output", []string{"json"}}},
+	},
+	{
+		name: "logs", group: "Jobs",
+		summary: "Print or follow a job's log",
+		about:   "Print a job's log, follow it, or wait for a line in it.",
+		details: "Plain takt logs prints the log so far. --follow prints it as the job writes it and exits with the job's code when it ends." +
+			"\n\n--until waits for a line partway through a running job, such as a dev server's ready line. It prints the first line that matches and exits 0, while the job runs on. If the job ends first, it says how the job ended, prints the end of its log, and exits 1. Use it instead of a loop of takt logs and sleep.",
+		examples: []string{
+			"takt logs 20261203-142210-8c1f3a2e",
+			"takt logs 20261203-142210-8c1f3a2e -f",
+			"takt logs 20261203-142210-8c1f3a2e --until 'Listening on'",
+		},
+		usage:    []string{"takt logs ID [--follow] [--until REGEX]"},
+		flags:    func(fs *flag.FlagSet) { defineLogsFlags(fs) },
+		options:  []optionGroup{{"How much", []string{"follow", "until REGEX"}}},
+		internal: []string{"f"},
+	},
+	{
+		name: "cancel", group: "Jobs",
+		summary: "Cancel a job",
+		about:   "Cancel a job.",
+		details: "A queued job leaves the queue. A running one gets TERM, then KILL 10 seconds later.",
+		usage:   []string{"takt cancel ID"},
+	},
+	{
+		name: "artifacts", group: "Jobs",
+		summary: "Copy a finished job's files back",
+		about:   "Copy a finished job's --artifact files into its checkout.",
+		details: "takt run and takt wait do this by themselves. Use takt artifacts for a job whose run you lost.",
+		usage:   []string{"takt artifacts ID"},
+	},
+	{
+		name: "status", group: "Jobs",
+		summary: "Your jobs, the machines and the queue",
+		about:   "Show your jobs, the machines and the queue.",
+		details: "Your own jobs come first: those running and queued, and the last five that ended, from this checkout or, with TAKT_SESSION set, from this agent session. Then each machine, with the cores and memory its jobs have booked. Then everyone else's queue, most urgent first, by name and project, never by command line." +
+			"\n\n-v adds the full reason each job waits, every queued job, and the fleet's statistics. --json prints the whole status for programs.",
+		examples: []string{"takt status", "takt status -v", "takt status --json"},
+		usage:    []string{"takt status [-v] [--json]"},
+		flags:    func(fs *flag.FlagSet) { defineJSONFlag(fs) },
+		options:  []optionGroup{{"Output", []string{"json"}}},
+	},
+	{
+		name: "capabilities", group: "Jobs",
+		summary: "What jobs can ask for, and where it runs",
+		about:   "Show what jobs can ask for, and which machines can run it.",
+		details: "For each feature a job can name, takt capabilities lists the machines that have it, and for those that could but don't, what they lack and the command that changes it.",
+		usage:   []string{"takt capabilities [--json]"},
+		flags:   func(fs *flag.FlagSet) { defineJSONFlag(fs) },
+		options: []optionGroup{{"Output", []string{"json"}}},
+	},
+
+	// Machines
+	{
+		name: "join", group: "Machines",
+		summary: "Add a machine over SSH",
+		about:   "Add a machine to the fleet over SSH, in one step.",
+		details: "Run it on the coordinator's machine. takt join uses your own SSH config and keys. It checks that the host can reach the coordinator, installs Takt there with a join token already approved, and waits until the machine is online." +
+			"\n\nWithout SSH, run takt join-command and paste its line on the other machine.",
+		examples: []string{
+			"takt join build-box",
+			"takt join vps-1 --tunnel",
+			"takt join laptop --host laptop.tailnet.example --not-used",
+		},
+		usage: []string{"takt join HOST [options]"},
+		flags: func(fs *flag.FlagSet) { defineJoinFlags(fs) },
+		options: []optionGroup{
+			{"The machine", []string{"name NAME", "not-used", "no-agents", "user", "whole-machine"}},
+			{"How it reaches the coordinator", []string{"host ADDRESS", "tunnel", "tunnel-port PORT"}},
+		},
+	},
+	{
+		name: "join-command", group: "Machines",
+		summary: "Print the line that adds a machine without SSH",
+		about:   "Print the line that joins another machine to this fleet.",
+		details: "Paste the line on the other machine. It works once. takt join-command also prints a join code for the one-line installer, which asks for one.",
+		usage:   []string{"takt join-command [--windows] [--not-used] [--host ADDRESS]"},
+		flags:   func(fs *flag.FlagSet) { defineJoinCommandFlags(fs) },
+		options: []optionGroup{{"The line", []string{"windows", "not-used", "host ADDRESS"}}},
+	},
+	{
+		name: "approve", group: "Machines",
+		summary:  "Let a machine that asked join, or list those asking",
+		about:    "Let a machine that asked to join the fleet in.",
+		details:  "A machine running the installer asks to join with a short code, shown on both machines. Approve it only if the codes match. Requests expire after 15 minutes. With no code, takt approve lists the machines asking.",
+		examples: []string{"takt approve", "takt approve K7P-4QX"},
+		usage:    []string{"takt approve [--json]", "takt approve CODE"},
+		flags:    func(fs *flag.FlagSet) { defineJSONFlag(fs) },
+		options:  []optionGroup{{"Output", []string{"json"}}},
+	},
+	{
+		name: "deny", group: "Machines",
+		summary: "Turn away a machine that asked to join",
+		about:   "Turn away a machine that asked to join the fleet.",
+		usage:   []string{"takt deny CODE"},
+	},
+	{
+		name: "machine", group: "Machines",
+		summary: "Change a machine: jobs, auto-sleep, Interactive, VMs",
+		about:   "Change how Takt uses a machine.",
+		details: "A joined machine can change its own settings. The coordinator's machine can change any machine's.",
+		usage:   []string{"takt machine set MACHINE OPTION on|off...", "takt machine check MACHINE"},
+	},
+	{
+		name: "machine set", group: "Machines",
+		summary: "Turn jobs, auto-sleep, Interactive or VMs on or off",
+		about:   "Turn a machine's settings on or off.",
+		details: "Each option takes on or off. On a joined machine, takt machine set --jobs on|off with no machine changes that machine.",
+		examples: []string{
+			"takt machine set mac-mini --interactive on",
+			"takt machine set build-box --jobs off",
+			"takt machine set build-box --windows on --auto-sleep on",
+		},
+		usage: []string{"takt machine set MACHINE OPTION on|off..."},
+		flags: func(fs *flag.FlagSet) { defineMachineSetFlags(fs) },
+		options: []optionGroup{
+			{"How Takt uses it", []string{"jobs on|off", "auto-sleep on|off", "interactive on|off"}},
+			{"What it runs in VMs", []string{"windows on|off", "macos on|off", "linux-vm on|off"}},
+		},
+	},
+	{
+		name: "machine check", group: "Machines",
+		summary: "Read a machine's power settings again",
+		about:   "Read a machine's power settings again, and say whether it can auto-sleep.",
+		usage:   []string{"takt machine check MACHINE"},
+	},
+	{
+		name: "machine setup-interactive", group: "",
+		summary: "Let Interactive mode slow container jobs too (Linux, once, as root)",
+		about:   "Let Interactive mode slow down container jobs too.",
+		details: "Run it once, as root, on Linux. Container jobs then start in Takt's own slice, and the worker's user may set its weights.",
+		usage:   []string{"sudo takt machine setup-interactive [--user USER]"},
+		flags:   defineSetupInteractiveFlags,
+		options: []optionGroup{{"Who", []string{"user USER"}}},
+	},
+	{
+		name: "sleep", group: "Machines",
+		summary: "Put a machine to sleep now",
+		about:   "Put a machine to sleep now.",
+		details: "takt wake MACHINE brings it back. So does queued work that needs it, when auto-sleep is on.",
+		usage:   []string{"takt sleep MACHINE"},
+	},
+	{
+		name: "wake", group: "Machines",
+		summary: "Wake a machine now",
+		about:   "Wake a sleeping machine now.",
+		details: "Takt sends the machine a Wake-on-LAN packet and waits for its worker to come back.",
+		usage:   []string{"takt wake MACHINE"},
+	},
+	{
+		name: "remove", group: "Machines",
+		summary: "Remove a machine from the fleet",
+		about:   "Remove a machine from the fleet.",
+		details: "takt remove revokes the machine, cancels its jobs and closes its tunnel. Its worker uninstalls itself when it next connects, and takt remove says what that leaves behind.",
+		usage:   []string{"takt remove MACHINE"},
+	},
+
+	// Setup
+	{
+		name: "init", group: "Setup",
+		summary: "Set up this project: say how Takt runs it, write takt.yml",
+		about:   "Say how Takt runs this project, and write a takt.yml if it has none.",
+		details: "takt init looks for the project's image: a .devcontainer or a Dockerfile. Without one, the project's jobs run only on the machine that sends them. The takt.yml it writes is all comments, to fill in." +
+			"\n\nIt also offers the repository's own Takt files for agents: a pointer to Takt's skill in .claude/skills/takt and a short Takt section in AGENTS.md, so teammates and cloud agents learn Takt from the repository. In a terminal it asks first; --agents adds them without asking, and --no-agents leaves them out. It is safe to run again.",
+		usage:   []string{"takt init [--agents | --no-agents]"},
+		flags:   func(fs *flag.FlagSet) { defineInitFlags(fs) },
+		options: []optionGroup{{"Files for agents", []string{"agents", "no-agents"}}},
+	},
+	{
+		name: "doctor", group: "Setup",
+		summary: "Check this machine, its agents and this project",
+		about:   "Check this machine, its coding agents and this project.",
+		details: "takt doctor checks that this takt matches the coordinator, that this machine's worker is connected and ready, that each coding agent has Takt's skill, MCP server and hook, and that this project has an image. Each problem comes with the command that fixes it." +
+			"\n\nIt only reads. It exits 1 when it finds a problem.",
+		usage:   []string{"takt doctor [--json]"},
+		flags:   func(fs *flag.FlagSet) { defineJSONFlag(fs) },
+		options: []optionGroup{{"Output", []string{"json"}}},
+	},
+	{
+		name: "setup", group: "Setup",
+		summary: "Make this machine the coordinator",
+		about:   "Set up this machine as a fleet's coordinator.",
+		details: "takt setup installs the coordinator, this machine's worker, Takt's slices on Linux, and Takt's skill and MCP server for the coding agents here. The installer runs it for you." +
+			"\n\nBy default Takt runs for the whole machine, from boot, as an account of its own: sudo asks once. --user sets it up for you alone. On a Mac it sets Takt up for you by default, because macOS VMs run only from a login. On a Mac set up for the whole machine, sudo takt setup --user moves Takt back to you, keeping its worker, settings and caches." +
+			"\n\nOn a machine whose worker belongs to another fleet, takt setup moves that worker to the machine-wide install and runs no coordinator here, unless you pass --coordinator." +
+			"\n\nOther machines join with takt join HOST, or by running the installer there.",
+		usage: []string{"takt setup [options]"},
+		flags: func(fs *flag.FlagSet) { defineSetupFlags(fs) },
+		options: []optionGroup{
+			{"Who it runs for", []string{"user", "whole-machine", "coordinator", "no-agents"}},
+			{"Where it keeps things", []string{"cache DIR"}},
+			{"Moving from a per-user install", []string{"wait DURATION", "running WHAT", "copy-cache"}},
+		},
+	},
+	{
+		name: "skill", group: "Setup",
+		summary: "Install, check or remove Takt's skill for your agents",
+		about:   "Install, check or remove Takt's skill, MCP server and hooks for your coding agents.",
+		usage:   []string{"takt skill install [options]", "takt skill status [--json]", "takt skill remove", "takt skill print"},
+	},
+	{
+		name: "skill install", group: "Setup",
+		summary: "Write the skill for your agents, with its MCP server and hooks",
+		about:   "Write Takt's skill for your coding agents, register its MCP server, and add their hooks.",
+		details: "takt skill install writes the skill this takt carries, registers Takt's MCP server, and adds Takt's hooks to Claude Code's ~/.claude/settings.json and Codex's ~/.codex/hooks.json when they are installed. Codex runs the hooks once you trust them in /hooks. It is safe to run again. Start a new agent session afterwards: open ones don't see the change.",
+		usage:   []string{"takt skill install [--agents LIST] [--no-mcp] [--no-hook]"},
+		flags:   func(fs *flag.FlagSet) { defineSkillInstallFlags(fs) },
+		options: []optionGroup{{"What it installs", []string{"agents LIST", "no-mcp", "no-hook"}}},
+	},
+	{
+		name: "skill status", group: "Setup",
+		summary: "Say what Takt set up for each agent, and what fixes the rest",
+		about:   "Say, for each coding agent, the state of Takt's skill, MCP server and hooks.",
+		details: "For each coding agent Takt knows, takt skill status says whether it is found here and the state of Takt's skill, MCP server and hooks for it, then the command that fixes what isn't set up. In a repository, it reports the repository's own Takt files too (takt init --agents)." +
+			"\n\nIt only reads. It exits 1 when something needs fixing.",
+		usage:   []string{"takt skill status [--json]"},
+		flags:   func(fs *flag.FlagSet) { defineJSONFlag(fs) },
+		options: []optionGroup{{"Output", []string{"json"}}},
+	},
+	{
+		name: "skill remove", group: "Setup",
+		summary: "Remove Takt's skill, MCP server and hooks from your agents",
+		about:   "Remove Takt's skill, MCP server and hooks from every coding agent here.",
+		details: "A skill, hook or MCP server you added yourself stays. takt skill install adds Takt's again.",
+		usage:   []string{"takt skill remove"},
+	},
+	{
+		name: "skill print", group: "Setup",
+		summary: "Print the skill this takt carries",
+		about:   "Print the skill this takt carries.",
+		usage:   []string{"takt skill print"},
+	},
+	{
+		name: "version", group: "Setup",
+		summary: "Print Takt's version and the coordinator's",
+		about:   "Print this takt's version, and the coordinator's.",
+		details: "In a terminal, takt version prints its version, the date of its commit, and the version the coordinator runs. Piped, it prints only its own version, for scripts. --json prints everything.",
+		usage:   []string{"takt version [--json]", "takt --version"},
+		flags:   func(fs *flag.FlagSet) { defineJSONFlag(fs) },
+		options: []optionGroup{{"Output", []string{"json"}}},
+	},
+	{
+		name: "uninstall", group: "Setup",
+		summary: "Remove Takt from this machine",
+		about:   "Remove Takt from this machine.",
+		details: "takt uninstall removes Takt's services, files and program, and what it added for your coding agents. If this machine was a worker of another machine's coordinator, takt remove MACHINE there forgets it.",
+		usage:   []string{"takt uninstall [--keep-account | --remove-account]"},
+		flags:   func(fs *flag.FlagSet) { defineUninstallFlags(fs) },
+		options: []optionGroup{{"The takt account", []string{"keep-account", "remove-account"}}},
+	},
+
+	// Agents
+	{
+		name: "agent", group: "Agents", passthrough: true,
+		summary:  "Start an agent session that jobs can't starve",
+		about:    "Start a coding agent in a protected session.",
+		details:  "On Linux, the session gets memory that jobs can't take. When memory runs short, jobs stop first. Elsewhere takt agent runs the command as it is.",
+		examples: []string{"takt agent -- claude", "takt agent --mem-max 16G -- codex"},
+		usage:    []string{"takt agent [options] -- COMMAND..."},
+		flags:    func(fs *flag.FlagSet) { defineAgentFlags(fs) },
+		options:  []optionGroup{{"The session", []string{"name NAME", "mem-high SIZE", "mem-max SIZE"}}},
+	},
+	{
+		name: "protect", group: "Agents",
+		summary: "Protect a running agent session from jobs",
+		about:   "Protect the agent session that runs this command from jobs.",
+		details: "On Linux, takt protect --self moves the calling session into a scope with memory that jobs can't take. Takt's skill asks agents to run it at the start of each session.",
+		usage:   []string{"takt protect --self"},
+		flags:   func(fs *flag.FlagSet) { defineProtectFlags(fs) },
+		options: []optionGroup{{"Which session", []string{"self"}}},
+	},
+	{
+		name: "hook", group: "Agents",
+		summary: "The agents' hooks, and whether they run them",
+		about:   "Takt's hooks: one moves heavy shell commands into Takt jobs, one protects each session as it starts.",
+		details: "Claude Code and Codex run takt hook pre-tool before each shell command, and takt hook session-start as each session starts. takt hook check says whether they run them.",
+		usage:   []string{"takt hook check [--json]", "takt hook pre-tool", "takt hook session-start"},
+	},
+	{
+		name: "hook check", group: "Agents",
+		summary: "Say whether the agents here run Takt's hooks",
+		about:   "Say whether the coding agents here run Takt's hooks.",
+		details: "For Claude Code and Codex, when they are installed, takt hook check says whether Takt's hooks are in their settings. For Codex, it also says whether Codex trusts them: Codex runs hooks only once you trust them in /hooks. It exits 1 when an agent won't run them.",
+		usage:   []string{"takt hook check [--json]"},
+		flags:   func(fs *flag.FlagSet) { defineJSONFlag(fs) },
+		options: []optionGroup{{"Output", []string{"json"}}},
+	},
+	{
+		name: "hook pre-tool", group: "Agents", passthrough: true,
+		summary: "The hook itself: agents run it before each shell command",
+		about:   "The agents' hook: move heavy shell commands into Takt jobs.",
+		details: "Claude Code and Codex run it before each shell command, with the hook's JSON on stdin. When a command starts heavy work in the session, it rewrites the command to run that work as a Takt job (takt run --from-hook ...), or denies it with the takt run line to use instead." +
+			"\n\nTAKT_HOOK=deny in the environment, or hook: deny in a project's takt.yml, makes it deny instead of rewriting. It always exits 0: anything it can't read runs as usual.",
+		usage: []string{"takt hook pre-tool < EVENT.json"},
+	},
+	{
+		name: "hook session-start", passthrough: true,
+		summary: "The session hook: agents run it as each session starts",
+		about:   "The agents' session hook: protect the session, and tell it about the fleet.",
+		details: "Claude Code and Codex run it as each session starts, with the hook's JSON on stdin. On Linux it protects the session as takt protect --self does, and it tells the agent how many machines are ready and whether this project has an image. It always exits 0.",
+		usage:   []string{"takt hook session-start < EVENT.json"},
+	},
+
+	// Service
+	{
+		name: "drain", group: "Service",
+		summary:  "Hold new jobs and let running ones finish, before a restart",
+		about:    "Hold new jobs and let running ones finish, before a restart.",
+		details:  "Until the coordinator restarts, no new job starts. Without a restart, it starts jobs again by itself after " + fmt.Sprintf("%d minutes", int(coord.DrainHold.Minutes())) + ". takt drain --cancel does it now.",
+		examples: []string{"takt drain", "takt drain --cancel"},
+		usage:    []string{"takt drain [--cancel]"},
+		flags:    func(fs *flag.FlagSet) { defineDrainFlags(fs) },
+		options:  []optionGroup{{"Undo", []string{"cancel"}}},
+	},
+	{
+		name: "serve", group: "Service",
+		summary: "Run the coordinator in the foreground",
+		about:   "Run the coordinator in the foreground.",
+		details: "Takt's service runs this. Run it yourself only where no service manager starts it, such as in a container.",
+		usage:   []string{"takt serve [--web ADDRESS] [--link ADDRESS]"},
+		flags:   func(fs *flag.FlagSet) { defineServeFlags(fs) },
+		options: []optionGroup{{"Where it listens", []string{"web ADDRESS", "link ADDRESS"}}},
+	},
+	{
+		name: "mcp", group: "Service",
+		summary: "Run Takt's MCP server on stdio",
+		about:   "Run Takt's MCP server on stdio.",
+		details: "Coding agents start it themselves: installing Takt registers it with them.",
+		usage:   []string{"takt mcp"},
+	},
+
+	// Plumbing: takt help --all lists these.
+	{
+		name: "help", summary: "Print help for takt or one of its commands",
+		about: "Print help for takt or one of its commands.",
+		usage: []string{"takt help [COMMAND]", "takt help --all", "takt help exit-codes"},
+	},
+	{
+		name: "config", summary: "Older projects' settings",
+		about: "Older projects' settings.",
+		usage: []string{"takt config migrate"},
+	},
+	{
+		name: "config migrate", summary: "Write takt.yml from this project's takt.toml",
+		about: "Write takt.yml from this project's takt.toml, and leave takt.toml for you to delete.",
+		usage: []string{"takt config migrate"},
+	},
+	{
+		name: "submit", passthrough: true, summary: "takt run --detach's older name",
+		about: "takt run --detach's older name, which scripts still use.",
+		usage: []string{"takt submit [options] -- COMMAND..."},
+		flags: func(fs *flag.FlagSet) { defineRunFlags(fs) },
+	},
+	{
+		name: "machines", summary: "List the machines (takt status lists them too)",
+		about: "List the machines, with what each still needs.",
+		usage: []string{"takt machines"},
+	},
+	{
+		name: "stop-using", summary: "takt machine set MACHINE --jobs off's older name",
+		about: "takt machine set MACHINE --jobs off's older name.",
+		usage: []string{"takt stop-using [MACHINE]"},
+	},
+	{
+		name: "use-again", summary: "takt machine set MACHINE --jobs on's older name",
+		about: "takt machine set MACHINE --jobs on's older name.",
+		usage: []string{"takt use-again [MACHINE]"},
+	},
+	{
+		name: "worker", passthrough: true, summary: "This machine's worker: its service and tools",
+		about: "This machine's worker. Its service and Takt's tools run these commands.",
+		usage: []string{"takt worker join|serve|..."},
+	},
+	{
+		name: "system", passthrough: true, summary: "Install Takt for the whole machine (installers run it)",
+		about: "Install Takt for the whole machine. The installers run it under sudo.",
+		usage: []string{"sudo takt system install [options]", "sudo takt system add-user NAME"},
+	},
+	{
+		name: "agents", passthrough: true, summary: "Teach this person's coding agents (installers run it)",
+		about: "Teach this person's coding agents to use Takt, or take that back. A machine-wide install runs it as each person.",
+		usage: []string{"takt agents setup [--takt PROGRAM]", "takt agents remove"},
+	},
+	{
+		name: "install-wizard", passthrough: true, summary: "The installer's questions (the one-line installers run it)",
+		about: "The installer's questions. The one-line installers run it once takt is in place.",
+		usage: []string{"takt install-wizard [options]"},
+	},
+	{
+		name: "mcp-submit", passthrough: true, summary: "Hands an older MCP server's submits to this takt",
+		about: "Hands the submits of an MCP server started before an update to the takt installed now.",
+		usage: []string{"takt mcp-submit < REQUEST.json"},
+	},
+}

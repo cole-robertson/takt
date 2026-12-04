@@ -158,7 +158,7 @@ func setupContainersSlice(sys paths.System) {
 // and add-user.
 func runSystem(args []string) {
 	if len(args) == 0 {
-		fatal(fmt.Errorf("usage: takt system install [--coordinator] [join flags] | takt system add-user <name>"))
+		fatal(usageErr("system", "say what to do: install or add-user"))
 	}
 	switch args[0] {
 	case "install":
@@ -231,7 +231,7 @@ func runSystem(args []string) {
 		}
 	case "add-user":
 		if len(args) != 2 {
-			fatal(fmt.Errorf("usage: sudo takt system add-user <name>"))
+			fatal(usageErr("system", "name the person to add: sudo takt system add-user NAME"))
 		}
 		if os.Geteuid() != 0 {
 			asAdmin([]string{"system", "add-user", args[1]})
@@ -241,16 +241,17 @@ func runSystem(args []string) {
 		}
 		fmt.Printf("takt: %s may use Takt here; their sessions from the next login on are in group takt (their agents reach the coordinator at once)\n", args[1])
 	default:
-		fatal(fmt.Errorf("usage: takt system install [--coordinator] [join flags] | takt system add-user <name>"))
+		fatal(usageErr("system", fmt.Sprintf("there's no system command %q", args[0])))
 	}
 }
 
 // systemUninstall is takt uninstall on a system install.
 func systemUninstall(args []string) {
-	fs := flag.NewFlagSet("uninstall", flag.ExitOnError)
-	keep := fs.Bool("keep-account", false, "Keep the takt account")
-	remove := fs.Bool("remove-account", false, "Remove the takt account without asking")
-	_ = fs.Parse(args)
+	fs := newFlags("uninstall")
+	o := defineUninstallFlags(fs)
+	parseFlags("uninstall", fs, args)
+	noArgs("uninstall", fs.Args())
+	keep, remove := o.keep, o.remove
 	if os.Geteuid() != 0 {
 		fmt.Println("takt: Takt runs for the whole machine here; removing it needs an administrator (sudo).")
 		asAdmin(append([]string{"uninstall"}, args...))

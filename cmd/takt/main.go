@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -30,12 +29,39 @@ import (
 )
 
 func main() {
-	if len(os.Args) < 2 {
-		usage()
-		os.Exit(2)
+	args := os.Args[1:]
+	for len(args) > 0 && (args[0] == "-v" || args[0] == "--verbose") {
+		verbose, args = true, args[1:]
 	}
-	sub := os.Args[1]
-	args := os.Args[2:]
+	if len(args) == 0 {
+		writeTopHelp(os.Stdout, false)
+		os.Exit(exitUsage)
+	}
+	sub := args[0]
+	args = args[1:]
+	switch {
+	case isHelpFlag(sub):
+		sub = "help"
+	case sub == "--version":
+		sub = "version"
+	}
+	if sub == "help" {
+		runHelp(args)
+		return
+	}
+	cmd, _ := lookupCommand([]string{sub})
+	if cmd == nil {
+		unknownCommand(sub)
+	}
+	// Help never acts: takt <command> -h prints its help, whatever the
+	// command does, before anything reaches the coordinator.
+	if c, rest := lookupCommand(append([]string{sub}, args...)); c != nil && helpAsked(c, rest) {
+		writeHelp(os.Stdout, c)
+		return
+	}
+	if !cmd.passthrough {
+		args = stripVerbose(args)
+	}
 	stateDir := os.Getenv("TAKT_STATE_DIR")
 	coord.UseForWindowsImages(stateDir)
 	coord.SaySkew = sayOncePerSession
@@ -62,6 +88,7 @@ func main() {
 	case "config":
 		runConfig(args)
 	case "machines": // hidden: takt status lists the machines too
+		noArgs("machines", args)
 		runMachines(stateDir)
 	case "capabilities":
 		runCapabilities(stateDir, args)
@@ -70,26 +97,22 @@ func main() {
 	case "join-command":
 		runJoinCommand(stateDir, args)
 	case "sleep":
-		if len(args) != 1 {
-			fatal(fmt.Errorf("usage: takt sleep <machine>"))
+		name := oneArg("sleep", args, "name the machine to put to sleep")
+		if err := coord.NewClient(stateDir).Sleep(context.Background(), name); err != nil {
+			fatal(machineErr(name, err))
 		}
-		if err := coord.NewClient(stateDir).Sleep(context.Background(), args[0]); err != nil {
-			fatal(err)
-		}
-		fmt.Printf("takt: %s is going to sleep; takt wake %s brings it back\n", args[0], args[0])
+		fmt.Printf("takt: %s is going to sleep. takt wake %s brings it back.\n", name, name)
 	case "wake":
-		if len(args) != 1 {
-			fatal(fmt.Errorf("usage: takt wake <machine>"))
-		}
-		fmt.Printf("takt: waking %s…\n", args[0])
-		took, err := coord.NewClient(stateDir).Wake(context.Background(), args[0])
+		name := oneArg("wake", args, "name the machine to wake")
+		fmt.Printf("takt: waking %s…\n", name)
+		took, err := coord.NewClient(stateDir).Wake(context.Background(), name)
 		if err != nil {
-			fatal(err)
+			fatal(machineErr(name, err))
 		}
-		fmt.Printf("takt: %s is awake (%s)\n", args[0], took.Round(time.Second))
+		fmt.Printf("takt: %s is awake (%s)\n", name, took.Round(time.Second))
 	case "stop-using", "use-again": // hidden: takt machine set <machine> --jobs off|on's old names
 		if len(args) > 1 {
-			fatal(fmt.Errorf("usage: takt %s [machine] (no machine: this one, on a joined machine)", sub))
+			fatal(usageErr(sub, "give at most one machine (none means this one, on a joined machine)"))
 		}
 		name := ""
 		if len(args) == 1 {
@@ -99,35 +122,31 @@ func main() {
 	case "machine":
 		runMachineSet(stateDir, args)
 	case "remove":
-		if len(args) != 1 {
-			fatal(fmt.Errorf("usage: takt remove <machine>"))
-		}
+		name := oneArg("remove", args, "name the machine to remove")
 		client := coord.NewClient(stateDir)
 		machineOS := ""
 		if ms, err := client.Machines(context.Background()); err == nil {
 			for _, m := range ms {
-				if m.Name == args[0] {
+				if m.Name == name {
 					machineOS = m.OS
 				}
 			}
 		}
-		if err := client.RemoveMachine(context.Background(), args[0]); err != nil {
-			fatal(err)
+		if err := client.RemoveMachine(context.Background(), name); err != nil {
+			fatal(machineErr(name, err))
 		}
-		fmt.Println(removedMachineText(args[0], machineOS))
+		fmt.Println(removedMachineText(name, machineOS))
 	case "submit": // hidden: takt run --detach's old name, which agents and scripts use
-		runSubmit(stateDir, args, false)
+		runSubmit(stateDir, "submit", args, false)
 	case "run":
-		runSubmit(stateDir, args, true)
+		runSubmit(stateDir, "run", args, true)
 	case "wait":
 		runWait(stateDir, args)
 	case "artifacts":
-		if len(args) != 1 {
-			fatal(fmt.Errorf("usage: takt artifacts <job-id> (writes a finished job's --artifact files into its checkout)"))
-		}
-		j, err := coord.NewClient(stateDir).Wait(context.Background(), args[0])
+		id := oneArg("artifacts", args, "give the job's ID")
+		j, err := coord.NewClient(stateDir).Wait(context.Background(), id)
 		if err != nil {
-			fatal(err)
+			fatal(jobErr(id, err))
 		}
 		if n := deliverArtifacts(stateDir, j); n == 0 {
 			fmt.Printf("takt: %s has no artifacts waiting (written already, or it made none)\n", j.ID)
@@ -139,22 +158,11 @@ func main() {
 	case "skill":
 		runSkill(args)
 	case "drain":
-		if len(args) == 1 && args[0] == "--cancel" {
-			if err := coord.NewClient(stateDir).CancelDrain(context.Background()); err != nil {
-				fatal(err)
-			}
-			fmt.Println("takt: the coordinator starts jobs again")
-			return
-		}
-		if len(args) > 0 {
-			fatal(fmt.Errorf("usage: takt drain [--cancel]"))
-		}
-		if err := coord.NewClient(stateDir).Drain(context.Background()); err != nil {
-			fatal(err)
-		}
-		fmt.Printf("takt: drained: no job runs, and none starts until the coordinator restarts. Without a restart it starts jobs again in %s by itself; takt drain --cancel does it now\n", coord.DrainHold)
+		runDrain(stateDir, args)
 	case "status":
 		runStatus(stateDir, args)
+	case "doctor":
+		runDoctor(stateDir, args)
 	case "hook":
 		runHook(args)
 	case "protect":
@@ -162,6 +170,7 @@ func main() {
 	case "agent":
 		runAgent(args)
 	case "mcp":
+		noArgs("mcp", args)
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
 		if err := mcpserver.ServeStdio(ctx, stateDir); err != nil {
@@ -175,73 +184,50 @@ func main() {
 		if err := mcpserver.SubmitFromStdin(ctx, stateDir, os.Stdin, os.Stdout); err != nil {
 			fatal(err)
 		}
-	case "version", "--version":
-		fmt.Println(model.BuildVersion)
-	case "-h", "--help", "help":
-		usage()
+	case "version":
+		runVersion(stateDir, args)
 	default:
-		fmt.Fprintf(os.Stderr, "takt: unknown command %q\n", sub)
-		usage()
-		os.Exit(2)
+		unknownCommand(sub)
 	}
 }
 
-func usage() {
-	fmt.Println(`takt: the job scheduler for your coding agents
+// oneArg is the one argument cmd takes, or a usage error saying what it
+// needs.
+func oneArg(cmd string, args []string, need string) string {
+	if len(args) == 1 && strings.HasPrefix(args[0], "-") {
+		fatal(usageErr(cmd, fmt.Sprintf("there's no option %s", args[0])))
+	}
+	if len(args) != 1 {
+		fatal(usageErr(cmd, need))
+	}
+	return args[0]
+}
 
-Jobs:
-  takt run [flags] -- <cmd>    Run a command, stream its log, exit with its code
-  takt run [flags] <job>       Run a job from takt.yml
-  takt run --detach ...        Queue it and print its id at once
-  takt wait <id>               Wait for a job and print how it ended
-  takt artifacts <id>          Write a finished job's --artifact files into its checkout
-  takt logs <id>               Print a job's log
-  takt logs <id> -f            Follow it until the job ends; exit with its code
-  takt logs <id> --until <re>  Wait until a log line matches (a ready line)
-  takt cancel <id>             Cancel a job
-  takt status [--json]         Machines, and running and queued jobs
-  takt capabilities [--json]   What jobs can ask for, and where it runs
+// noArgs stops cmd with a usage error when it was given arguments.
+func noArgs(cmd string, args []string) {
+	if len(args) > 0 {
+		fatal(usageErr(cmd, fmt.Sprintf("takes no arguments, not %q", strings.Join(args, " "))))
+	}
+}
 
-Machines:
-  takt machine set <machine> --jobs on|off
-                               Run jobs there, or nothing (they go back to the queue)
-  takt machine set <machine> --auto-sleep on|off
-                               Sleep it when idle, wake it when work needs it
-  takt machine set <machine> --interactive on|off
-                               Someone uses it: keep 2 cores and 4 GB free
-  takt machine set <machine> --windows|--macos|--linux-vm on|off
-                               Run those jobs there in VMs, or not
-  takt machine check <machine> Read its power settings again
-  takt sleep <machine>         Put a machine to sleep now
-  takt wake <machine>          Wake a machine now
-  takt approve [code]          Let a machine join (no code: list those asking)
-  takt deny <code>             Turn a machine away
-  takt remove <machine>        Remove a machine from the fleet
-
-Fleet setup:
-  takt setup [--no-agents]     Make this machine the coordinator
-  takt join <host> [--name <name>] [--not-used] [--host <address>] [--tunnel] [--no-agents]
-                               Join another machine over SSH, in one step
-  takt join-command [--windows] [--not-used] [--host <address>]
-                               Print the line that joins another machine
-  takt init                    Say how Takt runs this repo; write takt.yml
-  takt config migrate          Write takt.yml from this project's takt.toml
-  takt machine setup-interactive
-                               Once, as root on Linux: containers yield too
-  takt drain [--cancel]        Hold new jobs and wait for running ones, for a restart
-  takt serve                   Run the coordinator in the foreground
-  takt uninstall               Remove Takt from this machine
-  takt version                 Print Takt's version
-
-Agents:
-  takt protect --self          Shield the calling agent session from jobs
-  takt agent [flags] -- <cmd>  Start an agent session in a protected scope
-  takt skill install|print     Install or print the agent skill (and the agents' hook)
-  takt hook pre-tool           The agents' hook: send heavy shell commands to Takt
-  takt hook check              Say whether the agents here run that hook (Codex: once trusted)
-  takt mcp                     Run the MCP server on stdio
-
-Run takt <command> -h for its flags.`)
+func runDrain(stateDir string, args []string) {
+	fs := newFlags("drain")
+	cancel := defineDrainFlags(fs)
+	parseFlags("drain", fs, args)
+	if fs.NArg() > 0 {
+		fatal(usageErr("drain", "takes no arguments"))
+	}
+	if *cancel {
+		if err := coord.NewClient(stateDir).CancelDrain(context.Background()); err != nil {
+			fatal(err)
+		}
+		fmt.Println("takt: the coordinator starts jobs again")
+		return
+	}
+	if err := coord.NewClient(stateDir).Drain(context.Background()); err != nil {
+		fatal(err)
+	}
+	fmt.Printf("takt: drained: no job runs, and none starts until the coordinator restarts. Without a restart it starts jobs again in %s by itself; takt drain --cancel does it now\n", coord.DrainHold)
 }
 
 // secondCoordinator says why a coordinator must not start here: this
@@ -264,14 +250,10 @@ func secondCoordinator(stateDir string) string {
 }
 
 func runServe(stateDir string, args []string) {
-	fs := flag.NewFlagSet("serve", flag.ExitOnError)
-	defaultWeb := coord.DefaultWebAddr
-	if envWeb, ok := os.LookupEnv("TAKT_WEB_ADDR"); ok {
-		defaultWeb = envWeb
-	}
-	webAddr := fs.String("web", defaultWeb, "Address for local live SSE dashboard (empty to disable; e.g. 0.0.0.0:7742 to share)")
-	linkAddr := fs.String("link", coord.DefaultLinkAddr, "Address workers dial in on and fetch the installer from (empty to disable)")
-	_ = fs.Parse(args)
+	fs := newFlags("serve")
+	o := defineServeFlags(fs)
+	parseFlags("serve", fs, args)
+	webAddr, linkAddr := o.web, o.link
 
 	if why := secondCoordinator(stateDir); why != "" {
 		fmt.Fprintln(os.Stderr, "takt serve: "+why)
@@ -315,25 +297,11 @@ func runServe(stateDir string, args []string) {
 }
 
 func runMachineSetup(args []string) {
-	fs := flag.NewFlagSet("setup", flag.ExitOnError)
-	perUser := fs.Bool("user", false, "Set Takt up for you alone (no administrator; it runs while you are logged in, or lingering)")
-	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: takt setup [--user] [--no-agents]")
-		fmt.Fprintln(os.Stderr, "Set up this machine as the coordinator: the coordinator service and this machine's worker, the takt protect slices (Linux), and Takt's skill and MCP server for your coding agents.")
-		fmt.Fprintln(os.Stderr, "By default Takt runs for the whole machine, from boot, as an account of its own (sudo once); --user sets it up for you alone.")
-		fmt.Fprintln(os.Stderr, "On a Mac it sets Takt up for you (per user) by default, as macOS VMs run only from a login; --whole-machine runs it from boot instead, for Linux container jobs only. sudo takt setup --user moves a Mac set up for the whole machine back to you, keeping its worker, settings and caches.")
-		if w := sysinstall.WorkerOf(os.Getenv("USER")); w != "" {
-			fmt.Fprintf(os.Stderr, "This machine is a worker of %s: takt setup moves its worker to the system install and runs no coordinator here (--coordinator would).\n", w)
-		}
-		fmt.Fprintln(os.Stderr, "Other machines join with takt join <host>, or by running the installer there.")
-		fs.PrintDefaults()
-	}
-	noAgents := fs.Bool("no-agents", false, "Don't install Takt's skill and MCP server for this machine's coding agents")
-	cache := fs.String("cache", "", "For the whole machine: keep Takt's cache (images, build caches, VM images) in this folder, on a disk of your choice")
-	move := addMoveFlags(fs)
-	asCoordinator := fs.Bool("coordinator", false, "Run a coordinator here even though this machine's worker belongs to another machine's fleet (a joined machine otherwise stays a worker)")
-	whole := fs.Bool("whole-machine", false, "On a Mac: set Takt up for the whole machine, from boot, for Linux container jobs only (a Mac is set up per user by default: macOS VMs run only from a login)")
-	_ = fs.Parse(args)
+	fs := newFlags("setup")
+	o := defineSetupFlags(fs)
+	parseFlags("setup", fs, args)
+	noArgs("setup", fs.Args())
+	perUser, noAgents, cache, move, asCoordinator, whole := o.perUser, o.noAgents, o.cache, o.move, o.asCoordinator, o.whole
 	_, systemInstalled := paths.SystemInstall()
 	if *perUser && systemInstalled && runtime.GOOS == "darwin" {
 		moveToUser(*noAgents, args) // back from the system install, keeping the worker
@@ -419,7 +387,7 @@ func deprecatedSubmitArgs(args []string) []string {
 // its takt.toml, and leaves takt.toml for the person to delete.
 func runConfig(args []string) {
 	if len(args) != 1 || args[0] != "migrate" {
-		fatal(fmt.Errorf("usage: takt config migrate (writes takt.yml from this project's takt.toml)"))
+		fatal(usageErr("config", "the one config command is migrate"))
 	}
 	wd, _ := os.Getwd()
 	_, dir, err := config.FindAndLoad(wd)
@@ -447,7 +415,7 @@ func runUninstall(args []string) {
 		return
 	}
 	if len(args) > 0 {
-		fatal(fmt.Errorf("usage: takt uninstall (removes Takt's services, files and program from this machine)"))
+		fatal(usageErr("uninstall", fmt.Sprintf("takes no arguments here, not %q (--keep-account and --remove-account are for Takt set up for the whole machine)", strings.Join(args, " "))))
 	}
 	exe, _ := os.Executable()
 	if _, ok := paths.SystemInstall(); ok && runtime.GOOS == "windows" {
@@ -497,19 +465,11 @@ func removedMachineText(name, machineOS string) string {
 
 // runJoinCommand prints the lines that join a machine.
 func runJoinCommand(stateDir string, args []string) {
-	const joinUsage = "usage: takt join-command [--windows] [--not-used] [--host <address>]"
-	fs := flag.NewFlagSet("join-command", flag.ExitOnError)
-	windowsOnly := fs.Bool("windows", false, "Print only the Windows (PowerShell) line, on stdout")
-	notUsed := fs.Bool("not-used", false, "Join the machine with Run jobs here off: Takt sends it no fleet job until you turn it on (takt machine set <name> --jobs on); takt run --machine <name> from the coordinator's machine tests it meanwhile")
-	host := fs.String("host", "", "Fetch the installer from this coordinator address, and have the worker try it first (a tunnel's or a tailnet's), with or without a port")
-	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, joinUsage)
-		fs.PrintDefaults()
-	}
-	_ = fs.Parse(args)
-	if fs.NArg() > 0 {
-		fatal(errors.New(joinUsage))
-	}
+	fs := newFlags("join-command")
+	o := defineJoinCommandFlags(fs)
+	parseFlags("join-command", fs, args)
+	noArgs("join-command", fs.Args())
+	windowsOnly, notUsed, host := o.windows, o.notUsed, o.host
 	lines, hosts, err := coord.NewClient(stateDir).JoinCommand(context.Background(), coord.JoinOptions{NotUsed: *notUsed, Host: *host})
 	if err != nil {
 		fatal(err)
@@ -555,11 +515,25 @@ func runJoinCommand(stateDir string, args []string) {
 // runApprove lets the machine asking to join with code in (takt approve),
 // or turns it away (takt deny); with no code it lists those asking.
 func runApprove(stateDir, sub string, args []string) {
+	fs := newFlags(sub)
+	asJSON := new(bool)
+	if sub == "approve" {
+		asJSON = defineJSONFlag(fs)
+	}
+	parseFlags(sub, fs, args)
+	args = fs.Args()
 	client := coord.NewClient(stateDir)
 	if len(args) == 0 && sub == "approve" {
 		ps, err := client.PendingPairs(context.Background())
 		if err != nil {
 			fatal(err)
+		}
+		if *asJSON {
+			if ps == nil {
+				ps = []coord.PairRequest{}
+			}
+			printJSON(ps)
+			return
 		}
 		if len(ps) == 0 {
 			fmt.Println("takt: no machine is asking to join")
@@ -572,11 +546,11 @@ func runApprove(stateDir, sub string, args []string) {
 		return
 	}
 	if len(args) != 1 {
-		fatal(fmt.Errorf("usage: takt %s <code>", sub))
+		fatal(usageErr(sub, "give one join code"))
 	}
 	p, err := client.DecidePair(context.Background(), args[0], sub == "approve")
 	if err != nil {
-		fatal(err)
+		fatal(pairErr(args[0], err))
 	}
 	if sub == "approve" {
 		fmt.Printf("takt: %s may join; its installer finishes by itself\n", p.Machine)
@@ -670,41 +644,30 @@ func runMachines(stateDir string) {
 	}
 }
 
-func runSubmit(stateDir string, args []string, block bool) {
-	fs := flag.NewFlagSet("run", flag.ExitOnError)
-	prioStr := fs.String("priority", "P1", "Priority class: P0 (urgent/ship), P1 (check, default), P2 (explore), P3 (idle)")
-	cores := fs.Int("cores", 0, "CPU cores needed; omit to auto-size from history, 1 for a new name")
-	mem := fs.String("mem", "", "RAM needed (e.g. 512M, 4G); omit to auto-size from history, 2G for a new name")
-	gpuMem := fs.Int("gpu-mem", 0, "GPU VRAM needed in MB")
-	features := fs.String("feature", "", "What the job needs, comma-separated, never a machine: darwin (macOS VM), windows (a Windows machine or VM), xcode, ios-simulator, arm64, amd64, or a GPU capability: cuda, nvenc, vaapi, vulkan, opengl, rocm, metal. Leave it out by default")
-	here := fs.Bool("here", false, "Run on this machine, in the working directory as it is: only for this machine's running services (a dev server you look at, the local database, a browser against the local app) or attached devices")
-	jobName := fs.String("name", "", "Job name, for history, sizing and the dashboard")
-	cwd := fs.String("cwd", "", "Working directory (defaults to current dir)")
-	groupID := fs.String("group", "", "Group id shared by related jobs: when one fails, the others are cancelled")
-	supersede := fs.String("supersede", "", "Cancel older queued or running jobs with this key")
-	noCache := fs.Bool("no-cache", false, "Run afresh: attach to no identical job already running, and run a project's Windows setup again even if it failed before")
-	canary := fs.String("canary", "", "Run with this staged takt build (deploy canary; never attaches to an identical job)")
-	timeoutSec := fs.Int("timeout", 3600, "Timeout in seconds")
-	detach := fs.Bool("detach", false, "Queue it and print its id at once; takt wait <id> waits for it")
-	fromHook := fs.String("from-hook", "", "Set by Takt's agent hook when it moved the command into this job (command, or a git hook and verb such as pre-commit/commit): the job's first line says so")
+func runSubmit(stateDir, sub string, args []string, block bool) {
+	fs := newFlags(sub)
+	o := defineRunFlags(fs)
+	prioStr, cores, mem, gpuMem, features, here := o.priority, o.cores, o.mem, o.gpuMem, o.features, o.here
+	jobName, cwd, groupID, supersede, noCache, canary := o.name, o.cwd, o.group, o.supersede, o.noCache, o.canary
+	timeoutSec, detach, fromHook := o.timeout, o.detach, o.fromHook
 	// Testing one machine (a new one, before it takes fleet jobs; Takt's
-	// own canary) needs a job sent there by name. Everything else asks for
-	// what it needs, so the whole fleet shares the work.
-	pinMachine := fs.String("machine", "", "Run on this machine only, to test it (a machine that is not used takes it only from the coordinator's machine). Jobs otherwise say what they need, never a machine")
-	var artifacts, envSpecs, withDirs stringListFlag
-	fs.Var(&envSpecs, "env", "Pass NAME or NAME=VALUE to the job (repeatable; secrets go in takt.yml)")
-	fs.Var(&artifacts, "artifact", "A path or glob to copy back after the job (repeatable)")
-	fs.Var(&withDirs, "with", "Another local git repository the job builds against, uncommitted changes included, checked out beside the job's own where it sits relative to it here (repeatable; e.g. --with ../lib)")
+	// own canary) needs a job sent there by name (--machine). Everything
+	// else asks for what it needs, so the whole fleet shares the work.
+	pinMachine := o.machine
 	args = deprecatedSubmitArgs(args)
-	_ = fs.Parse(args)
+	parseFlags(sub, fs, args)
+	artifacts, envSpecs, withDirs := o.artifacts, o.env, o.with
 	if *detach {
 		block = false
+	}
+	if block && (*o.asJSON || *o.quiet) {
+		fatal(usageErr(sub, "--json and -q go with --detach"))
 	}
 	memMB := 0
 	if *mem != "" {
 		var ok bool
 		if memMB, ok = config.ParseMemMB(*mem); !ok {
-			fatal(fmt.Errorf("--mem %q: give a size like 512M or 4G", *mem))
+			fatal(usageErr(sub, fmt.Sprintf("--mem %q: give a size like 512M or 4G", *mem)))
 		}
 	}
 	setFlags := map[string]bool{}
@@ -723,7 +686,7 @@ func runSubmit(stateDir string, args []string, block bool) {
 		fatal(err)
 	}
 	if len(cmdParts) == 0 {
-		fatal(fmt.Errorf("missing command after --%s", jobsHint(*cwd)))
+		fatal(usageErr(sub, fmt.Sprintf("give the command to run after --%s", jobsHint(*cwd))))
 	}
 	if named != nil && !setFlags["priority"] && named.Priority != "" {
 		*prioStr = named.Priority
@@ -863,7 +826,14 @@ func runSubmit(stateDir string, args []string, block bool) {
 		fmt.Fprintf(os.Stderr, "takt: %s (--no-cache runs it afresh)\n", j.Reason)
 	}
 	if !block {
-		fmt.Printf("%s %s\n", j.ID, j.State)
+		switch {
+		case *o.asJSON:
+			printJSON(j)
+		case *o.quiet:
+			fmt.Println(j.ID)
+		default:
+			fmt.Printf("%s %s\n", j.ID, j.State)
+		}
 		return
 	}
 	stopSaying := sayWhyItWaits(stateDir, j.ID)
@@ -968,14 +938,19 @@ func ranSeconds(j model.Job) float64 {
 }
 
 func runWait(stateDir string, args []string) {
-	if len(args) < 1 {
-		fatal(fmt.Errorf("usage: takt wait <job-id>"))
-	}
-	j, err := coord.NewClient(stateDir).Wait(context.Background(), args[0])
+	fs := newFlags("wait")
+	asJSON := defineJSONFlag(fs)
+	parseFlags("wait", fs, args)
+	id := oneArg("wait", fs.Args(), "give the job's ID")
+	j, err := coord.NewClient(stateDir).Wait(context.Background(), id)
 	if err != nil {
-		fatal(err)
+		fatal(jobErr(id, err))
 	}
 	deliverArtifacts(stateDir, j)
+	if *asJSON {
+		printJSON(waitResult{Job: j, Outcome: jobOutcome(j)})
+		os.Exit(jobExit(j))
+	}
 	if usage := j.UsageSummary(); usage != "" {
 		fmt.Printf("%s %s exit=%d (%s) %s\n", j.ID, j.State, j.ExitCode, usage, j.Reason)
 	} else {
@@ -988,15 +963,44 @@ func runWait(stateDir string, args []string) {
 	for _, h := range j.FailHints {
 		fmt.Printf("takt: hint: %s\n", h)
 	}
-	if j.State != model.StateDone {
-		if j.ExitCode != 0 {
-			os.Exit(j.ExitCode)
-		}
-		os.Exit(1)
-	}
+	os.Exit(jobExit(j))
 }
 
-const logsUsage = "usage: takt logs <job-id> [--follow | -f] [--until <regex>]"
+// waitResult is takt wait --json: the job, and how it ended in a word.
+type waitResult struct {
+	model.Job
+	Outcome string `json:"outcome"`
+}
+
+// jobOutcome says how j ended, for scripts: passed, failed (its command
+// failed), timeout, cancelled, or infra (Takt couldn't run it).
+func jobOutcome(j model.Job) string {
+	switch {
+	case j.State == model.StateDone:
+		return "passed"
+	case j.WasteCause == "timeout":
+		return "timeout"
+	case j.State == model.StateCancelled || j.WasteCause == "cancelled" || j.WasteCause == "superseded" || j.WasteCause == "fail_fast":
+		return "cancelled"
+	case j.State == model.StateLost || j.WasteCause == "infra":
+		return "infra"
+	case j.State == model.StateFailed:
+		return "failed"
+	}
+	return string(j.State)
+}
+
+// jobExit is the code takt exits with for j: its own, 1 when it failed
+// without one.
+func jobExit(j model.Job) int {
+	if j.State == model.StateDone {
+		return 0
+	}
+	if j.ExitCode != 0 {
+		return j.ExitCode
+	}
+	return 1
+}
 
 // logsArgs is what takt logs was asked: the job, whether to follow its
 // log, and the line to wait for.
@@ -1014,22 +1018,22 @@ func parseLogsArgs(args []string) (logsArgs, error) {
 			a.follow = true
 		case arg == "--until" || arg == "-until":
 			if i+1 >= len(args) {
-				return a, errors.New("--until needs a regular expression\n" + logsUsage)
+				return a, usageErr("logs", "--until needs a regular expression")
 			}
 			i++
 			a.until = args[i]
 		case strings.HasPrefix(arg, "--until="):
 			a.until = strings.TrimPrefix(arg, "--until=")
 		case strings.HasPrefix(arg, "-"):
-			return a, fmt.Errorf("unknown flag %s\n%s", arg, logsUsage)
+			return a, usageErr("logs", "there's no option "+arg)
 		case a.id == "":
 			a.id = arg
 		default:
-			return a, errors.New(logsUsage)
+			return a, usageErr("logs", "give one job ID")
 		}
 	}
 	if a.id == "" {
-		return a, errors.New(logsUsage)
+		return a, usageErr("logs", "give the job's ID")
 	}
 	return a, nil
 }
@@ -1045,7 +1049,7 @@ func runLogs(stateDir string, args []string) {
 	case a.until != "":
 		re, err := regexp.Compile(a.until)
 		if err != nil {
-			fatal(fmt.Errorf("--until %q isn't a regular expression: %v", a.until, err))
+			fatal(usageErr("logs", fmt.Sprintf("--until %q isn't a regular expression: %v", a.until, err)))
 		}
 		var w io.Writer // only the matching line, unless following
 		if a.follow {
@@ -1053,7 +1057,7 @@ func runLogs(stateDir string, args []string) {
 		}
 		res, err := client.LogsUntil(ctx, a.id, re, w)
 		if err != nil {
-			fatal(err)
+			fatal(jobErr(a.id, err))
 		}
 		if res.Matched {
 			if !a.follow {
@@ -1071,14 +1075,14 @@ func runLogs(stateDir string, args []string) {
 	case a.follow:
 		state, err := client.FollowLogs(ctx, a.id, os.Stdout)
 		if err != nil {
-			fatal(err)
+			fatal(jobErr(a.id, err))
 		}
 		if state.Terminal() {
 			return // it was over already: its log is all there is
 		}
 		j, err := client.Wait(ctx, a.id)
 		if err != nil {
-			fatal(err)
+			fatal(jobErr(a.id, err))
 		}
 		if j.State != model.StateDone {
 			fmt.Fprintf(os.Stderr, "takt: %s %s\n", j.ID, jobEnd(j))
@@ -1090,7 +1094,7 @@ func runLogs(stateDir string, args []string) {
 	default:
 		logs, err := client.Logs(ctx, a.id)
 		if err != nil {
-			fatal(err)
+			fatal(jobErr(a.id, err))
 		}
 		fmt.Print(logs)
 	}
@@ -1122,117 +1126,11 @@ func tailOf(s string, n int) string {
 }
 
 func runCancel(stateDir string, args []string) {
-	if len(args) < 1 {
-		fatal(fmt.Errorf("usage: takt cancel <job-id>"))
+	id := oneArg("cancel", args, "give the job's ID")
+	if err := coord.NewClient(stateDir).Cancel(context.Background(), id); err != nil {
+		fatal(jobErr(id, err))
 	}
-	if err := coord.NewClient(stateDir).Cancel(context.Background(), args[0]); err != nil {
-		fatal(err)
-	}
-	fmt.Printf("cancelled %s\n", args[0])
-}
-
-func runStatus(stateDir string, args []string) {
-	fs := flag.NewFlagSet("status", flag.ExitOnError)
-	asJSON := fs.Bool("json", false, "Output JSON")
-	_ = fs.Parse(args)
-
-	client := coord.NewClient(stateDir)
-	st, err := client.Status(context.Background())
-	if err != nil {
-		fatal(err)
-	}
-	if *asJSON {
-		enc := json.NewEncoder(os.Stdout)
-		enc.SetIndent("", "  ")
-		_ = enc.Encode(st)
-		return
-	}
-	fmt.Printf("Coordinator: %s  Client: %s\n", st.CoordinatorVersion, model.BuildVersion)
-	if st.CoordinatorVersion != "" && st.CoordinatorVersion != model.BuildVersion {
-		restart := "systemctl --user restart takt.service"
-		if _, ok := paths.SystemInstall(); ok {
-			restart = "systemctl restart takt.service"
-		}
-		coord.SayVersionOnce(fmt.Sprintf("takt: the coordinator runs %s, this is %s; restart it with takt drain && %s", st.CoordinatorVersion, model.BuildVersion, restart))
-	}
-	cwd, _ := os.Getwd()
-	writeStatus(os.Stdout, st, client.Caller(cwd), time.Now())
-}
-
-// statusOwnEnded is how many of the caller's ended jobs takt status lists.
-const statusOwnEnded = 5
-
-// writeStatus is takt status after its version line: the caller's own
-// jobs first (running, queued, and the last that ended), then the
-// machines, then everyone else's jobs by name and project, never their
-// command lines.
-func writeStatus(w io.Writer, st model.StatusSummary, caller model.Caller, now time.Time) {
-	mine := caller.Mine(st)
-	if len(mine) == 0 {
-		fmt.Fprintf(w, "Your jobs (from %s): none running, queued or recent\n", caller.Dir)
-	} else {
-		fmt.Fprintf(w, "Your jobs (from %s), newest first; takt wait <id> waits for one:\n", caller.Dir)
-		ended := 0
-		for _, j := range mine {
-			if j.State.Terminal() {
-				if ended == statusOwnEnded {
-					break
-				}
-				ended++
-			}
-			fmt.Fprintf(w, "  %s\n", model.JobLine(j, true, now))
-		}
-	}
-	fmt.Fprintf(w, "\nMachines (%d):\n", len(st.Machines))
-	for _, m := range st.Machines {
-		label := displayMachineName(m.Machine)
-		state := machineStateLine(m.Machine)
-		fmt.Fprintf(w, "  %-18s %-20s %s/%-5s cores=%d/%d  mem_res=%dMB  mem_avail=%dMB  running=%d\n",
-			label, state, m.OS, m.Arch, m.ReservedCores, m.Cores, m.ReservedMemMB, m.MemAvailMB, m.RunningJobs)
-		for _, r := range m.Readiness {
-			line := "      · " + r.What + ": " + r.Detail
-			if r.Fix != "" {
-				line += " (fix: " + r.Fix + ")"
-			}
-			fmt.Fprintln(w, line)
-		}
-	}
-	fmt.Fprintf(w, "\nRunning (%d), Queued (%d), Dedupe hits (24h): %d\n",
-		len(st.Running), len(st.Queued), st.DedupeHits)
-	for _, q := range st.Queued {
-		if caller.Owns(q) {
-			continue
-		}
-		reason := q.WaitReason
-		if reason == "" {
-			reason = "waiting"
-		}
-		size := "auto-sized"
-		if q.Needs.Cores > 0 || q.Needs.MemMB > 0 {
-			size = fmt.Sprintf("%dc/%dMB", q.Needs.Cores, q.Needs.MemMB)
-		}
-		fmt.Fprintf(w, "  queued %-24s %-16s %-12s %s  (%s)\n", q.ID, q.Kind, q.Project, size, reason)
-	}
-	var here []model.Job
-	for _, r := range st.Running {
-		if r.Here && !caller.Owns(r) {
-			here = append(here, r)
-		}
-	}
-	if len(here) > 0 {
-		fmt.Fprintf(w, "Here (%d): run on this machine in their checkout, never moved\n", len(here))
-		for _, h := range here {
-			fmt.Fprintf(w, "  here   %-24s %-16s %s\n", h.ID, h.Kind, h.Project)
-		}
-	}
-	fmt.Fprintf(w, "Submit-to-result (24h): median %.1fs, p90 %.1fs\n", st.MedianSubmitSec, st.P90SubmitSec)
-	if len(st.WasteHours) > 0 {
-		fmt.Fprintf(w, "Wasted machine-hours (24h):")
-		for k, v := range st.WasteHours {
-			fmt.Fprintf(w, " %s=%.2fh", k, v)
-		}
-		fmt.Fprintln(w)
-	}
+	fmt.Printf("cancelled %s\n", id)
 }
 
 // namedJob resolves `takt run <name>` to the takt.yml job of that name.
@@ -1268,11 +1166,6 @@ func jobsHint(cwd string) string {
 		return " (or name a takt.yml job: " + strings.Join(names, ", ") + ")"
 	}
 	return ""
-}
-
-func fatal(err error) {
-	fmt.Fprintf(os.Stderr, "takt: %v\n", err)
-	os.Exit(1)
 }
 
 // displayMachineName names a machine, marking the coordinator's own.
@@ -1328,20 +1221,16 @@ func (s *stringListFlag) Set(v string) error {
 // runCapabilities prints what the fleet can run, for people or (--json)
 // for scripts and agents.
 func runCapabilities(stateDir string, args []string) {
-	fs := flag.NewFlagSet("capabilities", flag.ExitOnError)
-	asJSON := fs.Bool("json", false, "Print JSON, as the MCP capabilities tool returns it")
-	_ = fs.Parse(args)
-	if fs.NArg() > 0 {
-		fatal(errors.New("usage: takt capabilities [--json]"))
-	}
+	fs := newFlags("capabilities")
+	asJSON := defineJSONFlag(fs)
+	parseFlags("capabilities", fs, args)
+	noArgs("capabilities", fs.Args())
 	caps, err := coord.NewClient(stateDir).Capabilities(context.Background())
 	if err != nil {
 		fatal(err)
 	}
 	if *asJSON {
-		enc := json.NewEncoder(os.Stdout)
-		enc.SetIndent("", "  ")
-		_ = enc.Encode(caps)
+		printJSON(caps)
 		return
 	}
 	fmt.Print(coord.FormatCapabilities(caps))
@@ -1351,10 +1240,11 @@ func runMachineSet(stateDir string, args []string) {
 	if len(args) >= 1 && args[0] == "setup-interactive" {
 		os.Exit(worker.RunSetupInteractive(args[1:]))
 	}
-	if len(args) == 2 && args[0] == "check" {
-		ms, err := coord.NewClient(stateDir).CheckAgain(context.Background(), args[1])
+	if len(args) >= 1 && args[0] == "check" {
+		name := oneArg("machine check", args[1:], "name the machine to check")
+		ms, err := coord.NewClient(stateDir).CheckAgain(context.Background(), name)
 		if err != nil {
-			fatal(err)
+			fatal(machineErr(name, err))
 		}
 		if ms.SleepWhyNot != "" {
 			fmt.Printf("takt: %s can't auto-sleep: %s\n", displayMachineName(ms.Machine), ms.SleepWhyNot)
@@ -1363,27 +1253,22 @@ func runMachineSet(stateDir string, args []string) {
 		fmt.Printf("takt: %s can auto-sleep\n", displayMachineName(ms.Machine))
 		return
 	}
-	const setUsage = "usage: takt machine set <machine> --auto-sleep on|off | --interactive on|off | --jobs on|off | --windows on|off | --macos on|off | --linux-vm on|off\n(on a joined machine, takt machine set --jobs on|off with no machine acts on that one)"
-	if len(args) < 2 || args[0] != "set" {
-		fatal(errors.New(setUsage))
+	if len(args) == 0 || args[0] != "set" {
+		fatal(usageErr("machine", "say what to do: set, check or setup-interactive"))
+	}
+	if len(args) < 2 {
+		fatal(usageErr("machine set", "name the machine and what to turn on or off"))
 	}
 	// No machine: this one, for --jobs on a joined machine.
 	name, rest := args[1], args[2:]
 	if strings.HasPrefix(name, "-") {
 		name, rest = "", args[1:]
 	}
-	fs := flag.NewFlagSet("machine set", flag.ExitOnError)
-	auto := fs.String("auto-sleep", "", "on or off: sleep it when idle for 30 minutes, wake it when queued work needs it")
-	jobs := fs.String("jobs", "", "on or off: run jobs here, or run nothing here (its running jobs go back to the queue)")
-	interactive := fs.String("interactive", "", "on or off: someone is using this machine, so Takt keeps 2 cores (1 on 4 or fewer) and 4 GB free and runs jobs at the lowest priority")
-	windows := fs.String("windows", "", "on or off: run Windows jobs here in VMs (x86_64: Linux with KVM, or Windows with QEMU and the Windows Hypervisor Platform; off by default). Off stops its image build and deletes its Windows image")
-	macos := fs.String("macos", "", "on or off: run macOS jobs here in VMs (a Mac; on by default)")
-	linuxVM := fs.String("linux-vm", "", "on or off: run container jobs in this machine's Linux VM (a Mac, on by default; Windows in a WSL 2 distro of Takt's own, off by default)")
-	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, setUsage)
-		fs.PrintDefaults()
-	}
-	_ = fs.Parse(rest)
+	fs := newFlags("machine set")
+	o := defineMachineSetFlags(fs)
+	parseFlags("machine set", fs, rest)
+	noArgs("machine set", fs.Args())
+	auto, jobs, interactive, windows, macos, linuxVM := o.auto, o.jobs, o.interactive, o.windows, o.macos, o.linuxVM
 	caps := []struct{ flag, key, label, v string }{
 		{"--windows", "windows_vms", "Windows VMs", *windows},
 		{"--macos", "macos_vms", "macOS VMs", *macos},
@@ -1396,30 +1281,30 @@ func runMachineSet(stateDir string, args []string) {
 	set := false
 	for flagName, v := range vals {
 		if v != "" && v != "on" && v != "off" {
-			fatal(fmt.Errorf("%s takes on or off", flagName))
+			fatal(usageErr("machine set", flagName+" takes on or off"))
 		}
 		set = set || v != ""
 	}
 	if !set {
-		fatal(errors.New(setUsage))
+		fatal(usageErr("machine set", "say what to turn on or off"))
 	}
 	if name == "" && (*auto != "" || *interactive != "" || *windows != "" || *macos != "" || *linuxVM != "") {
-		fatal(errors.New("name the machine: takt machine set <machine> ..."))
+		fatal(usageErr("machine set", "name the machine: takt machine set MACHINE ..."))
 	}
 	if *auto != "" {
 		if err := coord.NewClient(stateDir).SetAutoSleep(context.Background(), name, *auto == "on"); err != nil {
-			fatal(err)
+			fatal(machineErr(name, err))
 		}
 		fmt.Printf("takt: auto-sleep %s for %s\n", *auto, name)
 	}
 	if *interactive != "" {
 		if err := coord.NewClient(stateDir).SetInteractive(context.Background(), name, *interactive == "on"); err != nil {
-			fatal(err)
+			fatal(machineErr(name, err))
 		}
 		if *interactive == "on" {
-			fmt.Printf("takt: Interactive on for %s: someone is using this machine; Takt keeps 2 cores (1 on 4 or fewer) and 4 GB free and runs jobs at the lowest priority, the running ones too\n", name)
+			fmt.Printf("takt: %s is in Interactive mode. Takt keeps 2 cores (1 on a machine with 4 or fewer) and 4 GB free for you there, and runs its jobs at the lowest priority, including the ones already running.\n", name)
 		} else {
-			fmt.Printf("takt: Interactive off for %s: jobs there, the running ones too, run at normal priority and may use all of it\n", name)
+			fmt.Printf("takt: Interactive mode is off for %s. Its jobs, including the ones already running, run at normal priority and may use all of it.\n", name)
 		}
 	}
 	for _, c := range caps {
@@ -1427,7 +1312,7 @@ func runMachineSet(stateDir string, args []string) {
 			continue
 		}
 		if err := coord.NewClient(stateDir).SetCapability(context.Background(), name, c.key, c.v == "on"); err != nil {
-			fatal(err)
+			fatal(machineErr(name, err))
 		}
 		fmt.Printf("takt: %s %s for %s\n", c.label, c.v, name)
 		if c.key == "windows_vms" && c.v == "off" {
@@ -1444,7 +1329,7 @@ func runMachineSet(stateDir string, args []string) {
 func runStopUsing(stateDir, name string, on bool) {
 	res, err := coord.NewClient(stateDir).SetPaused(context.Background(), name, on)
 	if err != nil {
-		fatal(err)
+		fatal(machineErr(name, err))
 	}
 	m := res.Machine
 	label := displayMachineName(m)
@@ -1464,7 +1349,7 @@ func runStopUsing(stateDir, name string, on bool) {
 
 // machineStateLine is a machine's state in takt status.
 func machineStateLine(m model.Machine) string {
-	state := "online"
+	state := model.StateReady
 	if m.LidClosed {
 		state = "asleep since " + sched.SinceClock(m.AsleepSince, time.Now()) + " (lid closed)"
 	} else if !m.Online {

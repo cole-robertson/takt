@@ -26,15 +26,15 @@ func TestWriteStatusOwnJobsFirst(t *testing.T) {
 		},
 	}
 	var b strings.Builder
-	writeStatus(&b, st, model.Caller{Dir: "/work/app"}, now)
+	writeStatus(&b, st, model.Caller{Dir: "/work/app"}, now, false)
 	out := b.String()
-	if !strings.HasPrefix(out, "Your jobs (from /work/app)") {
+	if !strings.HasPrefix(out, "Your jobs (app)") {
 		t.Fatalf("the caller's jobs aren't first:\n%s", out)
 	}
 	if i, j := strings.Index(out, "mine-1"), strings.Index(out, "mine-0"); i < 0 || j < i || j > strings.Index(out, "Machines") {
 		t.Errorf("own jobs, running before ended, before the machines:\n%s", out)
 	}
-	for _, want := range []string{"theirs-1", "theirs-2", "other", "rails test", "cargo test"} {
+	for _, want := range []string{"theirs-1", "other", "rails test", "cargo test"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("lacks %q:\n%s", want, out)
 		}
@@ -44,9 +44,45 @@ func TestWriteStatusOwnJobsFirst(t *testing.T) {
 	}
 
 	b.Reset()
-	writeStatus(&b, st, model.Caller{Dir: "/work/empty"}, now)
-	if !strings.HasPrefix(b.String(), "Your jobs (from /work/empty): none") {
+	writeStatus(&b, st, model.Caller{Dir: "/work/empty"}, now, false)
+	if !strings.HasPrefix(b.String(), "Your jobs (empty): none") {
 		t.Errorf("no own jobs:\n%s", b.String())
+	}
+}
+
+// takt status is a table in GB, with a short reason for each queued job,
+// and the whole reason with -v.
+func TestWriteStatusTable(t *testing.T) {
+	now := time.Now()
+	reason := "next on build-box (waits for 16 GB and 16 cores to free up there; jobs queued behind it start there only if they leave that free)"
+	st := model.StatusSummary{
+		Machines: []model.MachineStatus{
+			{Machine: model.Machine{Name: "build-box", Coordinator: true, OS: "linux", Arch: "amd64", Online: true, Cores: 24, MemTotalMB: 63488,
+				Readiness: []model.ReadyItem{{What: "docker", Detail: "the takt account can't use Docker", Fix: "sudo usermod -aG docker takt"}}},
+				ReservedCores: 29, ReservedMemMB: 55296, RunningJobs: 3},
+			{Machine: model.Machine{Name: "mac-mini", OS: "darwin", Arch: "arm64", Online: true, Cores: 10, MemTotalMB: 16384}, ReservedCores: 2, ReservedMemMB: 6656, RunningJobs: 1},
+		},
+		Queued: []model.Job{{ID: "q1", Kind: "webapp: full test suite", Project: "webapp", Priority: model.PriorityCheck, State: model.StateQueued, WaitReason: reason}},
+	}
+	var b strings.Builder
+	writeStatus(&b, st, model.Caller{Dir: "/work/app"}, now, false)
+	out := b.String()
+	for _, want := range []string{
+		"NAME", "build-box (coordinator)  ready", "29 of 24 *", "54 of 62 GB", "6.5 of 16 GB",
+		"! docker: sudo usermod -aG docker takt", "More cores booked than the machine has",
+		"P1  webapp: full test suite  webapp  next on build-box\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "MB") || strings.Contains(out, "cores=") || strings.Contains(out, "jobs queued behind it") {
+		t.Errorf("not scannable:\n%s", out)
+	}
+	b.Reset()
+	writeStatus(&b, st, model.Caller{Dir: "/work/app"}, now, true)
+	if !strings.Contains(b.String(), reason) || !strings.Contains(b.String(), "q1") {
+		t.Errorf("-v lacks the whole reason or the ID:\n%s", b.String())
 	}
 }
 

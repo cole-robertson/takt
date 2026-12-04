@@ -41,11 +41,17 @@ func runHook(args []string) {
 		hook.SessionStart(os.Stdin, os.Stdout, os.Getenv, hook.Session{Protect: protectSession, Fleet: fleetReadiness})
 		return
 	}
-	if len(args) == 1 && args[0] == "check" {
-		runHookCheck()
+	if len(args) >= 1 && args[0] == "check" {
+		fs := newFlags("hook check")
+		asJSON := defineJSONFlag(fs)
+		parseFlags("hook check", fs, args[1:])
+		noArgs("hook check", fs.Args())
+		runHookCheck(*asJSON)
 		return
 	}
-	fmt.Fprintln(os.Stderr, "usage: takt hook pre-tool | takt hook session-start (Claude Code and Codex run these) | takt hook check")
+	// Exit 0 even here: an agent treats a hook that exits 2 as a block,
+	// and a hook must never stop the agent.
+	fmt.Fprintln(os.Stderr, "takt hook: say which: takt hook check, or takt hook pre-tool or session-start (Claude Code and Codex run these themselves). Run takt help hook for more.")
 }
 
 // protectSession is takt protect --self for the session hook: it moves
@@ -84,14 +90,27 @@ func fleetReadiness() (hook.Fleet, error) {
 }
 
 // takt hook check says, for each agent here that runs hooks, whether
-// Takt's hook is in place and whether the agent runs it (Codex runs it only
+// Takt's hooks are in place and whether the agent runs them (Codex runs it only
 // once the person trusts it); it exits 1 when one won't.
-func runHookCheck() {
+func runHookCheck(asJSON bool) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		fatal(err)
 	}
 	lines, ok := install.HookCheck(home)
+	if asJSON {
+		if lines == nil {
+			lines = []string{}
+		}
+		printJSON(struct {
+			OK     bool     `json:"ok"`
+			Agents []string `json:"agents"`
+		}{ok, lines})
+		if !ok {
+			os.Exit(exitFailed)
+		}
+		return
+	}
 	if len(lines) == 0 {
 		fmt.Println("takt: no agent here runs hooks (Claude Code and Codex do)")
 	}

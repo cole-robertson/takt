@@ -1,8 +1,6 @@
 package main
 
 import (
-	"errors"
-	"flag"
 	"fmt"
 	"os"
 
@@ -10,11 +8,12 @@ import (
 )
 
 func runProtect(args []string) {
-	fs := flag.NewFlagSet("protect", flag.ExitOnError)
-	self := fs.Bool("self", false, "Move the calling agent session into its own scope in takt-agents.slice")
-	_ = fs.Parse(args)
+	fs := newFlags("protect")
+	self := defineProtectFlags(fs)
+	parseFlags("protect", fs, args)
+	noArgs("protect", fs.Args())
 	if !*self {
-		fatal(errors.New("usage: takt protect --self"))
+		fatal(usageErr("protect", "say which session: --self"))
 	}
 	res, err := protect.ProtectSelf(os.Getppid())
 	if err != nil {
@@ -24,15 +23,14 @@ func runProtect(args []string) {
 }
 
 func runAgent(args []string) {
-	fs := flag.NewFlagSet("agent", flag.ExitOnError)
-	name := fs.String("name", "", "Agent name for the systemd scope (defaults to command name)")
-	memHigh := fs.String("mem-high", "", "Optional MemoryHigh for this session scope (e.g. 12G)")
-	memMax := fs.String("mem-max", "", "Optional MemoryMax for this session scope (e.g. 16G)")
-	_ = fs.Parse(args)
+	fs := newFlags("agent")
+	o := defineAgentFlags(fs)
+	parseFlags("agent", fs, args)
+	name, memHigh, memMax := o.name, o.memHigh, o.memMax
 
 	cmdArgs := fs.Args()
 	if len(cmdArgs) == 0 {
-		fatal(fmt.Errorf("usage: takt agent [--name NAME] [--mem-high 12G] [--mem-max 16G] -- <cmd...>"))
+		fatal(usageErr("agent", "give the agent's command after --"))
 	}
 	if err := protect.RunAgent(*name, *memHigh, *memMax, cmdArgs); err != nil {
 		fatal(err)
