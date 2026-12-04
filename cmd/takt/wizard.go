@@ -535,8 +535,19 @@ func (w *wizard) settings(coordinatorHere bool) (jobs, autoSleep bool, interacti
 	if in != laptop || w.answers.interactive != "" {
 		interactive = &in
 	}
-	w.teach = w.yesNo("Teach your coding agents to use Takt? (skill + MCP)", true, w.answers.agents)
+	w.askTeach()
 	return jobs, autoSleep, interactive
+}
+
+// askTeach asks whether to teach this machine's coding agents, only when
+// it has some: with none there is nothing to ask, and the summary says
+// once that takt skill install adds the skill later.
+func (w *wizard) askTeach() {
+	if w.answers.agents == "" && len(install.FoundAgents(personHome(w.person))) == 0 {
+		w.teach = true // it finds none, and says so
+		return
+	}
+	w.teach = w.yesNo("Teach your coding agents to use Takt? (skill + MCP)", true, w.answers.agents)
 }
 
 // teachAgents installs the skill and MCP server for this machine's coding
@@ -608,7 +619,7 @@ func (w *wizard) joinWithCode(code string) {
 		fatal(err)
 	}
 	cfg.Name = w.machineName()
-	w.teach = w.yesNo("Teach your coding agents to use Takt? (skill + MCP)", true, w.answers.agents)
+	w.askTeach()
 	w.join(cfg, "the coordinator")
 	w.proveIt(coord.NewClient(""), cfg.Name)
 	w.closing(func() {

@@ -67,7 +67,7 @@ A package installs the program only. Then `takt setup` starts a fleet on this ma
 2. **Join or start?** It looks for a fleet on your network and your tailnet. It offers to join one, to start a new fleet here, or to take a join code.
 3. **Approval.** Joining shows a short code, like `K7P-4QX`. Approve it on the coordinator's dashboard, or there with `takt approve K7P-4QX`, after checking it's the code this machine shows. Requests expire after 15 minutes.
 4. **This machine.** Its name, whether it runs the fleet's jobs, auto-sleep, and Interactive mode (on by default for laptops).
-5. **Your agents.** Whether to teach your coding agents to use Takt (yes by default). See [Use Takt with agents](/agents/).
+5. **Your agents.** Whether to teach your coding agents to use Takt (yes by default), when it finds any; with none, `takt skill install` adds the skill later. See [Use Takt with agents](/agents/).
 
 Starting a fleet makes this machine the coordinator. On a whole-machine install, an account of its own, `takt`, runs the services and the jobs; see [Run Takt safely](/safety/#the-takt-account). The dashboard is at `http://127.0.0.1:7742`.
 
