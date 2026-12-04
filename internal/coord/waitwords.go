@@ -26,11 +26,18 @@ type waitWords struct {
 // waitWordsFor says why queued job j waits. waking is the scheduler's own
 // reason when it holds j (for a machine it wakes, or keeps for it).
 func waitWordsFor(j model.Job, machines []model.MachineStatus, used map[string]sched.Usage, waking string, history map[string]model.HistoryStats, draining bool, now time.Time) waitWords {
+	plain := make([]model.Machine, len(machines))
+	for i, m := range machines {
+		plain[i] = m.Machine
+	}
+	// What it will reserve once placed, whatever keeps it waiting: its
+	// card shows this beside the reason.
+	n, clampNote := sched.ClampNeeds(plain, used, j, sched.EffectiveNeeds(j, history), now)
 	if draining {
-		return waitWords{why: "coordinator draining for restart", short: "Waits for the coordinator to restart"}
+		return waitWords{why: "coordinator draining for restart", short: "Waits for the coordinator to restart", n: n}
 	}
 	if waking != "" {
-		return waitWords{why: waking, short: heldSentence(waking)}
+		return waitWords{why: waking, short: heldSentence(waking), n: n}
 	}
 	if j.LinkWait != "" && !slices.ContainsFunc(machines, func(m model.MachineStatus) bool { return m.Name == j.LinkWait && m.Online }) {
 		short := "waits for " + j.LinkWait + " to reconnect"
@@ -38,13 +45,8 @@ func waitWordsFor(j model.Job, machines []model.MachineStatus, used map[string]s
 		if !strings.HasPrefix(why, short) {
 			why = short
 		}
-		return waitWords{why: why, short: capFirst(short)}
+		return waitWords{why: why, short: capFirst(short), n: n}
 	}
-	plain := make([]model.Machine, len(machines))
-	for i, m := range machines {
-		plain[i] = m.Machine
-	}
-	n, clampNote := sched.ClampNeeds(plain, used, j, sched.EffectiveNeeds(j, history), now)
 	w := refusalWords(j, n, machines, used, now)
 	w.n = n
 	if clampNote != "" {

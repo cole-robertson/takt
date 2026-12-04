@@ -107,4 +107,9 @@ func TestWaitWordsCarryTheSizeTheJobWillReserve(t *testing.T) {
 	if w.n.MemMB != sched.EffectiveNeeds(j, history).MemMB {
 		t.Errorf("reserves %d MB, scheduler sizes it %d MB", w.n.MemMB, sched.EffectiveNeeds(j, history).MemMB)
 	}
+	// A job the scheduler holds ("next on workstation") shows the same size.
+	held := waitWordsFor(j, ms, usage, "next on workstation (waits for 18 GB to free up there)", history, false, time.Now())
+	if held.n.MemMB != w.n.MemMB {
+		t.Errorf("held: reserves %d MB, want %d MB", held.n.MemMB, w.n.MemMB)
+	}
 }
