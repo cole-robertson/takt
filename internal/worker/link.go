@@ -505,6 +505,20 @@ func sayGoodbye(cfg link.WorkerConfig) {
 	fmt.Fprintf(os.Stderr, "takt worker: the system is shutting down; told the coordinator (%s)\n", u)
 }
 
+// JoinedTo is this machine's worker config when it joined a fleet, read
+// before takt uninstall removes it, so it can tell the coordinator after.
+func JoinedTo() (link.WorkerConfig, bool) {
+	cfg, err := loadLinkConfig()
+	return cfg, err == nil && cfg.Token != "" && cfg.Name != ""
+}
+
+// LeaveFleet asks cfg's coordinator to forget this machine, as takt remove
+// there would: takt uninstall on a worker, once its service has stopped.
+func LeaveFleet(cfg link.WorkerConfig) error {
+	_, err := postToCoordinator(cfg, "/worker/leave", nil)
+	return err
+}
+
 // postToCoordinator POSTs body (JSON, or nothing) to path at every
 // coordinator address at once, with the worker's token, and says which
 // address took it. It gives up after 3 seconds: the machine may be about

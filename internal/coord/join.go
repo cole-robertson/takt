@@ -618,6 +618,7 @@ func (c *Coordinator) ServeLink(ctx context.Context, addr string) error {
 	mux.HandleFunc("GET /bin/{file}", c.serveBinary)
 	mux.HandleFunc("GET /bin/canary/{file}", c.serveCanaryBinary)
 	mux.HandleFunc("POST /worker/bye", c.workerBye)
+	mux.HandleFunc("POST /worker/leave", c.workerLeave)   // takt uninstall on a worker: forget it now
 	mux.HandleFunc("POST /worker/lid", c.workerLid)       // its lid closed or opened (lid.go)
 	mux.HandleFunc("POST /worker/sleep", c.workerSleep)   // it is about to sleep, or woke (lid.go)
 	c.addPairRoutes(mux)                                  // the installer's wizard, before the machine has a token
@@ -766,6 +767,28 @@ func (c *Coordinator) workerBye(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintf(os.Stderr, "takt: %s is shutting down\n", name)
 	}
 	c.mu.Unlock()
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// workerLeave is takt uninstall on a joined machine: it forgets the
+// machine as takt remove does, so the fleet doesn't list it offline for
+// good. Only the machine's own token may, and never for the coordinator's
+// own machine, which leaves with the fleet.
+func (c *Coordinator) workerLeave(w http.ResponseWriter, r *http.Request) {
+	name := c.tokens.machineFor(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
+	if name == "" {
+		http.Error(w, "unknown machine", http.StatusUnauthorized)
+		return
+	}
+	if c.tokens.coordinatorMachine(name) {
+		http.Error(w, "the coordinator's own machine leaves with the fleet", http.StatusConflict)
+		return
+	}
+	if err := c.RemoveMachine(name); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	fmt.Fprintf(os.Stderr, "takt: %s uninstalled Takt and left the fleet\n", name)
 	w.WriteHeader(http.StatusNoContent)
 }
 

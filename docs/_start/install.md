@@ -138,7 +138,7 @@ Homebrew and the AUR's `takt-bin` don't run the update when they upgrade: run th
 takt uninstall
 ```
 
-It removes Takt's services, folders and programs, and the agent skills and MCP servers it added. For a whole-machine install it asks before removing the `takt` account. On Windows it prints the PowerShell line that does it.
+It removes Takt's services, folders and programs (a `takt` in your `~/.local/bin` too), your Takt settings, and the agent skills and MCP servers it added. On a worker it tells the coordinator to forget the machine. For a whole-machine install it asks before removing the `takt` account. On Windows it prints the PowerShell line that does it.
 
 `takt remove <machine>` on the coordinator forgets a machine and uninstalls its worker when it next connects.
 

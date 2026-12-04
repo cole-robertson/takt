@@ -445,6 +445,9 @@ func runUninstall(args []string) {
 		return
 	}
 	stateDir := coord.DefaultStateDir()
+	in, _ := findInstalled(stateDir)
+	cfg, joined := worker.JoinedTo() // read before it goes, to tell its coordinator after
+	joined = joined && !in.coordinator
 	removed, notes, err := install.Uninstall(exe, func() bool { return coordinatorRuns(stateDir) })
 	if err != nil {
 		fatal(err)
@@ -455,7 +458,18 @@ func runUninstall(args []string) {
 	for _, n := range notes {
 		fmt.Println("takt: " + n)
 	}
-	fmt.Println("takt: Takt is gone from this machine. If it was a worker of another machine's coordinator, takt remove <machine> there forgets it.")
+	var leaveErr error
+	if joined {
+		leaveErr = worker.LeaveFleet(cfg)
+	}
+	kept := ""
+	if real, err := filepath.EvalSymlinks(exe); err == nil {
+		kept = real
+	}
+	if line := stillOnPath(kept); line != "" {
+		fmt.Println(line)
+	}
+	fmt.Println(goneLine(cfg, joined, leaveErr))
 }
 
 // removedMachineText says what takt remove did, and what the machine's

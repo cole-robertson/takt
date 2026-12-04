@@ -340,6 +340,8 @@ func systemUninstall(args []string) {
 		line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
 		*keep = strings.HasPrefix(strings.ToLower(strings.TrimSpace(line)), "n")
 	}
+	cfg, joined := worker.JoinedTo() // read before it goes, to tell its coordinator after
+	joined = joined && !hasSystemCoordinator(sys)
 	if err := sysinstall.Uninstall(*keep, func(s string) { fmt.Println("takt: " + s) }); err != nil {
 		fatal(err)
 	}
@@ -350,10 +352,27 @@ func systemUninstall(args []string) {
 					_ = os.Remove(filepath.Dir(filepath.Join(home, rel)))
 				}
 			}
+			// Their ~/.local/bin/takt, whatever put it there (an installer
+			// run again for an update writes a program over the link), and
+			// their Takt config.
+			for _, l := range personLeftovers(home, runtime.GOOS) {
+				if err := os.RemoveAll(l); err != nil {
+					fmt.Printf("takt: couldn't remove %s: %v\n", l, err)
+				} else {
+					fmt.Println("takt: removed " + l)
+				}
+			}
 		}
 	}
+	var leaveErr error
+	if joined {
+		leaveErr = worker.LeaveFleet(cfg)
+	}
 	fmt.Println("takt: the images Takt built stay in Docker: docker image prune -a removes those no container uses")
-	fmt.Println("takt: Takt is gone from this machine. If it was a worker of another machine's coordinator, takt remove <machine> there forgets it.")
+	if line := stillOnPath(""); line != "" {
+		fmt.Println(line)
+	}
+	fmt.Println(goneLine(cfg, joined, leaveErr))
 }
 
 func isTerminal() bool {

@@ -480,7 +480,7 @@ var commands = []*command{
 		name: "uninstall", group: "Setup",
 		summary: "Remove Takt from this machine",
 		about:   "Remove Takt from this machine.",
-		details: "takt uninstall removes Takt's services, files and program, and what it added for your coding agents. If this machine was a worker of another machine's coordinator, takt remove MACHINE there forgets it.",
+		details: "takt uninstall removes Takt's services, files and program, and what it added for your coding agents. On a worker of another machine's coordinator it tells that coordinator to forget this machine, or, when it can't reach it, prints the takt remove line to run there.",
 		usage:   []string{"takt uninstall [--keep-account | --remove-account]"},
 		flags:   func(fs *flag.FlagSet) { defineUninstallFlags(fs) },
 		options: []optionGroup{{"The takt account", []string{"keep-account", "remove-account"}}},
