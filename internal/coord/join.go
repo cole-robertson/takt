@@ -508,25 +508,40 @@ func (c *Coordinator) joinLine(opts JoinOptions) (lines JoinLines, token string,
 			return lines, "", err
 		}
 	}
-	lines.Sh = fmt.Sprintf("curl -fsSk --pinnedpubkey '%s' %s/install | sh -s -- --token %s", c.linkPin, base, tok)
+	lines.Sh = shJoinLine(c.linkPin, base, tok)
 	if prefix, hash, ok := keyPinParts(c.linkCert.Leaf); ok {
 		lines.PowerShell = powerShellJoinLine(base, prefix, hash, tok)
 	}
 	return lines, tok, nil
 }
 
+// shJoinLine is the Linux and macOS join line. It runs the installer with
+// sh -c rather than through a pipe, which would hide a failed download and
+// exit 0: a download that fails runs a script that says so and exits 1.
+// The installer runs nothing until its last line, so one cut short fails
+// too. It has no single quotes but the pin's, so it runs as
+// ssh <host> '<line>' as well.
+func shJoinLine(pin, base, token string) string {
+	failed := "echo takt: could not download the installer from " + base + ", so nothing was installed. If this machine reaches the coordinator at another address, print the line again there with takt join-command --host ADDRESS >&2; exit 1"
+	return fmt.Sprintf(`sh -c "$(curl -fsSk --pinnedpubkey '%s' %s/install || echo "%s")" takt-install --token %s`, pin, base, failed, token)
+}
+
 // powerShellJoinLine is the Windows join line: it fetches /install.ps1
 // trusting only the coordinator's key (Windows PowerShell 5.1 has no
 // curl --pinnedpubkey, so the line checks the key itself) and runs
-// Join-Takt. It has no double quotes, so it also runs as
-// powershell -Command "<line>" from cmd or over SSH.
+// Join-Takt only when that worked: a failed download stops the line with
+// one error, instead of going on to say Join-Takt isn't recognized. It has
+// no double quotes, so it also runs as powershell -Command "<line>" from
+// cmd or over SSH, where that error is an exit code of 1.
 func powerShellJoinLine(base, keyPrefix, keyHash, token string) string {
 	return "[Net.ServicePointManager]::SecurityProtocol=[Net.ServicePointManager]::SecurityProtocol -bor 3072;" +
 		"$k=[Convert]::FromBase64String('" + keyPrefix + "');" +
 		"[Net.ServicePointManager]::ServerCertificateValidationCallback={param($s,$c)" +
 		"$x=New-Object Security.Cryptography.X509Certificates.X509Certificate2 $c;" +
 		"[Convert]::ToBase64String([Security.Cryptography.SHA256]::Create().ComputeHash([byte[]]($k+$x.PublicKey.EncodedKeyValue.RawData))) -eq '" + keyHash + "'};" +
-		"iex (New-Object Net.WebClient).DownloadString('" + base + "/install.ps1');" +
+		"try{iex (New-Object Net.WebClient).DownloadString('" + base + "/install.ps1')}" +
+		"catch{[Net.ServicePointManager]::ServerCertificateValidationCallback=$null;" +
+		"throw ('takt: could not load the installer from " + base + ", so nothing was installed (' + $_.Exception.GetBaseException().Message + '). If this machine reaches the coordinator at another address, print the line again there with takt join-command --windows --host ADDRESS')};" +
 		"Join-Takt -Token " + token
 }
 

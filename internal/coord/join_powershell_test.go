@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"net/http/httptest"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -12,6 +13,24 @@ import (
 	"takt.now/takt/internal/link"
 	"takt.now/takt/internal/model"
 )
+
+// A Windows join line whose download fails stops with one error of Takt's
+// and exit code 1: it went on to "Join-Takt is not recognized" and exited
+// 0. Runs where PowerShell is.
+func TestPowerShellJoinLineFailsLoudly(t *testing.T) {
+	line := powerShellJoinLine("https://127.0.0.1:1", "AAAA", "x", "probe")
+	t.Logf("line: %s", line)
+	ps, err := exec.LookPath("powershell")
+	if err != nil {
+		if ps, err = exec.LookPath("pwsh"); err != nil {
+			t.Skip("no PowerShell")
+		}
+	}
+	out, err := exec.Command(ps, "-NoProfile", "-Command", line).CombinedOutput()
+	if ee, ok := err.(*exec.ExitError); !ok || ee.ExitCode() != 1 || !strings.Contains(string(out), "takt: could not load the installer from https://127.0.0.1:1") || strings.Contains(string(out), "not recognized") {
+		t.Fatalf("%v\n%s", err, out)
+	}
+}
 
 // The Windows join line checks the coordinator's key itself (PowerShell
 // 5.1 has no --pinnedpubkey): the key prefix it gets plus the key .NET

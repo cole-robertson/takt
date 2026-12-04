@@ -18,10 +18,16 @@
 #   curl -fsSL https://takt.now/install | sh -s -- --dry-run            # say what it would set up; change nothing
 #   --no-agents: don't install Takt's skill and MCP server for this machine's coding agents
 #   TAKT_VERSION, TAKT_RELEASE_URL, TAKT_FROM_DIR choose what to install.
+#
+# Everything runs from main, called on the last line: a download cut short
+# defines nothing it runs, and any step that fails stops the installer with
+# a non-zero exit.
 set -eu
 
 # sq quotes a value for the shell, for the wizard's command line.
 sq() { printf "'%s'" "$(printf %s "$1" | sed "s/'/'\\\\''/g")"; }
+
+main() {
 WIZARD_ARGS=""
 NO_WIZARD=${TAKT_NO_WIZARD:-}
 DRY_RUN=""
@@ -125,7 +131,10 @@ if [ -n "${TAKT_FROM_DIR:-}" ]; then
 else
   BASE_URL="${TAKT_RELEASE_URL:-https://github.com/crmne/takt/releases/download/v${VERSION}}"
   echo "Downloading ${BASE_URL}/${ARCHIVE}..."
-  curl -fsSL "${BASE_URL}/${ARCHIVE}" -o "${TMPDIR}/${ARCHIVE}"
+  if ! curl -fsSL "${BASE_URL}/${ARCHIVE}" -o "${TMPDIR}/${ARCHIVE}"; then
+    echo "takt install: couldn't download ${BASE_URL}/${ARCHIVE}; nothing was installed. Try again in a moment." >&2
+    exit 1
+  fi
   # The release's checksums.txt vouches for the download: without it, or
   # without a matching line in it, nothing is installed.
   if ! curl -fsSL "${BASE_URL}/checksums.txt" -o "${TMPDIR}/checksums.txt"; then
@@ -214,18 +223,28 @@ if [ "$OS" = windows ]; then
   # takt.exe registers no Scheduled Task itself: it writes the PowerShell
   # that does, and a new fleet takes a second step once its coordinator runs.
   SCRIPT="$TMPDIR/tasks.ps1"
-  set +e
-  run_wizard --script "$(cygpath -w "$SCRIPT")"
-  rc=$?
-  set -e
-  [ -s "$SCRIPT" ] && powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$SCRIPT")"
+  # run_tasks runs what the wizard wrote; when it fails, Takt isn't set
+  # up, and the installer says so and stops.
+  run_tasks() {
+    [ -s "$SCRIPT" ] || return 0
+    if ! powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$SCRIPT")"; then
+      echo "takt install: setting up Takt's services didn't finish (what went wrong is above); run takt install-wizard to try again" >&2
+      exit 1
+    fi
+  }
+  rc=0
+  run_wizard --script "$(cygpath -w "$SCRIPT")" || rc=$?
+  run_tasks
   if [ "$rc" = 10 ]; then
     rm -f "$SCRIPT"
     run_wizard --continue --script "$(cygpath -w "$SCRIPT")"
-    [ -s "$SCRIPT" ] && powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$SCRIPT")"
+    run_tasks
   elif [ "$rc" != 0 ]; then
     exit "$rc"
   fi
   exit 0
 fi
 run_wizard
+}
+
+main "$@"

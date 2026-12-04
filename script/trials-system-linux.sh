@@ -199,7 +199,7 @@ expect job-after-reboot-output after-reboot-ok
 # 5. The join line, as another machine would run it: sudo once, the whole
 # machine. Here it joins this machine again under a new name.
 vm join-command "$P takt join-command"
-line=$(printf '%s\n' "$OUT" | grep -m1 '^ *curl ' | sed 's/^ *//')
+line=$(printf '%s\n' "$OUT" | grep -m1 '^ *sh -c ' | sed 's/^ *//')
 if [ -n "$line" ]; then
   vm join-line "$P $line --name second"
   if waitfor 90 q "$P takt machines | grep second | grep -vq offline"; then rec second-online ok 0 ""; else rec second-online FAIL 0 "second isn't online"; fi
@@ -208,7 +208,7 @@ if [ -n "$line" ]; then
   vm worker-stays-stopped 'systemctl show -p ActiveState -p ExecMainStatus takt-worker.service'
   expect worker-exit-removed "ExecMainStatus=78"
 else
-  rec join-line FAIL 0 "takt join-command printed no curl line"
+  rec join-line FAIL 0 "takt join-command printed no sh line"
 fi
 
 # 6. Uninstall: nothing is left.
@@ -274,7 +274,7 @@ TAKT_STATE_DIR=$FLEET TAKT_LINK_HOSTS=10.0.2.2 "$TAKT_BIN" serve --web '' >"$W/f
 FLEET_PID=$!
 fleet() { TAKT_STATE_DIR=$FLEET "$TAKT_BIN" "$@"; }
 waitfor 30 fleet status
-line=$(fleet join-command --host 10.0.2.2 2>/dev/null | grep -m1 '^ *curl ' | sed 's/^ *//')
+line=$(fleet join-command --host 10.0.2.2 2>/dev/null | grep -m1 '^ *sh -c ' | sed 's/^ *//')
 if [ -n "$line" ]; then
   vm joined-per-user "$P $line --user --name joined"
   if waitfor 90 sh -c "TAKT_STATE_DIR=$FLEET $TAKT_BIN status | grep -E '^  joined ' | grep -vq offline"; then rec joined-online ok 0 ""; else rec joined-online FAIL 0 "joined isn't online in the other fleet"; fi

@@ -135,6 +135,58 @@ func TestInstallScriptChecksums(t *testing.T) {
 	}
 }
 
+// A release that can't be downloaded stops install.sh with a non-zero exit
+// and a line of Takt's, with nothing installed.
+func TestInstallScriptFailedDownload(t *testing.T) {
+	scriptArch(t)
+	dir := t.TempDir()
+	installDir := filepath.Join(dir, "bin")
+	out, ok := installScript(t, []string{"TAKT_VERSION=9.9.9", "TAKT_RELEASE_URL=file://" + filepath.Join(dir, "nothing-here"), "TAKT_INSTALL_DIR=" + installDir, "HOME=" + dir}, "--no-wizard")
+	if ok || !strings.Contains(out, "takt install: couldn't download") || !strings.Contains(out, "nothing was installed") {
+		t.Errorf("ok=%v\n%s", ok, out)
+	}
+	if _, err := os.Stat(filepath.Join(installDir, "takt")); err == nil {
+		t.Error("installed without a download")
+	}
+}
+
+// curl -fsSL https://takt.now/install | sh can't see curl fail: install.sh
+// runs nothing until its last line, so a download cut short anywhere
+// before it runs no command.
+func TestInstallScriptCutShortRunsNothing(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("install.sh runs in a POSIX shell")
+	}
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("no sh")
+	}
+	data, err := os.ReadFile(filepath.Join("..", "..", "install.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := string(data)
+	end := strings.LastIndex(script, "\nmain \"$@\"\n")
+	if end < 0 || !strings.HasSuffix(script, "\nmain \"$@\"\n") {
+		t.Fatal("install.sh doesn't end by calling main")
+	}
+	fake := t.TempDir()
+	log := filepath.Join(t.TempDir(), "log")
+	for _, name := range []string{"uname", "curl", "mkdir", "mktemp", "rm", "chmod", "cp", "mv", "tar", "sed", "awk", "sha256sum", "shasum", "cygpath", "powershell.exe"} {
+		if err := os.WriteFile(filepath.Join(fake, name), []byte("#!"+sh+"\necho "+name+" >>"+log+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for cut := 0; cut <= end; cut += 23 {
+		cmd := exec.Command(sh, "-c", script[:cut], "install", "--no-wizard")
+		cmd.Env = []string{"PATH=" + fake, "HOME=" + t.TempDir()}
+		stdout, _ := cmd.Output()
+		if ran, _ := os.ReadFile(log); len(ran) > 0 || len(stdout) > 0 {
+			t.Fatalf("cut at %d of %d, it ran %q and printed %q; the end:\n%s", cut, len(script), ran, stdout, script[max(0, cut-120):cut])
+		}
+	}
+}
+
 // install.ps1 checks the same, where PowerShell is there to run it.
 func TestInstallPS1Checksums(t *testing.T) {
 	pwsh, err := exec.LookPath("pwsh")

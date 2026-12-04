@@ -35,7 +35,8 @@ try {
   } else {
     $BaseUrl = if ($env:TAKT_RELEASE_URL) { $env:TAKT_RELEASE_URL } else { "https://github.com/crmne/takt/releases/download/v${Version}" }
     Write-Host "Downloading ${BaseUrl}/${Archive}..."
-    Invoke-WebRequest -Uri "${BaseUrl}/${Archive}" -OutFile $ZipPath
+    try { Invoke-WebRequest -Uri "${BaseUrl}/${Archive}" -OutFile $ZipPath }
+    catch { throw "takt install: couldn't download ${BaseUrl}/${Archive} ($($_.Exception.GetBaseException().Message)); nothing was installed. Try again in a moment." }
     # The release's checksums.txt vouches for the download: without it, or
     # without a matching line in it, nothing is installed.
     try { Invoke-WebRequest -Uri "${BaseUrl}/checksums.txt" -OutFile $SumsPath }
@@ -114,12 +115,21 @@ if ($env:TAKT_NO_WIZARD -eq "1" -or (-not $answered -and [Console]::IsInputRedir
 $Exe = Join-Path $InstallDir "takt.exe"
 $Tasks = Join-Path ([System.IO.Path]::GetTempPath()) ("takt-tasks-" + [System.Guid]::NewGuid().ToString("N") + ".ps1")
 $FromArgs = if ($script:From) { @('--from', $script:From) } else { @() }
+# What the wizard wrote runs here; when it fails, Takt isn't set up, and
+# the installer stops with an error (an exit code of 1 for a script).
+$RunTasks = {
+  if (-not (Test-Path $Tasks)) { return }
+  & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $Tasks
+  $code = $LASTEXITCODE
+  Remove-Item $Tasks -Force -ErrorAction SilentlyContinue
+  if ($code -ne 0) { throw "takt install: setting up Takt's services didn't finish (exit $code; what went wrong is above); run takt install-wizard to try again" }
+}
 & $Exe install-wizard --script $Tasks @FromArgs
 $rc = $LASTEXITCODE
-if (Test-Path $Tasks) { & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $Tasks; Remove-Item $Tasks -Force }
+& $RunTasks
 if ($rc -eq 10) {
   & $Exe install-wizard --continue --script $Tasks
   $rc = $LASTEXITCODE
-  if (Test-Path $Tasks) { & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $Tasks; Remove-Item $Tasks -Force }
+  & $RunTasks
 }
-if ($rc -ne 0) { Write-Host "takt: the wizard stopped (exit $rc); run takt install-wizard to try again" }
+if ($rc -ne 0) { throw "takt install: the wizard stopped (exit $rc); run takt install-wizard to try again" }
