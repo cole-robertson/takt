@@ -162,7 +162,7 @@ func refuseStatic(m model.Machine, j model.Job, n model.Needs, now time.Time) Re
 	if !fitsDocker(m, j, n) {
 		switch {
 		case m.Docker == nil && NativeWindows(m):
-			return Refusal{State: "a Windows machine runs container jobs only in its Linux VM (WSL 2), which is off or not ready"}
+			return Refusal{State: windowsLinuxVMState(m)}
 		case m.Docker == nil:
 			return Refusal{State: NoDockerState(m)}
 		case j.Container.GPU && !m.HasFeature("cuda"):

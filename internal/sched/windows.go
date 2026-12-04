@@ -186,6 +186,29 @@ func wslGPUJob(j model.Job, n model.Needs) bool {
 	return j.Container != nil && (j.Container.GPU || slices.ContainsFunc(n.Features, model.IsGPUCapability))
 }
 
+// windowsLinuxVMState is why Windows machine m, with no Linux VM running,
+// waits to take a container job, with what to do: what it lacks for WSL 2
+// and the command that fixes it (takt doctor's), that its Linux VM is off,
+// or that it is getting ready.
+func windowsLinuxVMState(m model.Machine) string {
+	const base = "a Windows machine runs container jobs only in its Linux VM (WSL 2)"
+	turnOn := "takt machine set " + m.Name + " --linux-vm on"
+	if why := m.CapabilityWhyNot("linux_vm"); why != "" {
+		s := base + ", which can't run yet: " + why
+		if fix := m.CapabilityFix("linux_vm"); fix != "" {
+			s += "; " + fix
+			if !m.LinuxVMOn() {
+				s += ", then " + turnOn
+			}
+		}
+		return s
+	}
+	if !m.LinuxVMOn() {
+		return base + ", which is off (" + turnOn + ")"
+	}
+	return base + ", which is getting ready"
+}
+
 // nativeWindowsRefusal is why a Windows machine can't take j, or "". It
 // runs Windows jobs (a job without --feature windows expects a Unix shell
 // and tools), and container jobs in its Linux VM (WSL 2) when that is on,

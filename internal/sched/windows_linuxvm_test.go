@@ -75,7 +75,30 @@ func TestAWindowsMachineWithoutItsLinuxVMTakesNoContainerJobs(t *testing.T) {
 	if MachineFitsStatic(win, job, job.Needs, now) || RunsKind(win, job, job.Needs) {
 		t.Fatal("a container job placed on a Windows machine without its Linux VM")
 	}
-	if why := explainRefusal(win, Usage{}, job, job.Needs, now); !strings.Contains(why, "only in its Linux VM (WSL 2), which is off or not ready") {
+	if why := explainRefusal(win, Usage{}, job, job.Needs, now); !strings.Contains(why, "only in its Linux VM (WSL 2), which can't run yet: its worker is too old") {
+		t.Fatalf("%q", why)
+	}
+	// Its worker says what it lacks: the wait says what to do, as takt
+	// doctor does (seen: a first container job waited 7 minutes on "off
+	// or not ready", with no next step).
+	noWSL := nativeWindows("takt-win")
+	on := true
+	noWSL.LinuxVM = &on
+	noWSL.LinuxVMHost = &model.HostCheck{Missing: "WSL isn't installed", Fix: "wsl --install --no-distribution (in PowerShell or cmd as administrator, once; it also turns the Virtual Machine Platform on), then restart Windows"}
+	if why := explainRefusal(noWSL, Usage{}, job, job.Needs, now); !strings.Contains(why, "which can't run yet: WSL isn't installed; wsl --install --no-distribution (in PowerShell or cmd as administrator") || strings.Contains(why, "--linux-vm on") {
+		t.Fatalf("%q", why)
+	}
+	off := false
+	noWSL.LinuxVM = &off
+	if why := explainRefusal(noWSL, Usage{}, job, job.Needs, now); !strings.HasSuffix(why, "then restart Windows, then takt machine set takt-win --linux-vm on") {
+		t.Fatalf("%q", why)
+	}
+	noWSL.LinuxVMHost = &model.HostCheck{}
+	if why := explainRefusal(noWSL, Usage{}, job, job.Needs, now); !strings.Contains(why, "which is off (takt machine set takt-win --linux-vm on)") {
+		t.Fatalf("%q", why)
+	}
+	noWSL.LinuxVM = &on
+	if why := explainRefusal(noWSL, Usage{}, job, job.Needs, now); !strings.Contains(why, "which is getting ready") {
 		t.Fatalf("%q", why)
 	}
 	noGit := windowsWithWSL("laptop-windows")
