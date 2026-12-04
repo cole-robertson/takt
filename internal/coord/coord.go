@@ -767,6 +767,18 @@ func (c *Coordinator) Submit(j model.Job) (model.Job, error) {
 	return j, nil
 }
 
+// Why a job its takt run waited for was cancelled, as takt status and the
+// dashboard show it on every OS: it said "orphan: submitter pid 8688
+// exited" after Ctrl+C.
+const (
+	// ReasonInterrupted: someone pressed Ctrl+C in its takt run, which
+	// said so before it ended.
+	ReasonInterrupted = "you stopped it (Ctrl+C)"
+	// ReasonRunEnded: its takt run ended (closed, killed) before the job
+	// did, and nobody else waits for it.
+	ReasonRunEnded = "its takt run ended"
+)
+
 func (c *Coordinator) scheduleTick() {
 	c.mu.Lock()
 	if c.draining {
@@ -791,7 +803,7 @@ func (c *Coordinator) scheduleTick() {
 			continue
 		}
 		if !r.Detached && r.SubmitterPID > 0 && !processAlive(r.SubmitterPID) && time.Since(r.StartedAt) > 5*time.Second {
-			c.cancelLocked(r.ID, fmt.Sprintf("orphan: submitter pid %d exited", r.SubmitterPID), "cancelled")
+			c.cancelLocked(r.ID, ReasonRunEnded, "cancelled")
 			continue
 		}
 		activeRunning = append(activeRunning, r)
@@ -810,7 +822,7 @@ func (c *Coordinator) scheduleTick() {
 		if !j.Detached {
 			if j.SubmitterPID > 0 && !processAlive(j.SubmitterPID) {
 				j.State = model.StateCancelled
-				j.Reason = fmt.Sprintf("orphan: submitter pid %d exited", j.SubmitterPID)
+				j.Reason = ReasonRunEnded
 				j.WasteCause = "cancelled"
 				j.EndedAt = time.Now()
 				_ = c.store.SaveJob(j)
@@ -2103,7 +2115,7 @@ func (c *Coordinator) addRoutes(mux *http.ServeMux, remote bool) {
 					// one has waited on it for a while.
 					return
 				}
-				_ = c.Cancel(id, "submitter disconnected while queued")
+				_ = c.Cancel(id, ReasonRunEnded)
 			}
 			return
 		}
@@ -2130,7 +2142,11 @@ func (c *Coordinator) addRoutes(mux *http.ServeMux, remote bool) {
 		_, _ = io.Copy(w, f)
 	}))
 	mux.HandleFunc("POST /jobs/{id}/cancel", withVersion(func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, map[string]string{"status": "cancelled"}, c.Cancel(r.PathValue("id"), "cancelled by user"))
+		reason := "cancelled by user"
+		if r.URL.Query().Get("why") == "interrupted" {
+			reason = ReasonInterrupted
+		}
+		writeJSON(w, map[string]string{"status": "cancelled"}, c.Cancel(r.PathValue("id"), reason))
 	}))
 	mux.HandleFunc("POST /groups/{id}/cancel", withVersion(func(w http.ResponseWriter, r *http.Request) {
 		jobs, _ := c.store.ListGroupJobs(r.PathValue("id"))

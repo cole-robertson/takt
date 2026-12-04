@@ -394,6 +394,22 @@ func TestOrphanQueuedJobDroppedAndWaitReasonShown(t *testing.T) {
 	if err != nil || after.State != model.StateCancelled {
 		t.Fatalf("expected orphan queued job to be cancelled on waiter disconnect, got state=%s err=%v", after.State, err)
 	}
+	if after.Reason != ReasonRunEnded {
+		t.Errorf("reason %q", after.Reason)
+	}
+
+	// Ctrl+C in its takt run says so: it read "orphan: submitter pid 8688
+	// exited" in takt status.
+	k, err := client.Submit(ctx, model.Job{Command: "echo never-fits", Kind: "ctrl-c", Detached: true, Needs: model.Needs{Cores: 1, MemMB: 128, Features: []string{"nonexistent-os"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.CancelInterrupted(ctx, k.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := client.Wait(ctx, k.ID); err != nil || got.State != model.StateCancelled || got.Reason != "you stopped it (Ctrl+C)" {
+		t.Fatalf("ctrl-c: %s %q %v", got.State, got.Reason, err)
+	}
 }
 
 func TestArtifactCollectionCopiesFilesBack(t *testing.T) {

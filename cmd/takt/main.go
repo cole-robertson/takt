@@ -898,7 +898,9 @@ func runSubmit(stateDir, sub string, args []string, block bool) {
 		return
 	}
 	stopSaying := sayWhyItWaits(stateDir, j.ID)
+	stopCtrlC := cancelOnCtrlC(stateDir, j.ID)
 	done, err := coord.NewClient(stateDir).Wait(context.Background(), j.ID)
+	stopCtrlC()
 	stopSaying()
 	if err != nil {
 		fatal(err)
@@ -987,6 +989,35 @@ func sayWhyItWaits(stateDir, id string) (stop func()) {
 		}
 	}()
 	return cancel
+}
+
+// cancelOnCtrlC stops job id, until stop is called, when someone presses
+// Ctrl+C in the takt run that waits for it, telling the coordinator so:
+// takt status then says "you stopped it (Ctrl+C)", not that the run
+// ended. takt run exits 130. Without it the job ended all the same, once
+// the coordinator saw the process gone.
+func cancelOnCtrlC(stateDir, id string) (stop func()) {
+	ch := make(chan os.Signal, 1)
+	signal.Notify(ch, os.Interrupt)
+	done := make(chan struct{})
+	go func() {
+		select {
+		case <-done:
+			return
+		case <-ch:
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		err := coord.NewClient(stateDir).CancelInterrupted(ctx, id)
+		cancel()
+		if err == nil {
+			fmt.Fprintf(os.Stderr, "\ntakt: stopped %s (Ctrl+C)\n", id)
+		}
+		os.Exit(exitInterrupted)
+	}()
+	return func() {
+		signal.Stop(ch)
+		close(done)
+	}
 }
 
 // ranSeconds is how long j ran, 0 when it never started (it failed before

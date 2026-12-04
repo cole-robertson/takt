@@ -2,6 +2,7 @@ package coord
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"testing"
 	"time"
@@ -114,6 +115,10 @@ func TestStatusAnswersDuringOrphanStartupSweep(t *testing.T) {
 			}
 			j1, _, _ := c.store.GetJob("orphan-1")
 			if j1.State == model.StateCancelled {
+				if j1.Reason != "its takt run ended" {
+					done <- fmt.Errorf("reason %q", j1.Reason)
+					return
+				}
 				done <- nil
 				return
 			}

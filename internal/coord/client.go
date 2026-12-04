@@ -475,6 +475,12 @@ func (c *Client) Cancel(ctx context.Context, jobID string) error {
 	return c.doJSON(ctx, "POST", "/jobs/"+jobID+"/cancel", nil, nil)
 }
 
+// CancelInterrupted cancels a job its takt run waited for, because someone
+// pressed Ctrl+C there, so the job says so (ReasonInterrupted).
+func (c *Client) CancelInterrupted(ctx context.Context, jobID string) error {
+	return c.doJSON(ctx, "POST", "/jobs/"+jobID+"/cancel?why=interrupted", nil, nil)
+}
+
 func (c *Client) CancelGroup(ctx context.Context, groupID string) error {
 	return c.doJSON(ctx, "POST", "/groups/"+groupID+"/cancel", nil, nil)
 }
