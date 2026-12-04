@@ -131,8 +131,15 @@ if [ -n "${TAKT_FROM_DIR:-}" ]; then
 else
   BASE_URL="${TAKT_RELEASE_URL:-https://github.com/crmne/takt/releases/download/v${VERSION}}"
   echo "Downloading ${BASE_URL}/${ARCHIVE}..."
-  if ! curl -fsSL "${BASE_URL}/${ARCHIVE}" -o "${TMPDIR}/${ARCHIVE}"; then
-    echo "takt install: couldn't download ${BASE_URL}/${ARCHIVE}; nothing was installed. Try again in a moment." >&2
+  if ! CODE=$(curl -fsSL -w '%{http_code}' "${BASE_URL}/${ARCHIVE}" -o "${TMPDIR}/${ARCHIVE}"); then
+    # A missing release won't appear in a moment: say it isn't published.
+    if [ "$CODE" = 404 ] && [ -n "${TAKT_VERSION:-}" ]; then
+      echo "takt install: takt ${VERSION} isn't published for ${OS}/${ARCH} (${BASE_URL}/${ARCHIVE} isn't there); nothing was installed. Leave out TAKT_VERSION to install the current version." >&2
+    elif [ "$CODE" = 404 ]; then
+      echo "takt install: takt ${VERSION} isn't published for ${OS}/${ARCH} (${BASE_URL}/${ARCHIVE} isn't there); nothing was installed. Report it at https://github.com/crmne/takt/issues." >&2
+    else
+      echo "takt install: couldn't download ${BASE_URL}/${ARCHIVE}; nothing was installed. Try again in a moment." >&2
+    fi
     exit 1
   fi
   # The release's checksums.txt vouches for the download: without it, or

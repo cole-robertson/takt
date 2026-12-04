@@ -6,6 +6,8 @@ import (
 	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -193,6 +195,20 @@ func TestInstallScriptFailedDownload(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(installDir, "takt")); err == nil {
 		t.Error("installed without a download")
+	}
+}
+
+// A version with no release (404) isn't fixed by trying again in a moment:
+// install.sh says it isn't published, and how to get one that is.
+func TestInstallScriptUnpublishedVersion(t *testing.T) {
+	scriptArch(t)
+	srv := httptest.NewServer(http.NotFoundHandler())
+	defer srv.Close()
+	dir := t.TempDir()
+	installDir := filepath.Join(dir, "bin")
+	out, ok := installScript(t, []string{"TAKT_VERSION=9.9.9", "TAKT_RELEASE_URL=" + srv.URL, "TAKT_INSTALL_DIR=" + installDir, "HOME=" + dir}, "--no-wizard")
+	if ok || !strings.Contains(out, "takt install: takt 9.9.9 isn't published for ") || !strings.Contains(out, "Leave out TAKT_VERSION") || strings.Contains(out, "Try again") {
+		t.Errorf("ok=%v\n%s", ok, out)
 	}
 }
 
