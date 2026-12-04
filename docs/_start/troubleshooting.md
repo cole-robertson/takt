@@ -31,7 +31,7 @@ Codex runs a hook only once you trust it. Open `/hooks` in Codex and trust `takt
 
 ## A machine won't wake
 
-Wake-on-LAN must be on in its firmware and its network settings, and the dashboard says when it isn't. Packets don't cross routers, so an awake machine of the fleet must be on the same network. Cloud VMs can't be woken. See [Sleep and wake machines](/sleep-and-wake/).
+Wake-on-LAN must be on in its firmware and its network settings. A whole-machine install turns on the network settings itself; the firmware's are yours, and the dashed Auto-sleep button on the dashboard says what is still off. Packets don't cross routers, so an awake machine of the fleet must be on the same network. Cloud VMs can't be woken. See [Sleep and wake machines](/sleep-and-wake/).
 
 ## A machine can't reach the coordinator
 
