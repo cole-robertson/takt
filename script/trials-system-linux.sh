@@ -146,11 +146,12 @@ vm status "$P takt status"
 # 3. Jobs: --here as the person, in their checkout; a container job as takt.
 vm here-job "$P cd ~/proj && takt run --here --name 'here as the person' -- sh -c 'echo here-user=\$(id -un) here-home=\$HOME'"
 expect here-job-as-person "here-user=ann"
-# One process of a --here job killed at its cap while the job goes on: the
-# worker finds the job's cgroup in the takt account's user manager.
-vm here-partial-oom "$P cd ~/proj && takt run --here --mem 128M --name 'partial oom' -- sh -c 'head -c 600M /dev/zero | tail -n 1 >/dev/null; echo partial-oom-survived'"
-expect here-oom-seen "killed at its memory cap"
-expect here-oom-job-went-on "partial-oom-survived"
+# A --here job over its cap is stopped whole and retried with more memory,
+# where it passes: the worker finds the job's cgroup in the takt account's
+# user manager. (tail -n 1 keeps all 300M of zeros, which have no newline.)
+vm here-oom-cap "$P cd ~/proj && takt run --here --mem 128M --name 'over its cap' -- sh -c 'head -c 300M /dev/zero | tail -n 1 >/dev/null && echo oom-cap-retry-passed'"
+expect here-oom-seen "stopped at its 128M memory cap; retrying with"
+expect here-oom-retry-passed "oom-cap-retry-passed"
 # The dev server that ran during the move runs again, as ann, once.
 if waitfor 90 q 'curl -fsS -o /dev/null http://127.0.0.1:8999/'; then rec dev-server-runs-again ok 0 ""; else rec dev-server-runs-again FAIL 0 "nothing serves 8999 after the move"; fi
 vm dev-server-state "$P takt status --json | python3 -c 'import json,sys; f=lambda o: [x for v in (o.values() if isinstance(o,dict) else o if isinstance(o,list) else []) for x in f(v)] + ([o] if isinstance(o,dict) and o.get(\"id\")==sys.argv[1] else []); print(\"state=\"+f(json.load(sys.stdin))[0][\"state\"])' $DEV; ps -o user= -C python3 | sort | uniq -c"
