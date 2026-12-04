@@ -44,6 +44,13 @@ if [ "${1:-}" = --build ]; then
   script/release-build "$version" "$out/rel" >/dev/null
   script/release-archive "$out"/rel/*/
   (cd "$out/rel" && sha256sum ./*.tar.gz ./*.zip | sed 's| \./| |' >checksums.txt)
+  # A later build for the Linux system trial to update to: the installer
+  # run again over an install updates it in place.
+  mkdir -p "$out/update/x"
+  CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags "-s -w -X takt.now/takt/internal/model.BuildVersion=${version}-update" -o "$out/update/x/takt" ./cmd/takt
+  tar czf "$out/update/takt_${version}-update_linux_amd64.tar.gz" -C "$out/update/x" takt
+  rm -rf "$out/update/x"
+  (cd "$out/update" && sha256sum ./*.tar.gz | sed 's| \./| |' >checksums.txt)
   src=$(mktemp -d)
   cat >"$src/main.go" <<'GO'
 // serve serves a directory over HTTP: the release a trial installs from.
@@ -101,6 +108,7 @@ make_repo() {
     linux-system)
       cp "$dist/rel/takt_${version}_linux_amd64.tar.gz" "$dir/dist/"
       cp script/trials-system-linux.sh "$dir/"
+      cp -R "$dist/update" "$dir/dist/update"
       ;;
     linux-*)
       cp "$dist/rel/takt_${version}_linux_amd64.tar.gz" "$dist/rel/takt_${version}_linux_arm64.tar.gz" "$dir/dist/"

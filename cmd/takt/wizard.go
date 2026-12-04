@@ -90,6 +90,7 @@ func runWizard(args []string) {
 	whole := fs.Bool("whole-machine", os.Getenv("TAKT_WHOLE_MACHINE") == "1", "On a Mac: install for the whole machine, from boot, for Linux container jobs only (a Mac installs for you by default: macOS VMs run only from a login)")
 	dryRun := fs.Bool("dry-run", false, "Say what the installer would set up here, and change nothing")
 	elevated := fs.Bool("system", false, "") // the wizard again, under sudo, for the whole machine
+	from := fs.String("from", "", "")        // the version the installer replaced, when it replaced one
 	_ = fs.Parse(args)
 	w := &wizard{in: bufio.NewReader(os.Stdin), out: os.Stdout, yes: *yes, name: *name, script: *script, fleet: *fleet}
 	w.answers.jobs, w.answers.autoSleep, w.answers.interactive = *jobs, *autoSleep, *interactive
@@ -109,6 +110,13 @@ func runWizard(args []string) {
 	}
 	if *script != "" {
 		_ = os.Remove(*script)
+	}
+	// Run again where Takt runs already, the installer updates it.
+	if !*cont && !*elevated && role == roleUnknown {
+		if in, ok := findInstalled(coord.DefaultStateDir()); ok {
+			w.update(in, *from)
+			return
+		}
 	}
 	if !*cont {
 		w.system = w.wholeMachine(*perUser, *elevated, *whole, args, role)

@@ -218,6 +218,26 @@ expect wizard-worker-as-takt "takt"
 if waitfor 90 q "$P takt status | grep trialbox | grep -vq offline"; then rec wizard-machine-online ok 0 ""; else rec wizard-machine-online FAIL 0 "trialbox isn't online"; fi
 vm wizard-here-job "$P cd ~/proj && takt run --here --name 'after the wizard' -- sh -c 'echo wizard-user=\$(id -un)'"
 expect wizard-here-as-person "wizard-user=ann"
+# The installer run again, with a later build: it updates the install in
+# place (sudo once), the services run the new build, and config stays.
+OLD=$(q '/usr/local/lib/takt/takt version')
+NEW=$(cd dist/update && ls takt_*_linux_amd64.tar.gz | sed 's/^takt_\(.*\)_linux_amd64\.tar\.gz$/\1/')
+scp -r $(echo "$SSHOPTS" | sed 's/-p /-P /') dist/update ann@127.0.0.1:/tmp/ >/dev/null
+q 'cp /tmp/rel/install.sh /tmp/update/'
+vm update-config-before 'sudo sha256sum /var/lib/takt/state/worker.key /etc/takt/system.json; sudo grep -o "\"token\": *\"[^\"]*\"" /var/lib/takt/state/worker.json | sha256sum'
+CONFIG=$OUT
+vm wizard-update "TAKT_FROM_DIR=/tmp/update TAKT_VERSION=$NEW sh /tmp/update/install.sh --yes"
+expect update-says-restart "This restarts its coordinator and worker"
+expect update-says-done "Updated Takt $OLD → $NEW on trialbox. Workers on other machines follow within a minute."
+vm update-program '/usr/local/lib/takt/takt version; takt version; systemctl is-active takt.service takt-worker.service'
+expect update-services-run-it "$NEW"
+vm update-config-after 'sudo sha256sum /var/lib/takt/state/worker.key /etc/takt/system.json; sudo grep -o "\"token\": *\"[^\"]*\"" /var/lib/takt/state/worker.json | sha256sum'
+[ "$OUT" = "$CONFIG" ] && rec update-config-kept ok 0 "" || rec update-config-kept FAIL 0 "the worker's key or token, or system.json, changed"
+if waitfor 90 q "$P takt status | grep trialbox | grep -vq offline"; then rec update-machine-online ok 0 ""; else rec update-machine-online FAIL 0 "trialbox isn't online after the update"; fi
+vm update-here-job "$P cd ~/proj && takt run --here --name 'after the update' -- echo after-update-ok"
+expect update-job-output after-update-ok
+vm update-again "TAKT_FROM_DIR=/tmp/update TAKT_VERSION=$NEW sh /tmp/update/install.sh --yes"
+expect update-again-nothing "nothing to update"
 vm wizard-uninstall "$P takt uninstall --remove-account"
 vm wizard-leftovers 'for p in /etc/takt /var/lib/takt /usr/local/lib/takt /etc/systemd/system/takt-worker.service; do [ -e "$p" ] && echo "left: $p"; done; id takt 2>/dev/null && echo "left: the account"; true'
 case $OUT in *left:*) rec wizard-nothing-left FAIL 0 "$(printf '%s' "$OUT" | tr '\n' ' ' | cut -c1-140)" ;; *) rec wizard-nothing-left ok 0 "" ;; esac

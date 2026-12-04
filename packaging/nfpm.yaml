@@ -29,3 +29,14 @@ contents:
   dst: "/usr/share/doc/takt/README.md"
   file_info:
     mode: 420
+# A whole-machine install runs its own copy of takt: the package updates it
+# too (packaging/postinstall.sh). DEB and RPM run postinstall on upgrades;
+# Arch and Alpine name the upgrade apart.
+scripts:
+  postinstall: "@ROOT@/packaging/postinstall.sh"
+archlinux:
+  scripts:
+    postupgrade: "@ROOT@/packaging/postinstall.sh"
+apk:
+  scripts:
+    postupgrade: "@ROOT@/packaging/postinstall.sh"

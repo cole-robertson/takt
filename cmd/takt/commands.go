@@ -611,7 +611,7 @@ var commands = []*command{
 	{
 		name: "system", passthrough: true, summary: "Install Takt for the whole machine (installers run it)",
 		about: "Install Takt for the whole machine. The installers run it under sudo.",
-		usage: []string{"sudo takt system install [options]", "sudo takt system add-user NAME"},
+		usage: []string{"sudo takt system install [options]", "sudo takt system update", "sudo takt system add-user NAME"},
 	},
 	{
 		name: "agents", passthrough: true, summary: "Teach this person's coding agents (installers run it)",

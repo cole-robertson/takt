@@ -159,7 +159,7 @@ func setupContainersSlice(sys paths.System) {
 // and add-user.
 func runSystem(args []string) {
 	if len(args) == 0 {
-		fatal(usageErr("system", "say what to do: install or add-user"))
+		fatal(usageErr("system", "say what to do: install, update or add-user"))
 	}
 	switch args[0] {
 	case "install":
@@ -201,6 +201,13 @@ func runSystem(args []string) {
 		if *person != "" && *person != "root" && !*noAgents {
 			teachAgentsAs(*person, sys.Program(), os.Stdout)
 		}
+	case "update":
+		// The installer run again, or a package upgrade, as root: the
+		// running build replaces the whole-machine install's (update.go).
+		if os.Geteuid() != 0 {
+			fatal(errors.New("updating Takt for the whole machine needs an administrator: sudo takt system update"))
+		}
+		systemUpdate(os.Stdout)
 	case "command-line-tools":
 		// A Mac's setup, as root: Apple's Command Line Tools, so jobs
 		// have a real git (macclt.go).

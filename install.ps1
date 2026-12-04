@@ -62,6 +62,10 @@ try {
     & (Join-Path $Unpacked "takt.exe") install-wizard --dry-run
     return
   }
+  # Run again over an install, the wizard updates it: it says from which
+  # version.
+  $Installed = Join-Path $InstallDir "takt.exe"
+  $script:From = if (Test-Path $Installed) { try { (& $Installed version 2>$null | Out-String).Trim() } catch { "" } } else { "" }
   # takt.exe, and takt-worker.exe, the windowless build Takt's Scheduled
   # Tasks run. Windows won't overwrite a program that runs (an upgrade
   # while the coordinator runs), but lets it be renamed aside first.
@@ -109,7 +113,8 @@ if ($env:TAKT_NO_WIZARD -eq "1" -or (-not $answered -and [Console]::IsInputRedir
 }
 $Exe = Join-Path $InstallDir "takt.exe"
 $Tasks = Join-Path ([System.IO.Path]::GetTempPath()) ("takt-tasks-" + [System.Guid]::NewGuid().ToString("N") + ".ps1")
-& $Exe install-wizard --script $Tasks
+$FromArgs = if ($script:From) { @('--from', $script:From) } else { @() }
+& $Exe install-wizard --script $Tasks @FromArgs
 $rc = $LASTEXITCODE
 if (Test-Path $Tasks) { & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $Tasks; Remove-Item $Tasks -Force }
 if ($rc -eq 10) {

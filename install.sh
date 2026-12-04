@@ -166,6 +166,12 @@ place() {
     mv -f "$INSTALL_DIR/$1.new" "$INSTALL_DIR/$1"
   fi
 }
+# Run again over an install, the wizard updates it: it says from which
+# version.
+if [ -x "$INSTALL_DIR/$EXE" ]; then
+  FROM=$("$INSTALL_DIR/$EXE" version 2>/dev/null || true)
+  [ -n "$FROM" ] && WIZARD_ARGS="$WIZARD_ARGS --from $(sq "$FROM")"
+fi
 place "$EXE"
 place takt-worker.exe # Windows: the windowless build Takt's Scheduled Tasks run
 echo "Installed takt ${VERSION} to ${INSTALL_DIR}/${EXE}"
