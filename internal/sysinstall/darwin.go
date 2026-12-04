@@ -140,6 +140,15 @@ func Install(o Options) (paths.System, Result, error) {
 		res.Notes = append(res.Notes, err.Error())
 	}
 	res.Notes = append(res.Notes, GrantPeople(sys)...)
+	// So Takt can sleep it when idle and wake it for work, once someone
+	// turns auto-sleep on; never the coordinator's machine (power_darwin.go).
+	if !coordinator {
+		changed, notes := applyPower(sys)
+		if len(changed) > 0 {
+			o.printf("turned on %s, so Takt can wake this Mac over the network (auto-sleep stays off until you turn it on)", strings.Join(changed, ", "))
+		}
+		res.Notes = append(res.Notes, notes...)
+	}
 	// Before the services start: the jobs that ran during the move are
 	// requeued or marked, never followed into the person's home.
 	if err := RecordMovedJobs(sys, o.Moved, o.MovedKeys); err != nil {
@@ -291,6 +300,7 @@ func Uninstall(keepAccount bool, out func(string)) error {
 	if err := os.Remove(sudoersPath); err == nil {
 		out("removed " + sudoersPath)
 	}
+	revertPower(sys, out) // before its record in the state goes
 	removeTree := func(p string) {
 		if p == "" || !exists(p) {
 			return
