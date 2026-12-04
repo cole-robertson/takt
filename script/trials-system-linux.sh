@@ -224,14 +224,15 @@ mkdir -p "$W/rel" && cp dist/install.sh dist/takt_*_linux_amd64.tar.gz "$W/rel/"
 scp -r $(echo "$SSHOPTS" | sed 's/-p /-P /') "$W/rel" ann@127.0.0.1:/tmp/ >/dev/null
 # With ufw on (ssh let in first), the coordinator's port opens, as the plan
 # says before sudo, and closes again at the uninstall.
-vm ufw-on 'sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ufw >/dev/null 2>&1; sudo ufw allow 22/tcp >/dev/null && sudo ufw --force enable && sudo ufw status | grep -c 7743'
+vm ufw-on 'sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ufw >/dev/null 2>&1; sudo ufw allow 22/tcp >/dev/null && sudo ufw --force enable && sudo ufw status | grep -q 7743 && echo port-open-before || echo port-closed-before'
+expect ufw-port-closed-before "port-closed-before"
 vm wizard-install 'TAKT_FROM_DIR=/tmp/rel sh /tmp/rel/install.sh --coordinator --yes'
 expect wizard-plans-firewall "TCP port 7743 opened in ufw"
 expect wizard-opens-firewall "opened TCP 7743 in ufw"
-vm ufw-port-open 'sudo ufw status | grep "^7743/tcp "'
-expect ufw-port-allowed "ALLOW"
 expect wizard-explains "for the whole machine"
 expect wizard-summary "the account takt, from boot"
+vm ufw-port-open 'sudo ufw status | grep "^7743/tcp "'
+expect ufw-port-allowed "ALLOW"
 vm wizard-services 'systemctl is-active takt.service takt-worker.service; ps -o user= -p "$(systemctl show -p MainPID --value takt-worker.service)"'
 expect wizard-worker-as-takt "takt"
 if waitfor 90 q "$P takt status | grep trialbox | grep -vq offline"; then rec wizard-machine-online ok 0 ""; else rec wizard-machine-online FAIL 0 "trialbox isn't online"; fi
