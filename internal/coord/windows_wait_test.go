@@ -1,6 +1,7 @@
 package coord
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -26,5 +27,24 @@ func TestWaitReasonForAWindowsJobNamesTheImageBuild(t *testing.T) {
 	ms[0].WindowsVMs = nil
 	if got := explainWaitReason(j, ms, map[string]sched.Usage{}, "", nil, false, time.Now()); got != sched.WindowsVMsOff {
 		t.Fatalf("none on: %q", got)
+	}
+}
+
+// A windows-vm job on a fleet of one Windows PC said "needs windows: no
+// machine has Windows VMs on", named no PC, and offered windows-native,
+// which takt run --help doesn't list. It names the PC and what it lacks,
+// as takt capabilities does, and the way out --help lists.
+func TestAWindowsVMJobNamesThePCAndWhatItLacks(t *testing.T) {
+	pc := model.MachineStatus{Machine: model.Machine{Name: "takt-win", OS: "windows", Arch: "amd64", Cores: 2, MemTotalMB: 4091, MemAvailMB: 2226, Online: true,
+		Features:      []string{"windows", "amd64", "git", "powershell"},
+		WindowsVMHost: &model.HostCheck{Missing: "the Windows Hypervisor Platform is on but its hypervisor isn't running; QEMU for Windows isn't installed", Fix: "restart Windows, then install QEMU for Windows from https://qemu.weilnetz.de/w64/"}}}
+	j := model.Job{ID: "j", Priority: model.PriorityCheck, SnapshotRef: "x", WorkDir: "/w", CreatedAt: time.Now(), Needs: model.Needs{Features: []string{"windows-vm"}}}
+	got := explainWaitReason(j, []model.MachineStatus{pc}, map[string]sched.Usage{}, "", nil, false, time.Now())
+	want := "needs windows-vm: takt-win can't run Windows VMs yet: the Windows Hypervisor Platform is on but its hypervisor isn't running; QEMU for Windows isn't installed (restart Windows, then install QEMU for Windows from https://qemu.weilnetz.de/w64/, then takt machine set takt-win --windows on); or ask --feature windows to run it on takt-win itself"
+	if got != want {
+		t.Fatalf("%q\nwant %q", got, want)
+	}
+	if strings.Contains(got, "windows-native") {
+		t.Fatalf("%q", got)
 	}
 }

@@ -62,7 +62,7 @@ On a Windows machine Takt runs as its own account, which can't act as you in you
 | Windows VMs | QEMU with the Windows Hypervisor Platform, Windows 11 Home included. These VMs have no AVX: QEMU can't read a guest's extended state back from WHPX. |
 | Linux containers | WSL 2, in a distro of Takt's own, once its Linux VM is on. Takt never touches your own distros or your `.wslconfig`. |
 
-For a project whose `takt.yml` declares `windows`, jobs run only in VMs from its image, so a pass means the same thing everywhere. `--feature windows-native` sends one to a Windows machine instead.
+For a project whose `takt.yml` declares `windows`, jobs run only in VMs from its image, so a pass means the same thing everywhere. `--feature windows-native` sends one to a Windows machine instead, and `--feature windows-vm` asks for a fresh VM from any project. A job that waits for a Windows VM while no machine runs them names each machine that could and what it lacks first, as `takt capabilities` does.
 
 ## GPUs
 

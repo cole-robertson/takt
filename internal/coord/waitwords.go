@@ -78,7 +78,11 @@ func refusalWords(j model.Job, n model.Needs, machines []model.MachineStatus, us
 	// A machine building its Windows image says so first; then a machine
 	// that runs it once one of its settings is on names the command.
 	if why, ok := sched.WindowsVMWait(all, n.Features); ok && why != sched.WindowsVMsOff {
-		return waitWords{why: why, short: "Waits for a Windows image"}
+		short := "Waits for a Windows image"
+		if strings.Contains(why, "can't run Windows VMs yet") {
+			short = "Waits for a machine set up for Windows VMs"
+		}
+		return waitWords{why: why, short: short}
 	}
 	if why, ok := settingWait(all, j, n); ok {
 		return waitWords{why: why, short: "Needs " + joinAnd(asked) + ", which a machine setting turns on"}

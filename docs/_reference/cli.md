@@ -98,10 +98,12 @@ What the job needs:
   --cores N           Cores to reserve: a share, not a cap. Learned from its
                       past runs; 1 for a new name
   --gpu-mem MB        GPU memory it needs, in MB
-  --feature LIST      What it needs, comma-separated: darwin, windows,
-                      xcode, ios-simulator, browser, arm64, amd64, or a GPU
-                      capability (cuda, nvenc, vaapi, vulkan, opengl, rocm,
-                      metal). Never a machine
+  --feature LIST      What it needs, comma-separated: darwin, windows
+                      (windows-vm for a fresh Windows VM, windows-native for
+                      a Windows machine of the fleet), xcode, ios-simulator,
+                      browser, arm64, amd64, or a GPU capability (cuda,
+                      nvenc, vaapi, vulkan, opengl, rocm, metal). Never a
+                      machine
   --priority CLASS    P0 landing, P1 checks (the default), P2 explore, P3
                       idle. A P2 or P3 job that waits 30 minutes moves up
                       one class

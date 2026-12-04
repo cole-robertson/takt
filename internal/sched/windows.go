@@ -122,10 +122,30 @@ func WindowsWait(machines []model.Machine, j model.Job, features []string) (stri
 		}
 	}
 	if !slices.ContainsFunc(machines, model.Machine.WindowsVMsOn) {
-		if vmOnly && slices.ContainsFunc(machines, func(m model.Machine) bool { return NativeWindows(m) }) {
-			return WindowsVMsOff + "; " + WindowsVMsOnlyNote, true
+		why := WindowsVMsOff
+		if blocked := windowsVMBlockers(machines); blocked != "" {
+			asked := "windows"
+			if slices.Contains(features, "windows-vm") {
+				asked = "windows-vm"
+			}
+			why = "needs " + asked + ": " + blocked
 		}
-		return WindowsVMsOff, true
+		var natives []string
+		for _, m := range machines {
+			if NativeWindows(m) {
+				natives = append(natives, m.Name)
+			}
+		}
+		switch {
+		case !vmOnly || len(natives) == 0:
+		case j.WindowsDeclared():
+			why += "; " + WindowsVMsOnlyNote
+		default:
+			// It asked for a VM: a Windows machine runs it itself when it
+			// asks for windows instead.
+			why += "; or ask --feature windows to run it on " + strings.Join(natives, " or ") + " itself"
+		}
+		return why, true
 	}
 	var building, other []string
 	for _, m := range machines {
@@ -158,6 +178,31 @@ func WindowsWait(machines []model.Machine, j model.Job, features []string) (stri
 		return "needs windows: " + strings.Join(all, " · "), true
 	}
 	return "needs windows: no machine runs Windows VMs (an x86_64 machine does once it has what its note says: libvirt on Linux with KVM, QEMU and the Hypervisor Platform on Windows)", true
+}
+
+// windowsVMBlockers names the machines that could run Windows VMs once
+// someone does something on them first, and what ("takt-win can't run
+// Windows VMs yet: QEMU for Windows isn't installed (install QEMU ...,
+// then takt machine set takt-win --windows on)"), as takt capabilities
+// says. It is "" while a machine needs only the setting turned on, which
+// WindowsVMsOff says how to do.
+func windowsVMBlockers(machines []model.Machine) string {
+	var out []string
+	for _, m := range machines {
+		if m.EphemeralJob != "" {
+			continue
+		}
+		why := m.WindowsVMsWhyNot()
+		if why == "" {
+			return ""
+		}
+		fix := m.CapabilityFix("windows_vms")
+		if fix == "" {
+			continue // nothing anyone can do (no KVM, say)
+		}
+		out = append(out, m.Name+" can't run Windows VMs yet: "+why+" ("+fix+", then takt machine set "+m.Name+" --windows on)")
+	}
+	return strings.Join(out, " · ")
 }
 
 // NativeWindows says whether m is a Windows machine that joined the fleet
