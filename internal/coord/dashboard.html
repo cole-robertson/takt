@@ -1688,9 +1688,36 @@ function ownFeatures(j, m) {
   return ((j.needs && j.needs.features) || []).filter(x => !implied.has(x) && !x.startsWith('on:'));
 }
 
+// While the fleet is new (fewer than logNewFleet jobs ended so far), the
+// event log starts open on All, so whoever just set it up sees where their
+// first jobs ran. Once they open, close or filter it, it stays as they left
+// it; ?log= says how it starts.
+const logNewFleet = 20;
+let logTouched = params.has('log');
+let logAutoOpening = false;
+function setLogFilter(state) {
+  document.querySelectorAll('#log-filters .f-btn').forEach(b => b.classList.toggle('active', b.getAttribute('data-state') === state));
+  logFilterState = state;
+}
+function openLogWhileNew(st) {
+  const n = ((st && st.recent) || []).length;
+  if (logTouched || n === 0 || n >= logNewFleet) return;
+  logTouched = true; // once: it never reopens what the person closed
+  setLogFilter('all');
+  const panel = document.getElementById('log-panel');
+  if (!panel.open) {
+    logAutoOpening = true;
+    panel.open = true;
+  }
+}
+document.getElementById('log-panel').addEventListener('toggle', () => {
+  if (logAutoOpening) { logAutoOpening = false; return; }
+  logTouched = true;
+});
 document.getElementById('log-search').addEventListener('input', () => { if (lastStatus) renderEventLog(lastStatus); });
 document.querySelectorAll('#log-filters .f-btn').forEach(btn => {
   btn.addEventListener('click', () => {
+    logTouched = true;
     document.querySelectorAll('#log-filters .f-btn').forEach(b => b.classList.remove('active'));
     btn.classList.add('active');
     logFilterState = btn.getAttribute('data-state');
@@ -2312,6 +2339,7 @@ const retryingEvents = new Set();
 // mixed by time. Machine events show under All and Failed, each with an X
 // that dismisses it.
 function renderEventLog(st) {
+  openLogWhileNew(st);
   const recent = (st && st.recent) || [];
   const q = (document.getElementById('log-search').value || '').trim().toLowerCase();
   const filtered = recent.filter(j => {
