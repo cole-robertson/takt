@@ -571,8 +571,12 @@ func (w *wizard) settings(coordinatorHere bool) (jobs, autoSleep bool, interacti
 		}
 	}
 	laptop := worker.IsLaptop()
-	in := w.yesNo("Do you use this machine yourself (Takt keeps it responsive)?", laptop, w.answers.interactive)
-	if in != laptop || w.answers.interactive != "" {
+	preset := w.answers.interactive
+	if preset == interactiveAuto {
+		preset = onOff(laptop) // answered with the default in the first step
+	}
+	in := w.yesNo("Do you use this machine yourself (Takt keeps it responsive)?", laptop, preset)
+	if in != laptop || (w.answers.interactive != "" && w.answers.interactive != interactiveAuto) {
 		interactive = &in
 	}
 	w.askTeach()
@@ -805,7 +809,9 @@ func (w *wizard) askBeforeContinue() {
 	}
 	jobs, _, interactive := w.settings(true)
 	a := w.answers
-	a.jobs, a.agents, a.interactive = onOff(jobs), onOff(w.teach), ""
+	// An answer that keeps the default is kept too, as "auto": kept as ""
+	// it was asked again in the second step.
+	a.jobs, a.agents, a.interactive = onOff(jobs), onOff(w.teach), interactiveAuto
 	if interactive != nil {
 		a.interactive = onOff(*interactive)
 	}
@@ -827,11 +833,16 @@ func (w *wizard) loadAnswers() {
 		return
 	}
 	for key, to := range map[string]*string{"jobs": &w.answers.jobs, "interactive": &w.answers.interactive, "agents": &w.answers.agents} {
-		if v := a[key]; (v == "on" || v == "off") && *to == "" {
+		if v := a[key]; (v == "on" || v == "off" || (key == "interactive" && v == interactiveAuto)) && *to == "" {
 			*to = v
 		}
 	}
 }
+
+// interactiveAuto is the first step's kept answer to "Do you use this
+// machine yourself?" when it was the default: Takt decides (on for
+// laptops), and the second step doesn't ask again.
+const interactiveAuto = "auto"
 
 // answersPath is where the first step keeps its answers for the second.
 func answersPath(script string) string { return script + ".answers.json" }

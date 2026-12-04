@@ -71,6 +71,23 @@ func TestWindowsQuestionsComeBeforeTheAdministratorStep(t *testing.T) {
 		t.Error("the answers file stays behind")
 	}
 
+	// The default answer ("N" on a desktop) is kept too: kept as nothing,
+	// the second step asked "Do you use this machine yourself?" again,
+	// after the services had started. Takt still decides.
+	out.Reset()
+	first = &wizard{out: &out, script: script, in: bufio.NewReader(strings.NewReader("y\n\n"))}
+	first.askBeforeContinue()
+	out.Reset()
+	second = &wizard{out: &out, script: script, in: bufio.NewReader(strings.NewReader(""))}
+	second.loadAnswers()
+	jobs, _, interactive = second.settings(true)
+	if out.String() != "" {
+		t.Errorf("the second step asked again: %q", out.String())
+	}
+	if !jobs || interactive != nil {
+		t.Errorf("default answer: jobs %v, interactive %v (want nil: Takt decides)", jobs, interactive)
+	}
+
 	// No script, no second step: nothing kept, and nothing read.
 	none := &wizard{out: &out, yes: true}
 	none.askBeforeContinue()
