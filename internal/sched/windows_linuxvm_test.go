@@ -101,6 +101,17 @@ func TestAWindowsMachineWithoutItsLinuxVMTakesNoContainerJobs(t *testing.T) {
 	if why := explainRefusal(noWSL, Usage{}, job, job.Needs, now); !strings.Contains(why, "which is getting ready") {
 		t.Fatalf("%q", why)
 	}
+	// Its worker sets the distro up before it offers linux, and says so;
+	// a setup that failed says why, instead of a job lost with it.
+	noWSL.Readiness = []model.ReadyItem{{What: "Linux VM", Detail: "setting up WSL 2 distro takt-linux (once, a few minutes)", Blocking: true}}
+	if why := explainRefusal(noWSL, Usage{}, job, job.Needs, now); !strings.Contains(why, "which is getting ready (setting up WSL 2 distro takt-linux (once, a few minutes))") {
+		t.Fatalf("%q", why)
+	}
+	noWSL.Readiness = []model.ReadyItem{{What: "Linux VM", Detail: model.SetupFailed + "installing takt 0.1.0 in the distro: no space; Takt tries again in 9 min, or when takt doctor runs", Blocking: true}}
+	if why := explainRefusal(noWSL, Usage{}, job, job.Needs, now); !strings.Contains(why, "(WSL 2), which couldn't set itself up: installing takt 0.1.0 in the distro: no space; Takt tries again in 9 min") {
+		t.Fatalf("%q", why)
+	}
+	noWSL.Readiness = nil
 	noGit := windowsWithWSL("laptop-windows")
 	noGit.Features = []string{"windows", "amd64", "powershell", "linux-vm", "linux", "docker"}
 	if MachineFitsStatic(noGit, job, job.Needs, now) {

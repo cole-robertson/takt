@@ -281,6 +281,9 @@ func readinessChecks(items []model.ReadyItem) []check {
 	for _, r := range items {
 		status, msg := checkWarning, r.What+": "+r.Detail
 		switch {
+		case r.Blocking && r.Fix == "" && strings.HasPrefix(r.Detail, model.SetupFailed):
+			// Takt tries again by itself, but it failed: a problem.
+			status = checkProblem
 		case r.Blocking && r.Fix == "":
 			status, msg = checkGettingReady, "Getting ready: "+msg
 		case r.Blocking:

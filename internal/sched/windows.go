@@ -251,6 +251,15 @@ func windowsLinuxVMState(m model.Machine) string {
 	if !m.LinuxVMOn() {
 		return base + ", which is off (" + turnOn + ")"
 	}
+	for _, r := range m.Readiness {
+		switch {
+		case r.What != "Linux VM" || !r.Blocking || r.Detail == "":
+		case strings.HasPrefix(r.Detail, model.SetupFailed):
+			return base + ", which " + r.Detail
+		default:
+			return base + ", which is getting ready (" + r.Detail + ")"
+		}
+	}
 	return base + ", which is getting ready"
 }
 

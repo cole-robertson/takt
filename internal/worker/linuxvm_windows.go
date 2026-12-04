@@ -23,6 +23,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/sys/windows/registry"
@@ -180,18 +181,60 @@ func probeLinuxVMHost(fresh bool) *model.HostCheck {
 		return nil
 	}
 	missing, fix := detectWSLHostFresh(fresh).problem()
+	if missing == "" {
+		startLinuxVMSetup(fresh)
+	}
 	return &model.HostCheck{Missing: missing, Fix: fix}
 }
 
 // linuxVMAvailable says whether this machine can run container jobs in its
-// WSL distro now: WSL 2 works here. The distro itself is made by the first
-// job, as a Mac's VM is.
+// WSL distro now: WSL 2 works here, and its distro has been set up, the
+// last time too (wslsetup.go).
 func linuxVMAvailable() bool {
 	if !linuxVMsCapable() {
 		return false
 	}
-	missing, _ := detectWSLHost().problem()
-	return missing == ""
+	if missing, _ := detectWSLHost().problem(); missing != "" {
+		return false
+	}
+	return planLinuxVMSetup(loadLinuxVMSetup(), linuxVMSettingUp.Load(), false, time.Now()).Ready
+}
+
+// linuxVMSettingUp says a setup of the distro runs in the background.
+var linuxVMSettingUp atomic.Bool
+
+// startLinuxVMSetup sets the distro up in the background, with the Linux
+// VM on and WSL 2 working, when it never has been, or its last setup failed
+// and it is time to try again (fresh: someone asked the machine to check
+// again).
+func startLinuxVMSetup(fresh bool) {
+	if !linuxVMOn() || !planLinuxVMSetup(loadLinuxVMSetup(), linuxVMSettingUp.Load(), fresh, time.Now()).Start {
+		return
+	}
+	if !linuxVMSettingUp.CompareAndSwap(false, true) {
+		return
+	}
+	go func() {
+		defer linuxVMSettingUp.Store(false)
+		// It counts as a job, so the idle check leaves the distro up meanwhile.
+		jobs := filepath.Join(linuxVMStateDir(), "jobs")
+		_ = os.MkdirAll(jobs, 0o755)
+		mark := filepath.Join(jobs, "setup")
+		_ = os.WriteFile(mark, []byte(strconv.Itoa(os.Getpid())), 0o644)
+		defer func() {
+			_ = os.Remove(mark)
+			touchLinuxVMActive()
+		}()
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+		defer cancel()
+		fmt.Fprintf(os.Stderr, "takt worker: setting up the Linux VM (WSL 2 distro %s)\n", LinuxVMName)
+		err := ensureWSLDistro(ctx, os.Stderr, false)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "takt worker: the Linux VM couldn't set itself up: %v\n", err)
+		}
+		recordLinuxVMSetup(err, time.Now())
+		expireStaticProbe()
+	}()
 }
 
 // linuxVMSize is the WSL 2 VM's size here, and where it came from.
@@ -223,10 +266,13 @@ func linuxVMReadiness() []model.ReadyItem {
 		return nil
 	}
 	missing, fix := detectWSLHost().problem()
-	if missing == "" {
-		return nil
+	if missing != "" {
+		return []model.ReadyItem{{What: "Linux VM", Detail: missing + "; container jobs run in WSL 2 here", Fix: fix}}
 	}
-	return []model.ReadyItem{{What: "Linux VM", Detail: missing + "; container jobs run in WSL 2 here", Fix: fix}}
+	if p := planLinuxVMSetup(loadLinuxVMSetup(), linuxVMSettingUp.Load(), false, time.Now()); p.Note != nil {
+		return []model.ReadyItem{*p.Note}
+	}
+	return nil
 }
 
 // runContainerInWSL runs a container job in the distro, starting it (and
@@ -250,7 +296,19 @@ func runContainerInWSL(ctx context.Context, req ExecRequest, out io.Writer) Exec
 		if ctx.Err() != nil {
 			return ExecResult{ExitCode: 124, InfraError: "timeout"}
 		}
+		if req.CanaryVersion == "" {
+			// The machine offers no container jobs until a setup works
+			// again, and its readiness says why (wslsetup.go).
+			recordLinuxVMSetup(err, time.Now())
+			expireStaticProbe()
+		}
 		return ExecResult{ExitCode: 1, InfraError: "Linux VM (WSL 2): " + err.Error()}
+	}
+	if req.CanaryVersion == "" {
+		if st := loadLinuxVMSetup(); !st.Done || st.Error != "" {
+			recordLinuxVMSetup(nil, time.Now())
+			expireStaticProbe()
+		}
 	}
 	// WSL's clock stops while Windows sleeps: never start a job behind. On
 	// a system install the distro is the service account's, and so is this

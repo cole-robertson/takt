@@ -430,6 +430,11 @@ type ReadyItem struct {
 	Info     bool   `json:"info,omitempty"` // nothing waits for it: the machine takes every job, and the note says what works less well until someone runs Fix
 }
 
+// SetupFailed starts the Detail of a blocking readiness item whose setup
+// failed and which Takt tries again by itself (a Windows machine's Linux
+// VM): there is no command to run, but it is a problem, not progress.
+const SetupFailed = "couldn't set itself up: "
+
 // GitReadyWhat names the readiness item of a Linux or macOS machine without
 // git. (A Windows machine says it by not advertising the "git" feature.)
 const GitReadyWhat = "git"

@@ -66,6 +66,22 @@ func TestDoctorGettingReady(t *testing.T) {
 	}
 }
 
+// A Windows machine whose Linux VM couldn't set itself up is a problem,
+// with the reason, though Takt tries again by itself: doctor said
+// "Everything is in order." after a first container job was lost to it.
+func TestDoctorLinuxVMSetupFailed(t *testing.T) {
+	got := readinessChecks([]model.ReadyItem{
+		{What: "Linux VM", Detail: model.SetupFailed + "installing takt 0.1.0 in the distro: no space; Takt tries again in 9 min, or when takt doctor runs", Blocking: true},
+		{What: "Linux VM", Detail: "setting up WSL 2 distro takt-linux (once, a few minutes)", Blocking: true},
+	})
+	if len(got) != 2 || got[0].Status != checkProblem || got[1].Status != checkGettingReady {
+		t.Fatalf("%+v", got)
+	}
+	if got[0].Message != "Linux VM: couldn't set itself up: installing takt 0.1.0 in the distro: no space; Takt tries again in 9 min, or when takt doctor runs" {
+		t.Errorf("%q", got[0].Message)
+	}
+}
+
 // A Mac whose worker macOS keeps off the local network says so, with
 // what to allow.
 func TestDoctorLocalNetwork(t *testing.T) {
