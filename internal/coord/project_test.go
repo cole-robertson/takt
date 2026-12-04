@@ -117,6 +117,23 @@ func TestAJobFromTheHomeFolderGetsNoProjectAdvice(t *testing.T) {
 	}
 }
 
+// The installer's first job, from the home folder, showed on the dashboard
+// as "newuser · newuser": the home folder's name as its project. A folder
+// in no project names none; a folder in it still names itself.
+func TestProjectOfAHomeFolderIsNone(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "newuser")
+	if err := os.MkdirAll(filepath.Join(home, "webapp"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	for dir, want := range map[string]string{home: "", filepath.Dir(home): "", filepath.Join(home, "webapp"): "webapp", "": ""} {
+		if got := ProjectOf(dir); got != want {
+			t.Errorf("ProjectOf(%q) = %q, want %q", dir, got, want)
+		}
+	}
+}
+
 // On a machine without git, "Run git init there" can't work: the note says
 // git is missing and how to install it.
 func TestShipProjectSaysGitIsMissing(t *testing.T) {

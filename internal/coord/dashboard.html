@@ -1650,11 +1650,6 @@ function menuHTML(m) {
   </div>`;
 }
 const esc = (s) => String(s||'').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const dirBase = (p) => {
-  if (!p) return '';
-  const parts = String(p).replace(/\/+$/, '').split('/');
-  return parts[parts.length - 1] || '';
-};
 // The OS a machine runs, as people call it.
 const osLabel = (m) => ({ linux: 'Linux', darwin: 'macOS', windows: 'Windows' })[m.os] || m.os;
 const machineLabel = (m) => m.coordinator ? m.name + ' (coordinator)' : m.name;
@@ -1695,8 +1690,9 @@ const cleanName = (j) => {
   return j.id.slice(-8);
 };
 // The project a job comes from: its repository, which the submitter names
-// the same from any worktree.
-const projectOf = (j) => j.project || dirBase(j.work_dir);
+// the same from any worktree. A job from no project (a home folder) has
+// none: its folder's name there read as a project ("newuser · newuser").
+const projectOf = (j) => j.project || '';
 // Who asked for a job: the harness by its short name ("Claude" for Claude
 // Code), and the session it came from (a herdr pane), which only the
 // details show.
@@ -2267,7 +2263,7 @@ function jobDetails(j, m) {
   }
   add('Asked by', esc([rq.name, rq.session ? `session ${rq.session}` : ''].filter(Boolean).join(', ')));
   const proj = projectOf(j);
-  add('Project', esc(proj) + (j.work_dir ? ` <span class="jd-dim">${esc(j.work_dir)}</span>` : ''));
+  add('Project', proj || j.work_dir ? esc(proj || 'none') + (j.work_dir ? ` <span class="jd-dim">${esc(j.work_dir)}</span>` : '') : '');
   const feats = (needs.features || []).filter(f => !f.startsWith('on:'));
   if (j.here) feats.unshift('here');
   add('Features', esc(feats.length ? feats.join(', ') : 'none'));

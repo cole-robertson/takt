@@ -253,6 +253,22 @@ func runHere(ctx context.Context, j *model.Job, why, fix string) {
 
 // notAProject says whether dir is a folder no project lives in: the home
 // folder, one above it, or the file system's root.
+// ProjectOf is the project a job from dir names (gitship.ProjectName),
+// and "" for a folder in no project: a home folder or one above it,
+// outside git. The installer's first job, from the home folder, showed
+// the person's name as its project.
+func ProjectOf(dir string) string {
+	if dir == "" {
+		return ""
+	}
+	if notAProject(dir) {
+		if root, err := gitship.RepoRoot(dir); err != nil || root == "" {
+			return ""
+		}
+	}
+	return gitship.ProjectName(dir)
+}
+
 func notAProject(dir string) bool {
 	dir = filepath.Clean(dir)
 	if dir == filepath.Dir(dir) { // the root (or a Windows drive's)

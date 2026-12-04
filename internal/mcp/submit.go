@@ -16,7 +16,6 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"takt.now/takt/internal/config"
 	"takt.now/takt/internal/coord"
-	"takt.now/takt/internal/gitship"
 	"takt.now/takt/internal/model"
 )
 
@@ -156,7 +155,7 @@ func submitJob(ctx context.Context, client *coord.Client, in SubmitInput, reques
 	}
 	project := ""
 	if in.WorkDir != "" {
-		project = gitship.ProjectName(in.WorkDir)
+		project = coord.ProjectOf(in.WorkDir)
 	}
 	job := model.Job{
 		Command:      in.Command,

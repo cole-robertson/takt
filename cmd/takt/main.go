@@ -17,7 +17,6 @@ import (
 
 	"takt.now/takt/internal/config"
 	"takt.now/takt/internal/coord"
-	"takt.now/takt/internal/gitship"
 	"takt.now/takt/internal/install"
 	"takt.now/takt/internal/link"
 	mcpserver "takt.now/takt/internal/mcp"
@@ -751,7 +750,7 @@ func runSubmit(stateDir, sub string, args []string, block bool) {
 
 	commandStr := joinCommandArgs(cmdParts)
 	resolvedEnv := resolveEnvFlags(envSpecs)
-	project := gitship.ProjectName(*cwd)
+	project := coord.ProjectOf(*cwd)
 	jobReq := model.Job{
 		Command:      commandStr,
 		WorkDir:      *cwd,
