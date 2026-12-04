@@ -272,8 +272,10 @@ func percentile(sorted []float64, p float64) float64 {
 }
 
 // SizeOrigin says where an unsized job's memory comes from, for its result
-// line: its own runs, its project's similar jobs, or the default. "" when
-// it asked for its memory itself.
+// line: its own runs, or its project's similar jobs. "" when it asked for
+// its memory itself, and when it has the default for want of runs: a first
+// `echo hello` ended "(default size: no runs of this job or similar ones
+// yet)", which explained a size nobody asked about.
 func SizeOrigin(j model.Job, history map[string]model.HistoryStats) string {
 	if j.Needs.MemMB > 0 {
 		return ""
@@ -287,7 +289,7 @@ func SizeOrigin(j model.Job, history map[string]model.HistoryStats) string {
 	if _, _, runs := SimilarNeeds(j, history); runs > 0 {
 		return fmt.Sprintf("sized from %d runs of similar %s jobs", runs, j.Family)
 	}
-	return "default size: no runs of this job or similar ones yet"
+	return ""
 }
 
 // CapKillStep is the memory a job killed at its cap of capMB gets next:

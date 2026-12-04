@@ -150,6 +150,17 @@ func TestANewNameIsSizedFromSimilarJobs(t *testing.T) {
 	if from := sched.SizeOrigin(j, hist); from != "sized from its last run" {
 		t.Fatalf("origin with its own run: %q", from)
 	}
+	// A job with no runs of its own or similar ones has the default size,
+	// and its result line says what it used without explaining that.
+	fresh := model.Job{Command: "echo hello", Kind: "job", Project: "nowhere", Family: "echo"}
+	if from := sched.SizeOrigin(fresh, hist); from != "" {
+		t.Fatalf("origin with no runs: %q", from)
+	}
+	fresh.ReservedMemMB, fresh.PeakMemMB = sched.DefaultMemMB, 3
+	if got := fresh.UsageSummary(); !strings.HasPrefix(got, "used 3M of 2G reserved") || strings.Contains(got, "(") {
+		t.Fatalf("usage %q", got)
+	}
+
 	// Small similar jobs never size it below the default.
 	small := model.Job{Kind: "tiny new", Project: "chatwithwork", Family: "bin/rails test"}
 	_ = c.store.RecordRun(store.Run{Project: "chatwithwork", Kind: "Chat with Work: models 2", Family: "bin/rails test",

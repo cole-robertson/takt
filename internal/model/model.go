@@ -825,7 +825,7 @@ type Job struct {
 	// its project's jobs of the same family.
 	Family string `json:"family,omitempty"`
 	// SizedFrom says where Takt took its size from when it asked for none:
-	// its own runs, similar jobs, or the default.
+	// its own runs, or similar jobs; "" for the default.
 	SizedFrom     string    `json:"sized_from,omitempty"`
 	NamedJob      string    `json:"named_job,omitempty"` // the takt.yml job it runs (takt run <name>)
 	Needs         Needs     `json:"needs"`
