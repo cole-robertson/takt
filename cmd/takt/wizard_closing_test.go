@@ -82,6 +82,28 @@ func TestWindowsRestartStepSaysWSLsOwnInstall(t *testing.T) {
 	}
 }
 
+// On a network Windows calls Public the new coordinator can't be reached
+// from other machines, and setup said so only mid-way: the summary's Next
+// steps say it again, the network's name quoted. A worker joining another
+// machine's fleet dials out, so it isn't told.
+func TestSummarySaysAPublicNetworkAgain(t *testing.T) {
+	var out bytes.Buffer
+	w := &wizard{out: &out, system: true, winPublic: []string{"Network"}}
+	w.summary("takt-win", "", true, false, nil)
+	got := strings.Join(strings.Fields(out.String()), " ")
+	if !strings.Contains(got, `1. Windows calls the network "Network" Public, so your other machines can't reach this coordinator. If it is your own, make it Private: Settings, Network & internet, its properties, Private network.`) {
+		t.Errorf("new fleet:\n%s", out.String())
+	}
+	out.Reset()
+	w.summary("takt-win", "build-box", true, false, nil)
+	if strings.Contains(out.String(), "Public") {
+		t.Errorf("a worker:\n%s", out.String())
+	}
+	if got := publicNetworkStep([]string{"Home", "Office"}); !strings.HasPrefix(got, `Windows calls the networks "Home" and "Office" Public`) || !strings.Contains(got, "make them Private") {
+		t.Errorf("two: %q", got)
+	}
+}
+
 // On Windows the installer runs the wizard's PowerShell after the wizard
 // ends: the closing summary goes at the end of that script, after the task
 // registration that stops it when it fails, never on screen before it.

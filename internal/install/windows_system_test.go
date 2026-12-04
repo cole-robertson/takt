@@ -42,6 +42,9 @@ func TestWindowsSystemScript(t *testing.T) {
 		"`\"users`\": [", "-PasswordNeverExpires", "SpecialAccounts\\UserList",
 		"-LocalPort 7743 -Profile Domain, Private -Action Allow", "-LocalPort 5353 -Profile Domain, Private", "    Set-TaktFirewallRule\n    Start-Service -Name 'takt-coordinator'", "Set-TaktFirewallRule -Remove",
 		"function Test-TaktWSL", "if ($user -and (Test-TaktWSL))",
+		// The network's name quoted: "the network Network Public" read
+		// as one name.
+		"Windows calls the network `\"$($n.Name)`\" Public",
 	} {
 		if !strings.Contains(s, want) {
 			t.Errorf("the script lacks %q", want)

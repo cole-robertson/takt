@@ -121,7 +121,7 @@ function Set-TaktFirewallRule([switch]$Remove) {
   Write-Host 'takt: opened TCP 7743 (and mDNS, UDP 5353, for finding it) in Windows Firewall for the fleet''s other machines, on private networks only (rule "Takt coordinator (TCP 7743)")'
   $public = @(Get-NetConnectionProfile -ErrorAction SilentlyContinue | Where-Object { $_.NetworkCategory -eq 'Public' })
   foreach ($n in $public) {
-    Write-Host "takt: Windows calls the network $($n.Name) Public, so your other machines can't reach the coordinator on it. If it is your own network, make it private: Settings, Network & internet, its properties, Private network (or Set-NetConnectionProfile -InterfaceIndex $($n.InterfaceIndex) -NetworkCategory Private, as administrator). To let them in on public networks too: Set-NetFirewallRule -Name takt-coordinator, takt-discovery -Profile Any"
+    Write-Host "takt: Windows calls the network `"$($n.Name)`" Public, so your other machines can't reach the coordinator on it. If it is your own network, make it private: Settings, Network & internet, its properties, Private network (or Set-NetConnectionProfile -InterfaceIndex $($n.InterfaceIndex) -NetworkCategory Private, as administrator). To let them in on public networks too: Set-NetFirewallRule -Name takt-coordinator, takt-discovery -Profile Any"
   }
 }
 

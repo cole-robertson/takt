@@ -41,6 +41,26 @@ func WindowsRestartPending() bool {
 	return true
 }
 
+// PublicNetworks names the networks this machine is on that Windows calls
+// Public, where Windows Firewall keeps a coordinator's port closed to the
+// fleet's other machines (Takt's rules are for private networks only).
+func PublicNetworks() []string {
+	cmd := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+		"[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-NetConnectionProfile -ErrorAction SilentlyContinue | Where-Object { $_.NetworkCategory -eq 'Public' } | ForEach-Object { $_.Name }")
+	hideConsole(cmd)
+	out, err := cmd.Output()
+	if err != nil {
+		return nil
+	}
+	var names []string
+	for _, l := range strings.Split(string(out), "\n") {
+		if l = strings.TrimSpace(l); l != "" {
+			names = append(names, l)
+		}
+	}
+	return names
+}
+
 // WSLMissing says whether WSL itself isn't installed here, only wsl.exe's
 // stub that offers to install it (asked nothing: it waits for a key).
 func WSLMissing() bool { return !wslServicePresent() }

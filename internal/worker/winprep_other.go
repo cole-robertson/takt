@@ -13,6 +13,9 @@ func WindowsSetupPlan(system bool) (items, skip []string, restart bool) { return
 // WindowsRestartPending is a Windows machine's (winprep_windows.go).
 func WindowsRestartPending() bool { return false }
 
+// PublicNetworks is a Windows machine's (winprep_windows.go).
+func PublicNetworks() []string { return nil }
+
 // WSLMissing is a Windows machine's (winprep_windows.go).
 func WSLMissing() bool { return false }
 

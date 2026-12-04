@@ -83,6 +83,9 @@ type wizard struct {
 	// winWSLMissing: WSL itself isn't installed (only its stub, or its
 	// features waiting for the restart), so it may need its own installer.
 	winWSLMissing bool
+	// winPublic names the networks Windows calls Public here, where the
+	// fleet's other machines can't reach a coordinator on this machine.
+	winPublic     []string
 	windowsScript bool // tests: write the closing as on Windows
 	// windowsServicesUp: Takt's Windows services run already (a new fleet's
 	// second step, after the administrator step), so a first job can run.
@@ -844,6 +847,21 @@ func (w *wizard) windowsLeft() {
 	w.winGitMissing = windowsGitPlan() != ""
 	w.winRestart = worker.WindowsRestartPending()
 	w.winWSLMissing = worker.WSLMissing()
+	w.winPublic = worker.PublicNetworks()
+}
+
+// publicNetworkStep is the summary's step for a new fleet on a Windows
+// machine on networks Windows calls Public, where its coordinator can't be
+// reached: setup says so mid-way, and it is easy to miss there.
+func publicNetworkStep(names []string) string {
+	quoted := make([]string, len(names))
+	for i, n := range names {
+		quoted[i] = `"` + n + `"`
+	}
+	if len(names) == 1 {
+		return "Windows calls the network " + quoted[0] + " Public, so your other machines can't reach this coordinator. If it is your own, make it Private: Settings, Network & internet, its properties, Private network."
+	}
+	return "Windows calls the networks " + andList(quoted) + " Public, so your other machines can't reach this coordinator. If they are your own, make them Private: Settings, Network & internet, each one's properties, Private network."
 }
 
 // windowsLeftPS is PowerShell that reads the same when the installer's
@@ -881,6 +899,7 @@ func (w *wizard) closing(say func()) {
 		// words for it are conditional ("if takt doctor then says").
 		if runtime.GOOS == "windows" {
 			w.winWSLMissing = worker.WSLMissing()
+			w.winPublic = worker.PublicNetworks()
 		}
 		s = windowsLeftPS +
 			"if ($takt_git -and -not $takt_restart) { " + strings.TrimSpace(render(false, false)) + " }\r\n" +
@@ -1022,6 +1041,9 @@ func (w *wizard) sayNext(newFleet bool) {
 	w.say("")
 	w.say("  Next:")
 	steps := nextSteps(agents, trust, newFleet, !w.firstRan)
+	if newFleet && len(w.winPublic) > 0 {
+		steps = append([]string{publicNetworkStep(w.winPublic)}, steps...)
+	}
 	steps = append(windowsSteps(w.winGitMissing, w.winRestart, w.winWSLMissing, w.system), steps...)
 	for i, step := range steps {
 		for j, line := range wrapLines(step, 58) {
