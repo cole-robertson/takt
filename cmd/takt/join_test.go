@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -239,5 +240,41 @@ func TestJoinOverSSHLocalNetworkBlocked(t *testing.T) {
 	err = joinHost(context.Background(), f, r, "mac-1", coord.JoinOptions{}, &bytes.Buffer{}, time.Second)
 	if err == nil || !strings.Contains(err.Error(), "System Settings > Privacy & Security > Local Network") {
 		t.Fatalf("blocked: %v", err)
+	}
+}
+
+// A host with no SSH server: takt join says how to join it without SSH,
+// and for one that answers where a stock Windows PC does, says it looks
+// like Windows and gives the PowerShell join line's command.
+func TestJoinWithoutSSH(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake ssh is a shell script")
+	}
+	smb, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer smb.Close()
+	_, port, _ := net.SplitHostPort(smb.Addr().String())
+	saved := windowsPorts
+	defer func() { windowsPorts = saved }()
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "ssh")
+	script := "#!/bin/sh\n[ \"$1\" = -G ] && { printf 'hostname 127.0.0.1\\nport 22\\n'; exit 0; }\necho 'ssh: connect to host pc port 22: Connection refused' >&2\nexit 255\n"
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r := sshRunner{bin: bin, host: "pc"}
+
+	windowsPorts = []string{port}
+	_, err = remoteOS(context.Background(), r)
+	if err == nil || !strings.Contains(err.Error(), "looks like a Windows PC") || !strings.Contains(err.Error(), "takt join-command --windows here, and paste the line it prints into PowerShell on pc") {
+		t.Errorf("a Windows PC: %v", err)
+	}
+
+	smb.Close()
+	_, err = remoteOS(context.Background(), r)
+	if err == nil || strings.Contains(err.Error(), "Windows PC,") || !strings.Contains(err.Error(), "No SSH there? Run takt join-command here") || !strings.Contains(err.Error(), "Connection refused") {
+		t.Errorf("another host: %v", err)
 	}
 }

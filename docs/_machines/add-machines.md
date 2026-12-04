@@ -24,6 +24,14 @@ It checks that the host reaches the coordinator, installs Takt there for the who
 
 Without SSH, run the installer on the machine and approve the code it shows (see [Install Takt](/install/)), or paste the line `takt join-command` prints.
 
+A Windows PC has no SSH server out of the box, so `takt join` can't reach it (it says so when it finds one). Run this on the coordinator's machine, and paste the line it prints into PowerShell on the PC:
+
+```sh
+takt join-command --windows
+```
+
+Windows asks once for an administrator. Its prompt can open behind the PowerShell window, as a flashing shield on the taskbar; if nobody approves it within 5 minutes, the line stops, changes nothing, and says how to try again. Setup installs Git for Windows with winget. On a brand-new PC winget may not work yet for the first few minutes after the first sign-in: then install Git for Windows from [git-scm.com](https://git-scm.com) and run `takt doctor`.
+
 To try a machine before it takes the fleet's jobs, print the line with `--not-used`, test it with `takt run --machine <name> -- <command>` from the coordinator's machine, then turn it on. Until then it holds its own `--here` jobs too, and their wait reason says so:
 
 ```sh

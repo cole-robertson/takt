@@ -98,9 +98,46 @@ func remoteOS(ctx context.Context, r sshRunner) (string, error) {
 		return "windows", nil
 	}
 	if err != nil {
-		return "", fmt.Errorf("can't run commands on %s over ssh: %v", r.host, err)
+		return "", noSSHError(r.host, err, sshRefused(err) && looksLikeWindows(ctx, r))
 	}
 	return "", fmt.Errorf("%s runs %s, which Takt doesn't join", r.host, strings.TrimSpace(out))
+}
+
+// sshRefused says whether ssh's error is that nothing listens for SSH
+// there: the host is up, its SSH port closed.
+func sshRefused(err error) bool {
+	return strings.Contains(strings.ToLower(err.Error()), "connection refused")
+}
+
+// windowsPorts are what a stock Windows PC answers on while its SSH port
+// is closed: SMB and RPC, which Windows listens on out of the box.
+var windowsPorts = []string{"445", "135"}
+
+// looksLikeWindows says whether host, as the person's ssh config names
+// it, answers on a port only Windows opens by default.
+func looksLikeWindows(ctx context.Context, r sshRunner) bool {
+	host, _, _, err := sshTarget(ctx, r)
+	if err != nil {
+		return false
+	}
+	for _, p := range windowsPorts {
+		c, err := net.DialTimeout("tcp", net.JoinHostPort(host, p), 2*time.Second)
+		if err == nil {
+			c.Close()
+			return true
+		}
+	}
+	return false
+}
+
+// noSSHError is what takt join says when it can't run commands on host
+// over ssh: the way in without SSH, for a Windows PC above all, which has
+// no SSH server out of the box.
+func noSSHError(host string, err error, windows bool) error {
+	if windows {
+		return fmt.Errorf("can't reach %s over ssh (%v). It looks like a Windows PC, and Windows has no SSH server out of the box: run takt join-command --windows here, and paste the line it prints into PowerShell on %s", host, err, host)
+	}
+	return fmt.Errorf("can't run commands on %s over ssh (%v). No SSH there? Run takt join-command here, and paste the line it prints on %s (takt join-command --windows prints the line for a Windows PC's PowerShell)", host, err, host)
 }
 
 var (
