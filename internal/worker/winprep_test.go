@@ -121,3 +121,28 @@ func TestWindowsPrepReport(t *testing.T) {
 		t.Errorf("report:\n%s", lines)
 	}
 }
+
+// When WSL's own installer fails (seen: a fresh Windows 11 whose stub
+// printed "not installed", then the features went on), setup said WSL
+// works after a restart while takt doctor asked for wsl --install: setup
+// says both steps now, in its own words, never wsl.exe's raw lines.
+func TestWindowsPrepSaysWhatWSLStillNeeds(t *testing.T) {
+	bare := winPrepState{System: true, Arch: "amd64",
+		WHPX: whpxHost{Known: true, FirmwareVirt: true, Platform: true, Hypervisor: true, QEMU: `C:\Program Files\qemu\qemu-system-x86_64.exe`},
+		WSL:  wslHost{Exe: true}}
+	p := planWindowsPrep(bare)
+	script := adminScript(p.Admin, `C:\t\r.txt`)
+	if !strings.Contains(script, "$wsl = @(wsl.exe --install --no-distribution 2>&1") || strings.Contains(script, "Where-Object { $_.Trim() } | Write-Host") {
+		t.Errorf("WSL's output is shown raw:\n%s", script)
+	}
+	if !strings.Contains(script, "-NoRestart -WarningAction SilentlyContinue") || !strings.Contains(script, "throw '"+partlyDone+"'") {
+		t.Errorf("the fallback warns of the restart or hides that it was used:\n%s", script)
+	}
+	lines := strings.Join(prepReport(p, planWindowsPrep(bare), map[string]string{"WSL 2 and the Virtual Machine Platform feature": partlyDone}), "\n")
+	if !strings.Contains(lines, "if takt doctor then says WSL isn't installed, run wsl --install --no-distribution in PowerShell as administrator, then restart Windows again") {
+		t.Errorf("report lacks doctor's step:\n%s", lines)
+	}
+	if strings.Contains(lines, "works after a restart of Windows: WSL") || strings.Contains(lines, partlyDone) {
+		t.Errorf("report says WSL just works after a restart:\n%s", lines)
+	}
+}

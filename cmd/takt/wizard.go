@@ -80,7 +80,10 @@ type wizard struct {
 	// On Windows, what setup left: Git for Windows didn't install (jobs
 	// can't get their code), or Windows must restart for what it turned on.
 	winGitMissing, winRestart bool
-	windowsScript             bool // tests: write the closing as on Windows
+	// winWSLMissing: WSL itself isn't installed (only its stub, or its
+	// features waiting for the restart), so it may need its own installer.
+	winWSLMissing bool
+	windowsScript bool // tests: write the closing as on Windows
 	// windowsServicesUp: Takt's Windows services run already (a new fleet's
 	// second step, after the administrator step), so a first job can run.
 	windowsServicesUp bool
@@ -814,14 +817,21 @@ func (w *wizard) writeSystemScript(cmd string) {
 
 // windowsSteps are the steps a Windows machine's setup left to the person,
 // first in the summary: Git for Windows when it didn't install, and the
-// restart what setup turned on waits for.
-func windowsSteps(gitMissing, restart, system bool) []string {
+// restart what setup turned on waits for. wslMissing says WSL itself isn't
+// installed yet: its features may be on, yet WSL's own installer may still
+// have to run after the restart, as takt doctor then says (both steps,
+// so setup and doctor agree).
+func windowsSteps(gitMissing, restart, wslMissing, system bool) []string {
 	var steps []string
 	if gitMissing {
 		steps = append(steps, "Install Git for Windows, which jobs get their code with: "+gitship.WindowsInstallCommand(system)+". Then takt doctor checks this machine again.")
 	}
 	if restart {
-		steps = append(steps, "Restart Windows to finish: what setup turned on (WSL 2, Windows VMs) works after it.")
+		step := "Restart Windows to finish: what setup turned on (WSL 2, Windows VMs) works after it."
+		if wslMissing {
+			step += " If takt doctor then says WSL isn't installed, run wsl --install --no-distribution in PowerShell as administrator, then restart Windows again."
+		}
+		steps = append(steps, step)
 	}
 	return steps
 }
@@ -833,6 +843,7 @@ func (w *wizard) windowsLeft() {
 	}
 	w.winGitMissing = windowsGitPlan() != ""
 	w.winRestart = worker.WindowsRestartPending()
+	w.winWSLMissing = worker.WSLMissing()
 }
 
 // windowsLeftPS is PowerShell that reads the same when the installer's
@@ -866,6 +877,11 @@ func (w *wizard) closing(say func()) {
 	}
 	var s string
 	if runtime.GOOS == "windows" || w.windowsScript {
+		// Read now, before an administrator step that may install it: the
+		// words for it are conditional ("if takt doctor then says").
+		if runtime.GOOS == "windows" {
+			w.winWSLMissing = worker.WSLMissing()
+		}
 		s = windowsLeftPS +
 			"if ($takt_git -and -not $takt_restart) { " + strings.TrimSpace(render(false, false)) + " }\r\n" +
 			"elseif ($takt_git) { " + strings.TrimSpace(render(false, true)) + " }\r\n" +
@@ -1006,7 +1022,7 @@ func (w *wizard) sayNext(newFleet bool) {
 	w.say("")
 	w.say("  Next:")
 	steps := nextSteps(agents, trust, newFleet, !w.firstRan)
-	steps = append(windowsSteps(w.winGitMissing, w.winRestart, w.system), steps...)
+	steps = append(windowsSteps(w.winGitMissing, w.winRestart, w.winWSLMissing, w.system), steps...)
 	for i, step := range steps {
 		for j, line := range wrapLines(step, 58) {
 			if j == 0 {

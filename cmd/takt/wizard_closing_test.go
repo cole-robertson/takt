@@ -69,6 +69,19 @@ func TestWindowsClosingSaysWhatSetupLeft(t *testing.T) {
 	}
 }
 
+// Setup's closing words and takt doctor agree about WSL: when WSL itself
+// isn't installed, the restart step says what doctor will ask for after it.
+func TestWindowsRestartStepSaysWSLsOwnInstall(t *testing.T) {
+	plain := strings.Join(windowsSteps(false, true, false, true), " ")
+	if strings.Contains(plain, "wsl --install") {
+		t.Errorf("WSL installed: %q", plain)
+	}
+	both := strings.Join(windowsSteps(false, true, true, true), " ")
+	if !strings.Contains(both, "Restart Windows to finish") || !strings.Contains(both, "If takt doctor then says WSL isn't installed, run wsl --install --no-distribution in PowerShell as administrator, then restart Windows again.") {
+		t.Errorf("WSL missing: %q", both)
+	}
+}
+
 // On Windows the installer runs the wizard's PowerShell after the wizard
 // ends: the closing summary goes at the end of that script, after the task
 // registration that stops it when it fails, never on screen before it.

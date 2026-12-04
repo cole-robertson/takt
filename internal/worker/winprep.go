@@ -41,7 +41,14 @@ type winPrepStep struct {
 	// Fix is the command a person runs when the step failed; IfFails is
 	// what a failure means when it is no fault (nothing to fix).
 	Fix, IfFails string
+	// IfPartly is what the step says when it failed with partlyDone: it
+	// did what it could another way, and a person may have one more step.
+	IfPartly string
 }
+
+// partlyDone is the failure a step reports when its own way failed and it
+// did part of its work another way (IfPartly says what is left).
+const partlyDone = "partly done"
 
 // winPrep is what a Windows machine's setup does: User steps as the user,
 // Admin steps in the one elevated step, and what it leaves out and why.
@@ -160,10 +167,15 @@ func planWSL(p *winPrep, s winPrepState) {
 		p.Skip = append(p.Skip, "the Linux VM (WSL 2), where container jobs run: this Windows has no WSL; update Windows")
 	case !w.Installed || w.VMP == 2 || w.WSL2Problem != "":
 		p.Admin = append(p.Admin, winPrepStep{What: "WSL 2 and the Virtual Machine Platform feature", Why: "container jobs run in a Linux VM of Takt's own in it",
-			// The inbox WSL of an older Windows knows no --no-distribution:
-			// its features are turned on directly then, and the worker says
-			// after the restart if WSL still wants wsl --update.
-			PS: wslReadable("wsl.exe --install --no-distribution") + "; if ($LASTEXITCODE -ne 0) { $global:LASTEXITCODE = 0; Enable-WindowsOptionalFeature -Online -FeatureName Microsoft-Windows-Subsystem-Linux, VirtualMachinePlatform -All -NoRestart | Out-Null }"})
+			// The inbox WSL of an older Windows knows no --no-distribution,
+			// and the stub of a newer one may fail to fetch WSL: its
+			// features are turned on directly then, and the report says
+			// what may be left after the restart (takt doctor's fix). What
+			// wsl.exe prints is captured, never shown raw: Takt says what
+			// it means.
+			PS:       "$wsl = @(" + wslCaptured("wsl.exe --install --no-distribution") + "); if ($LASTEXITCODE -ne 0) { $global:LASTEXITCODE = 0; Enable-WindowsOptionalFeature -Online -FeatureName Microsoft-Windows-Subsystem-Linux, VirtualMachinePlatform -All -NoRestart -WarningAction SilentlyContinue -ErrorAction Stop | Out-Null; throw '" + partlyDone + "' }",
+			Fix:      wslInstallFix,
+			IfPartly: "WSL's installer (wsl --install --no-distribution) didn't install WSL here, so Takt turned its Windows features on instead. Restart Windows; if takt doctor then says WSL isn't installed, run wsl --install --no-distribution in PowerShell as administrator, then restart Windows again"})
 		p.Restart = true
 	case w.VMP == 1 && w.Known && !w.Hypervisor:
 		p.Restart = true
@@ -182,6 +194,8 @@ func prepReport(p, after winPrep, failed map[string]string) []string {
 		why, bad := failed[st.What]
 		switch {
 		case !bad:
+		case why == partlyDone && st.IfPartly != "":
+			out = append(out, "takt: "+st.IfPartly)
 		case st.IfFails != "":
 			out = append(out, "takt: "+st.IfFails)
 		case st.Fix != "":
@@ -210,13 +224,14 @@ func prepReport(p, after winPrep, failed map[string]string) []string {
 	return out
 }
 
-// wslReadable is PowerShell that runs a wsl.exe command line and prints
-// what it says readably. The stub that installs WSL, and the inbox WSL,
-// write UTF-16 whatever WSL_UTF8 says, which Windows PowerShell reads in
-// the console's code page: every letter followed by a NUL, shown as a
-// space. The NULs and the blank lines they leave go; its exit code stays.
-func wslReadable(cmd string) string {
-	return cmd + ` 2>&1 | ForEach-Object { "$_" -replace '\x00', '' } | Where-Object { $_.Trim() } | Write-Host`
+// wslCaptured is PowerShell that runs a wsl.exe command line and gives
+// what it says as readable lines, for the caller to keep. The stub that
+// installs WSL, and the inbox WSL, write UTF-16 whatever WSL_UTF8 says,
+// which Windows PowerShell reads in the console's code page: every letter
+// followed by a NUL. The NULs and the blank lines they leave go; its exit
+// code stays.
+func wslCaptured(cmd string) string {
+	return cmd + ` 2>&1 | ForEach-Object { "$_" -replace '\x00', '' } | Where-Object { $_.Trim() }`
 }
 
 // adminScript is the PowerShell the elevated step runs: each step in turn,

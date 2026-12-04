@@ -41,6 +41,10 @@ func WindowsRestartPending() bool {
 	return true
 }
 
+// WSLMissing says whether WSL itself isn't installed here, only wsl.exe's
+// stub that offers to install it (asked nothing: it waits for a key).
+func WSLMissing() bool { return !wslServicePresent() }
+
 // readWindowsPrepState reads what this machine has now, afresh.
 func readWindowsPrepState() winPrepState {
 	s := winPrepState{Arch: runtime.GOARCH, WHPX: detectWHPXHostFresh(true), WSL: detectWSLHostFresh(true)}
