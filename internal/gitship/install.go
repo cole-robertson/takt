@@ -4,25 +4,44 @@ import (
 	"context"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
+)
+
+// lookPath and macDeveloperDir stand in for the machine in tests.
+var (
+	lookPath        = exec.LookPath
+	macDeveloperDir = func() (string, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		out, err := exec.CommandContext(ctx, "xcode-select", "-p").Output()
+		return strings.TrimSpace(string(out)), err
+	}
 )
 
 // Installed says whether this machine can run git. On a Mac, /usr/bin/git
 // is a stub until Apple's Command Line Tools (or Xcode) are there, and
 // running it opens Apple's installer, so it asks xcode-select instead.
 func Installed() bool {
-	path, err := exec.LookPath("git")
+	return installed(runtime.GOOS)
+}
+
+func installed(goos string) bool {
+	path, err := lookPath("git")
 	if err != nil {
 		return false
 	}
-	if runtime.GOOS != "darwin" || path != "/usr/bin/git" {
+	if goos != "darwin" || path != "/usr/bin/git" {
 		return true
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	return exec.CommandContext(ctx, "xcode-select", "-p").Run() == nil
+	dir, err := macDeveloperDir()
+	if err != nil {
+		return false
+	}
+	_, err = os.Stat(filepath.Join(dir, "usr", "bin", "git"))
+	return err == nil
 }
 
 // InstallCommand is the command that installs git on this machine.

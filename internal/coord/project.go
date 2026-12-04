@@ -66,18 +66,22 @@ func ShipProject(ctx context.Context, cl *Client, machines []model.Machine, j *m
 	if (rerr != nil || repoRoot == "") && cfgRoot != "" {
 		repoRoot = cfgRoot
 	}
-	// Without git here, every folder looks like it isn't a repository, and
-	// "git init there" can't work either: say what's missing.
-	gitInit, gitInitFix := "git init there", "Run git init there. "
-	if repoRoot == "" && !gitship.Installed() {
-		gitInit = "git isn't installed on this machine: " + gitship.InstallCommand() + ", then git init there"
-		gitInitFix = "Git isn't installed on this machine: install it (" + gitship.InstallCommand() + "), then run git init there. "
+	missing, install := false, ""
+	if repoRoot == "" {
+		missing, install = gitship.GitMissing()
 	}
 	if repoRoot == "" && windows {
-		return nil, fmt.Errorf("a Windows job copies its git checkout into the VM, and %s is not in a git repository (%s)", j.WorkDir, gitInit)
+		if missing {
+			return nil, fmt.Errorf("a Windows job copies its git checkout into the VM, and git isn't installed on this machine: %s, then git init in %s", install, j.WorkDir)
+		}
+		return nil, fmt.Errorf("a Windows job copies its git checkout into the VM, and %s is not in a git repository (git init there)", j.WorkDir)
+	}
+	if repoRoot == "" && missing {
+		runHere(ctx, j, "git isn't installed on this machine", "To ship jobs to your other machines, "+install+", then git init in "+j.WorkDir+". "+container.AddImage)
+		return nil, nil
 	}
 	if repoRoot == "" {
-		runHere(ctx, j, j.WorkDir+" is not in a git repository", gitInitFix+container.AddImage)
+		runHere(ctx, j, j.WorkDir+" is not in a git repository", "Run git init there. "+container.AddImage)
 		return nil, nil
 	}
 
@@ -196,6 +200,9 @@ func shipWith(ctx context.Context, cl *Client, repoRoot, snapRef string, dirs []
 		}
 		root, err := gitship.RepoRoot(d)
 		if err != nil || root == "" {
+			if missing, install := gitship.GitMissing(); missing {
+				return fmt.Errorf("--with %s: git isn't installed on this machine, and Takt ships a repository's snapshot: %s, then git init there", d, install)
+			}
 			return fmt.Errorf("--with %s is not in a git repository; Takt ships a repository's snapshot, so run git init there", d)
 		}
 		if root = filepath.Clean(root); !seen[root] {

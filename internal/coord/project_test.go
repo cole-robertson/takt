@@ -84,6 +84,26 @@ func TestShipProjectOutsideGitRunsHere(t *testing.T) {
 	}
 }
 
+// On a machine without git, "Run git init there" can't work: the note says
+// git is missing and how to install it.
+func TestShipProjectSaysGitIsMissing(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PATH", t.TempDir())
+	ctx, notes := WithNotes(context.Background())
+	j := model.Job{Command: "true", WorkDir: dir}
+	if _, err := ShipProject(ctx, NewClient(t.TempDir()), nil, &j); err != nil {
+		t.Fatal(err)
+	}
+	text := strings.Join(notes.Lines(), "\n")
+	if !j.Here || !strings.Contains(text, "git isn't installed on this machine") || !strings.Contains(text, "install") || strings.Contains(text, "Run git init there") {
+		t.Fatalf("here=%v note %q", j.Here, text)
+	}
+	j = model.Job{Command: "cmd /c ver", WorkDir: dir, Needs: model.Needs{Features: []string{"windows"}}}
+	if _, err := ShipProject(ctx, NewClient(t.TempDir()), nil, &j); err == nil || !strings.Contains(err.Error(), "git isn't installed on this machine") {
+		t.Fatalf("a Windows job: %v", err)
+	}
+}
+
 // A job Takt makes --here because its project has no image tells the agent
 // what that costs and to create a .devcontainer, and the dashboard learns why.
 func TestShipProjectNoImageTellsAgentToCreateOne(t *testing.T) {
