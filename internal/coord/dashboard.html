@@ -3085,7 +3085,7 @@ function render(st) {
       laneEl = document.createElement('section');
       laneEl.className = 'lane';
       laneEl.setAttribute('data-machine', m.name);
-      laneEl.innerHTML = `<div class="lane-head" tabindex="0"></div><div class="menu-slot"></div><div class="ready-list"></div><div class="power-slot"></div><div class="alloc"></div><div class="lane-stats"></div><div class="oma-drawer"></div><div class="jobrows"></div><div class="exit-row"></div>`;
+      laneEl.innerHTML = `<div class="lane-head" tabindex="0"></div><div class="menu-slot"></div><div class="ready-list"></div><div class="power-slot"></div><div class="lane-stats"></div><div class="oma-drawer"></div><div class="alloc"></div><div class="jobrows"></div><div class="exit-row"></div>`;
     }
     const want = prevLane ? prevLane.nextElementSibling : lanesEl.firstElementChild;
     if (laneEl !== want) lanesEl.insertBefore(laneEl, want);

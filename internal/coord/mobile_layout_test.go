@@ -428,7 +428,7 @@ document.getElementById('f').addEventListener('load', () => {
         const btn = (n) => lane(n) && lane(n).querySelector('.lane-head .stats-btn');
         const lbls = (n) => lane(n) ? [...lane(n).querySelectorAll('.alloc .alloc-lbl')].map(e => e.textContent).join(',') : 'missing';
         return { gpuBtn: btn('gpu-box') ? btn('gpu-box').textContent : 'missing', laptopBtn: btn('laptop') ? btn('laptop').textContent : 'missing',
-          laptopStats: shown(lane('laptop') && lane('laptop').querySelector('.lane-stats')), laptopDrawer: shown(lane('laptop') && lane('laptop').querySelector('.oma-drawer')), gpuLbls: lbls('gpu-box'),
+          laptopStats: shown(lane('laptop') && lane('laptop').querySelector('.lane-stats')), statsFirst: !!lane('laptop') && !!(lane('laptop').querySelector('.lane-stats').compareDocumentPosition(lane('laptop').querySelector('.alloc')) & Node.DOCUMENT_POSITION_FOLLOWING), laptopDrawer: shown(lane('laptop') && lane('laptop').querySelector('.oma-drawer')), gpuLbls: lbls('gpu-box'),
           stacked: fd.querySelectorAll('.oma-stack').length, gpuCap: lane('gpu-box') ? text(lane('gpu-box').querySelector('.alloc')) : 'missing' };
       })(),
       statesOK: !!scope('mac-studio').querySelector('.dot.warn') && /45%%/.test(scope('mac-studio').textContent)
@@ -739,6 +739,7 @@ type layoutResult struct {
 	Card      struct {
 		GPUBtn, LaptopBtn, GPULbls, GPUCap string
 		LaptopStats, LaptopDrawer          bool
+		StatsFirst                         bool
 		Stacked                            int
 	} `json:"card"`
 	Needs struct {
@@ -938,6 +939,7 @@ func measure(t *testing.T, chromeBin, base, view string, width int, theme string
 		// a button); only their history waits for its History button.
 		cd := m.Card
 		check(cd.LaptopStats, "laptop's stats strip is hidden: a machine's stats always show")
+		check(cd.StatsFirst, "laptop's stats strip isn't above its reservation bars")
 		check(cd.GPUBtn == "Hide history" && cd.LaptopBtn == "History" && !cd.LaptopDrawer, "History buttons %q and %q, laptop history shown %v: want gpu-box open, laptop closed", cd.GPUBtn, cd.LaptopBtn, cd.LaptopDrawer)
 		check(cd.GPULbls == "CPU,Memory" && cd.Stacked > 0, "gpu-box bar labels %q, %d stats labels written downwards: want the strip's labels vertical", cd.GPULbls, cd.Stacked)
 		check(strings.Contains(cd.GPUCap, "10 of 12 cores reserved · 90% busy") && strings.Contains(cd.GPUCap, "of 32G reserved · 23.4G free"), "gpu-box bars say %q", cd.GPUCap)
