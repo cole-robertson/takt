@@ -84,8 +84,9 @@ version=$(sed -n 's/^VERSION="\${TAKT_VERSION:-\(.*\)}"$/\1/p' install.sh)
 dist=dist/trials
 echo "== building takt $version for every OS (a Takt job)"
 takt run --priority P1 --name "takt trials: release build" --timeout 1800 \
-  -- script/trials --build "$dist" "$version" >/dev/null
-# Takt runs this project's jobs here, in this checkout (it has no image).
+  --artifact "$dist/rel" -- script/trials --build "$dist" "$version" >/dev/null
+# The build runs in the project's image wherever there is room; --artifact
+# brings the archives back into this checkout.
 [ -f "$dist/rel/checksums.txt" ] || { echo "trials: the release build left nothing in $dist" >&2; exit 1; }
 work=$(mktemp -d "${TMPDIR:-/tmp}/takt-trials.XXXXXX")
 trap 'rm -rf "$work"' EXIT
