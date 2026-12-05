@@ -146,6 +146,7 @@ func New(cfg Config) (*Coordinator, error) {
 	if err != nil {
 		return nil, err
 	}
+	dropStaleBuilds()
 	c := &Coordinator{
 		stateDir:        cfg.StateDir,
 		id:              CoordinatorID(cfg.StateDir),

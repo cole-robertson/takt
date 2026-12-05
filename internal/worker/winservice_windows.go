@@ -48,6 +48,11 @@ func installUpdate(exe, want string, download func(name, dst string) error) erro
 		return errUpdateLater
 	}
 	dst := versionedExe(dir, want)
+	if haveFile(dst) && buildVersion(dst) != want {
+		// Saved under want's name, but another build: moved aside (it may
+		// be running), and fetched again.
+		_ = os.Rename(dst, fmt.Sprintf("%s.wrong-%d", dst, time.Now().UnixNano()))
+	}
 	if !haveFile(dst) {
 		_ = os.MkdirAll(filepath.Dir(dst), 0o755)
 		tmp := dst + ".download"
@@ -57,6 +62,10 @@ func installUpdate(exe, want string, download func(name, dst string) error) erro
 		if err := os.Rename(tmp, dst); err != nil {
 			_ = os.Remove(tmp)
 			return err
+		}
+		if got := buildVersion(dst); got != want {
+			_ = os.Remove(dst)
+			return fmt.Errorf("the build fetched as %s says it is %q", want, got)
 		}
 	}
 	if svc := filepath.Join(dir, winServiceExe); haveFile(svc) {

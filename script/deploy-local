@@ -86,6 +86,9 @@ mkdir -p "$BUILDS"
 for f in takt-linux-amd64 takt-linux-arm64 takt-darwin-arm64 takt-windows-amd64.exe takt-worker-windows-amd64.exe; do
   cp dist/$f "$BUILDS/$f.new" && mv "$BUILDS/$f.new" "$BUILDS/$f"
 done
+# Their version: a coordinator of another version (one a package or the
+# installer put in place later) drops them instead of serving them.
+echo "$VER" > "$BUILDS/VERSION"
 
 cp dist/takt-linux-amd64 "$PROG.new"
 chmod 755 "$PROG.new"

@@ -180,7 +180,20 @@ func replaceSelf(ctx context.Context, get func(string) (*http.Response, error), 
 		if resp.StatusCode != http.StatusOK || resp.Header.Get("X-Takt-Version") != want {
 			return fmt.Errorf("%s: %s, version %q", name, resp.Status, resp.Header.Get("X-Takt-Version"))
 		}
-		return writeBuild(dst, resp.Body)
+		if err := writeBuild(dst, resp.Body); err != nil {
+			return err
+		}
+		// The coordinator names its own version; a build it keeps from
+		// another (a deploy's, left behind) would have this worker update
+		// again each time it starts. (Windows checks once the build has its
+		// .exe name: installUpdate.)
+		if name == ownBuild() && runtime.GOOS != "windows" {
+			if got := buildVersion(dst); got != want {
+				_ = os.Remove(dst)
+				return fmt.Errorf("the coordinator's %s says it is %q, not %s", name, got, want)
+			}
+		}
+		return nil
 	}
 	if verified {
 		key, err := selfupdate.PublicKey()

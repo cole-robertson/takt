@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -91,5 +92,44 @@ func TestCoordinatorFetchesAnotherOSBuildFromItsRelease(t *testing.T) {
 	model.BuildVersion = "1.2.3+abcdef0"
 	if _, err := fetchReleaseBuild(ctx, "takt-darwin-amd64"); err == nil || !strings.Contains(err.Error(), "development build") {
 		t.Fatalf("a development build: %v", err)
+	}
+}
+
+// Builds a deploy left beside a coordinator that a package later replaced
+// are another version's: the coordinator drops them as it starts, and
+// keeps builds stamped with its own version.
+func TestCoordinatorDropsBuildsOfAnotherVersion(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	old := model.BuildVersion
+	model.BuildVersion = "1.2.3"
+	t.Cleanup(func() { model.BuildVersion = old })
+	dir := BinDir()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	put := func(version string) {
+		for _, f := range []string{"takt-darwin-arm64", "takt-worker-windows-amd64.exe"} {
+			_ = os.WriteFile(filepath.Join(dir, f), []byte("x"), 0o755)
+		}
+		_ = os.WriteFile(filepath.Join(dir, "VERSION"), []byte(version+"\n"), 0o644)
+	}
+	put("1.2.3+abcdef0")
+	if got := dropStaleBuilds(); len(got) != 2 {
+		t.Fatalf("dropped %v", got)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "takt-darwin-arm64")); err == nil {
+		t.Fatal("kept another version's build")
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "VERSION")); strings.TrimSpace(string(b)) != "1.2.3" {
+		t.Fatalf("VERSION: %q", b)
+	}
+	put("1.2.3")
+	if got := dropStaleBuilds(); len(got) != 0 {
+		t.Fatalf("dropped its own version's builds: %v", got)
+	}
+	// No stamp at all (a deploy from before it): another version's too.
+	_ = os.Remove(filepath.Join(dir, "VERSION"))
+	if got := dropStaleBuilds(); len(got) != 2 {
+		t.Fatalf("unstamped: dropped %v", got)
 	}
 }

@@ -157,8 +157,16 @@ func windowsVMBinary(canary bool) (string, bool) {
 		return p, err == nil
 	}
 	p := filepath.Join(BinDir(), worker.WindowsBinary)
-	_, err := os.Stat(p)
-	return p, err == nil
+	if _, err := os.Stat(p); err == nil {
+		return p, true
+	}
+	// A coordinator from a release fetches its release's.
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	if _, err := fetchReleaseBuild(ctx, worker.WindowsBinary); err != nil {
+		return p, false
+	}
+	return p, true
 }
 
 // vmLinkURLs are where a VM on host reaches the coordinator: through

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -100,4 +101,43 @@ func releaseGet(ctx context.Context, url string, limit int64) ([]byte, error) {
 		return nil, fmt.Errorf("%s: %s", url, resp.Status)
 	}
 	return io.ReadAll(io.LimitReader(resp.Body, limit))
+}
+
+// buildsVersionFile names the version of the builds in BinDir. The deploy
+// writes it beside the builds it puts there; the coordinator writes its
+// own when it empties the folder.
+const buildsVersionFile = "VERSION"
+
+// servedBuilds are the builds the coordinator serves from BinDir.
+var servedBuilds = []string{
+	"takt-linux-amd64", "takt-linux-arm64", "takt-darwin-amd64", "takt-darwin-arm64",
+	"takt-windows-amd64.exe", "takt-windows-arm64.exe",
+	"takt-worker-windows-amd64.exe", "takt-worker-windows-arm64.exe",
+}
+
+// dropStaleBuilds empties BinDir of builds from another version than this
+// coordinator's, as when a package or the installer replaced a coordinator
+// a deploy had put builds beside: a worker that updated to them would find
+// itself still on another version and update again, for ever. With them
+// gone, the coordinator serves its own build, or its release's (on
+// demand), or says where to put the build. It returns the builds dropped.
+func dropStaleBuilds() []string {
+	dir := BinDir()
+	stamp := filepath.Join(dir, buildsVersionFile)
+	if b, err := os.ReadFile(stamp); err == nil && strings.TrimSpace(string(b)) == model.BuildVersion {
+		return nil
+	}
+	var dropped []string
+	for _, f := range servedBuilds {
+		if os.Remove(filepath.Join(dir, f)) == nil {
+			dropped = append(dropped, f)
+		}
+	}
+	if _, err := os.Stat(dir); err == nil {
+		_ = os.WriteFile(stamp, []byte(model.BuildVersion+"\n"), 0o664)
+	}
+	if len(dropped) > 0 {
+		fmt.Fprintf(os.Stderr, "takt: dropped builds from another version than this coordinator's (%s): %s\n", model.BuildVersion, strings.Join(dropped, ", "))
+	}
+	return dropped
 }
