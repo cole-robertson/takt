@@ -389,8 +389,25 @@ need_root() {
     die "installing Takt needs root: run the installer as root, or install sudo."
 }
 
+# find_brew puts Homebrew on PATH where it is installed but the shell
+# doesn't know it, as over ssh, which skips the login profile.
+find_brew() {
+  command -v brew >/dev/null 2>&1 && return 0
+  for b in /opt/homebrew/bin/brew /usr/local/bin/brew; do
+    if [ -x "$b" ]; then
+      PATH="$(dirname "$b"):$PATH"
+      export PATH
+      return 0
+    fi
+  done
+  return 1
+}
+
 install_darwin() {
-  if [ -z "${TAKT_FROM_DIR:-}${TAKT_RELEASE_URL:-}" ] && command -v brew >/dev/null 2>&1; then
+  # A Takt installed from the release archive (a plain file in
+  # /usr/local/bin, where Homebrew's would be a link) stays so: Homebrew
+  # beside it would leave two.
+  if [ -z "${TAKT_FROM_DIR:-}${TAKT_RELEASE_URL:-}" ] && ! { [ -f /usr/local/bin/takt ] && [ ! -L /usr/local/bin/takt ]; } && find_brew; then
     say "Installing Takt on macOS, with Homebrew"
     BIN="$(brew --prefix)/bin/takt"
     was "$BIN"
