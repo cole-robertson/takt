@@ -21,8 +21,10 @@ $InstallDir = if ($env:TAKT_INSTALL_DIR) { $env:TAKT_INSTALL_DIR } else { Join-P
 # download, unpacked in a folder of its own, updates that install through
 # the wizard; no copy of its own goes in your folder or on your PATH.
 $ProgramDataDir = if ($env:ProgramData) { $env:ProgramData } else { "C:\ProgramData" }
-$MachineProgram = Join-Path $ProgramDataDir "takt\bin\takt.exe"
-$Machine = -not $env:TAKT_INSTALL_DIR -and (Test-Path (Join-Path $ProgramDataDir "takt\system.json")) -and (Test-Path $MachineProgram)
+# Combined as strings: Join-Path refuses a drive that isn't there (C: in
+# PowerShell on Linux, which runs this script's tests).
+$MachineProgram = [System.IO.Path]::Combine($ProgramDataDir, "takt", "bin", "takt.exe")
+$Machine = -not $env:TAKT_INSTALL_DIR -and (Test-Path ([System.IO.Path]::Combine($ProgramDataDir, "takt", "system.json"))) -and (Test-Path $MachineProgram)
 if ($Machine) { $InstallDir = Join-Path ([System.IO.Path]::GetTempPath()) ("takt-update-" + [System.Guid]::NewGuid().ToString("N")) }
 if (-not $DryRun) { New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null }
 
