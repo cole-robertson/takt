@@ -35,7 +35,11 @@ A worker that nothing else installed (a Mac without Homebrew, Windows, a copy th
 
 A tag with a `-` (`v0.1.0-rc.1`, `-alpha.N`, `-beta.N`) runs the same workflow as a prerelease: everything is built, signed and notarized, and the GitHub release is marked a prerelease. Its notes are `docs/releases/0.1.0-rc.1.md` if committed, else those of the release it previews (`0.1.0.md`). Its Linux packages are DEB and RPM alone, from [`native-packages.preview.yaml`](native-packages.preview.yaml), attached to the prerelease; native-packages builds a prerelease no Arch or Alpine package or recipe and publishes it nowhere but GitHub, so the AUR, the Homebrew tap, the repositories at pkgs.plenty.is and takt.now never see one. `native-packages.preview.yaml` has no `apt`, `dnf` or `pacman` section on purpose. Both configurations share the packages' metadata in [`packaging/nfpm.yaml`](packaging/nfpm.yaml). Delete a test prerelease with `gh release delete v0.1.0-rc.1 --cleanup-tag`.
 
-`takt.now/install` installs the newest release's archive for the machine it runs on.
+## The install line
+
+`takt.now/install` ([`install.sh`](install.sh)) installs the `takt` package on Linux from the package repository at `https://pkgs.plenty.is` (`apt/`, `rpm/`, `arch/`), signed by the key `B0B95BF2B3E883399AD408210F7B5D50F63E25E8`, which the script pins and checks before trusting a download. On a Mac it runs `brew install crmne/tap/takt`, or installs the release's archive into `/usr/local/bin` without Homebrew. A distribution it has no package manager for gets a refusal that points at the manual steps, never a fallback. The script's prefixes and fingerprint sit together at its top; change them there when the repository moves or its key rotates. `TAKT_PKGS_URL` points it at another repository signed by the same key, for testing.
+
+The Linux packages depend on Docker (the distribution's own, or `docker-ce`), buildx and git (`packaging/nfpm.yaml`, `overrides`), so installing `takt` brings everything a worker needs. The AUR recipe names the same.
 
 To try the packages without publishing anything, run the Packaging workflow by hand with no version: it builds snapshot Linux packages and recipes and keeps them as a workflow artifact.
 

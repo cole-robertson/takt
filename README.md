@@ -29,7 +29,7 @@ You start an agent. It starts subagents. Each runs a build or a test suite, all 
 curl -fsSL https://takt.now/install | sh
 ```
 
-Run it on each machine. The first starts your fleet; the next ones find it on your network or tailnet and join once you approve the code they show (`takt approve <code>`, or the dashboard).
+Run it on each machine. On Linux it installs the `takt` package from Takt's signed repository, with Docker and git; on a Mac it uses Homebrew. The first machine starts your fleet; the next ones find it on your network or tailnet and join once you approve the code they show (`takt approve <code>`, or the dashboard).
 
 ## Run
 

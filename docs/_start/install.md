@@ -11,25 +11,28 @@ description: Install Takt on each machine; the first starts your fleet, the next
 
 ## Quickstart
 
-1. On Linux, install Docker and add yourself to its group (see [Linux notes](#linux-notes)). A Mac or a Windows machine needs nothing first.
-
-2. Run the installer and answer its questions. The defaults are fine.
+1. Run the installer:
 
    {% capture box %}{% include takt/install_box.html class="tk-install-platforms" %}{% endcapture %}{{ box | strip_newlines }}
 
-   Before it asks for an administrator, it lists what it will set up. `--dry-run` prints that plan and changes nothing.
+   On Debian, Ubuntu, Fedora, RHEL, Arch and the distributions built on them, it adds Takt's signed package repository and installs the `takt` package, which brings Docker and git. On a Mac it uses Homebrew, or the release archive without it. It prints each command as it runs it, and `--dry-run` prints them and changes nothing.
 
-3. Watch the first job. The installer runs one on this machine and says where it ran: `First job ran here in 1.4s.`
+2. Join or start. It looks for a fleet on your network and tailnet, and asks one question: join the fleet it found, or start a new one here. Joining shows a code to approve on the coordinator.
 
-4. Check that this machine is ready:
+3. It runs a first job here, then says what to run next:
 
-   ```sh
-   takt status
+   ```text
+   ✓ First job ran here in 1.4s
+
+   Takt is ready on build-box. Its dashboard: http://127.0.0.1:7742
+
+   Next:
+     takt status         see the fleet
+     takt doctor         check this machine
+     takt join-command   add another machine
    ```
 
-   You should see it listed, marked `(coordinator)`.
-
-5. Start a new Claude Code or Codex session. Open ones don't know about Takt yet. In Codex, open `/hooks` and trust Takt's hooks; the installer reminds you while they aren't trusted.
+4. Start a new Claude Code or Codex session. Open ones don't know about Takt yet. In Codex, open `/hooks` and trust Takt's hooks; the installer reminds you while they aren't trusted.
 
 To add another machine, run the same installer there, or `takt join <host>` from here. See [Add machines](/add-machines/). Your own first job: [Your first job](/first-job/).
 
@@ -56,18 +59,20 @@ Building the Windows image needs 60 GB free on the machine that builds it, and a
 | :--- | :--- |
 | Homebrew | `brew install crmne/tap/takt` |
 | Arch (AUR) | `yay -S takt-bin` |
-| Debian, Ubuntu, Fedora, Alpine | the `.deb`, `.rpm` and `.apk` files on the [releases page](https://github.com/crmne/takt/releases) |
+| Debian, Ubuntu, Fedora, Arch | the package repository, by hand: [below](#other-linux) |
 | Windows | the `.msi` files on the [releases page](https://github.com/crmne/takt/releases) |
 
-A package installs the program only. Then `takt setup` starts a fleet on this machine, or the line `takt join-command` prints on the coordinator joins it to yours.
+A package installs the program only. Then `takt install-wizard` joins a fleet or starts one, as the installer does.
 
-## What the installer asks
+## What the installer does
 
-1. **For the whole machine?** On Linux and Windows, Takt runs as a service that starts at boot with nobody logged in, so it asks for an administrator once. Before the password it lists what it sets up, including, on a worker, what lets Takt [sleep it and wake it](/sleep-and-wake/#what-setup-changes) (auto-sleep stays off until you turn it on). On Windows that's a User Account Control prompt, which may open behind the window as a flashing shield on the taskbar; if nobody approves it within 5 minutes, the installer stops, changes nothing, and says how to try again. Answer no, or pass `--user`, to install it for you alone. On a Mac it installs for you, since macOS VMs run only from a login.
-2. **Join or start?** It looks for a fleet on your network and your tailnet. It offers to join one, to start a new fleet here, or to take a join code.
-3. **Approval.** Joining shows a short code, like `K7P-4QX`. Approve it on the coordinator's dashboard, or there with `takt approve K7P-4QX`, after checking it's the code this machine shows. Requests expire after 15 minutes.
-4. **This machine.** Its name, whether it runs the fleet's jobs, auto-sleep, and Interactive mode (on by default for laptops).
-5. **Your agents.** Whether to teach your coding agents to use Takt (yes by default), when it finds any; with none, `takt skill install` adds the skill later. See [Use Takt with agents](/agents/).
+1. **Installs Takt for the whole machine.** On Linux and Windows, Takt runs as a service that starts at boot with nobody logged in. On Linux your password for `sudo` is the only interruption. On Windows the installer lists what its administrator step does, then shows a User Account Control prompt, which may open behind the window as a flashing shield on the taskbar; if nobody approves it within 5 minutes, the installer stops, changes nothing, and says how to try again. On a Mac it installs for you, since macOS VMs run only from a login; `--whole-machine` runs it from boot instead, for Linux container jobs only.
+2. **Asks: join or start?** It looks for a fleet on your network and your tailnet, and offers to join one, to start a new fleet here, or to take a join code.
+3. **Waits for approval.** Joining shows a short code, like `K7P-4QX`. Approve it on the coordinator's dashboard, or there with `takt approve K7P-4QX`, after checking it's the code this machine shows. Requests expire after 15 minutes. If the fleet has a machine by this name already, it asks for another.
+4. **Sets up this machine** with its host name, running the fleet's jobs, and Interactive mode when Takt finds someone uses it (laptops). Auto-sleep stays off until you turn it on; see [Sleep and wake](/sleep-and-wake/#what-setup-changes). `takt machine set` changes any of these later.
+5. **Teaches your coding agents** to use Takt when it finds any. With none, `takt skill install` adds the skill later. See [Use Takt with agents](/agents/).
+
+Flags change the defaults: `--name <name>`, `--no-agents`, and `--no-wizard` to install the program only.
 
 Starting a fleet makes this machine the coordinator. On a whole-machine install, an account of its own, `takt`, runs the services and the jobs; see [Run Takt safely](/safety/#the-takt-account). The dashboard is at `http://127.0.0.1:7742`.
 
@@ -83,33 +88,50 @@ curl -fsSL https://takt.now/install | sh -s -- --join <code>           # join wi
 
 ## Linux notes
 
-Install Docker and git first, then log in again so the group change applies:
-
-```sh
-sudo pacman -Syu --needed git docker docker-compose docker-buildx                  # Arch
-sudo dnf install git moby-engine docker-compose docker-buildx                      # Fedora
-sudo apt update && sudo apt install git docker.io docker-compose docker-buildx     # Debian
-sudo apt update && sudo apt install git docker.io docker-compose-v2 docker-buildx  # Ubuntu
-sudo systemctl enable --now docker && sudo usermod -aG docker $USER
-```
-
-Each line was checked on Arch, Fedora 45, Debian 13 and Ubuntu 26.04. Docker's own packages (`docker-ce` with its compose and buildx plugins) work too.
+The `takt` package depends on Docker and git, so the installer brings them, and starts Docker where it isn't running (Fedora and Arch don't start it). Docker's own packages (`docker-ce` with its buildx and compose plugins) satisfy it too. On Arch the installer upgrades the system with Takt (`pacman -Syu`), as Arch expects; on Omarchy, which wants its own update command for that, it installs Takt alone.
 
 | Situation | What to know |
 | :--- | :--- |
+| RHEL and its rebuilds | They have no Docker of their own: add [Docker's repository](https://docs.docker.com/engine/install/rhel/) first, and the installer uses `docker-ce`. |
+| Another distribution | The installer stops without changing anything and points here: install by hand, [below](#other-linux). |
 | Fedora | Fedora's Docker package is `moby-engine`. With SELinux on, Takt gives the folders it shares with containers Docker's shared label (the `z` option). |
 | No git | Jobs reach a machine as git snapshots, so one without git (Fedora and Arch cloud images) needs setup until it has it; `takt status` shows the command. |
 | A firewall on the coordinator | Other machines dial the coordinator on TCP 7743. When firewalld or ufw is on, starting a fleet opens that port, and only it, and the uninstall closes it again. With another firewall, allow TCP 7743 yourself. |
 | Ubuntu Server | It doesn't run systemd-oomd. Install it with `sudo apt install systemd-oomd` so jobs stop before agent sessions when memory runs short. |
 | Rootless Docker | Jobs run, but the containers a `--here` job starts don't count toward its memory. See [Run Takt safely](/safety/#containers-a---here-job-starts). |
-| No systemd | Install with `--user` and start `takt serve` and `takt worker serve` yourself. |
+| No systemd | Takt's services don't start by themselves: run `takt serve` and `takt worker serve` yourself. |
 | cgroup v1 | Takt warns that agent sessions' memory guarantees may not apply. |
+
+### Other Linux
+
+The installer adds one package repository, `https://pkgs.plenty.is`, signed by the key `B0B9 5BF2 B3E8 8339 9AD4 0821 0F7B 5D50 F63E 25E8`. To do the same by hand:
+
+```sh
+# Debian, Ubuntu
+curl -fsSL https://pkgs.plenty.is/apt/plenty.gpg | sudo tee /etc/apt/keyrings/plenty.gpg >/dev/null
+printf 'Types: deb\nURIs: https://pkgs.plenty.is/apt\nSuites: stable\nComponents: main\nSigned-By: /etc/apt/keyrings/plenty.gpg\n' | sudo tee /etc/apt/sources.list.d/plenty.sources
+sudo apt update && sudo apt install takt
+
+# Fedora, RHEL
+sudo curl -fsSL https://pkgs.plenty.is/rpm/plenty.repo -o /etc/yum.repos.d/plenty.repo
+sudo dnf install takt
+
+# Arch
+curl -fsSL https://pkgs.plenty.is/arch/plenty.asc | sudo pacman-key --add -
+sudo pacman-key --lsign-key B0B95BF2B3E883399AD408210F7B5D50F63E25E8
+printf '\n[plenty]\nSigLevel = Required\nServer = https://pkgs.plenty.is/arch/$arch\n' | sudo tee -a /etc/pacman.conf
+sudo pacman -Syu takt
+```
+
+Check the key's fingerprint before you trust it: `gpg --show-keys <file>`.
+
+Elsewhere, take the archive for your machine from the [releases page](https://github.com/crmne/takt/releases/latest), check it against `checksums.txt`, and put `takt` in `/usr/local/bin`. Install Docker with buildx, and git, then run `takt install-wizard`. Nothing updates it: run these steps again for a new release.
 
 ## macOS notes
 
 | Situation | What to know |
 | :--- | :--- |
-| `takt` on your PATH | Takt installs to `~/.local/bin`, which a new Mac's shells don't look in. The installer and the join line add it to your login shell's PATH (`~/.zprofile` for zsh, the Mac's default) and print the `export PATH=...` line for the window you are in; new Terminal windows find `takt`. For a shell Takt doesn't know, it says which folder to add. `takt uninstall` takes the line out again. |
+| Where `takt` goes | With Homebrew, Homebrew's own folder; without it, `/usr/local/bin`, which takes your password once. Every shell finds it in either. |
 | Apple's Command Line Tools | Jobs get their code with git, which a Mac has once the Command Line Tools are in. The installer and the join line install them before the worker starts, with one sudo prompt. Without a terminal to ask on (a join line over plain SSH), the line says to run `xcode-select --install` at the Mac's screen, or `sudo takt system command-line-tools` in a terminal there; the Mac takes jobs once they are in. |
 | Local network | Once Takt's services start, macOS asks whether "takt" may find devices on local networks, with Don't Allow selected. Answer Allow: without it this Mac can't find or reach your fleet. To change it later, use System Settings > Privacy & Security > Local Network; `takt doctor` says when it's off. |
 | Running in the background | macOS notes that "takt" can run in the background. That is Takt's coordinator and worker, which start at your login; System Settings > General > Login Items & Extensions lists them. |
@@ -132,7 +154,7 @@ Each line was checked on Arch, Fedora 45, Debian 13 and Ubuntu 26.04. Docker's o
 
 Update the coordinator's machine. The workers follow it.
 
-On the coordinator's machine, run the installer again. On a whole-machine Linux install, upgrading the `.deb`, `.rpm`, Arch or Alpine package does the same. Takt updates where its services run, restarts them, and keeps their settings:
+On Linux, Takt updates with the rest of the system (`apt upgrade`, `dnf upgrade`, `pacman -Syu`). Elsewhere, run the installer again on the coordinator's machine. Takt updates where its services run, restarts them, and keeps their settings:
 
 ```text
 Updated Takt 0.1.0 → 0.1.1 on build-box. Workers on other machines follow within a minute.
@@ -159,7 +181,7 @@ Takt never writes over a file a package manager owns. When a worker can't update
 takt uninstall
 ```
 
-It removes Takt's services, folders and programs (a `takt` in your `~/.local/bin` too, and on Windows the installer's own copy in `%LOCALAPPDATA%\takt\bin`), your Takt settings, and the agent skills and MCP servers it added. On a worker it tells the coordinator to forget the machine. For a whole-machine install it asks before removing the `takt` account; on Windows it removes it unless you pass `--keep-account`, and asks for an administrator once, in one User Account Control prompt, as the installer does (none when you are one already). Windows features setup turned on, Git for Windows and QEMU stay, as other programs may use them.
+It removes Takt's services, folders and its own copies of the program (on Windows the installer's in `%LOCALAPPDATA%\takt\bin` too), your Takt settings, and the agent skills and MCP servers it added. On a worker it tells the coordinator to forget the machine. For a whole-machine install it asks before removing the `takt` account; on Windows it removes it unless you pass `--keep-account`, and asks for an administrator once, in one User Account Control prompt, as the installer does (none when you are one already). Windows features setup turned on, Git for Windows and QEMU stay, as other programs may use them.
 
 `takt remove <machine>` on the coordinator forgets a machine and uninstalls its worker when it next connects.
 
