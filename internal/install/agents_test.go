@@ -140,17 +140,19 @@ func TestSetupAgentsAndRemoveThem(t *testing.T) {
 // update adds the session hook, running the same takt.
 func TestRefreshAddsTheSessionHook(t *testing.T) {
 	home, _ := agentsHome(t)
+	takt := filepath.Join(t.TempDir(), "takt")
+	_ = os.WriteFile(takt, nil, 0o755)
 	settings := filepath.Join(home, ".claude", "settings.json")
-	old := `{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"/opt/takt hook pre-tool"}]}]}}`
+	old := `{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"` + takt + ` hook pre-tool"}]}]}}`
 	if err := os.MkdirAll(filepath.Dir(settings), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	_ = os.WriteFile(settings, []byte(old), 0o644)
 	RefreshSkills(home)
-	if got := sessionCommands(t, settings); len(got) != 1 || got[0] != ": /opt/takt hook session-start" {
+	if got := sessionCommands(t, settings); len(got) != 1 || got[0] != ": "+takt+" hook session-start" {
 		t.Fatalf("session hooks: %q", got)
 	}
-	if got := preToolCommands(t, settings); len(got) != 1 || got[0] != "Bash: /opt/takt hook pre-tool" {
+	if got := preToolCommands(t, settings); len(got) != 1 || got[0] != "Bash: "+takt+" hook pre-tool" {
 		t.Fatalf("pre-tool hooks: %q", got)
 	}
 	// No Takt hook at all: an update adds none.
@@ -160,6 +162,37 @@ func TestRefreshAddsTheSessionHook(t *testing.T) {
 	RefreshSkills(home)
 	if b, _ := os.ReadFile(other); string(b) != `{"hooks":{}}` {
 		t.Fatalf("added hooks no one asked for: %s", b)
+	}
+}
+
+// An install that moved, such as /usr/local/bin/takt replaced by a
+// package's /usr/bin/takt, leaves hooks naming a takt that is gone: an
+// update points them at the takt running now, and leaves a bare takt alone.
+func TestRefreshRepointsHooksWhoseTaktIsGone(t *testing.T) {
+	home, _ := agentsHome(t)
+	now := filepath.Join(t.TempDir(), "takt")
+	_ = os.WriteFile(now, nil, 0o755)
+	was := runningTakt
+	runningTakt = func() string { return now }
+	t.Cleanup(func() { runningTakt = was })
+	gone := filepath.Join(t.TempDir(), "gone", "takt")
+	settings := filepath.Join(home, ".claude", "settings.json")
+	_ = os.MkdirAll(filepath.Dir(settings), 0o755)
+	_ = os.WriteFile(settings, []byte(`{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"`+gone+` hook pre-tool"}]}],"SessionStart":[{"hooks":[{"type":"command","command":"`+gone+` hook session-start"}]}]}}`), 0o644)
+	RefreshSkills(home)
+	if got := preToolCommands(t, settings); len(got) != 1 || got[0] != "Bash: "+now+" hook pre-tool" {
+		t.Fatalf("pre-tool hooks: %q", got)
+	}
+	if got := sessionCommands(t, settings); len(got) != 1 || got[0] != ": "+now+" hook session-start" {
+		t.Fatalf("session hooks: %q", got)
+	}
+	bare := filepath.Join(home, ".codex", "hooks.json")
+	_ = os.MkdirAll(filepath.Dir(bare), 0o755)
+	_ = os.WriteFile(bare, []byte(`{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"takt hook pre-tool"}]}],"SessionStart":[{"hooks":[{"type":"command","command":"takt hook session-start"}]}]}}`), 0o644)
+	before, _ := os.ReadFile(bare)
+	RefreshSkills(home)
+	if after, _ := os.ReadFile(bare); string(after) != string(before) {
+		t.Fatalf("changed a bare takt's hooks: %s", after)
 	}
 }
 

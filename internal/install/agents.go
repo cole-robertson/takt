@@ -431,9 +431,12 @@ func RefreshSkills(home string) int {
 	return n
 }
 
-// refreshHooks gives an agent that has Takt's pre-tool hook, from a Takt
-// older than the session hook, the session hook too, running the same
-// takt.
+// refreshHooks keeps the hooks of an agent that has Takt's pre-tool hook
+// working after an update: it adds the session hook a Takt from before it
+// lacks, running the same takt, and points hooks whose takt is gone (an
+// install that moved, such as /usr/local/bin/takt replaced by a package's
+// /usr/bin/takt) at the takt running now. A hook naming a bare takt, found
+// on PATH, stays as it is.
 func refreshHooks(home string) {
 	for _, a := range codingAgents {
 		if a.hooks == "" {
@@ -441,9 +444,43 @@ func refreshHooks(home string) {
 		}
 		p := filepath.Join(home, a.hooks)
 		progs, err := taktHookPrograms(p)
-		if err != nil || progs[preToolHook] == "" || progs[sessionStartHook] != "" {
+		if err != nil || progs[preToolHook] == "" {
 			continue
 		}
-		_, _ = AddHook(p, progs[preToolHook])
+		prog := progs[preToolHook]
+		moved := false
+		for _, h := range []taktHook{preToolHook, sessionStartHook} {
+			if hp := progs[h]; filepath.IsAbs(hp) && !fileExists(hp) {
+				moved = true
+			}
+		}
+		if moved {
+			now := runningTakt()
+			if b := filepath.Base(now); b != "takt" && b != "takt.exe" {
+				continue // not a takt Takt would know its hooks by
+			}
+			prog = now
+		} else if progs[sessionStartHook] != "" {
+			continue
+		}
+		_, _ = AddHook(p, prog)
 	}
+}
+
+// runningTakt is the path of the takt running now, or "" when it can't be
+// told; a variable so tests can stand in for it.
+var runningTakt = func() string {
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	if r, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = r
+	}
+	return exe
+}
+
+func fileExists(p string) bool {
+	_, err := os.Stat(p)
+	return err == nil
 }
