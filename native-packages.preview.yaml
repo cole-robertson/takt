@@ -3,10 +3,12 @@
 # native-packages allows prereleases only those formats, and refuses them
 # any recipe or destination other than GitHub. release.yml picks this file
 # for a tag with a "-"; native-packages.yaml packages the stable releases.
+# It has no apt, dnf or pacman section on purpose: a prerelease never goes
+# into the signed repositories at pkgs.plenty.is.
 ---
 schema: 1
 tool:
-  version: 0.12.0
+  version: 0.14.0
   nfpm: 2.47.0
 nfpm: packaging/nfpm.yaml
 targets:

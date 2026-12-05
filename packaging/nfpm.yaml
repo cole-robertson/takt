@@ -7,6 +7,28 @@ description: The agent-native job scheduler for your software factory
 license: AGPL-3.0-only
 recommends:
 - systemd
+# Jobs need Docker and git. Each format names Docker as its distributions
+# package it, so a machine that has Docker's own packages (Docker CE)
+# keeps them: Debian and Ubuntu's docker.io or Docker CE's docker-ce,
+# Fedora's moby-engine or Docker CE's docker-ce (an RPM rich dependency),
+# Arch's and Alpine's docker.
+overrides:
+  deb:
+    depends:
+    - docker.io | docker-ce
+    - git
+  rpm:
+    depends:
+    - (moby-engine or docker-ce)
+    - git
+  archlinux:
+    depends:
+    - docker
+    - git
+  apk:
+    depends:
+    - docker
+    - git
 name: takt
 contents:
 - src: "@PAYLOAD@/takt"
@@ -29,9 +51,9 @@ contents:
   dst: "/usr/share/doc/takt/README.md"
   file_info:
     mode: 420
-# A whole-machine install runs its own copy of takt: the package updates it
-# too (packaging/postinstall.sh). DEB and RPM run postinstall on upgrades;
-# Arch and Alpine name the upgrade apart.
+# A whole-machine install's services run /usr/bin/takt: the package restarts
+# them on the new build (packaging/postinstall.sh). DEB and RPM run
+# postinstall on upgrades; Arch and Alpine name the upgrade apart.
 scripts:
   postinstall: "@ROOT@/packaging/postinstall.sh"
 archlinux:

@@ -13,7 +13,7 @@ on:
         type: string
         default: ''
       publish:
-        description: Attach DEB/RPM packages and push AUR/Homebrew recipes
+        description: Attach DEB/RPM packages, push AUR/Homebrew recipes, publish to pkgs.plenty.is (each as its variable allows)
         type: boolean
         default: false
   workflow_call:
@@ -40,6 +40,17 @@ on:
         required: false
       HOMEBREW_TAP_SSH_KEY:
         required: false
+      # The signed apt, dnf and pacman repositories at pkgs.plenty.is: the
+      # repositories' OpenPGP key and the bucket's R2 credentials. Used only
+      # for a stable release while the variable PUBLISH_HOSTED is true.
+      NATIVE_PACKAGES_GPG_KEY:
+        required: false
+      NATIVE_PACKAGES_GPG_PASSPHRASE:
+        required: false
+      AWS_ACCESS_KEY_ID:
+        required: false
+      AWS_SECRET_ACCESS_KEY:
+        required: false
 
 permissions:
   contents: read
@@ -49,7 +60,9 @@ jobs:
     if: inputs.version != ''
     permissions:
       contents: write
-    uses: crmne/native-packages/.github/workflows/package.yml@51500464793687a52be65abb1b4dfc23639e3f48 # v0.12.0
+    # v0.14.0 and the step that publishes the hosted repositories (apt, dnf
+    # and pacman in native-packages.yaml) when PUBLISH_HOSTED is true.
+    uses: crmne/native-packages/.github/workflows/package.yml@9a355d746ee00b155d7c401c5cea4bba7dce7c9b
     with:
       version: ${{ inputs.version }}
       targets: linux-amd64,linux-arm64 # the Windows installers build on Windows (release.yml)
@@ -73,7 +86,7 @@ jobs:
           ruby-version: '4.0'
       - name: Install packaging tools
         run: |
-          gem install native-packages --version 0.12.0 --no-document
+          gem install native-packages --version 0.14.0 --no-document
           GOTOOLCHAIN=auto go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.47.0
           sudo apt-get update
           sudo apt-get install -y libarchive-tools binutils rpm
