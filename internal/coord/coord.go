@@ -1099,6 +1099,13 @@ func (c *Coordinator) runJob(j model.Job, m model.Machine) {
 		// The worker checks out from its mirror, which the bundle filled.
 		req.RemoteGitURL = ""
 	}
+	if j.LinkRequeues > 0 {
+		// Its start went out over a link that broke before the answer came
+		// back; the request may have reached the worker and left a run there
+		// (a dev server holding its port). Stop that one before this attempt
+		// starts, rather than wait for the reaper to find it.
+		c.stopAttemptOn(ctx, m, j)
+	}
 	if err := c.remoteFor(m).StartDetachedJob(ctx, req); err != nil {
 		if link.LinkFailed(err) {
 			c.requeueForLink(j, m, logFile, err)

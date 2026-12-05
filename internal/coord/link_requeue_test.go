@@ -27,7 +27,8 @@ import (
 // is negative), before it answers: a worker restarting to update, the way
 // a deploy restarts every worker. It dials in again at once each time.
 // It returns how many starts it was sent, and a way to break its link now.
-func restartingWorker(t *testing.T, c *Coordinator, name string, own bool, drops int) (*atomic.Int32, func()) {
+// wrap, when given, changes its other calls.
+func restartingWorker(t *testing.T, c *Coordinator, name string, own bool, drops int, wrap ...func(map[string]link.Command)) (*atomic.Int32, func()) {
 	t.Helper()
 	port := serveLink(t, c)
 	mint := c.tokens.mint
@@ -57,6 +58,9 @@ func restartingWorker(t *testing.T, c *Coordinator, name string, own bool, drops
 			return nil, errors.New("this answer never reaches the coordinator")
 		}
 		return start(ctx, args, in, out)
+	}
+	for _, w := range wrap {
+		w(calls)
 	}
 	outer, stop := context.WithCancel(context.Background())
 	t.Cleanup(stop)
@@ -122,6 +126,58 @@ func TestAJobStartedOverABreakingLinkWaitsForItToReconnectAndRuns(t *testing.T) 
 	if !strings.Contains(string(log), "takt: the link to workstation failed as the job was starting") ||
 		!strings.Contains(string(log), "goes back to the queue until workstation reconnects") || !strings.Contains(string(log), "ran here") {
 		t.Fatalf("log:\n%s", log)
+	}
+}
+
+// The start that broke may have reached the worker and left a run there
+// (a dev server holding its port, as when a worker restarts just as a job
+// moved from a per-user install runs again): before it starts the job
+// again there, Takt stops that run, so the two never overlap.
+func TestAStartOverABreakingLinkStopsWhatItLeftBeforeRunningAgain(t *testing.T) {
+	hostJobs(t)
+	c, err := New(Config{StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	c.probeFn = idleProbe
+	var mu sync.Mutex
+	var seen []string
+	record := func(calls map[string]link.Command) {
+		for _, name := range []string{"start", "stop"} {
+			next := calls[name]
+			calls[name] = func(ctx context.Context, args []string, in io.Reader, out io.Writer) (any, error) {
+				mu.Lock()
+				seen = append(seen, name)
+				mu.Unlock()
+				if name == "stop" {
+					return nil, nil // nothing of this machine's to stop
+				}
+				return next(ctx, args, in, out)
+			}
+		}
+	}
+	restartingWorker(t, c, "workstation", true, 1, record)
+	c.StartLoops()
+
+	j, err := c.Submit(model.Job{Command: "echo ran here", Here: true, WorkDir: t.TempDir(), Detached: true,
+		Needs: model.Needs{Cores: 1, MemMB: 128}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	done, err := c.Wait(ctx, j.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if done.State != model.StateDone {
+		t.Fatalf("the job should run once it reconnected: %+v", done)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if got := strings.Join(seen, " "); got != "start stop start" {
+		t.Fatalf("calls %q, want the broken start, a stop of what it left, then the run", got)
 	}
 }
 
