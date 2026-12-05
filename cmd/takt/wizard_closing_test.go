@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/base64"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -19,14 +20,95 @@ func TestApprovalWaitSaysHowLong(t *testing.T) {
 	}
 }
 
-// A first job that failed here means Takt isn't set up: the summary never
-// opens with "set up" then, and says where to look.
+// A first job that failed here means Takt isn't ready: the summary never
+// says "ready" then. Otherwise one line says it is, and where.
 func TestSetUpHeadline(t *testing.T) {
-	if got := setUpHeadline("pc", false, false); got != "Takt is set up on pc." {
-		t.Errorf("first job ran: %q", got)
+	if got := setUpHeadline("pc", "", false, false); got != "Takt is ready on pc. Its dashboard: http://127.0.0.1:7742" {
+		t.Errorf("new fleet: %q", got)
 	}
-	if got := setUpHeadline("pc", true, false); strings.Contains(got, "set up") || !strings.Contains(got, "first job failed") || !strings.Contains(got, "takt doctor") {
+	if got := setUpHeadline("pc", "build-box", false, false); got != "Takt is ready on pc, in build-box's fleet." {
+		t.Errorf("joined: %q", got)
+	}
+	if got := setUpHeadline("pc", "", true, false); strings.Contains(got, "ready") || !strings.Contains(got, "first job failed") {
 		t.Errorf("first job failed: %q", got)
+	}
+}
+
+// The whole closing, for a new fleet and a joined machine: one line that
+// says it is done, then what to run next, and nothing the steps above
+// said already (no settings table, no "Runs as").
+func TestSummaryIsShort(t *testing.T) {
+	var out bytes.Buffer
+	w := &wizard{out: &out, system: true, teach: true, agents: "none found here (takt skill install adds the skill later)"}
+	w.summary("fresh-ubuntu", "", true, false, nil)
+	want := `
+Takt is ready on fresh-ubuntu. Its dashboard: http://127.0.0.1:7742
+
+Next:
+  takt status         see the fleet
+  takt doctor         check this machine
+  takt join-command   add another machine
+  takt skill install  teach your coding agents to use Takt
+`
+	if out.String() != want {
+		t.Errorf("new fleet:\n%s\nwant:\n%s", out.String(), want)
+	}
+	out.Reset()
+	w.agents = "Claude Code (skill + MCP + hook)"
+	w.summary("fresh-arch", "fresh-ubuntu", true, false, nil)
+	want = `
+Takt is ready on fresh-arch, in fresh-ubuntu's fleet.
+
+Next:
+  takt status         see the fleet
+  takt doctor         check this machine
+  takt join-command   add another machine
+`
+	if out.String() != want {
+		t.Errorf("joined:\n%s\nwant:\n%s", out.String(), want)
+	}
+}
+
+// The wizard's own lines carry colour only on a terminal: a buffer, or
+// NO_COLOR, gets plain text.
+func TestWizardColourOnlyOnATerminal(t *testing.T) {
+	if styleFor(&bytes.Buffer{}).on {
+		t.Error("colour into a buffer")
+	}
+	s := style{on: true}
+	if got := s.green("✓"); got != "\x1b[32m✓\x1b[0m" {
+		t.Errorf("%q", got)
+	}
+	if got := (style{}).green("✓"); got != "✓" {
+		t.Errorf("plain: %q", got)
+	}
+}
+
+// Takt's steps print their own progress for takt setup; the wizard holds
+// those lines back and says each step once, keeping notes and warnings.
+func TestHushKeepsNotesOnly(t *testing.T) {
+	var out bytes.Buffer
+	w := &wizard{out: &out}
+	w.hush(func() {
+		fmt.Fprintln(w.out, "takt: fresh-arch joined https://192.168.77.10:7743; the worker service connects on its own from now on")
+		fmt.Println("takt: container jobs start in takt-containers.slice from now on")
+		fmt.Fprintln(w.out, "takt: note: log out and in again so your shell is in the group takt")
+		fmt.Println("something else entirely")
+	})
+	w.done("fresh-arch joined fresh-ubuntu's fleet")
+	want := "  Log out and in again so your shell is in the group takt\nsomething else entirely\n✓ fresh-arch joined fresh-ubuntu's fleet\n"
+	if out.String() != want {
+		t.Errorf("got:\n%q\nwant:\n%q", out.String(), want)
+	}
+}
+
+// "Looking for a fleet..." ends with what it found, on the same line.
+func TestFoundLine(t *testing.T) {
+	for n, want := range map[int]string{0: "none found.", 1: "found one on a.", 3: "found 3, on a, b and c."} {
+		offers := []offer{{name: "a"}, {name: "b"}, {name: "c"}}[:n]
+		if got := foundLine(offers); got != want {
+			t.Errorf("%d: %q, want %q", n, got, want)
+		}
 	}
 }
 
@@ -61,14 +143,14 @@ func TestWindowsClosingSaysWhatSetupLeft(t *testing.T) {
 	if !strings.Contains(s, "$takt_wsl = ") || strings.Contains(restart, "wsl --update") || !strings.Contains(strings.Join(strings.Fields(texts[2]), " "), "Then run wsl --update in PowerShell as administrator") {
 		t.Errorf("WSL step:\n%s\n%s", restart, texts[2])
 	}
-	if !strings.Contains(ok, "Takt is set up on pc.") || strings.Contains(ok, "Restart Windows") || strings.Contains(ok, "Install Git") {
+	if !strings.Contains(ok, "Takt is ready on pc.") || strings.Contains(ok, "Restart Windows") || strings.Contains(ok, "Install Git") {
 		t.Errorf("all there:\n%s", ok)
 	}
-	if !strings.Contains(restart, "Takt is set up on pc.") || !strings.Contains(restart, "1. Restart Windows to finish") {
+	if !strings.Contains(restart, "Takt is ready on pc.") || !strings.Contains(restart, "· Restart Windows to finish") {
 		t.Errorf("a restart:\n%s", restart)
 	}
-	if strings.Contains(noGit, "set up on") || !strings.Contains(noGit, "isn't ready: Git for Windows didn't install") ||
-		!strings.Contains(noGit, "1. Install Git for Windows, which jobs get their code with: in PowerShell as") || !strings.Contains(noGit, "--source winget") {
+	if strings.Contains(noGit, "ready on") || !strings.Contains(noGit, "isn't ready: Git for Windows didn't install") ||
+		!strings.Contains(noGit, "· Install Git for Windows, which jobs get their code with: in PowerShell as") || !strings.Contains(noGit, "--source winget") {
 		t.Errorf("no Git:\n%s", noGit)
 	}
 }
@@ -95,7 +177,7 @@ func TestSummarySaysAPublicNetworkAgain(t *testing.T) {
 	w := &wizard{out: &out, system: true, winPublic: []string{"Network"}}
 	w.summary("takt-win", "", true, false, nil)
 	got := strings.Join(strings.Fields(out.String()), " ")
-	if !strings.Contains(got, `1. Windows calls the network "Network" Public, so your other machines can't reach this coordinator. If it is your own, make it Private: Settings, Network & internet, its properties, Private network.`) {
+	if !strings.Contains(got, `· Windows calls the network "Network" Public, so your other machines can't reach this coordinator. If it is your own, make it Private: Settings, Network & internet, its properties, Private network.`) {
 		t.Errorf("new fleet:\n%s", out.String())
 	}
 	out.Reset()

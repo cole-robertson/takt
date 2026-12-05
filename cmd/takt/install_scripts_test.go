@@ -134,52 +134,11 @@ func TestInstallScriptChecksums(t *testing.T) {
 		t.Fatal(err)
 	}
 	out, ok = installScript(t, env, "--no-wizard")
-	if !ok || !strings.Contains(out, "Installed takt 9.9.9") {
+	if !ok || !strings.Contains(out, "Takt 9.9.9 installed in "+installDir) {
 		t.Errorf("a verified download: ok=%v\n%s", ok, out)
 	}
 	if _, err := os.Stat(filepath.Join(installDir, "takt")); err != nil {
 		t.Errorf("not installed: %v", err)
-	}
-}
-
-// The installer said ~/.local/bin wasn't on the PATH before the wizard
-// installed Takt for the whole machine, which puts takt in /usr/local/bin.
-// It says so after the wizard, and only when no takt is on the PATH.
-func TestInstallScriptPathNoteComesLastAndOnlyWhenNeeded(t *testing.T) {
-	arch := scriptArch(t)
-	for _, whole := range []bool{true, false} {
-		dir := t.TempDir()
-		rel := filepath.Join(dir, "rel")
-		sysBin := filepath.Join(dir, "usr-local-bin")
-		for _, d := range []string{rel, sysBin} {
-			if err := os.MkdirAll(d, 0o755); err != nil {
-				t.Fatal(err)
-			}
-		}
-		// The wizard: a whole-machine install links takt into sysBin.
-		wizard := "#!/bin/sh\n[ \"$1\" = version ] && { echo 9.9.9; exit 0; }\necho \"wizard: $*\"\n"
-		if whole {
-			wizard += "ln -s \"$0\" " + filepath.Join(sysBin, "takt") + "\n"
-		}
-		archive := "takt_9.9.9_" + runtime.GOOS + "_" + arch + ".tar.gz"
-		tarGzBody(t, filepath.Join(rel, archive), wizard)
-		if err := os.WriteFile(filepath.Join(rel, "checksums.txt"), []byte(sha256File(t, filepath.Join(rel, archive))+"  "+archive+"\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		installDir := filepath.Join(dir, "home", ".local", "bin")
-		env := []string{"TAKT_VERSION=9.9.9", "TAKT_RELEASE_URL=file://" + rel, "TAKT_INSTALL_DIR=" + installDir, "HOME=" + filepath.Join(dir, "home"),
-			"PATH=" + sysBin + string(os.PathListSeparator) + "/usr/bin:/bin"}
-		out, ok := installScript(t, env, "--yes")
-		if !ok {
-			t.Fatalf("whole=%v: failed\n%s", whole, out)
-		}
-		note := strings.Index(out, "is not on your PATH")
-		switch {
-		case whole && note >= 0:
-			t.Errorf("a whole-machine install, takt on the PATH, got the note:\n%s", out)
-		case !whole && (note < 0 || note < strings.Index(out, "wizard:")):
-			t.Errorf("takt not on the PATH: the note should come after the wizard:\n%s", out)
-		}
 	}
 }
 

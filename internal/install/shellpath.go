@@ -199,6 +199,9 @@ func SayShellPath(out io.Writer, exe string) {
 	if err != nil {
 		return
 	}
+	if !inside(home, exe) {
+		return // /usr/local/bin, or Homebrew's: on every shell's PATH already
+	}
 	shell := os.Getenv("SHELL")
 	if shell == "" {
 		shell = "/bin/zsh" // a Mac's default

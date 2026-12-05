@@ -2,98 +2,84 @@ package main
 
 import (
 	"bufio"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
 
-// The wizard asked "Teach your coding agents to use Takt?" and then said
-// it found none. It asks only when there are agents to teach.
-func TestTheWizardAsksToTeachAgentsOnlyWhenItFindsSome(t *testing.T) {
+// The wizard's one question is join or start: whether to teach the coding
+// agents, run jobs here, or keep the machine responsive take their
+// defaults, which flags change, with nothing asked.
+func TestTheWizardAsksNothingButJoinOrStart(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("PATH", t.TempDir())
-
-	var out strings.Builder
-	w := &wizard{out: &out, in: bufio.NewReader(strings.NewReader("n\n"))}
-	w.askTeach()
-	if strings.Contains(out.String(), "Teach your coding agents") || !w.teach {
-		t.Fatalf("no agents here: asked %q, teach %v", out.String(), w.teach)
-	}
-
 	if err := os.MkdirAll(filepath.Join(home, ".claude"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	out.Reset()
-	w = &wizard{out: &out, in: bufio.NewReader(strings.NewReader("n\n"))}
-	w.askTeach()
-	if !strings.Contains(out.String(), "Teach your coding agents") || w.teach {
-		t.Fatalf("Claude Code here: asked %q, teach %v", out.String(), w.teach)
+	var out strings.Builder
+	w := &wizard{out: &out, in: bufio.NewReader(strings.NewReader("n\nn\nn\n"))}
+	jobs, autoSleep, interactive := w.settings(false)
+	if out.String() != "" {
+		t.Errorf("asked: %q", out.String())
+	}
+	if !jobs || autoSleep || interactive != nil || !w.teach {
+		t.Errorf("defaults: jobs %v, auto-sleep %v, interactive %v, teach %v", jobs, autoSleep, interactive, w.teach)
 	}
 
-	// --no-agents says no without a question, agents or not.
-	out.Reset()
 	w = &wizard{out: &out}
-	w.answers.agents = "off"
-	w.askTeach()
-	if out.String() != "" || w.teach {
-		t.Fatalf("--no-agents: asked %q, teach %v", out.String(), w.teach)
+	w.answers.jobs, w.answers.interactive, w.answers.agents = "off", "on", "off"
+	jobs, _, interactive = w.settings(true)
+	if out.String() != "" || jobs || interactive == nil || !*interactive || w.teach {
+		t.Errorf("flags: asked %q, jobs %v, interactive %v, teach %v", out.String(), jobs, interactive, w.teach)
 	}
 }
 
-// A new Windows fleet asked whether to run jobs here and whether someone
-// uses the machine after its administrator step had finished: the first
-// step asks them with the other questions now, and the second step
-// (install-wizard --continue) takes the answers without asking again.
-func TestWindowsQuestionsComeBeforeTheAdministratorStep(t *testing.T) {
+// A machine's name is asked only when the fleet has one by that name, and
+// never with --yes.
+func TestRenameOnlyWhenTheNameIsTaken(t *testing.T) {
+	var out strings.Builder
+	w := &wizard{out: &out, in: bufio.NewReader(strings.NewReader("\n"))}
+	taken := errors.New("a machine called box is in the fleet already: choose another name")
+	if got := w.renameIfTaken(errors.New("connection refused"), "box", "hub"); got != "" || out.Len() != 0 {
+		t.Errorf("another error: %q, said %q", got, out.String())
+	}
+	if got := w.renameIfTaken(taken, "box", "hub"); got != "box-2" || !strings.Contains(out.String(), "hub's fleet has a machine called box already.") {
+		t.Errorf("taken: %q, said %q", got, out.String())
+	}
+	w = &wizard{out: &out, yes: true}
+	if got := w.renameIfTaken(taken, "box", "hub"); got != "" {
+		t.Errorf("--yes: %q", got)
+	}
+}
+
+// On Windows a new fleet's second step (install-wizard --continue) takes
+// the first step's settings, flags included, without asking.
+func TestWindowsSettingsCarryToTheSecondStep(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("PATH", t.TempDir())
 	script := filepath.Join(t.TempDir(), "tasks.ps1")
 	var out strings.Builder
-	first := &wizard{out: &out, script: script, in: bufio.NewReader(strings.NewReader("n\ny\n"))}
+	first := &wizard{out: &out, script: script}
+	first.answers.jobs, first.answers.interactive = "off", "on"
 	first.askBeforeContinue()
-	if !strings.Contains(out.String(), "Run the fleet's jobs on this machine?") || !strings.Contains(out.String(), "Do you use this machine yourself") {
-		t.Fatalf("not asked in the first step: %q", out.String())
-	}
-
-	out.Reset()
-	second := &wizard{out: &out, script: script, in: bufio.NewReader(strings.NewReader(""))}
+	second := &wizard{out: &out, script: script}
 	second.loadAnswers()
 	jobs, _, interactive := second.settings(true)
-	if out.String() != "" {
-		t.Errorf("the second step asked again: %q", out.String())
-	}
-	if jobs || interactive == nil || !*interactive {
-		t.Errorf("answers lost: jobs %v, interactive %v", jobs, interactive)
+	if out.String() != "" || jobs || interactive == nil || !*interactive {
+		t.Errorf("asked %q, jobs %v, interactive %v", out.String(), jobs, interactive)
 	}
 	if _, err := os.Stat(answersPath(script)); !os.IsNotExist(err) {
 		t.Error("the answers file stays behind")
 	}
-
-	// The default answer ("N" on a desktop) is kept too: kept as nothing,
-	// the second step asked "Do you use this machine yourself?" again,
-	// after the services had started. Takt still decides.
-	out.Reset()
-	first = &wizard{out: &out, script: script, in: bufio.NewReader(strings.NewReader("y\n\n"))}
+	first = &wizard{out: &out, script: script}
 	first.askBeforeContinue()
-	out.Reset()
-	second = &wizard{out: &out, script: script, in: bufio.NewReader(strings.NewReader(""))}
+	second = &wizard{out: &out, script: script}
 	second.loadAnswers()
-	jobs, _, interactive = second.settings(true)
-	if out.String() != "" {
-		t.Errorf("the second step asked again: %q", out.String())
-	}
-	if !jobs || interactive != nil {
-		t.Errorf("default answer: jobs %v, interactive %v (want nil: Takt decides)", jobs, interactive)
-	}
-
-	// No script, no second step: nothing kept, and nothing read.
-	none := &wizard{out: &out, yes: true}
-	none.askBeforeContinue()
-	none.loadAnswers()
-	if none.answers.jobs != "" {
-		t.Errorf("answers from nowhere: %+v", none.answers)
+	if jobs, _, interactive = second.settings(true); !jobs || interactive != nil {
+		t.Errorf("defaults: jobs %v, interactive %v (want nil: Takt decides)", jobs, interactive)
 	}
 }
 

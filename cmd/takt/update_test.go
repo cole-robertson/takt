@@ -37,6 +37,43 @@ func TestInstallScriptPassesTheOldVersion(t *testing.T) {
 	}
 }
 
+// Takt set up for the whole machine links /usr/local/bin/takt to its own
+// copy, and the wizard's update reads the version there: the installer
+// replaced the link with the new build, so the update saw nothing to do
+// and the services kept the old one. The link stays, and the wizard runs
+// from the download, with no terminal or answer needed.
+func TestInstallScriptKeepsAWholeMachineLink(t *testing.T) {
+	arch := scriptArch(t)
+	dir := t.TempDir()
+	from, installDir, lib := filepath.Join(dir, "dist"), filepath.Join(dir, "bin"), filepath.Join(dir, "lib")
+	for _, d := range []string{from, installDir, lib} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(lib, "takt"), []byte(fakeTakt("0.1.0")), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(installDir, "takt")
+	if err := os.Symlink(filepath.Join(lib, "takt"), link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(from, "takt-"+runtime.GOOS+"-"+arch), []byte(fakeTakt("0.1.1")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	env := []string{"TAKT_VERSION=0.1.1", "TAKT_FROM_DIR=" + from, "TAKT_INSTALL_DIR=" + installDir, "HOME=" + dir}
+	out, ok := installScript(t, env)
+	if !ok || !strings.Contains(out, "wizard: install-wizard --from 0.1.0") {
+		t.Errorf("ok=%v\n%s", ok, out)
+	}
+	if fi, err := os.Lstat(link); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Errorf("the link was replaced: %v", err)
+	}
+	if out, ok := installScript(t, env, "--no-wizard"); ok || !strings.Contains(out, "nothing was updated") {
+		t.Errorf("--no-wizard: ok=%v\n%s", ok, out)
+	}
+}
+
 // What an update says: what it restarts and what becomes of the jobs
 // running here, then what it updated.
 func TestUpdateSays(t *testing.T) {

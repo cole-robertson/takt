@@ -215,29 +215,6 @@ func agentNames(summary string) []string {
 	return names
 }
 
-// nextSteps are the numbered steps the installer's summary ends with.
-// agents are the coding agents it taught, codexTrust says Codex still
-// waits to trust Takt's hook, newFleet that this machine runs the fleet,
-// and tryJob that no first job ran here, so the person tries one.
-func nextSteps(agents []string, codexTrust, newFleet, tryJob bool) []string {
-	var steps []string
-	if tryJob {
-		steps = append(steps, "Run a first job: takt run -- echo hello")
-	}
-	if len(agents) > 0 {
-		steps = append(steps, fmt.Sprintf("Start a new %s session. Open ones don't know about Takt yet.", orList(agents)))
-	} else {
-		steps = append(steps, "Teach your coding agents to use Takt: takt skill install.")
-	}
-	if codexTrust {
-		steps = append(steps, `In Codex, open /hooks and trust "takt hook pre-tool".`)
-	}
-	if newFleet {
-		steps = append(steps, "Add a machine: run this installer there, or from here: takt join <host>.")
-	}
-	return steps
-}
-
 // wrapLines breaks s into lines of at most width characters.
 func wrapLines(s string, width int) []string {
 	var lines []string
@@ -268,20 +245,20 @@ type firstJobResult struct {
 func (r firstJobResult) ok() bool { return r.skipped == "" && r.cause == "" }
 
 // say prints the result in a few calm lines.
-func (r firstJobResult) say(w func(string, ...any)) {
+func (r firstJobResult) say(w *wizard) {
 	switch {
 	case r.skipped != "":
-		w("No first job ran here: %s.", r.skipped)
+		w.say("%s", w.st.dim("No first job ran here: "+r.skipped+"."))
 	case r.cause != "":
-		w("The first job didn't run here: %s.", r.cause)
+		w.failed("The first job didn't run here: %s.", r.cause)
 		if r.fix != "" {
-			w("%s", r.fix)
+			w.say("  %s", r.fix)
 		}
 	default:
-		w("First job ran here in %.1fs.", r.took.Seconds())
+		w.done("First job ran here in %.1fs", r.took.Seconds())
 	}
 	for _, s := range r.waiting {
-		w("%s", s)
+		w.say("  %s", s)
 	}
 }
 
@@ -426,7 +403,12 @@ func (w *wizard) firstJob(client *coord.Client, name string) firstJobResult {
 	env.run = func(ctx context.Context) (string, error) {
 		return runFirstJob(ctx, prog, asPerson, here)
 	}
-	w.say("\nRunning a first job here to check that it works...")
+	if w.st.on {
+		// On a terminal, a line that says what it waits for, which the
+		// result replaces.
+		fmt.Fprint(w.out, w.st.dim("  Running a first job here..."))
+		defer fmt.Fprint(w.out, "\r\x1b[K")
+	}
 	return checkFirstJob(context.Background(), env, name)
 }
 
@@ -484,7 +466,7 @@ func (w *wizard) proveIt(client *coord.Client, name string) {
 		return // its services start once the installer's PowerShell runs, after the wizard
 	}
 	r := w.firstJob(client, name)
-	r.say(w.say)
+	r.say(w)
 	w.firstRan = r.ok()
 	w.firstFailed = r.cause != ""
 }

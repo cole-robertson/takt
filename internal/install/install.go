@@ -99,7 +99,7 @@ WantedBy=default.target
 	if err := os.WriteFile(unitPath, []byte(unit), 0o644); err != nil {
 		return err
 	}
-	fmt.Printf("Wrote systemd user service: %s\n", unitPath)
+	fmt.Printf("takt: wrote %s\n", unitPath)
 	if _, err := exec.LookPath("systemctl"); err == nil {
 		// Without linger, systemd stops the user's services when their last
 		// session ends: on a server reached over ssh, the coordinator would
@@ -110,7 +110,7 @@ WantedBy=default.target
 		}
 		_ = exec.Command("systemctl", "--user", "daemon-reload").Run()
 		_ = exec.Command("systemctl", "--user", "enable", "--now", "takt.service").Run()
-		fmt.Println("Enabled and started takt.service")
+		fmt.Println("takt: started the coordinator (systemd: takt.service)")
 	}
 	return nil
 }
@@ -138,7 +138,7 @@ func installLaunchd(home, binPath string) error {
 	if err := os.WriteFile(plistPath, []byte(plist), 0o644); err != nil {
 		return err
 	}
-	fmt.Printf("Wrote launchd plist: %s\n", plistPath)
+	fmt.Printf("takt: wrote %s\n", plistPath)
 	domain := fmt.Sprintf("gui/%d", os.Getuid())
 	_ = exec.Command("launchctl", "bootout", domain+"/now.takt.coordinator").Run()
 	if out, err := exec.Command("launchctl", "bootstrap", domain, plistPath).CombinedOutput(); err != nil {
@@ -146,7 +146,7 @@ func installLaunchd(home, binPath string) error {
 		// at the next login.
 		fmt.Fprintf(os.Stderr, "takt: the coordinator starts at the next login on this Mac (%s)\n", strings.TrimSpace(string(out)))
 	} else {
-		fmt.Println("Started the coordinator (launchd: now.takt.coordinator)")
+		fmt.Println("takt: started the coordinator (launchd: now.takt.coordinator)")
 	}
 	return nil
 }

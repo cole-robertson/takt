@@ -1,37 +1,398 @@
-#!/usr/bin/env sh
-# Install takt on Linux, macOS or Windows (in Git Bash), amd64 or arm64,
-# into your user's directory, with no administrator, and put it on your
-# PATH; then a short wizard on the terminal joins this machine to a fleet
-# it finds on the network (the fleet approves it by a code), or starts a
-# new fleet here. The wizard installs Takt for the whole machine (its
-# services start at boot, as an account of their own), asking for an
-# administrator once; --user keeps it for you alone, with no administrator.
+#!/bin/sh
+# Install Takt for the whole machine, then join a fleet or start one.
 #
-# Usage:
 #   curl -fsSL https://takt.now/install | sh
-#   curl -fsSL https://takt.now/install | sh -s -- --join <code>      # from takt join-command
-#   curl -fsSL https://takt.now/install | sh -s -- --coordinator --yes  # a new fleet, defaults
-#   curl -fsSL https://takt.now/install | sh -s -- --fleet <name> --yes # join the fleet found here (approve it there)
-#   curl -fsSL https://takt.now/install | sh -s -- --user ...           # for you alone, no administrator
-#   curl -fsSL https://takt.now/install | sh -s -- --whole-machine ...  # a Mac for the whole machine (Linux jobs only)
-#   curl -fsSL https://takt.now/install | sh -s -- --no-wizard          # just install
-#   curl -fsSL https://takt.now/install | sh -s -- --dry-run            # say what it would set up; change nothing
-#   --no-agents: don't install Takt's skill and MCP server for this machine's coding agents
-#   TAKT_VERSION, TAKT_RELEASE_URL, TAKT_FROM_DIR choose what to install.
+#   curl -fsSL https://takt.now/install | sh -s -- --dry-run   # print the commands, run none
+#
+# Linux: adds the signed "plenty" package repository at pkgs.plenty.is to
+# apt (Debian, Ubuntu and their derivatives), dnf (Fedora, RHEL and its
+# rebuilds) or pacman (Arch, Manjaro, Omarchy), and installs the takt
+# package, which brings Docker and git. Updates then come with the
+# system's. Other distributions get a refusal that points at the manual
+# steps (https://takt.now/install/#other-linux) and the release archive.
+#
+# macOS: brew install crmne/tap/takt where Homebrew is, else the release
+# archive, checked against the release's checksums, in /usr/local/bin.
+#
+# Windows: install.ps1 (irm https://takt.now/install.ps1 | iex) or the MSI.
+#
+# Then takt install-wizard joins a fleet it finds on the network or starts
+# a new one, on the terminal. With no terminal (an agent, a script), say
+# what to do: --join <code>, --fleet <name>, --coordinator, --yes.
+#
+# Options, passed after sh -s --:
+#   --join <code>        join with a code from takt join-command
+#   --fleet <name>       join the fleet found here with that name
+#   --coordinator        start a new fleet here
+#   --yes                take the defaults
+#   --name <name>        this machine's name in the fleet
+#   --jobs, --interactive, --auto-sleep on|off   this machine's settings
+#   --no-agents          don't teach this machine's coding agents
+#   --whole-machine      a Mac: run from boot, for Linux container jobs only
+#   --no-wizard          install, and leave the fleet for later
+#   --dry-run            print the commands it would run, and run none
+#
+# For the lab and tests: TAKT_FROM_DIR (a folder with the release archive)
+# or TAKT_RELEASE_URL install the archive into /usr/local/bin (or
+# TAKT_INSTALL_DIR), on Linux too, with no package and so no updates;
+# TAKT_VERSION picks its version; TAKT_PKGS_URL is another package
+# repository, signed by the same key; TAKT_OS_RELEASE reads another
+# os-release file.
 #
 # Everything runs from main, called on the last line: a download cut short
 # defines nothing it runs, and any step that fails stops the installer with
 # a non-zero exit.
 set -eu
 
+# The package repository, shared by Plenty's apps: one prefix for each
+# package manager under it, and the fingerprint of the key that signs it.
+PKGS_URL="${TAKT_PKGS_URL:-https://pkgs.plenty.is}"
+APT_PREFIX=apt
+RPM_PREFIX=rpm
+ARCH_PREFIX=arch
+REPO_NAME=plenty
+KEY_FINGERPRINT=B0B95BF2B3E883399AD408210F7B5D50F63E25E8
+
+VERSION="${TAKT_VERSION:-0.1.0}"
+RELEASES=https://github.com/crmne/takt/releases
+MANUAL=https://takt.now/install/#other-linux
+
 # sq quotes a value for the shell, for the wizard's command line.
 sq() { printf "'%s'" "$(printf %s "$1" | sed "s/'/'\\\\''/g")"; }
+
+# paint wraps text in an SGR colour when stdout is a terminal and NO_COLOR
+# isn't set.
+paint() {
+  if [ -n "$COLOR" ]; then printf '\033[%sm%s\033[0m' "$1" "$2"; else printf %s "$2"; fi
+}
+say() { printf '%s\n' "$*"; }
+ok() { say "$(paint 32 ✓) $*"; }
+die() {
+  say "$(paint 31 "takt install: $1")" >&2
+  shift
+  for line in "$@"; do say "$line" >&2; done
+  exit 1
+}
+# show prints a command it runs, dim, as + command.
+show() { say "$(paint 2 "+ $*")"; }
+
+# run prints a command, then runs it unless this is a dry run.
+run() {
+  show "$*"
+  [ -n "$DRY_RUN" ] || "$@"
+}
+
+# quiet is run for chatty commands (package managers): their output shows
+# only when they fail. sudo still asks for a password on the terminal.
+quiet() {
+  show "$*"
+  [ -z "$DRY_RUN" ] || return 0
+  if ! "$@" >"$WORK/log" 2>&1; then
+    cat "$WORK/log" >&2
+    die "this step failed: $*" "Its output is above. Nothing after it ran; run the installer again once it's fixed."
+  fi
+}
+
+# put_file writes standard input to a root-owned file; a dry run prints it.
+put_file() {
+  if [ -n "$DRY_RUN" ]; then
+    show "write $1:"
+    sed 's/^/    /' | while IFS= read -r line; do say "$(paint 2 "$line")"; done
+    return 0
+  fi
+  cat >"$WORK/file"
+  run $SUDO install -m 0644 "$WORK/file" "$1"
+}
+
+# fetch downloads a URL to a file.
+fetch() { curl -fsSL "$1" -o "$2"; }
+
+# check_key refuses a key whose primary key isn't the pinned one, or that
+# holds more than one key, before anything trusts it.
+check_key() {
+  [ -n "$DRY_RUN" ] && { show "check that the key's fingerprint is $KEY_FINGERPRINT"; return 0; }
+  command -v gpg >/dev/null 2>&1 || die "gpg is needed to check the repository's signing key, and isn't installed."
+  mkdir -p -m 700 "$WORK/gnupg"
+  fprs=$(gpg --homedir "$WORK/gnupg" --batch --show-keys --with-colons "$1" 2>/dev/null |
+    awk -F: '$1 == "pub" { want = 1; next } want && $1 == "fpr" { print $10; want = 0 }')
+  if [ "$fprs" != "$KEY_FINGERPRINT" ]; then
+    die "the signing key at $2 isn't the one Takt expects." \
+      "Expected $KEY_FINGERPRINT, got ${fprs:-no key}. Nothing was trusted or installed." \
+      "Report it at https://github.com/crmne/takt/issues."
+  fi
+}
+
+# get_key downloads the repository's key from url, checks it, and leaves
+# it at $WORK/key.
+get_key() {
+  show "curl -fsSL $1 -o $WORK/key"
+  if [ -z "$DRY_RUN" ] && ! fetch "$1" "$WORK/key"; then
+    die "couldn't download the signing key from $1." "Nothing was installed. Try again in a moment."
+  fi
+  check_key "$WORK/key" "$1"
+}
+
+# added says the repository is in, and whose key signs it.
+added() {
+  [ -n "$DRY_RUN" ] || ok "Added $PKGS_URL, its signing key checked ($(printf %s "$KEY_FINGERPRINT" | cut -c1-4)...$(printf %s "$KEY_FINGERPRINT" | cut -c37-40))"
+}
+
+# os_release reads /etc/os-release (or TAKT_OS_RELEASE) into ID, ID_LIKE
+# and PRETTY_NAME, without running it.
+os_release() {
+  file="${TAKT_OS_RELEASE:-/etc/os-release}"
+  [ -f "$file" ] || file=/usr/lib/os-release
+  ID="" ID_LIKE="" PRETTY_NAME=""
+  [ -f "$file" ] || return 0
+  ID=$(sed -n 's/^ID=//p' "$file" | tr -d '"' | head -n 1)
+  ID_LIKE=$(sed -n 's/^ID_LIKE=//p' "$file" | tr -d '"' | head -n 1)
+  PRETTY_NAME=$(sed -n 's/^PRETTY_NAME=//p' "$file" | tr -d '"' | head -n 1)
+}
+
+# package_manager picks apt, dnf or pacman from the distribution, and the
+# package manager it has; "" for any other.
+package_manager() {
+  ids=" $ID $ID_LIKE "
+  case "$ids" in
+    *" steamos "*) return 0 ;; # its system files are read-only and each update replaces them
+  esac
+  case "$ids" in
+    *" debian "* | *" ubuntu "*) echo apt ;;
+    *" fedora "* | *" rhel "* | *" centos "* | *" rocky "* | *" almalinux "* | *" ol "* | *" amzn "*) echo dnf ;;
+    *" arch "*) echo pacman ;;
+  esac
+  return 0
+}
+
+refuse_linux() {
+  die "Takt has no package for ${PRETTY_NAME:-${ID:-this Linux}} yet, so nothing was installed." \
+    "Its packages are for Debian, Ubuntu, Fedora, RHEL and Arch Linux, and the distributions built on them (apt, dnf and pacman)." \
+    "" \
+    "To install it by hand, follow $MANUAL" \
+    "If you know your way around, the release archive is at $RELEASES/latest"
+}
+
+install_apt() {
+  if ! command -v gpg >/dev/null 2>&1; then
+    quiet $SUDO apt-get update
+    quiet $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y gpg
+  fi
+  keyring=/etc/apt/keyrings/$REPO_NAME.gpg
+  get_key "$PKGS_URL/$APT_PREFIX/$REPO_NAME.gpg"
+  run $SUDO install -d -m 0755 /etc/apt/keyrings
+  run $SUDO install -m 0644 "$WORK/key" "$keyring"
+  put_file /etc/apt/sources.list.d/$REPO_NAME.sources <<EOF
+Types: deb
+URIs: $PKGS_URL/$APT_PREFIX
+Suites: stable
+Components: main
+Signed-By: $keyring
+EOF
+  added
+  quiet $SUDO apt-get update
+  quiet $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y takt
+}
+
+install_dnf() {
+  repo_url="$PKGS_URL/$RPM_PREFIX/$REPO_NAME.repo"
+  key_file=/etc/pki/rpm-gpg/RPM-GPG-KEY-$REPO_NAME
+  show "curl -fsSL $repo_url -o $WORK/$REPO_NAME.repo"
+  if [ -z "$DRY_RUN" ]; then
+    fetch "$repo_url" "$WORK/$REPO_NAME.repo" || die "couldn't download $repo_url." "Nothing was installed. Try again in a moment."
+    grep -q '^repo_gpgcheck *= *1' "$WORK/$REPO_NAME.repo" ||
+      die "$repo_url doesn't check the repository's signature (repo_gpgcheck=1), so Takt won't add it. Nothing was installed." \
+        "Report it at https://github.com/crmne/takt/issues."
+  fi
+  # dnf trusts only the key checked here, from a local file, never one it
+  # downloads itself.
+  get_key "$PKGS_URL/$RPM_PREFIX/$REPO_NAME.asc"
+  run $SUDO install -d -m 0755 /etc/pki/rpm-gpg
+  run $SUDO install -m 0644 "$WORK/key" "$key_file"
+  show "point $REPO_NAME.repo's gpgkey at file://$key_file"
+  [ -n "$DRY_RUN" ] || sed -i.bak "s|^gpgkey *=.*|gpgkey=file://$key_file|" "$WORK/$REPO_NAME.repo"
+  run $SUDO install -m 0644 "$WORK/$REPO_NAME.repo" /etc/yum.repos.d/$REPO_NAME.repo
+  added
+  quiet $SUDO dnf install -y takt
+}
+
+# on_omarchy says whether this Arch is Omarchy, which wants every system
+# upgrade to go through omarchy update and refuses pacman -Syu.
+on_omarchy() {
+  [ -e /usr/bin/omarchy-update-pacman-guard ] && return 0
+  pacman -Qq omarchy omarchy-dev 2>/dev/null | grep -q .
+}
+
+install_pacman() {
+  get_key "$PKGS_URL/$ARCH_PREFIX/$REPO_NAME.asc"
+  quiet $SUDO pacman-key --init
+  quiet $SUDO pacman-key --add "$WORK/key"
+  quiet $SUDO pacman-key --lsign-key "$KEY_FINGERPRINT"
+  if ! grep -qxF "[$REPO_NAME]" /etc/pacman.conf 2>/dev/null; then
+    show "append to /etc/pacman.conf:"
+    section=$(printf '\n[%s]\nSigLevel = Required\nServer = %s/%s/$arch\n' "$REPO_NAME" "$PKGS_URL" "$ARCH_PREFIX")
+    printf '%s\n' "$section" | sed '1d; s/^/    /' | while IFS= read -r line; do say "$(paint 2 "$line")"; done
+    [ -n "$DRY_RUN" ] || printf '%s\n' "$section" | $SUDO tee -a /etc/pacman.conf >/dev/null
+  fi
+  added
+  if on_omarchy; then
+    # Only the repository's own list is refreshed: omarchy update upgrades
+    # the rest, and keeps Takt up to date from now on.
+    only="$WORK/pacman-$REPO_NAME.conf"
+    [ -n "$DRY_RUN" ] || {
+      pacman-conf | awk '/^\[/ { keep = ($0 == "[options]") } keep' >"$only"
+      printf '[%s]\nSigLevel = Required\nServer = %s/%s/$arch\n' "$REPO_NAME" "$PKGS_URL" "$ARCH_PREFIX" >>"$only"
+    }
+    quiet $SUDO pacman -Sy --config "$only"
+    quiet $SUDO pacman -S --needed --noconfirm takt
+  else
+    # Arch installs a package with the rest of the system up to date.
+    quiet $SUDO pacman -Syu --needed --noconfirm takt
+  fi
+}
+
+# start_docker starts Docker, which the package brings, where systemd runs
+# and nothing started it (Fedora and Arch don't).
+start_docker() {
+  [ -d /run/systemd/system ] || return 0
+  systemctl is-active --quiet docker 2>/dev/null && return 0
+  quiet $SUDO systemctl enable --now docker
+}
+
+# install_linux installs the takt package.
+install_linux() {
+  os_release
+  if [ -e /run/ostree-booted ]; then
+    die "${PRETTY_NAME:-This system} is image-based: its /usr is read-only, so no package can be installed. Nothing was installed." \
+      "To install Takt by hand, follow $MANUAL"
+  fi
+  PM=$(package_manager)
+  [ -n "$PM" ] || refuse_linux
+  tool=$PM
+  [ "$PM" = apt ] && tool=apt-get
+  command -v "$tool" >/dev/null 2>&1 ||
+    die "Takt installs with $tool on ${PRETTY_NAME:-$ID}, and $tool isn't here, so nothing was installed." \
+      "To install it by hand, follow $MANUAL"
+  need_root
+  was /usr/bin/takt
+  say "Installing Takt on ${PRETTY_NAME:-$ID}, with $PM"
+  case "$PM" in
+    apt) install_apt ;;
+    dnf) install_dnf ;;
+    pacman) install_pacman ;;
+  esac
+  start_docker
+  BIN=/usr/bin/takt
+  [ -n "$DRY_RUN" ] || ok "Takt $("$BIN" version 2>/dev/null) installed, with Docker and git; it updates with the rest of the system"
+}
+
+# verify refuses an archive whose SHA-256 isn't the one its checksums file
+# names for it.
+verify() {
+  expected=$(awk -v f="$ARCHIVE" '$2 == f || $2 == "*" f {print $1; exit}' "$2")
+  [ -n "$expected" ] || die "the release's checksums.txt has no line for $ARCHIVE, so it can't be verified; nothing was installed."
+  if command -v sha256sum >/dev/null 2>&1; then
+    actual=$(sha256sum "$1" | awk '{print $1}')
+  else
+    actual=$(shasum -a 256 "$1" | awk '{print $1}')
+  fi
+  [ "$actual" = "$expected" ] || die "$ARCHIVE doesn't match the release's checksum (expected $expected, got $actual); nothing was installed." \
+    "Download it again, and report it at https://github.com/crmne/takt/issues if it keeps happening."
+}
+
+# install_archive puts the release archive's takt in /usr/local/bin: on a
+# Mac without Homebrew, and in the lab (TAKT_FROM_DIR, TAKT_RELEASE_URL).
+install_archive() {
+  ARCHIVE="takt_${VERSION}_${OS}_${ARCH}.tar.gz"
+  mkdir -p "$WORK/x"
+  if [ -n "${TAKT_FROM_DIR:-}" ]; then
+    if [ -f "$TAKT_FROM_DIR/$ARCHIVE" ]; then
+      [ -f "$TAKT_FROM_DIR/checksums.txt" ] && verify "$TAKT_FROM_DIR/$ARCHIVE" "$TAKT_FROM_DIR/checksums.txt"
+      tar -xzf "$TAKT_FROM_DIR/$ARCHIVE" -C "$WORK/x"
+    elif [ -f "$TAKT_FROM_DIR/takt-$OS-$ARCH" ]; then
+      cp "$TAKT_FROM_DIR/takt-$OS-$ARCH" "$WORK/x/takt"
+    else
+      die "neither $ARCHIVE nor takt-$OS-$ARCH is in $TAKT_FROM_DIR"
+    fi
+  else
+    base="${TAKT_RELEASE_URL:-$RELEASES/download/v$VERSION}"
+    show "curl -fsSL $base/$ARCHIVE"
+    if [ -z "$DRY_RUN" ]; then
+      if ! code=$(curl -fsSL -w '%{http_code}' "$base/$ARCHIVE" -o "$WORK/$ARCHIVE"); then
+        if [ "$code" = 404 ] && [ -n "${TAKT_VERSION:-}" ]; then
+          die "takt $VERSION isn't published for $OS/$ARCH ($base/$ARCHIVE isn't there); nothing was installed. Leave out TAKT_VERSION to install the current version."
+        elif [ "$code" = 404 ]; then
+          die "takt $VERSION isn't published for $OS/$ARCH ($base/$ARCHIVE isn't there); nothing was installed. Report it at https://github.com/crmne/takt/issues."
+        fi
+        die "couldn't download $base/$ARCHIVE; nothing was installed. Try again in a moment."
+      fi
+      curl -fsSL "$base/checksums.txt" -o "$WORK/checksums.txt" ||
+        die "couldn't download $base/checksums.txt, so $ARCHIVE can't be verified; nothing was installed. Try again in a moment."
+      verify "$WORK/$ARCHIVE" "$WORK/checksums.txt"
+      tar -xzf "$WORK/$ARCHIVE" -C "$WORK/x"
+    fi
+  fi
+  BIN="$INSTALL_DIR/takt"
+  was "$BIN"
+  if [ -L "$BIN" ] && [ -n "$FROM" ]; then
+    # Takt set up for the whole machine links its program here to its own
+    # copy, which the wizard's update replaces from this one, restarting
+    # its services: the link stays.
+    BIN="$WORK/takt" STAGED=1
+    run install -m 0755 "$WORK/x/takt" "$BIN"
+    return
+  fi
+  # sudo only where the folder isn't this person's to write (Homebrew's
+  # /usr/local/bin on an Intel Mac is).
+  as_root=$SUDO
+  if [ -z "$DRY_RUN" ] && [ ! -e "$INSTALL_DIR" ]; then mkdir -p "$INSTALL_DIR" 2>/dev/null || true; fi
+  if [ -w "$INSTALL_DIR" ]; then
+    as_root=""
+  else
+    need_root
+    [ -d "$INSTALL_DIR" ] || run $SUDO install -d -m 0755 "$INSTALL_DIR"
+  fi
+  run $as_root install -m 0755 "$WORK/x/takt" "$BIN"
+  if [ -z "$DRY_RUN" ]; then
+    if [ "$OS" = darwin ]; then
+      ok "Takt $VERSION installed in $INSTALL_DIR"
+    else
+      ok "Takt $VERSION installed in $INSTALL_DIR from the release archive"
+    fi
+  fi
+}
+
+# was reads the version of the takt at $1 before it is replaced, for the
+# wizard to say what it updated from.
+was() {
+  if [ -x "$1" ]; then FROM=$("$1" version 2>/dev/null || true); fi
+}
+
+# need_root stops the installer where it needs root and can't get it.
+need_root() {
+  [ -n "$SUDO" ] || [ "$(id -u)" = 0 ] || [ -n "$DRY_RUN" ] ||
+    die "installing Takt needs root: run the installer as root, or install sudo."
+}
+
+install_darwin() {
+  if [ -z "${TAKT_FROM_DIR:-}${TAKT_RELEASE_URL:-}" ] && command -v brew >/dev/null 2>&1; then
+    say "Installing Takt on macOS, with Homebrew"
+    BIN="$(brew --prefix)/bin/takt"
+    was "$BIN"
+    quiet brew install crmne/tap/takt
+    [ -n "$DRY_RUN" ] || ok "Takt $("$BIN" version 2>/dev/null || echo "") installed with Homebrew"
+    return 0
+  fi
+  say "Installing Takt on macOS, from its release archive"
+  install_archive
+}
 
 main() {
 WIZARD_ARGS=""
 NO_WIZARD=${TAKT_NO_WIZARD:-}
 DRY_RUN=""
 ANSWERED=""
+FROM=""
+STAGED=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --join | --fleet | --name | --jobs | --auto-sleep | --interactive)
@@ -39,234 +400,85 @@ while [ $# -gt 0 ]; do
       WIZARD_ARGS="$WIZARD_ARGS $1 $(sq "$2")"
       case $1 in --join | --fleet) ANSWERED=1 ;; esac
       shift 2 ;;
-    --user | --whole-machine)
+    --whole-machine)
       WIZARD_ARGS="$WIZARD_ARGS $1"; shift ;;
     --coordinator | --yes | --no-agents)
       WIZARD_ARGS="$WIZARD_ARGS $1"; ANSWERED=1; shift ;;
     --no-wizard) NO_WIZARD=1; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
     coordinator) WIZARD_ARGS="$WIZARD_ARGS --coordinator"; ANSWERED=1; shift ;; # an older spelling
-    *) echo "takt install: unknown argument $1 (--join <code>, --coordinator, --yes, --name <name>, --user, --whole-machine, --no-wizard, --dry-run)" >&2; exit 2 ;;
+    --user) echo "takt install: Takt installs for the whole machine now, so --user is gone; leave it out" >&2; exit 2 ;;
+    *) echo "takt install: unknown argument $1 (--join <code>, --fleet <name>, --coordinator, --yes, --name <name>, --no-agents, --no-wizard, --dry-run)" >&2; exit 2 ;;
   esac
 done
 [ -n "${TAKT_JOIN:-}${TAKT_FLEET:-}${TAKT_COORDINATOR:-}${TAKT_YES:-}" ] && ANSWERED=1
+COLOR=""
+[ -t 1 ] && [ -z "${NO_COLOR:-}" ] && [ "${TERM:-}" != dumb ] && COLOR=1
 
 case "$(uname -s)" in
   Linux) OS=linux ;;
   Darwin) OS=darwin ;;
-  MINGW*|MSYS*|CYGWIN*) OS=windows ;;
-  *) echo "takt install: Takt runs on Linux, macOS and Windows, not $(uname -s)" >&2; exit 1 ;;
+  MINGW* | MSYS* | CYGWIN*)
+    say "On Windows, install Takt from PowerShell:"
+    say ""
+    say "  irm https://takt.now/install.ps1 | iex"
+    say ""
+    say "or with the Windows Installer package (.msi) from $RELEASES/latest"
+    exit 1 ;;
+  *) die "Takt runs on Linux, macOS and Windows, not $(uname -s)." ;;
 esac
-ARCH=$(uname -m)
-if [ "$OS" = windows ]; then
-  # Git Bash may itself run emulated: ask Windows what the machine is.
-  ARCH=${PROCESSOR_ARCHITEW6432:-${PROCESSOR_ARCHITECTURE:-$ARCH}}
-fi
-case "$ARCH" in
-  x86_64|amd64|AMD64) ARCH=amd64 ;;
-  arm64|aarch64|ARM64) ARCH=arm64 ;;
-  *) echo "takt install: unsupported architecture: $ARCH" >&2; exit 1 ;;
+case "$(uname -m)" in
+  x86_64 | amd64) ARCH=amd64 ;;
+  arm64 | aarch64) ARCH=arm64 ;;
+  *) die "Takt runs on x86_64 and arm64, not $(uname -m)." ;;
 esac
 
-VERSION="${TAKT_VERSION:-0.1.0}"
-if [ "$OS" = windows ]; then
-  INSTALL_DIR="${TAKT_INSTALL_DIR:-$(cygpath -u "$LOCALAPPDATA")/takt/bin}"
-  ARCHIVE="takt_${VERSION}_${OS}_${ARCH}.zip"
-  RAW_BIN="takt-${OS}-${ARCH}.exe"
-  EXE=takt.exe
+SUDO=""
+if [ "$(id -u)" != 0 ] && { command -v sudo >/dev/null 2>&1 || [ -n "$DRY_RUN" ]; }; then
+  SUDO=sudo
+fi
+INSTALL_DIR="${TAKT_INSTALL_DIR:-/usr/local/bin}"
+command -v curl >/dev/null 2>&1 || die "the installer needs curl, which isn't installed."
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/takt-install.XXXXXX")
+trap 'rm -rf "$WORK"' EXIT
+
+if [ "$OS" = linux ] && [ -z "${TAKT_FROM_DIR:-}${TAKT_RELEASE_URL:-}" ]; then
+  install_linux
+elif [ "$OS" = linux ]; then
+  install_archive
 else
-  INSTALL_DIR="${TAKT_INSTALL_DIR:-$HOME/.local/bin}"
-  ARCHIVE="takt_${VERSION}_${OS}_${ARCH}.tar.gz"
-  RAW_BIN="takt-${OS}-${ARCH}"
-  EXE=takt
+  install_darwin
 fi
-TMPDIR=$(mktemp -d)
-trap 'rm -rf "$TMPDIR"' EXIT
-mkdir -p "$TMPDIR/x"
-[ -n "$DRY_RUN" ] || mkdir -p "$INSTALL_DIR"
-
-# winpath is a path as PowerShell reads it in single quotes.
-winpath() { cygpath -w "$1" | sed "s/'/''/g"; }
-
-# unpack puts the archive's files in $TMPDIR/x: Git Bash's tar reads no
-# zip, so Windows' own PowerShell unpacks it.
-unpack() {
-  if [ "$OS" = windows ]; then
-    powershell.exe -NoProfile -Command "Expand-Archive -LiteralPath '$(winpath "$1")' -DestinationPath '$(winpath "$TMPDIR/x")' -Force"
-  else
-    tar -xzf "$1" -C "$TMPDIR/x"
-  fi
-}
-
-# verify refuses an archive whose SHA-256 isn't the one its checksums
-# file names for it.
-verify() {
-  EXPECTED=$(awk -v f="$ARCHIVE" '$2 == f || $2 == "*" f {print $1; exit}' "$2")
-  if [ -z "$EXPECTED" ]; then
-    echo "takt install: the release's checksums.txt has no line for ${ARCHIVE}, so it can't be verified; nothing was installed." >&2
-    exit 1
-  fi
-  if command -v sha256sum >/dev/null 2>&1; then
-    ACTUAL=$(sha256sum "$1" | awk '{print $1}')
-  else
-    ACTUAL=$(shasum -a 256 "$1" | awk '{print $1}')
-  fi
-  if [ "$ACTUAL" != "$EXPECTED" ]; then
-    echo "takt install: ${ARCHIVE} doesn't match the release's checksum (expected ${EXPECTED}, got ${ACTUAL}); nothing was installed. Download it again, and report it at https://github.com/crmne/takt/issues if it keeps happening." >&2
-    exit 1
-  fi
-}
-
-if [ -n "${TAKT_FROM_DIR:-}" ]; then
-  if [ -f "${TAKT_FROM_DIR}/${ARCHIVE}" ]; then
-    # Local files are yours; a checksums.txt beside them is checked too.
-    [ -f "${TAKT_FROM_DIR}/checksums.txt" ] && verify "${TAKT_FROM_DIR}/${ARCHIVE}" "${TAKT_FROM_DIR}/checksums.txt"
-    unpack "${TAKT_FROM_DIR}/${ARCHIVE}"
-  elif [ -f "${TAKT_FROM_DIR}/${RAW_BIN}" ]; then
-    cp "${TAKT_FROM_DIR}/${RAW_BIN}" "$TMPDIR/x/$EXE"
-  else
-    echo "takt install: neither ${ARCHIVE} nor ${RAW_BIN} found in ${TAKT_FROM_DIR}" >&2
-    exit 1
-  fi
-else
-  BASE_URL="${TAKT_RELEASE_URL:-https://github.com/crmne/takt/releases/download/v${VERSION}}"
-  echo "Downloading ${BASE_URL}/${ARCHIVE}..."
-  if ! CODE=$(curl -fsSL -w '%{http_code}' "${BASE_URL}/${ARCHIVE}" -o "${TMPDIR}/${ARCHIVE}"); then
-    # A missing release won't appear in a moment: say it isn't published.
-    if [ "$CODE" = 404 ] && [ -n "${TAKT_VERSION:-}" ]; then
-      echo "takt install: takt ${VERSION} isn't published for ${OS}/${ARCH} (${BASE_URL}/${ARCHIVE} isn't there); nothing was installed. Leave out TAKT_VERSION to install the current version." >&2
-    elif [ "$CODE" = 404 ]; then
-      echo "takt install: takt ${VERSION} isn't published for ${OS}/${ARCH} (${BASE_URL}/${ARCHIVE} isn't there); nothing was installed. Report it at https://github.com/crmne/takt/issues." >&2
-    else
-      echo "takt install: couldn't download ${BASE_URL}/${ARCHIVE}; nothing was installed. Try again in a moment." >&2
-    fi
-    exit 1
-  fi
-  # The release's checksums.txt vouches for the download: without it, or
-  # without a matching line in it, nothing is installed.
-  if ! curl -fsSL "${BASE_URL}/checksums.txt" -o "${TMPDIR}/checksums.txt"; then
-    echo "takt install: couldn't download ${BASE_URL}/checksums.txt, so ${ARCHIVE} can't be verified; nothing was installed. Try again in a moment." >&2
-    exit 1
-  fi
-  verify "${TMPDIR}/${ARCHIVE}" "${TMPDIR}/checksums.txt"
-  unpack "${TMPDIR}/${ARCHIVE}"
-fi
-
-# A dry run installs nothing: it says where takt would go, and the wizard,
-# run from the download, says what it would set up.
-if [ -n "$DRY_RUN" ]; then
-  echo "Would install takt ${VERSION} to ${INSTALL_DIR}/${EXE}"
-  case ":${PATH}:" in
-    *":${INSTALL_DIR}:"*) ;;
-    *) echo "Would add ${INSTALL_DIR} to your PATH" ;;
-  esac
-  if [ -n "$NO_WIZARD" ]; then
-    echo "Nothing changed."
-    exit 0
-  fi
-  chmod 755 "$TMPDIR/x/$EXE"
-  echo ""
-  eval "\"\$TMPDIR/x/\$EXE\" install-wizard --dry-run $WIZARD_ARGS" </dev/null
-  exit $?
-fi
-
-# place puts a program in the install dir. Windows won't overwrite one
-# that runs (an upgrade while the coordinator runs), but lets it be
-# renamed aside first.
-place() {
-  [ -f "$TMPDIR/x/$1" ] || return 0
-  chmod 755 "$TMPDIR/x/$1"
-  rm -f "$INSTALL_DIR/$1.old"
-  if ! cp "$TMPDIR/x/$1" "$INSTALL_DIR/$1.new" 2>/dev/null || ! mv -f "$INSTALL_DIR/$1.new" "$INSTALL_DIR/$1" 2>/dev/null; then
-    mv -f "$INSTALL_DIR/$1" "$INSTALL_DIR/$1.old"
-    mv -f "$INSTALL_DIR/$1.new" "$INSTALL_DIR/$1"
-  fi
-}
-# Run again over an install, the wizard updates it: it says from which
-# version.
-if [ -x "$INSTALL_DIR/$EXE" ]; then
-  FROM=$("$INSTALL_DIR/$EXE" version 2>/dev/null || true)
-  [ -n "$FROM" ] && WIZARD_ARGS="$WIZARD_ARGS --from $(sq "$FROM")"
-fi
-place "$EXE"
-place takt-worker.exe # Windows: the windowless build Takt's Scheduled Tasks run
-echo "Installed takt ${VERSION} to ${INSTALL_DIR}/${EXE}"
-
-# On your PATH: on Windows in your user's PATH (for every new window,
-# Git Bash or not), elsewhere a line for your shell to add.
-TAKT="${INSTALL_DIR}/${EXE}"
-case ":${PATH}:" in
-  *":${INSTALL_DIR}:"*) TAKT=takt ;;
-  *)
-    if [ "$OS" = windows ]; then
-      WIN_DIR=$(winpath "$INSTALL_DIR")
-      # Read and written as the registry keeps it, so %VARS% in it stay.
-      powershell.exe -NoProfile -Command "\$k = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', \$true); \$p = [string]\$k.GetValue('Path', '', 'DoNotExpandEnvironmentNames'); if (-not ((\$p -split ';') -contains '$WIN_DIR')) { \$k.SetValue('Path', (@('$WIN_DIR') + @(\$p -split ';' | Where-Object { \$_ })) -join ';', 'ExpandString'); [Environment]::SetEnvironmentVariable('TAKT_PATH_CHANGED', \$null, 'User') }; \$k.Close()"
-      echo "Added $(cygpath -w "$INSTALL_DIR") to your PATH: new windows find takt."
-    elif [ "$OS" = darwin ] && [ -z "$NO_WIZARD" ]; then
-      : # the wizard adds it to your shell's PATH as it ends, and says what to type in this window
-    else
-      PATH_NOTE=1
-    fi
-    ;;
-esac
-# path_note says how to reach takt, once the wizard is done and only when
-# no takt is on the PATH: a whole-machine install puts it in
-# /usr/local/bin, which is.
-path_note() {
-  if [ -n "${PATH_NOTE:-}" ] && ! command -v takt >/dev/null 2>&1; then
-    echo ""
-    echo "Note: ${INSTALL_DIR} is not on your PATH; add it (export PATH=\"${INSTALL_DIR}:\$PATH\"), or run ${INSTALL_DIR}/takt."
-  fi
-}
 
 # The wizard: join a fleet or start one. It reads the terminal even when
 # this script comes through a pipe; with no terminal (an agent, a script)
 # it runs only when told what to do (--join, --coordinator, --yes).
-BIN="${INSTALL_DIR}/${EXE}"
-run_wizard() {
-  if [ -n "$ANSWERED" ]; then
-    eval "\"\$BIN\" install-wizard $WIZARD_ARGS \"\$@\"" </dev/null
-  else
-    eval "\"\$BIN\" install-wizard $WIZARD_ARGS \"\$@\"" </dev/tty
-  fi
-}
+[ -n "$FROM" ] && WIZARD_ARGS="$WIZARD_ARGS --from $(sq "$FROM")"
+if [ -n "$DRY_RUN" ]; then
+  [ -n "$NO_WIZARD" ] || show "takt install-wizard$WIZARD_ARGS"
+  say ""
+  say "Dry run: nothing changed."
+  exit 0
+fi
+if [ -n "$STAGED" ] && [ -n "$NO_WIZARD" ]; then
+  die "Takt runs for the whole machine here, and --no-wizard leaves it as it is: nothing was updated." \
+    "Run the installer again without --no-wizard to update it."
+fi
+if [ -n "$STAGED" ]; then
+  ANSWERED=1 # an update asks nothing
+fi
 if [ -n "$NO_WIZARD" ] || { [ -z "$ANSWERED" ] && ! (: </dev/tty) 2>/dev/null; }; then
-  echo ""
-  echo "Next: run ${TAKT} install-wizard on a terminal to join a fleet or start one;"
-  echo "or, from an agent: curl -fsSL https://takt.now/install | sh -s -- --join <code> (takt join-command prints one)."
-  path_note
+  say ""
+  say "Next: run $(paint 1 "takt install-wizard") on a terminal to join a fleet or start one;"
+  say "or, from an agent: curl -fsSL https://takt.now/install | sh -s -- --join <code> (takt join-command prints one)."
   exit 0
 fi
-if [ "$OS" = windows ]; then
-  # takt.exe registers no Scheduled Task itself: it writes the PowerShell
-  # that does, and a new fleet takes a second step once its coordinator runs.
-  SCRIPT="$TMPDIR/tasks.ps1"
-  # run_tasks runs what the wizard wrote; when it fails, Takt isn't set
-  # up, and the installer says so and stops.
-  run_tasks() {
-    [ -s "$SCRIPT" ] || return 0
-    if ! powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$SCRIPT")"; then
-      echo "takt install: setting up Takt's services didn't finish (what went wrong is above); run takt install-wizard to try again" >&2
-      exit 1
-    fi
-  }
-  rc=0
-  run_wizard --script "$(cygpath -w "$SCRIPT")" || rc=$?
-  run_tasks
-  if [ "$rc" = 10 ]; then
-    rm -f "$SCRIPT"
-    run_wizard --continue --script "$(cygpath -w "$SCRIPT")"
-    run_tasks
-  elif [ "$rc" != 0 ]; then
-    exit "$rc"
-  fi
-  exit 0
+say ""
+if [ -n "$ANSWERED" ]; then
+  eval "\"\$BIN\" install-wizard $WIZARD_ARGS" </dev/null
+else
+  eval "\"\$BIN\" install-wizard $WIZARD_ARGS" </dev/tty
 fi
-rc=0
-run_wizard || rc=$?
-[ "$rc" != 0 ] || path_note
-exit "$rc"
 }
 
 main "$@"

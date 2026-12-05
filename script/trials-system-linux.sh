@@ -220,20 +220,20 @@ vm leftovers 'for p in /etc/takt /var/lib/takt /var/cache/takt /usr/local/lib/ta
 case $OUT in *left:* | *takt*) rec nothing-left FAIL 0 "$(printf '%s' "$OUT" | tr '\n' ' ' | cut -c1-140)" ;; *) rec nothing-left ok 0 "" ;; esac
 
 # 7. The one-line installer on a machine with nothing of Takt's, as an agent
-# runs it (--coordinator --yes): its wizard says it installs for the whole
-# machine, asks for sudo once (passwordless here) and starts a fleet whose
+# runs it (--coordinator --yes): it installs the release archive into
+# /usr/local/bin (TAKT_FROM_DIR), and its wizard installs for the whole
+# machine, with sudo (passwordless here), and starts a fleet whose
 # services run as takt.
 mkdir -p "$W/rel" && cp dist/install.sh dist/takt_*_linux_amd64.tar.gz "$W/rel/"
 scp -r $(echo "$SSHOPTS" | sed 's/-p /-P /') "$W/rel" ann@127.0.0.1:/tmp/ >/dev/null
-# With ufw on (ssh let in first), the coordinator's port opens, as the plan
-# says before sudo, and closes again at the uninstall.
+# With ufw on (ssh let in first), the coordinator's port opens, and it
+# closes again at the uninstall.
 vm ufw-on 'sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ufw >/dev/null 2>&1; sudo ufw allow 22/tcp >/dev/null && sudo ufw --force enable && sudo ufw status | grep -q 7743 && echo port-open-before || echo port-closed-before'
 expect ufw-port-closed-before "port-closed-before"
 vm wizard-install 'TAKT_FROM_DIR=/tmp/rel sh /tmp/rel/install.sh --coordinator --yes'
-expect wizard-plans-firewall "TCP port 7743 opened in ufw"
-expect wizard-opens-firewall "opened TCP 7743 in ufw"
-expect wizard-explains "for the whole machine"
-expect wizard-summary "the account takt, from boot"
+expect wizard-opens-firewall "TCP 7743 in ufw"
+expect wizard-summary "Takt runs for the whole machine from boot, as the account takt"
+expect wizard-ready "Takt is ready on trialbox"
 # takt is in /usr/local/bin, on the PATH: no note about ~/.local/bin.
 case $OUT in *"not on your PATH"*) rec wizard-no-path-note FAIL 0 "a PATH note after a whole-machine install" ;; *) rec wizard-no-path-note ok 0 "" ;; esac
 vm ufw-port-open 'sudo ufw status | grep "^7743/tcp "'
@@ -254,8 +254,8 @@ CONFIG=$OUT
 vm wizard-update "TAKT_FROM_DIR=/tmp/update TAKT_VERSION=$NEW sh /tmp/update/install.sh --yes"
 expect update-says-restart "This restarts its coordinator and worker"
 expect update-says-done "Updated Takt $OLD → $NEW on trialbox. Workers on other machines follow within a minute."
-vm update-program '/usr/local/lib/takt/takt version; takt version; systemctl is-active takt.service takt-worker.service'
-expect update-services-run-it "$NEW"
+vm update-program 'echo "services run $(/usr/local/lib/takt/takt version)"; takt version; systemctl is-active takt.service takt-worker.service'
+expect update-services-run-it "services run $NEW"
 vm update-config-after 'sudo sha256sum /var/lib/takt/state/worker.key /etc/takt/system.json; sudo grep -o "\"token\": *\"[^\"]*\"" /var/lib/takt/state/worker.json | sha256sum'
 [ "$OUT" = "$CONFIG" ] && rec update-config-kept ok 0 "" || rec update-config-kept FAIL 0 "the worker's key or token, or system.json, changed"
 if waitfor 90 q "$P takt status | grep trialbox | grep -vq offline"; then rec update-machine-online ok 0 ""; else rec update-machine-online FAIL 0 "trialbox isn't online after the update"; fi

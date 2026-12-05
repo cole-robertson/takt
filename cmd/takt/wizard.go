@@ -40,16 +40,23 @@ import (
 // (and install.ps1) run once takt is installed, on the terminal. It finds a
 // coordinator on the local network or the tailnet and offers to join its
 // fleet (the coordinator approves the machine by a short code), or starts
-// a new fleet on this machine, asks the few things that matter with good
-// defaults, and ends with a summary. Flags and TAKT_ variables answer it
-// for agents and scripts: --join <code>, --coordinator, --yes, --name.
+// a new fleet on this machine. That is its one question: the machine's
+// name is asked only when the fleet has one by that name, and the rest
+// takes defaults that flags change (--jobs, --interactive, --auto-sleep,
+// --no-agents), as takt machine set does later. It says each step once, as
+// a ✓ line, and ends with what to run next. Flags and TAKT_ variables
+// answer it for agents and scripts: --join <code>, --coordinator, --yes,
+// --name.
 //
-// By default Takt runs for the whole machine (internal/sysinstall): its
+// On Linux Takt runs for the whole machine (internal/sysinstall): its
 // services start at boot as an account of their own, with no one logged
-// in. The wizard says so first and asks for an administrator once: on Linux
-// and macOS it runs itself again under sudo, on Windows the PowerShell it
-// writes asks for one User Account Control prompt. --user (TAKT_USER=1)
-// keeps the per-user install, which needs no administrator.
+// in, and the wizard runs itself again under sudo for it without asking
+// first (the installer has just used sudo for the package). A Mac installs
+// for the person, since macOS VMs run only from a login; --whole-machine
+// runs it from boot, for Linux container jobs only. On Windows the
+// PowerShell it writes asks for one User Account Control prompt, after it
+// lists what that sets up; --user (TAKT_USER=1) keeps a per-user install
+// there.
 //
 // takt.exe registers no Scheduled Task itself (install/windows.go): on
 // Windows the wizard writes the PowerShell its installer runs (--script),
@@ -61,6 +68,7 @@ const wizardContinue = 10
 type wizard struct {
 	in       *bufio.Reader
 	out      io.Writer
+	st       style // how its lines look: colour on a terminal
 	yes      bool
 	name     string
 	fleet    string // join the found fleet by this name or address
@@ -111,7 +119,7 @@ func runWizard(args []string) {
 	elevated := fs.Bool("system", false, "") // the wizard again, under sudo, for the whole machine
 	from := fs.String("from", "", "")        // the version the installer replaced, when it replaced one
 	_ = fs.Parse(args)
-	w := &wizard{in: bufio.NewReader(os.Stdin), out: os.Stdout, yes: *yes, name: *name, script: *script, fleet: *fleet}
+	w := &wizard{in: bufio.NewReader(os.Stdin), out: os.Stdout, st: styleFor(os.Stdout), yes: *yes, name: *name, script: *script, fleet: *fleet}
 	w.answers.jobs, w.answers.autoSleep, w.answers.interactive = *jobs, *autoSleep, *interactive
 	if *noAgents {
 		w.answers.agents = "off"
@@ -213,22 +221,15 @@ func (w *wizard) wholeMachine(perUser, elevated, whole bool, args []string, role
 	}
 	if runtime.GOOS == "darwin" && !whole {
 		// macOS VMs, the main reason to add a Mac, run only from a login.
-		w.say("\nOn a Mac Takt runs for you, from your login, so it runs macOS VMs; for the whole machine (from boot, no login, but Linux container jobs only) answer yes, or pass --whole-machine.")
-		if w.yes || !w.yesNo("Install Takt for the whole machine instead (no macOS VMs)?", false, "") {
-			return false
-		}
-	}
-	// Exactly what it sets up, before anyone types a password.
-	w.say("")
-	w.plan(true, role).print(w.say, false)
-	if runtime.GOOS != "darwin" || whole {
-		w.say("%s", userInstallHint(runtime.GOOS))
-		if !w.yesNo("Continue?", true, "") {
-			return false
-		}
+		return false
 	}
 	if runtime.GOOS == "windows" {
-		return true
+		// Exactly what its administrator step sets up (WSL, Git, QEMU, a
+		// restart), before Windows asks.
+		w.say("")
+		w.plan(true, role).print(w.say, false)
+		w.say("%s", userInstallHint(runtime.GOOS))
+		return w.yesNo("Continue?", true, "")
 	}
 	if os.Geteuid() == 0 {
 		w.person = sysinstall.InvokingUser()
@@ -238,7 +239,6 @@ func (w *wizard) wholeMachine(perUser, elevated, whole bool, args []string, role
 		w.say("takt: sudo isn't installed, so Takt installs for you alone (run the installer as root to install it for the whole machine)")
 		return false
 	}
-	w.say("takt: asking for an administrator (sudo)")
 	asAdmin(append([]string{"install-wizard", "--system"}, args...))
 	return false
 }
@@ -258,12 +258,23 @@ func userInstallHint(goos string) string {
 // their agent skill. It returns the install's state directory.
 func (w *wizard) installSystem(coordinator bool) string {
 	exe, _ := os.Executable()
-	sys, res, err := sysinstall.Install(sysinstall.Options{Coordinator: coordinator, WorkerOnly: !coordinator, Person: w.person, Exe: exe, Out: w.out})
-	if err != nil {
-		fatal(err)
-	}
-	report(sys, res)
-	setupContainersSlice(sys)
+	var sys paths.System
+	w.hush(func() {
+		var res sysinstall.Result
+		var err error
+		sys, res, err = sysinstall.Install(sysinstall.Options{Coordinator: coordinator, WorkerOnly: !coordinator, Person: w.person, Exe: exe, Out: w.out})
+		if err != nil {
+			fatal(err)
+		}
+		for _, m := range res.Migrated {
+			fmt.Fprintln(w.out, "takt: note: moved "+m)
+		}
+		for _, n := range res.Notes {
+			fmt.Fprintln(w.out, "takt: note: "+n)
+		}
+		setupContainersSlice(sys)
+	})
+	w.done("Takt runs for the whole machine from boot, as the account %s", sys.Account)
 	return sys.State
 }
 
@@ -315,15 +326,29 @@ func cleanName(s string) string {
 	return s
 }
 
+// machineName is this machine's name in the fleet: --name, else its host
+// name. It is asked only when the fleet has a machine of that name
+// (renameIfTaken).
 func (w *wizard) machineName() string {
-	def := cleanName(w.name)
-	if w.name == "" {
-		def = cleanName(worker.DefaultMachineName())
-	}
 	if w.name != "" {
-		return def
+		return cleanName(w.name)
 	}
-	return cleanName(w.ask("This machine's name in the fleet", def))
+	return cleanName(worker.DefaultMachineName())
+}
+
+// renameIfTaken asks for another name when err says the fleet has a
+// machine called name already; "" when it can't ask (--yes), or err is
+// something else.
+func (w *wizard) renameIfTaken(err error, name, fleet string) string {
+	if err == nil || !strings.Contains(err.Error(), "is in the fleet already") || w.yes {
+		return ""
+	}
+	w.say("%s's fleet has a machine called %s already.", fleet, name)
+	for {
+		if next := cleanName(w.ask("This machine's name", name+"-2")); next != name {
+			return next
+		}
+	}
 }
 
 // offer is a coordinator the wizard found.
@@ -341,8 +366,9 @@ func (w *wizard) choose(stateDir string) {
 		w.say("takt: this machine is in a fleet already (%s); takt status shows it", worker.LinkConfigPath())
 		return
 	}
-	w.say("\nLooking for a Takt fleet on this network and your tailnet...")
+	fmt.Fprint(w.out, "Looking for a fleet on your network and tailnet... ")
 	offers := findCoordinators(3 * time.Second)
+	w.say("%s", foundLine(offers))
 	if w.fleet != "" {
 		var picked []offer
 		for _, o := range offers {
@@ -386,11 +412,11 @@ func (w *wizard) choose(stateDir string) {
 	var opts []option
 	for _, o := range offers {
 		o := o
-		opts = append(opts, option{fmt.Sprintf("Join the fleet on %s (%s, %s)", o.name, o.addr, o.via), func() { w.joinByApproval(o) }})
+		opts = append(opts, option{fmt.Sprintf("Join %s's fleet %s", o.name, w.st.dim("("+o.addr+", "+o.via+")")), func() { w.joinByApproval(o) }})
 	}
 	opts = append(opts,
-		option{"Start a new fleet on this machine (it runs the coordinator)", func() { w.startNewFleet(stateDir) }},
-		option{"Paste a join code (takt join-command prints one on the coordinator)", func() {
+		option{"Start a new fleet here", func() { w.startNewFleet(stateDir) }},
+		option{"Join with a code " + w.st.dim("(takt join-command prints one in the fleet)"), func() {
 			w.joinWithCode(w.ask("Join code", ""))
 		}})
 	if w.yes {
@@ -404,10 +430,6 @@ func (w *wizard) choose(stateDir string) {
 		}
 		return
 	}
-	if len(offers) == 0 {
-		w.say("No fleet found here.")
-	}
-	w.say("")
 	for i, o := range opts {
 		w.say("  %d) %s", i+1, o.label)
 	}
@@ -420,6 +442,21 @@ func (w *wizard) choose(stateDir string) {
 		}
 		w.say("Type a number from 1 to %d.", len(opts))
 	}
+}
+
+// foundLine ends "Looking for a fleet...": what it found.
+func foundLine(offers []offer) string {
+	switch len(offers) {
+	case 0:
+		return "none found."
+	case 1:
+		return "found one on " + offers[0].name + "."
+	}
+	names := make([]string, len(offers))
+	for i, o := range offers {
+		names[i] = o.name
+	}
+	return fmt.Sprintf("found %d, on %s.", len(offers), andList(names))
 }
 
 // findCoordinators browses the local network (DNS-SD) and the tailnet's
@@ -563,35 +600,29 @@ func pinnedJSON(ctx context.Context, pin, method, url string, in, out any) error
 }
 
 // settings asks what matters for this machine, with defaults that fit it.
+// settings are this machine's settings, with nothing asked: it runs the
+// fleet's jobs, sleeps only when --auto-sleep on says so, is interactive
+// as Takt decides (on for laptops), and its coding agents learn Takt,
+// unless flags say otherwise. takt machine set changes each later.
 func (w *wizard) settings(coordinatorHere bool) (jobs, autoSleep bool, interactive *bool) {
-	jobs = w.yesNo("Run the fleet's jobs on this machine?", true, w.answers.jobs)
-	if !coordinatorHere {
+	jobs = w.answers.jobs != "off"
+	if !coordinatorHere && w.answers.autoSleep == "on" {
 		if p := power.Detect(); p != nil && p.Ready() {
-			autoSleep = w.yesNo("Let Takt put it to sleep when idle and wake it for work?", false, w.answers.autoSleep)
+			autoSleep = true
 		}
 	}
-	laptop := worker.IsLaptop()
-	preset := w.answers.interactive
-	if preset == interactiveAuto {
-		preset = onOff(laptop) // answered with the default in the first step
-	}
-	in := w.yesNo("Do you use this machine yourself (Takt keeps it responsive)?", laptop, preset)
-	if in != laptop || (w.answers.interactive != "" && w.answers.interactive != interactiveAuto) {
+	if a := w.answers.interactive; a == "on" || a == "off" {
+		in := a == "on"
 		interactive = &in
 	}
 	w.askTeach()
 	return jobs, autoSleep, interactive
 }
 
-// askTeach asks whether to teach this machine's coding agents, only when
-// it has some: with none there is nothing to ask, and the summary says
-// once that takt skill install adds the skill later.
+// askTeach decides whether to teach this machine's coding agents: yes,
+// unless --no-agents says no.
 func (w *wizard) askTeach() {
-	if w.answers.agents == "" && len(install.FoundAgents(personHome(w.person))) == 0 {
-		w.teach = true // it finds none, and says so
-		return
-	}
-	w.teach = w.yesNo("Teach your coding agents to use Takt? (skill + MCP)", true, w.answers.agents)
+	w.teach = w.answers.agents != "off"
 }
 
 // teachAgents installs the skill and MCP server for this machine's coding
@@ -601,13 +632,18 @@ func (w *wizard) teachAgents() {
 		w.agents = "not set up (takt setup teaches them later)"
 		return
 	}
-	if os.Geteuid() == 0 && w.person != "" && w.person != "root" {
-		// The wizard under sudo for a system install: the agents are the
-		// person's, in their home, with their PATH.
-		w.agents = teachAgentsAs(w.person, systemProgram(), w.out)
-		return
+	w.hush(func() {
+		if os.Geteuid() == 0 && w.person != "" && w.person != "root" {
+			// The wizard under sudo for a system install: the agents are the
+			// person's, in their home, with their PATH.
+			w.agents = teachAgentsAs(w.person, systemProgram(), w.out)
+			return
+		}
+		w.agents = worker.TeachAgents(w.out).Summary()
+	})
+	if names := agentNames(w.agents); len(names) > 0 {
+		w.done("%s will use Takt from their next session", andList(names))
 	}
-	w.agents = worker.TeachAgents(w.out).Summary()
 }
 
 // joinByApproval asks the coordinator in o to let this machine join, and
@@ -615,19 +651,24 @@ func (w *wizard) teachAgents() {
 func (w *wizard) joinByApproval(o offer) {
 	name := w.machineName()
 	jobs, autoSleep, interactive := w.settings(false)
-	req := coord.PairRequest{Machine: name, OS: runtime.GOOS, Arch: runtime.GOARCH, RunJobs: jobs, AutoSleep: autoSleep, Interactive: interactive}
 	var asked struct{ ID, Code, Coordinator string }
 	ctx := context.Background()
-	if err := pinnedJSON(ctx, o.pin, "POST", "https://"+o.addr+"/pair", req, &asked); err != nil {
-		fatal(fmt.Errorf("asking %s to join: %v", o.name, err))
+	for {
+		req := coord.PairRequest{Machine: name, OS: runtime.GOOS, Arch: runtime.GOARCH, RunJobs: jobs, AutoSleep: autoSleep, Interactive: interactive}
+		err := pinnedJSON(ctx, o.pin, "POST", "https://"+o.addr+"/pair", req, &asked)
+		if err == nil {
+			break
+		}
+		if name = w.renameIfTaken(err, name, o.name); name == "" {
+			fatal(fmt.Errorf("asking %s to join: %v", o.name, err))
+		}
 	}
 	code := coord.PairCode(o.pin, asked.ID)
 	if code != asked.Code {
 		fatal(fmt.Errorf("%s answered with another key than it showed; not joining", o.name))
 	}
-	w.say("\nApprove %s on %s with this code: %s", name, o.name, code)
-	w.say("  on %s's dashboard (http://127.0.0.1:7742 there), or there: takt approve %s", o.name, code)
-	w.say(approvalWaitLine(coord.PairWait))
+	w.say("\nApprove %s on %s with the code %s: takt approve %s there, or its dashboard.", name, o.name, w.st.bold(code), code)
+	w.say("%s", w.st.dim(approvalWaitLine(coord.PairWait)))
 	deadline := time.Now().Add(coord.PairWait)
 	for time.Now().Before(deadline) {
 		var a struct {
@@ -665,12 +706,10 @@ func (w *wizard) joinWithCode(code string) {
 	}
 	cfg.Name = w.machineName()
 	w.askTeach()
-	w.join(cfg, "the coordinator")
+	fleet := coordinatorHost(cfg)
+	w.join(cfg, fleet)
 	w.proveIt(coord.NewClient(""), cfg.Name)
-	w.closing(func() {
-		w.say("\ntakt: %s is in the fleet; coding agents: %s. Its settings are on the coordinator: takt machine set %s ... there, or the dashboard's ⋯ menu.", cfg.Name, w.agents, cfg.Name)
-		w.sayNext(false)
-	})
+	w.closing(func() { w.summary(cfg.Name, fleet, true, false, nil) })
 }
 
 // join makes this machine a worker of cfg's coordinator.
@@ -691,9 +730,12 @@ func (w *wizard) join(cfg link.WorkerConfig, coordinator string) {
 	// Before the worker starts, so the git it reports is the tools' own,
 	// not the stub they replace.
 	ensureCommandLineTools(w.out, hasTTY())
-	if err := worker.Join(cfg); err != nil {
+	var err error
+	w.hush(func() { err = worker.Join(cfg) })
+	if err != nil {
 		fatal(err)
 	}
+	w.done("%s joined %s's fleet", cfg.Name, coordinator)
 	w.teachAgents()
 	if hint := worker.ContainersSetupHint(); hint != "" {
 		w.say("%s", hint)
@@ -731,7 +773,9 @@ func (w *wizard) startNewFleet(stateDir string) {
 		w.finishNewFleet(coord.DefaultStateDir())
 		return
 	}
-	if _, err := install.InitWith(exe, false); err != nil { // the agents come once the questions are answered
+	var err error
+	w.hush(func() { _, err = install.InitWith(exe, false) }) // the agents come once the coordinator runs
+	if err != nil {
 		fatal(err)
 	}
 	if runtime.GOOS == "windows" {
@@ -772,9 +816,14 @@ func (w *wizard) finishNewFleet(stateDir string) {
 		// Joined already: a per-user install moved in, or the Windows
 		// installer joined it as the account.
 		name = joinedName(name)
-	} else if err := joinOwnWorkerAs(stateDir, name); err != nil {
-		fatal(fmt.Errorf("this machine's worker didn't join: %v (run takt setup again once the coordinator is up)", err))
+	} else {
+		var err error
+		w.hush(func() { err = joinOwnWorkerAs(stateDir, name) })
+		if err != nil {
+			fatal(fmt.Errorf("this machine's worker didn't join: %v (run takt setup again once the coordinator is up)", err))
+		}
 	}
+	w.done("New fleet started: %s runs its coordinator", name)
 	w.teachAgents()
 	client := coord.NewClient(stateDir)
 	bg := context.Background()
@@ -798,11 +847,10 @@ func (w *wizard) finishNewFleet(stateDir string) {
 	w.closing(func() { w.summary(name, "", jobs, false, interactive) })
 }
 
-// askBeforeContinue asks this machine's questions in a new Windows fleet's
-// first step, with the others and before its administrator prompt, and
-// keeps the answers beside the installer's script for the second step
-// (install-wizard --continue), which applies them: asked there, they came
-// after the administrator step had finished.
+// askBeforeContinue keeps this machine's settings (settings: the defaults,
+// or what flags said) from a new Windows fleet's first step beside the
+// installer's script, for the second step (install-wizard --continue),
+// which applies them; the second step's own flags are gone by then.
 func (w *wizard) askBeforeContinue() {
 	if w.script == "" {
 		return // no second step: takt setup asks again when run once the coordinator is up
@@ -1053,75 +1101,86 @@ func onOff(b bool) string {
 	return "off"
 }
 
-// setUpHeadline opens the installer's summary. A first job that failed
-// here means Takt isn't set up yet, whatever got installed: it says so, and
-// where to look.
-func setUpHeadline(name string, firstFailed, gitMissing bool) string {
+// setUpHeadline is the installer's line that says it is done: on this
+// machine (name), in coordinator's fleet ("" for a new one). A first job
+// that failed here means Takt isn't ready yet, whatever got installed; the
+// line above it says why.
+func setUpHeadline(name, coordinator string, firstFailed, gitMissing bool) string {
 	switch {
 	case firstFailed:
-		return "Takt is installed on " + name + ", but the first job failed: takt doctor says why."
+		return "Takt is installed on " + name + ", but its first job failed."
 	case gitMissing:
 		return "Takt is installed on " + name + ", but it isn't ready: Git for Windows didn't install."
+	case coordinator == "":
+		return "Takt is ready on " + name + ". Its dashboard: http://127.0.0.1:7742"
 	}
-	return "Takt is set up on " + name + "."
+	return "Takt is ready on " + name + ", in " + coordinator + "'s fleet."
 }
 
+// summary is the installer's closing: one line that says it is done, and
+// what to run next. The settings it took are the defaults, or what flags
+// said; takt status shows them.
 func (w *wizard) summary(name, coordinator string, jobs, autoSleep bool, interactive *bool) {
-	in := "as Takt decides (on for laptops)"
-	if interactive != nil {
-		in = onOff(*interactive)
+	head := setUpHeadline(name, coordinator, w.firstFailed, w.winGitMissing)
+	if !w.firstFailed && !w.winGitMissing {
+		head = w.st.green(head)
 	}
-	w.say("\n────────────────────────────────────────")
-	w.say("  %s", setUpHeadline(name, w.firstFailed, w.winGitMissing))
-	if coordinator == "" {
-		w.say("  Fleet:        a new one; this machine runs its coordinator")
-		w.say("  Dashboard:    http://127.0.0.1:7742")
-	} else {
-		w.say("  Fleet:        %s's", coordinator)
-		w.say("  Dashboard:    http://127.0.0.1:7742 on %s", coordinator)
-	}
-	if w.system {
-		account := "takt"
-		if sys, ok := paths.SystemInstall(); ok {
-			account = sys.Account
-		}
-		w.say("  Runs as:      the account %s, from boot (for the whole machine)", account)
-	} else {
-		w.say("  Runs as:      you, from your login (--user)")
-	}
-	w.say("  Runs jobs:    %s", onOff(jobs))
-	if coordinator != "" {
-		w.say("  Auto-sleep:   %s", onOff(autoSleep))
-	}
-	w.say("  Interactive:  %s", in)
-	if w.agents != "" {
-		w.say("  Agents:       %s", w.agents)
-	}
+	w.say("\n%s", w.st.bold(head))
 	w.sayNext(coordinator == "")
-	w.say("────────────────────────────────────────")
 }
 
-// sayNext ends the summary with what to do next, numbered.
+// nextStep is one of the summary's next steps: a command and what it does,
+// or a sentence (text) for a step that isn't one command.
+type nextStep struct{ cmd, what, text string }
+
+// nextSteps are the commands the summary ends with: see the fleet, check
+// this machine, add another, and teach the coding agents when the
+// installer taught none (taught names those it did). codexTrust says Codex
+// still waits to trust Takt's hook.
+func nextSteps(taught []string, codexTrust bool) []nextStep {
+	var steps []nextStep
+	if codexTrust {
+		steps = append(steps, nextStep{text: `In Codex, open /hooks and trust "takt hook pre-tool".`})
+	}
+	steps = append(steps,
+		nextStep{cmd: "takt status", what: "see the fleet"},
+		nextStep{cmd: "takt doctor", what: "check this machine"},
+		nextStep{cmd: "takt join-command", what: "add another machine"})
+	if len(taught) == 0 {
+		steps = append(steps, nextStep{cmd: "takt skill install", what: "teach your coding agents to use Takt"})
+	}
+	return steps
+}
+
+// sayNext ends the summary with what to do next: first what setup left
+// on Windows, then the commands.
 func (w *wizard) sayNext(newFleet bool) {
 	var agents []string
 	if w.teach {
 		agents = agentNames(w.agents)
 	}
 	trust := slices.Contains(agents, "Codex") && install.CodexHookNeedsTrust(personHome(w.person))
-	w.say("")
-	w.say("  Next:")
-	steps := nextSteps(agents, trust, newFleet, !w.firstRan)
-	if newFleet && len(w.winPublic) > 0 {
-		steps = append([]string{publicNetworkStep(w.winPublic)}, steps...)
+	var steps []nextStep
+	for _, s := range windowsSteps(w.winGitMissing, w.winRestart, w.winWSLMissing, w.system) {
+		steps = append(steps, nextStep{text: s})
 	}
-	steps = append(windowsSteps(w.winGitMissing, w.winRestart, w.winWSLMissing, w.system), steps...)
-	for i, step := range steps {
-		for j, line := range wrapLines(step, 58) {
-			if j == 0 {
-				w.say("  %d. %s", i+1, line)
-			} else {
-				w.say("     %s", line)
+	if newFleet && len(w.winPublic) > 0 {
+		steps = append(steps, nextStep{text: publicNetworkStep(w.winPublic)})
+	}
+	steps = append(steps, nextSteps(agents, trust)...)
+	w.say("")
+	w.say("%s", w.st.bold("Next:"))
+	for _, s := range steps {
+		if s.text != "" {
+			for j, line := range wrapLines(s.text, 70) {
+				lead := "    "
+				if j == 0 {
+					lead = "  · "
+				}
+				w.say("%s%s", lead, line)
 			}
+			continue
 		}
+		w.say("  %s%s  %s", w.st.bold(s.cmd), strings.Repeat(" ", max(0, 18-len(s.cmd))), w.st.dim(s.what))
 	}
 }

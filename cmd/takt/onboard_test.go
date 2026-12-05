@@ -4,9 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -108,21 +105,25 @@ func TestSetupPlanOtherMachines(t *testing.T) {
 	}
 }
 
-// The summary ends with numbered next steps: a new agent session, Codex's
-// trust when it still waits for it, and another machine for a new fleet.
+// The summary ends with three or four commands: see the fleet, check this
+// machine, add another, and teach the agents when the installer taught
+// none; Codex's trust comes first while it still waits for it.
 func TestNextSteps(t *testing.T) {
-	got := nextSteps([]string{"Claude Code", "Codex"}, true, true, false)
-	want := []string{
-		"Start a new Claude Code or Codex session. Open ones don't know about Takt yet.",
-		`In Codex, open /hooks and trust "takt hook pre-tool".`,
-		"Add a machine: run this installer there, or from here: takt join <host>.",
+	cmds := func(steps []nextStep) string {
+		var s []string
+		for _, st := range steps {
+			s = append(s, st.cmd+st.text)
+		}
+		return strings.Join(s, "|")
 	}
-	if strings.Join(got, "\n") != strings.Join(want, "\n") {
-		t.Errorf("got %q", got)
+	if got := cmds(nextSteps([]string{"Claude Code"}, false)); got != "takt status|takt doctor|takt join-command" {
+		t.Errorf("agents taught: %s", got)
 	}
-	got = nextSteps(nil, false, false, true)
-	if len(got) != 2 || !strings.Contains(got[0], "takt run -- echo hello") || !strings.Contains(got[1], "takt skill install") {
-		t.Errorf("a joined machine whose first job didn't run, with no agents: %q", got)
+	if got := cmds(nextSteps(nil, false)); got != "takt status|takt doctor|takt join-command|takt skill install" {
+		t.Errorf("none taught: %s", got)
+	}
+	if got := cmds(nextSteps([]string{"Codex"}, true)); !strings.HasPrefix(got, `In Codex, open /hooks and trust "takt hook pre-tool".|takt status`) {
+		t.Errorf("Codex waits for trust: %s", got)
 	}
 }
 
@@ -159,10 +160,10 @@ func TestFirstJob(t *testing.T) {
 	}
 
 	r := checkFirstJob(context.Background(), fakeEnv(online, ok), "box")
-	say, out := collect()
-	r.say(say)
-	if !r.ok() || !strings.HasPrefix(out.String(), "First job ran here in ") || !strings.HasSuffix(out.String(), "s.\n") {
-		t.Errorf("a job that ran: %+v %q", r, out)
+	var out strings.Builder
+	r.say(&wizard{out: &out})
+	if !r.ok() || !strings.HasPrefix(out.String(), "✓ First job ran here in ") || !strings.HasSuffix(out.String(), "s\n") {
+		t.Errorf("a job that ran: %+v %q", r, out.String())
 	}
 
 	// The worker never connects: the cause, and where its log is.
@@ -234,46 +235,6 @@ func TestFirstJob(t *testing.T) {
 	env.cancel = func(_ context.Context, id string) { cancelled = id }
 	if r = checkFirstJob(context.Background(), env, "box"); r.ok() || cancelled != "20261203-101500-0123abcd" {
 		t.Errorf("timeout: %+v, cancelled %q", r, cancelled)
-	}
-}
-
-// install.sh --dry-run installs nothing: it runs the downloaded takt's
-// wizard with --dry-run, and leaves the install folder alone.
-func TestInstallScriptDryRun(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("install.sh runs in a POSIX shell")
-	}
-	sh, err := exec.LookPath("sh")
-	if err != nil {
-		t.Skip("no sh")
-	}
-	dir := t.TempDir()
-	from := filepath.Join(dir, "dist")
-	if err := os.MkdirAll(from, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	arch := map[string]string{"amd64": "amd64", "arm64": "arm64"}[runtime.GOARCH]
-	if arch == "" {
-		t.Skip("install.sh supports amd64 and arm64")
-	}
-	fake := "#!/bin/sh\necho \"wizard: $*\"\n"
-	if err := os.WriteFile(filepath.Join(from, "takt-"+runtime.GOOS+"-"+arch), []byte(fake), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	installDir := filepath.Join(dir, "bin")
-	cmd := exec.Command(sh, "../../install.sh", "--dry-run", "--coordinator", "--yes")
-	cmd.Env = append(os.Environ(), "TAKT_FROM_DIR="+from, "TAKT_INSTALL_DIR="+installDir, "HOME="+dir)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("%v:\n%s", err, out)
-	}
-	for _, want := range []string{"Would install takt", "Would add " + installDir + " to your PATH", "wizard: install-wizard --dry-run --coordinator --yes"} {
-		if !strings.Contains(string(out), want) {
-			t.Errorf("lacks %q:\n%s", want, out)
-		}
-	}
-	if _, err := os.Stat(installDir); err == nil {
-		t.Errorf("a dry run made %s", installDir)
 	}
 }
 

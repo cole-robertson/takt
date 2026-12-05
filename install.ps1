@@ -103,7 +103,7 @@ if (-not (($UserPath -split ";") -contains $InstallDir)) {
 }
 $EnvKey.Close()
 if (-not (($env:Path -split ";") -contains $InstallDir)) { $env:Path = "$InstallDir;$env:Path" }
-Write-Host "Installed takt $Version to $(Join-Path $InstallDir 'takt.exe')"
+Write-Host "Takt $Version installed in $InstallDir"
 
 # The wizard: join a fleet found on the network (it approves this machine
 # by a code), or start a new fleet here. TAKT_JOIN=<code>, TAKT_COORDINATOR=1,

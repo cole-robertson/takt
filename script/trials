@@ -266,9 +266,9 @@ procs=$(ps -axo pid=,command= | grep -v grep | grep -E '/usr/local/lib/takt/|\.l
 
 # 6. The one-line installer on a Mac with nothing of Takt's, as an agent
 # runs it: on a Mac its wizard installs for the person (macOS VMs need a
-# login), and says how to choose the whole machine instead.
-step wizard-install env TAKT_FROM_DIR="$(pwd)/dist" sh dist/install.sh --coordinator --yes
-case $OUT in *"On a Mac Takt runs for you"*"Runs as:      you"*) rec wizard-per-user-by-default ok 0 "" ;; *) rec wizard-per-user-by-default FAIL 0 "the wizard didn't install per user, or didn't say why" ;; esac
+# login). The program goes in ~/.local/bin, as the steps below expect.
+step wizard-install env TAKT_FROM_DIR="$(pwd)/dist" TAKT_INSTALL_DIR="$HOME/.local/bin" sh dist/install.sh --coordinator --yes
+case $OUT in *"Takt is ready on"*) rec wizard-per-user-by-default ok 0 "" ;; *) rec wizard-per-user-by-default FAIL 0 "the wizard didn't finish" ;; esac
 check wizard-no-daemons "the wizard installed LaunchDaemons" sh -c '! ls /Library/LaunchDaemons/now.takt.* 2>/dev/null && ! id takt'
 PATH="$HOME/.local/bin:$PATH"; export PATH
 coordinator_up() { takt status; }
@@ -431,13 +431,26 @@ fi
 
 # 2. Install and start a fleet, in one command, as an agent would:
 # curl -fsSL https://takt.now/install | sh -s -- --coordinator --yes
-# This trial is the per-user install (--user): the *-system trials cover
-# the whole-machine one, the default where a service manager runs.
+# This trial is the per-user install (install-wizard --user): the *-system
+# trials cover the whole-machine one, the installer's own. So install.sh
+# puts the release's program in ~/.local/bin and the wizard runs apart.
 # A Mac installs per user by default (macOS VMs need a login): its trial
-# takes the default.
+# takes the default. In Git Bash, install.sh points at PowerShell, and the
+# trial follows it.
 USERFLAG=--user
 [ "$OS" = darwin ] && USERFLAG=
-install() { curl -fsSL "http://127.0.0.1:$PORT/install.sh" | TAKT_RELEASE_URL="http://127.0.0.1:$PORT" sh -s -- --coordinator --yes $USERFLAG; }
+install() {
+  if [ "$OS" = windows ]; then
+    powershell.exe -NoProfile -Command "\$env:TAKT_RELEASE_URL = 'http://127.0.0.1:$PORT'; \$env:TAKT_COORDINATOR = '1'; \$env:TAKT_YES = '1'; \$env:TAKT_USER = '1'; Invoke-RestMethod 'http://127.0.0.1:$PORT/install.ps1' | Invoke-Expression"
+    return
+  fi
+  curl -fsSL "http://127.0.0.1:$PORT/install.sh" | TAKT_RELEASE_URL="http://127.0.0.1:$PORT" TAKT_INSTALL_DIR="$HOME/.local/bin" sh -s -- --no-wizard &&
+    "$HOME/.local/bin/takt" install-wizard --coordinator --yes $USERFLAG
+}
+if [ "$OS" = windows ]; then
+  step install-sh-points-to-powershell sh -c "curl -fsSL http://127.0.0.1:$PORT/install.sh | sh; [ \$? = 1 ]"
+  case $OUT in *install.ps1*) ;; *) rec install-sh-powershell-line FAIL 0 "install.sh in Git Bash didn't give the PowerShell line" ;; esac
+fi
 step install install
 SETUP_OUT=$OUT
 case $OS in
@@ -461,13 +474,13 @@ if [ "$OS" != windows ]; then
   miss=""
   for p in "$HOME/.claude/skills/takt/SKILL.md" "$HOME/.codex/skills/takt/SKILL.md" "$HOME/.agents/skills/takt/SKILL.md"; do [ -f "$p" ] || miss="$miss $p"; done
   grep -q "add takt -- .*takt mcp" "$TRIAL/agents-state/takt" 2>/dev/null || miss="$miss codex-mcp"
-  printf '%s\n' "$SETUP_OUT" | grep -q 'Agents: .*Claude Code (skill' || miss="$miss summary"
+  printf '%s\n' "$SETUP_OUT" | grep -q 'Claude Code.* will use Takt' || miss="$miss summary"
   [ -z "$miss" ] && rec agents ok 0 "" || rec agents FAIL 0 "missing:$miss"
 fi
 if [ "$OS" != windows ] && printf '%s\n' "$SETUP_OUT" | grep -q 'takt worker serve'; then
   background worker takt worker serve
 fi
-printf '%s\n' "$SETUP_OUT" | grep -q 'Takt is set up on' && rec summary ok 0 "" || rec summary FAIL 0 "the wizard printed no summary"
+printf '%s\n' "$SETUP_OUT" | grep -q 'Takt is ready on' && rec summary ok 0 "" || rec summary FAIL 0 "the wizard printed no summary"
 # A machine line in takt status: two spaces, its name, its state.
 machines_part() { takt status 2>/dev/null | awk '/^Machines/ { on = 1; next } /^$/ { on = 0 } on && /^  [^ ]/'; }
 machine_online() { machines_part | grep -v 'offline' | grep -q '[a-z]'; }
@@ -495,7 +508,7 @@ join_by_wizard() { # name home: install there and join by approval
   mname=$1 mhome=$2
   echo "== join-$mname (left running until approved)"
   ( HOME=$mhome PATH="$mhome/.local/bin:$PATH" TAKT_DEBUG_DISCOVER=1; export HOME PATH TAKT_DEBUG_DISCOVER
-    curl -fsSL "http://127.0.0.1:$PORT/install.sh" | TAKT_RELEASE_URL="http://127.0.0.1:$PORT" sh -s -- --fleet "$(uname -n)" --yes --name "$mname" ) >"$LOGS/join-$mname.log" 2>&1 &
+    curl -fsSL "http://127.0.0.1:$PORT/install.sh" | TAKT_RELEASE_URL="http://127.0.0.1:$PORT" TAKT_INSTALL_DIR="$mhome/.local/bin" sh -s -- --fleet "$(uname -n)" --yes --name "$mname" ) >"$LOGS/join-$mname.log" 2>&1 &
   jpid=$!
   s=$(now)
   if waitfor 60 approve_pending "$mname"; then rec "approve-$mname" ok "$(secs "$s" "$(now)")" ""; else rec "approve-$mname" FAIL 0 "$mname never asked to join"; fi
@@ -503,7 +516,7 @@ join_by_wizard() { # name home: install there and join by approval
   sed 's/^/    | /' "$LOGS/join-$mname.log"
   flag=$(grep -iE "warn|error|fail|couldn.t|can.t|denied|unknown|panic" "$LOGS/join-$mname.log" | head -1 | cut -c1-140)
   if [ $rc -ne 0 ]; then rec "join-$mname" FAIL "$(secs "$s" "$(now)")" "exit $rc${flag:+: $flag}"
-  elif ! grep -q "Takt is set up on $mname" "$LOGS/join-$mname.log"; then rec "join-$mname" FAIL "$(secs "$s" "$(now)")" "no summary"
+  elif ! grep -q "Takt is ready on $mname" "$LOGS/join-$mname.log"; then rec "join-$mname" FAIL "$(secs "$s" "$(now)")" "no summary"
   else rec "join-$mname" ok "$(secs "$s" "$(now)")" "$flag"; fi
 }
 check_machine() { # name home: it runs a job, then leaves cleanly
@@ -529,20 +542,19 @@ if [ "$OS" = linux ]; then
     H3=$(mktemp -d /tmp/home3.XXXXXX)
     cat >"$LOGS/interactive.exp" <<EXP
 set timeout 90
-spawn sh -c "curl -fsSL http://127.0.0.1:$PORT/install.sh | TAKT_RELEASE_URL=http://127.0.0.1:$PORT sh"
-expect -re {([0-9])\) Join the fleet on $(uname -n) } { set pick \$expect_out(1,string) }
+spawn sh -c "curl -fsSL http://127.0.0.1:$PORT/install.sh | TAKT_RELEASE_URL=http://127.0.0.1:$PORT TAKT_INSTALL_DIR=$H3/.local/bin sh"
+expect -re {([0-9])\) Join $(uname -n)'s fleet } { set pick \$expect_out(1,string) }
 expect "Choose" { send "\$pick\r" }
-expect "name in the fleet" { send "third\r" }
-expect "Run the fleet's jobs" { send "\r" }
-expect "use this machine yourself" { send "n\r" }
-expect "Teach your coding agents" { send "\r" }
-expect -re {code: ([A-Z0-9]{3}-[A-Z0-9]{3})} { set code \$expect_out(1,string) }
+expect {
+  "This machine's name" { send "third\r"; exp_continue }
+  -re {the code ([A-Z0-9]{3}-[A-Z0-9]{3})} { set code \$expect_out(1,string) }
+}
 exec env HOME=$HOME $BIN/takt approve \$code
-expect "Takt is set up on third"
+expect "Takt is ready on third"
 expect eof
 EXP
     s=$(now)
-    if HOME=$H3 PATH="$H3/.local/bin:$PATH" TAKT_DEBUG_DISCOVER=1 expect "$LOGS/interactive.exp" >"$LOGS/join-third.log" 2>&1 && grep -q "Takt is set up on third" "$LOGS/join-third.log"; then
+    if HOME=$H3 PATH="$H3/.local/bin:$PATH" TAKT_DEBUG_DISCOVER=1 NO_COLOR=1 expect "$LOGS/interactive.exp" >"$LOGS/join-third.log" 2>&1 && grep -q "Takt is ready on third" "$LOGS/join-third.log"; then
       rec join-third-interactive ok "$(secs "$s" "$(now)")" ""
     else
       rec join-third-interactive FAIL "$(secs "$s" "$(now)")" "$(tail -3 "$LOGS/join-third.log" | tr '\n' ' ' | cut -c1-140)"
@@ -699,7 +711,7 @@ Start-Sleep 2
 # registers the tasks and the installer runs it, in two steps.
 Step 'install' { $env:TAKT_RELEASE_URL = "http://127.0.0.1:$port"; $env:TAKT_COORDINATOR = '1'; $env:TAKT_YES = '1'; $env:TAKT_USER = '1'; Invoke-RestMethod "http://127.0.0.1:$port/install.ps1" | Invoke-Expression; Remove-Item env:TAKT_RELEASE_URL, env:TAKT_COORDINATOR, env:TAKT_YES, env:TAKT_USER }
 $bin = Join-Path $env:LOCALAPPDATA 'takt\bin'
-if ($Out -match 'Takt is set up on') { Rec 'summary' 'ok' 0 '' } else { Rec 'summary' 'FAIL' 0 'the wizard printed no summary' }
+if ($Out -match 'Takt is ready on') { Rec 'summary' 'ok' 0 '' } else { Rec 'summary' 'FAIL' 0 'the wizard printed no summary' }
 Step 'version' { takt version }
 if (WaitFor 30 { CoordinatorUp }) { Rec 'coordinator-up' 'ok' 0 '' } else { Rec 'coordinator-up' 'FAIL' 0 "takt status can't reach the coordinator" }
 if (WaitFor 60 { (takt status 2>$null | Where-Object { $_ -match '^  \S' -and $_ -notmatch 'offline|Here \(|queued|here ' }) }) { Rec 'worker-online' 'ok' 0 '' } else { Rec 'worker-online' 'FAIL' 0 'no machine online in takt status' }

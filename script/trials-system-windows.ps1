@@ -264,7 +264,7 @@ Check 'wizard-explains-and-summary' ($Out -match 'for the whole machine' -and $O
 # up" only with Git for Windows there.
 Check 'wizard-first-job' ($Out -match 'First job ran here') 'the wizard ran no first job, or it failed'
 $hasGit = (Test-Path "$env:ProgramFiles\Git\cmd\git.exe") -or [bool](Get-Command git -ErrorAction SilentlyContinue)
-Check 'wizard-set-up-only-with-git' (($Out -match 'Takt is set up on') -eq $hasGit) "git here: $hasGit, yet the summary says otherwise"
+Check 'wizard-set-up-only-with-git' (($Out -match 'Takt is ready on') -eq $hasGit) "git here: $hasGit, yet the summary says otherwise"
 $svc = Get-CimInstance Win32_Service -Filter "Name='takt-worker'"
 Check 'wizard-service-as-account' ($svc.StartName -eq ".\$account" -and $svc.State -eq 'Running') "takt-worker: $($svc.StartName), $($svc.State)"
 $takt = "$env:ProgramData\takt\bin\takt.exe"
