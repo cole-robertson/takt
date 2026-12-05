@@ -79,7 +79,7 @@ func Uninstall(exe string, running func() bool) (removed, notes []string, err er
 		if inside(home, real) {
 			gone = append(gone, real)
 		} else {
-			notes = append(notes, real+" stays: remove takt with the package manager that installed it")
+			notes = append(notes, StaysNote(real))
 		}
 	}
 	for _, p := range gone {
@@ -156,6 +156,58 @@ func ownDirs(home string, notes *[]string) []string {
 }
 
 // inside says whether p is in dir.
+// StaysNote says that the takt program at p stays after an uninstall, and
+// how to remove it: with the package manager that installed it, or by hand
+// from /usr/local/bin.
+func StaysNote(p string) string {
+	if how := RemoveCommand(p, ownedBy); how != "" {
+		return p + " stays: " + how + " removes it"
+	}
+	return p + " stays: remove takt the way it was installed"
+}
+
+// RemoveCommand is the command that removes the takt at p: the package
+// manager's that owns it (owner says which, "" for none), Homebrew's, or
+// rm for the release archive's in /usr/local/bin; "" when it can't tell.
+func RemoveCommand(p string, owner func(string) string) string {
+	real := p
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		real = r
+	}
+	if strings.Contains(real, "/Cellar/takt/") {
+		return "brew uninstall takt"
+	}
+	switch owner(real) {
+	case "dpkg":
+		return "sudo apt remove takt"
+	case "rpm":
+		return "sudo dnf remove takt"
+	case "pacman":
+		return "sudo pacman -R takt"
+	}
+	if real == "/usr/local/bin/takt" {
+		return "sudo rm /usr/local/bin/takt"
+	}
+	return ""
+}
+
+// ownedBy is the package manager whose package holds the file p: dpkg,
+// rpm or pacman; "" for none.
+func ownedBy(p string) string {
+	if runtime.GOOS != "linux" {
+		return ""
+	}
+	for _, q := range [][]string{{"dpkg", "-S"}, {"rpm", "-qf"}, {"pacman", "-Qo"}} {
+		if _, err := exec.LookPath(q[0]); err != nil {
+			continue
+		}
+		if exec.Command(q[0], q[1], p).Run() == nil {
+			return q[0]
+		}
+	}
+	return ""
+}
+
 func inside(dir, p string) bool {
 	rel, err := filepath.Rel(dir, p)
 	return err == nil && rel != "." && !strings.HasPrefix(rel, "..")

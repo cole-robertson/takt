@@ -8,9 +8,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
-	"strings"
 
+	"takt.now/takt/internal/install"
 	"takt.now/takt/internal/link"
 )
 
@@ -108,9 +107,5 @@ func stillOnPath(kept string) string {
 			return ""
 		}
 	}
-	how := "remove it the way it was installed"
-	if runtime.GOOS == "linux" && strings.HasPrefix(p, "/usr/bin/") {
-		how = "remove it with the package manager that installed it"
-	}
-	return fmt.Sprintf("takt: a takt is still at %s: %s", p, how)
+	return "takt: " + install.StaysNote(p)
 }
