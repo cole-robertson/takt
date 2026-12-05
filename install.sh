@@ -115,7 +115,7 @@ check_key() {
   command -v gpg >/dev/null 2>&1 || die "gpg is needed to check the repository's signing key, and isn't installed."
   mkdir -p -m 700 "$WORK/gnupg"
   fprs=$(gpg --homedir "$WORK/gnupg" --batch --show-keys --with-colons "$1" 2>/dev/null |
-    awk -F: '$1 == "pub" { want = 1; next } want && $1 == "fpr" { print $10; want = 0 }')
+    sed -n '/^pub:/{n;s/^fpr:\{9\}\([^:]*\):.*/\1/p;}')
   if [ "$fprs" != "$KEY_FINGERPRINT" ]; then
     die "the signing key at $2 isn't the one Takt expects." \
       "Expected $KEY_FINGERPRINT, got ${fprs:-no key}. Nothing was trusted or installed." \
