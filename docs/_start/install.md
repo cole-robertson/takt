@@ -138,11 +138,20 @@ On the coordinator's machine, run the installer again. On a whole-machine Linux 
 Updated Takt 0.1.0 → 0.1.1 on build-box. Workers on other machines follow within a minute.
 ```
 
-Running jobs keep running and reconnect. Any still away after two minutes go back to the queue. Each worker checks the coordinator's version every minute and updates itself to the coordinator's build. A machine that is only a worker follows its coordinator, so update the coordinator, not the worker.
+Running jobs keep running and reconnect. Any still away after two minutes go back to the queue. Each worker checks the coordinator's version every minute and moves to the coordinator's build. A machine that is only a worker follows its coordinator, so update the coordinator, not the worker.
 
-Homebrew and the AUR's `takt-bin` don't run the update when they upgrade: run the installer again afterwards.
+How a worker moves to the coordinator's build depends on how Takt got onto it:
 
-`takt status` and `takt doctor` say when this machine's CLI runs another version than the coordinator.
+| Installed with | The worker updates by |
+| --- | --- |
+| apt, dnf or pacman, from `pkgs.plenty.is` | Asking that package manager for the coordinator's exact version: `apt-get install takt=<version>`, `dnf install takt-<version>`, or `pacman -S takt` when pacman's copy of the repository has that version. A whole-machine install's worker asks root through its service; a worker that runs as you can't, and says what to run. |
+| Homebrew (Mac) | `brew upgrade takt`, when Homebrew offers the coordinator's version. |
+| The AUR's `takt-bin` | Nothing: your AUR helper updates it. |
+| Nothing else (a Mac without Homebrew, Windows) | Replacing itself with the coordinator's build. A release's build comes from its GitHub release and is checked against the release's signed checksums first. A machine on a release never moves to a pre-release on its own. |
+
+Takt never writes over a file a package manager owns. When a worker can't update (the repository doesn't have that version yet, pre-releases never go into the package repositories, or nothing on the machine may run the package manager), it stays on its build, tries again within the hour, and `takt status`, `takt doctor` and the worker's log say why, with the command that updates it when there is one.
+
+`takt doctor` also warns when an older `takt` comes before the package's `/usr/bin/takt` on your `PATH`.
 
 ## Uninstall
 

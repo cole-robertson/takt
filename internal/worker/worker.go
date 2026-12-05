@@ -170,7 +170,7 @@ func Probe(name string, freshPower bool) model.Machine {
 	m.LidClosed = lidSleeps()
 	m.WindowsVMHost = probeWindowsVMHost(freshPower)
 	m.LinuxVMHost = probeLinuxVMHost(freshPower)
-	m.Readiness = append(readiness(m), vmDiskNotes(m.VMDisks)...)
+	m.Readiness = append(append(readiness(m), vmDiskNotes(m.VMDisks)...), updateNotes()...)
 	// Offer each GPU capability only where jobs can use it: CUDA on Linux
 	// only through Docker's NVIDIA runtime (a card can move to a machine
 	// without one), Metal only inside the Mac's macOS VMs.

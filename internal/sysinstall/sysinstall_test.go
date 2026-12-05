@@ -38,6 +38,29 @@ func TestWorkerUnit(t *testing.T) {
 	}
 }
 
+// Installed from a package, the services run the package's program, which
+// the package manager updates, and the worker's start allows for the
+// package manager installing the coordinator's version first.
+func TestUnitsRunThePackagesProgram(t *testing.T) {
+	sys := paths.SystemLayout("linux")
+	sys.Packaged = "/usr/bin/takt"
+	u := WorkerUnit(sys, 975)
+	for _, want := range []string{"ExecStartPre=-+/usr/bin/takt system repair\n", "ExecStart=/usr/bin/takt worker serve\n", "TimeoutStartSec=15min\n"} {
+		if !strings.Contains(u, want) {
+			t.Errorf("the worker unit lacks %q:\n%s", want, u)
+		}
+	}
+	if strings.Contains(u, "/usr/local/lib/takt/takt") {
+		t.Errorf("the worker unit still runs the copy:\n%s", u)
+	}
+	if c := CoordinatorUnit(sys, 975); !strings.Contains(c, "ExecStart=/usr/bin/takt serve\n") {
+		t.Errorf("coordinator unit:\n%s", c)
+	}
+	if sys.Program() != "/usr/bin/takt" {
+		t.Errorf("people run %s", sys.Program())
+	}
+}
+
 func TestSudoersRule(t *testing.T) {
 	r := SudoersRule("takt", []string{"ann", "root", "", "bo"}, false)
 	if !strings.Contains(r, "takt ALL=(ann,bo) NOPASSWD: ALL\n") || strings.Contains(r, "root") {

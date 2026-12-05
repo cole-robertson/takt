@@ -591,62 +591,6 @@ func getFromCoordinator(ctx context.Context, client *http.Client, cfg link.Worke
 	return nil, last
 }
 
-// selfUpdate installs the coordinator's build when it differs from this
-// one (installUpdate), and reports whether this worker should exit for
-// its service to start the new one.
-func selfUpdate(ctx context.Context, cfg link.WorkerConfig, exe string) bool {
-	client := &http.Client{Timeout: 2 * time.Minute, Transport: link.PinnedTransport(cfg.Pin)}
-	get := func(path string) (*http.Response, error) {
-		return getFromCoordinator(ctx, client, cfg, path)
-	}
-	resp, err := get("/version")
-	if err != nil {
-		return false
-	}
-	v, _ := io.ReadAll(io.LimitReader(resp.Body, 200))
-	resp.Body.Close()
-	want := strings.TrimSpace(string(v))
-	if want == "" || want == model.BuildVersion || strings.HasPrefix(model.BuildVersion, "dev") {
-		return false
-	}
-	if windowsSetupBuilding() {
-		// Restarting would end the build with this process and waste it
-		// (they take up to half an hour): update once it is done.
-		return false
-	}
-	// download fetches the coordinator's build name to dst, as that version.
-	download := func(name, dst string) error {
-		resp, err := get("/bin/" + name)
-		if err != nil {
-			return err
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode != http.StatusOK || resp.Header.Get("X-Takt-Version") != want {
-			return fmt.Errorf("%s: %s, version %q", name, resp.Status, resp.Header.Get("X-Takt-Version"))
-		}
-		f, err := os.OpenFile(dst, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o755)
-		if err != nil {
-			return err
-		}
-		_, err = io.Copy(f, resp.Body)
-		if cerr := f.Close(); err == nil {
-			err = cerr
-		}
-		if err != nil {
-			_ = os.Remove(dst)
-		}
-		return err
-	}
-	if err := installUpdate(exe, want, download); err != nil {
-		if !errors.Is(err, errUpdateLater) {
-			fmt.Fprintf(os.Stderr, "takt worker: update to %s: %v\n", want, err)
-		}
-		return false
-	}
-	fmt.Fprintf(os.Stderr, "takt worker: updated %s -> %s\n", model.BuildVersion, want)
-	return true
-}
-
 // uninstall removes what Takt made on this machine (removeWorkerFiles),
 // then the worker service, which ends this process: stopping it first cut
 // the clean-up short and left the caches behind. Jobs it started have

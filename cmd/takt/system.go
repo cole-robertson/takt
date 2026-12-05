@@ -248,10 +248,17 @@ func runSystem(args []string) {
 	case "update":
 		// The installer run again, or a package upgrade, as root: the
 		// running build replaces the whole-machine install's (update.go).
+		fs := flag.NewFlagSet("system update", flag.ExitOnError)
+		quiet := fs.Bool("quiet", false, "Print nothing but errors (a package's script runs it so)")
+		_ = fs.Parse(args[1:])
 		if os.Geteuid() != 0 {
 			fatal(errors.New("updating Takt for the whole machine needs an administrator: sudo takt system update"))
 		}
-		systemUpdate(os.Stdout)
+		var out io.Writer = os.Stdout
+		if *quiet {
+			out = io.Discard
+		}
+		systemUpdate(out)
 	case "repair":
 		// takt-worker.service runs this as root before each start: an update
 		// replaces the program only, so the root-owned setup an older build
@@ -264,6 +271,7 @@ func runSystem(args []string) {
 			fatal(fmt.Errorf("Takt isn't installed for the whole machine here"))
 		}
 		repairSystem(sys, os.Stdout)
+		updatePackage(sys, os.Stdout)
 	case "command-line-tools":
 		// A Mac's setup, as root: Apple's Command Line Tools, so jobs
 		// have a real git (macclt.go). As the person (the join line runs

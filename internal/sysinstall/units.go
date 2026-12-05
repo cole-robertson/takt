@@ -65,6 +65,9 @@ Group=%[1]s
 %[3]s# As root (+) before each start, and never holding it up (-): put back the
 # sudo rule, polkit rule and slice an update to this build may need.
 ExecStartPre=-+%[4]s system repair
+# Where a package manager installed takt, repair also has it install the
+# coordinator's version when the worker asked for it, which can take minutes.
+TimeoutStartSec=15min
 ExecStart=%[4]s worker serve
 Restart=always
 RestartSec=3
@@ -76,7 +79,7 @@ SuccessExitStatus=%[5]d
 
 [Install]
 WantedBy=multi-user.target
-`, sys.Account, uid, unitEnv(sys, uid), filepath.Join(sys.Bin, "takt"), exitRemoved, paths.ServiceDocs, sliceComment)
+`, sys.Account, uid, unitEnv(sys, uid), sys.ServiceProgram(), exitRemoved, paths.ServiceDocs, sliceComment)
 }
 
 // CoordinatorUnit is takt.service.
@@ -100,7 +103,7 @@ RestartPreventExitStatus=78
 
 [Install]
 WantedBy=multi-user.target
-`, sys.Account, unitEnv(sys, uid), filepath.Join(sys.Bin, "takt"), paths.ServiceDocs, sliceComment)
+`, sys.Account, unitEnv(sys, uid), sys.ServiceProgram(), paths.ServiceDocs, sliceComment)
 }
 
 // SystemSlice is the system's takt.slice the services run in: they yield

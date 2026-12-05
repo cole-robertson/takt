@@ -15,6 +15,7 @@ import (
 
 	"takt.now/takt/internal/distro"
 	"takt.now/takt/internal/paths"
+	"takt.now/takt/internal/selfupdate"
 )
 
 const (
@@ -54,6 +55,14 @@ func Install(o Options) (paths.System, Result, error) {
 		sys = paths.SystemLayout("linux")
 	}
 	sys.Users = addUser(sys.Users, o.person())
+	// Installed from a package (/usr/bin/takt, which dpkg, rpm or pacman
+	// owns): the services run that program, which the package manager
+	// updates, and no copy of it goes into Bin or /usr/local/bin, where it
+	// would come first on PATH and fall behind the package.
+	sys.Packaged = ""
+	if p, ok := selfupdate.PackagedProgram(o.Exe); ok {
+		sys.Packaged = p
+	}
 	cache, note, err := applyCacheOption(o.Cache, sys.Cache)
 	if err != nil {
 		return sys, res, err
@@ -133,6 +142,9 @@ func Install(o Options) (paths.System, Result, error) {
 		{sys.Bin, 0o2775},
 		{filepath.Join(sys.Home, "builds"), 0o2775},
 	} {
+		if d.path == sys.Bin && sys.Packaged != "" {
+			continue // the package's program runs; Bin goes (removeCopies)
+		}
 		if err := os.MkdirAll(d.path, 0o755); err != nil {
 			return sys, res, err
 		}
@@ -143,15 +155,29 @@ func Install(o Options) (paths.System, Result, error) {
 			return sys, res, err
 		}
 	}
-	prog := filepath.Join(sys.Bin, "takt")
-	if err := installProgram(o.Exe, prog, uid, gid); err != nil {
-		return sys, res, fmt.Errorf("installing %s: %w", prog, err)
+	if sys.Packaged != "" {
+		res.Notes = append(res.Notes, removeCopies(sys)...)
+	} else {
+		prog := filepath.Join(sys.Bin, "takt")
+		if err := installProgram(o.Exe, prog, uid, gid); err != nil {
+			return sys, res, fmt.Errorf("installing %s: %w", prog, err)
+		}
+		if err := linkCLI(prog, cliLink); err != nil {
+			res.Notes = append(res.Notes, fmt.Sprintf("couldn't link %s: %v", cliLink, err))
+		}
 	}
-	if err := linkCLI(prog, cliLink); err != nil {
-		res.Notes = append(res.Notes, fmt.Sprintf("couldn't link %s: %v", cliLink, err))
+	// The person's ~/.local/bin/takt, a per-user install's, would come
+	// first on their PATH: it points at the system's, or with a package
+	// goes, for everyone who uses Takt here.
+	people := sys.Users
+	if sys.Packaged == "" {
+		people = nil
+		if p := o.person(); p != "" {
+			people = []string{p}
+		}
 	}
-	if p := o.person(); p != "" {
-		if n := relinkPersonCLI(p); n != "" {
+	for _, p := range people {
+		if n := relinkPersonCLI(p, sys.Packaged != ""); n != "" {
 			res.Notes = append(res.Notes, n)
 		}
 	}
@@ -230,11 +256,26 @@ func Install(o Options) (paths.System, Result, error) {
 		}
 	}
 	if exists(filepath.Join(sys.State, "worker.json")) {
+		if workerStarting() {
+			// The worker's own start runs this: its takt system repair has
+			// the package manager install the version the worker asked for,
+			// and the package's script updates this install. Restarting the
+			// worker now would stop that start, the package manager with it;
+			// it runs the new program once repair is done.
+			return sys, res, nil
+		}
 		if err := StartWorker(); err != nil {
 			return sys, res, err
 		}
 	}
 	return sys, res, nil
+}
+
+// workerStarting says whether takt-worker.service is starting: its
+// ExecStartPre, takt system repair, runs.
+func workerStarting() bool {
+	out, _ := exec.Command("systemctl", "is-active", "takt-worker.service").Output()
+	return strings.TrimSpace(string(out)) == "activating"
 }
 
 // StartWorker enables takt-worker.service and starts it (again).
@@ -595,6 +636,30 @@ func addToGroup(name, group string) error {
 	return last
 }
 
+// removeCopies removes what an install without a package put in place of
+// the package's program: the account's copy in Bin and the link to it in
+// /usr/local/bin, which comes before /usr/bin on PATH.
+func removeCopies(sys paths.System) (notes []string) {
+	if target, err := os.Readlink(cliLink); err == nil {
+		if strings.HasPrefix(target, sys.Bin+"/") {
+			if err := os.Remove(cliLink); err != nil {
+				notes = append(notes, fmt.Sprintf("couldn't remove %s, which comes before %s on PATH: %v", cliLink, sys.Packaged, err))
+			}
+		}
+	} else if st, err := os.Lstat(cliLink); err == nil && st.Mode().IsRegular() {
+		if err := os.Remove(cliLink); err != nil {
+			notes = append(notes, fmt.Sprintf("couldn't remove %s, which comes before %s on PATH: %v", cliLink, sys.Packaged, err))
+		}
+	}
+	if sys.Bin != "" && filepath.Clean(sys.Bin) != filepath.Dir(sys.Packaged) {
+		for _, name := range []string{"takt", "takt.new"} {
+			_ = os.Remove(filepath.Join(sys.Bin, name))
+		}
+		_ = os.Remove(sys.Bin) // only once it is empty
+	}
+	return notes
+}
+
 // linkCLI points the command people run at the account's program, unless
 // a package manager's takt is there.
 func linkCLI(prog, link string) error {
@@ -615,8 +680,10 @@ func linkCLI(prog, link string) error {
 
 // relinkPersonCLI makes the person's ~/.local/bin/takt (a per-user
 // install's program, which comes first on their PATH) point at the system
-// one, so they never run an old build that nothing updates.
-func relinkPersonCLI(person string) string {
+// one, so they never run an old build that nothing updates. With a
+// package (packaged), it removes it: the package's /usr/bin/takt is on
+// their PATH already.
+func relinkPersonCLI(person string, packaged bool) string {
 	u, err := user.Lookup(person)
 	if err != nil {
 		return ""
@@ -624,6 +691,12 @@ func relinkPersonCLI(person string) string {
 	l := filepath.Join(u.HomeDir, ".local", "bin", "takt")
 	st, err := os.Lstat(l)
 	if err != nil {
+		return ""
+	}
+	if packaged {
+		if err := os.Remove(l); err != nil {
+			return fmt.Sprintf("couldn't remove %s (an old takt that comes before the package's on %s's PATH): %v", l, person, err)
+		}
 		return ""
 	}
 	if st.Mode()&os.ModeSymlink != 0 {

@@ -27,6 +27,10 @@ type System struct {
 	Bin     string   `json:"bin"`             // the account's own folder of Takt's programs (self-update replaces them)
 	Run     string   `json:"run,omitempty"`   // where the coordinator's socket is, when not in State (Windows)
 	Users   []string `json:"users,omitempty"` // the people who use Takt here (--here jobs run as them)
+	// Packaged is the program a package manager installed, /usr/bin/takt,
+	// when the services run it (Linux): the package manager updates it,
+	// and Bin holds no copy.
+	Packaged string `json:"packaged,omitempty"`
 }
 
 // ServiceDocs is the page Takt's services point to (systemd's
@@ -34,13 +38,26 @@ type System struct {
 // the coordinator and the workers are, and how they fit together.
 const ServiceDocs = "https://takt.now/how-it-works/"
 
-// Program is the takt people run on this install: the link on the PATH
-// (/usr/local/bin/takt), or takt.exe in the programs folder on Windows.
+// Program is the takt people run on this install: the package's program,
+// the link on the PATH (/usr/local/bin/takt), or takt.exe in the programs
+// folder on Windows.
 func (s System) Program() string {
+	if s.Packaged != "" {
+		return s.Packaged
+	}
 	if runtime.GOOS == "windows" {
 		return filepath.Join(s.Bin, "takt.exe")
 	}
 	return "/usr/local/bin/takt"
+}
+
+// ServiceProgram is the program the services run: the package's, or the
+// account's own copy in Bin.
+func (s System) ServiceProgram() string {
+	if s.Packaged != "" {
+		return s.Packaged
+	}
+	return filepath.Join(s.Bin, "takt")
 }
 
 // SystemLayout is where a system install keeps everything on goos.

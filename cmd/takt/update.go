@@ -15,6 +15,7 @@ import (
 	"takt.now/takt/internal/install"
 	"takt.now/takt/internal/model"
 	"takt.now/takt/internal/paths"
+	"takt.now/takt/internal/selfupdate"
 	"takt.now/takt/internal/sysinstall"
 	"takt.now/takt/internal/worker"
 )
@@ -203,12 +204,19 @@ func systemUpdate(out io.Writer) {
 	in, _ := findInstalled(sys.State)
 	from := programVersion(sys.Program())
 	to := model.BuildVersion
-	if from == to {
+	exe, _ := os.Executable()
+	// The package's program (a package upgrade runs this from its script):
+	// it is already where the services run, which still run the build
+	// before it, and the install may still have a copy of its own to drop.
+	_, packaged := selfupdate.PackagedProgram(exe)
+	if from == to && !packaged {
 		fmt.Fprintf(out, "Takt %s runs on %s already: nothing to update.\n", to, in.name)
 		return
 	}
+	if packaged && sys.Packaged != "" {
+		from = "" // sys.Program() is this very program
+	}
 	fmt.Fprintln(out, restarting(from, to, in))
-	exe, _ := os.Executable()
 	_, res, err := sysinstall.Install(sysinstall.Options{Exe: exe, Out: out})
 	if err != nil {
 		fatal(err)

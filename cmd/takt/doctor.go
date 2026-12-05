@@ -64,6 +64,7 @@ func runDoctor(stateDir string, args []string) {
 	cwd, _ := os.Getwd()
 	r := doctorReport{Machine: thisMachineName()}
 	r.Checks = append(r.Checks, machineChecks(stateDir)...)
+	r.Checks = append(r.Checks, shadowChecks()...)
 	r.Checks = append(r.Checks, agentChecks(home, repoRootHere())...)
 	project, checks := projectChecks(cwd)
 	r.Project = project

@@ -60,7 +60,7 @@ Takt runs it again once with 1.5 times the memory, and remembers the size for ne
 
 ## The coordinator runs another version
 
-Workers update themselves to the coordinator's build within a minute. When the CLI on a machine differs, update the coordinator: see [Update Takt](/install/#update-takt).
+Workers move to the coordinator's build within a minute. When the CLI on a machine differs, update the coordinator: see [Update Takt](/install/#update-takt). A worker that can't update, because its package repository doesn't have that version yet or it can't run the package manager, says why under its machine in `takt status` and `takt doctor`, with the command that updates it.
 
 ## A disk fills up
 
