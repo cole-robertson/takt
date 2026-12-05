@@ -172,6 +172,8 @@ if waitfor 90 q 'curl -fsS -o /dev/null http://127.0.0.1:8999/'; then rec dev-se
 vm dev-server-state "$P takt status --json | python3 -c 'import json,sys; f=lambda o: [x for v in (o.values() if isinstance(o,dict) else o if isinstance(o,list) else []) for x in f(v)] + ([o] if isinstance(o,dict) and o.get(\"id\")==sys.argv[1] else []); print(\"state=\"+f(json.load(sys.stdin))[0][\"state\"])' $DEV; ps -o user= -C python3 | sort | uniq -c"
 expect dev-server-running 'state=running'
 expect dev-server-as-ann ' ann'
+# Takt's own lines say how it ran again (a requeue, a broken link), then its end.
+q "$P takt logs $DEV | grep -a '^takt: '" | sed 's/^/    | /'
 vm dev-server-log "$P takt logs $DEV | tail -8"
 vm dev-server-stop "$P takt cancel $DEV"
 # A restart of the worker service (a deploy) leaves a --here job running,
