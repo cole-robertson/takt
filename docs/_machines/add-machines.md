@@ -22,7 +22,7 @@ takt join vps-1 --tunnel        # a machine outside your network, through an SSH
 
 It checks that the host reaches the coordinator, installs Takt there for the whole machine (sudo asks for your password there once, over the same SSH; `--user` installs it for your login alone), joins it already approved, waits until it's online and says what it can run. It uses your own SSH config and keys, and works for Linux, macOS, and Windows hosts with OpenSSH. `--name` picks the machine's name; `--no-agents` skips teaching its agents.
 
-Without SSH, run the installer on the machine and approve the code it shows (see [Install Takt](/install/)), or paste the line `takt join-command` prints.
+Without SSH, run the installer on the machine and approve the code it shows (see [Install Takt](/installing/)), or paste the line `takt join-command` prints.
 
 A Windows PC has no SSH server out of the box, so `takt join` can't reach it (it says so when it finds one). Run this on the coordinator's machine, and paste the line it prints into PowerShell on the PC:
 

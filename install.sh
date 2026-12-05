@@ -9,7 +9,7 @@
 # rebuilds) or pacman (Arch, Manjaro, Omarchy), and installs the takt
 # package, which brings Docker and git. Updates then come with the
 # system's. Other distributions get a refusal that points at the manual
-# steps (https://takt.now/install/#other-linux) and the release archive.
+# steps (https://takt.now/installing/#other-linux) and the release archive.
 #
 # macOS: brew install crmne/tap/takt where Homebrew is, else the release
 # archive, checked against the release's checksums, in /usr/local/bin.
@@ -56,7 +56,7 @@ KEY_FINGERPRINT=B0B95BF2B3E883399AD408210F7B5D50F63E25E8
 
 VERSION="${TAKT_VERSION:-0.1.0}"
 RELEASES=https://github.com/crmne/takt/releases
-MANUAL=https://takt.now/install/#other-linux
+MANUAL=https://takt.now/installing/#other-linux
 
 # sq quotes a value for the shell, for the wizard's command line.
 sq() { printf "'%s'" "$(printf %s "$1" | sed "s/'/'\\\\''/g")"; }

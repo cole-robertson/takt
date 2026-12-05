@@ -10,7 +10,7 @@ import (
 // Allow focused, and denying it keeps the Mac off its fleet), it notes
 // that takt runs in the background, and the worker downloads VM images of
 // tens of GB. A first install met all three unannounced. One short line
-// each; takt.now/install/#macos-notes says more.
+// each; takt.now/installing/#macos-notes says more.
 
 // macFirstRunNotes are those notes for a Mac called name; system is a
 // whole-machine install, whose macOS VMs don't run (Linux VM only).

@@ -27,7 +27,7 @@ Codex runs a hook only once you trust it. Open `/hooks` in Codex and trust `takt
 
 ## A machine says "needs setup"
 
-`takt status` and the dashboard show what it lacks and the command that fixes it. On Linux it's usually Docker: install it with buildx, as in [Linux notes](/install/#linux-notes). A machine without git (Fedora and Arch cloud images have none, a new Mac has only Apple's placeholder) takes no job that ships code until git is installed; it picks it up within a minute, without a restart.
+`takt status` and the dashboard show what it lacks and the command that fixes it. On Linux it's usually Docker: install it with buildx, as in [Linux notes](/installing/#linux-notes). A machine without git (Fedora and Arch cloud images have none, a new Mac has only Apple's placeholder) takes no job that ships code until git is installed; it picks it up within a minute, without a restart.
 
 ## A machine won't wake
 
@@ -60,7 +60,7 @@ Takt runs it again once with 1.5 times the memory, and remembers the size for ne
 
 ## The coordinator runs another version
 
-Workers move to the coordinator's build within a minute. When the CLI on a machine differs, update the coordinator: see [Update Takt](/install/#update-takt). A worker that can't update, because its package repository doesn't have that version yet or it can't run the package manager, says why under its machine in `takt status` and `takt doctor`, with the command that updates it.
+Workers move to the coordinator's build within a minute. When the CLI on a machine differs, update the coordinator: see [Update Takt](/installing/#update-takt). A worker that can't update, because its package repository doesn't have that version yet or it can't run the package manager, says why under its machine in `takt status` and `takt doctor`, with the command that updates it.
 
 ## A disk fills up
 

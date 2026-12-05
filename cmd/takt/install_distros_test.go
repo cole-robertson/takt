@@ -170,7 +170,7 @@ func TestInstallScriptRefusesOtherDistributions(t *testing.T) {
 		for _, w := range []string{
 			"Takt has no package for " + c.name + " yet, so nothing was installed.",
 			"Debian, Ubuntu, Fedora, RHEL, openSUSE and Arch Linux",
-			"https://takt.now/install/#other-linux",
+			"https://takt.now/installing/#other-linux",
 			"https://github.com/crmne/takt/releases/latest",
 		} {
 			if !strings.Contains(out, w) {

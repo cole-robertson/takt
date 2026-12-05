@@ -42,7 +42,7 @@ Say what a job needs, never which machine. Name recurring jobs in an optional [`
 
 ## Learn more
 
-[takt.now](https://takt.now): [install](https://takt.now/install/), [your first job](https://takt.now/first-job/), [add machines](https://takt.now/add-machines/), [run Takt safely](https://takt.now/safety/), [how scheduling works](https://takt.now/scheduling/), [FAQ](https://takt.now/faq/). Design notes: [DESIGN.md](DESIGN.md).
+[takt.now](https://takt.now): [install](https://takt.now/installing/), [your first job](https://takt.now/first-job/), [add machines](https://takt.now/add-machines/), [run Takt safely](https://takt.now/safety/), [how scheduling works](https://takt.now/scheduling/), [FAQ](https://takt.now/faq/). Design notes: [DESIGN.md](DESIGN.md).
 
 Build from source and release steps: [CONTRIBUTING.md](CONTRIBUTING.md).
 

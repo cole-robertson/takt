@@ -96,7 +96,7 @@
 @media (max-width: 1439px) { .vp-doc .tk-cards { grid-template-columns: minmax(0, 1fr); } }
 
 /* The top bar's Install link, as a button. */
-.VPNavBarMenuLink[href="/install/"] {
+.VPNavBarMenuLink[href="/installing/"] {
   margin-left: 8px;
   padding: 0 14px;
   height: 32px;
@@ -107,7 +107,7 @@
   color: #fff !important;
   font-weight: 600;
 }
-.VPNavBarMenuLink[href="/install/"]:hover { background: #a92d0a; }
+.VPNavBarMenuLink[href="/installing/"]:hover { background: #a92d0a; }
 
 /* ---------- Home ---------- */
 

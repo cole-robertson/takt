@@ -2,6 +2,7 @@
 layout: default
 title: Install Takt
 nav_order: 2
+permalink: /installing/
 redirect_from:
   - /install-and-quickstart/
 description: Install Takt on each machine; the first starts your fleet, the next ones find it and join once you approve them.

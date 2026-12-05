@@ -14,7 +14,7 @@ Takt is a job scheduler for coding agents. Your agents hand it their builds and 
 
 Agents start more work than one computer can take. Takt queues it, caps it, and spreads it over every machine you own, so the one you're using stays fast.
 
-[Install Takt](/install/) to get started.
+[Install Takt](/installing/) to get started.
 
 ## What Takt does
 
@@ -68,7 +68,7 @@ Takt uses no SSH at all. Each machine runs a worker that dials out to the coordi
 
 | You want to | Read |
 | :--- | :--- |
-| Install it and start a fleet | [Install Takt](/install/) |
+| Install it and start a fleet | [Install Takt](/installing/) |
 | Run something through it now | [Your first job](/first-job/) |
 | Hook up Claude Code, Codex or another agent | [Use Takt with agents](/agents/) |
 | Add your Mac mini, a home server or a VPS | [Add machines](/add-machines/) |

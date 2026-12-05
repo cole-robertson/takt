@@ -66,7 +66,7 @@ The coordinator can run on a home server or a Mac mini that stays on, with your 
 
 ## People and fleets
 
-**Installs.** On Linux and Windows Takt installs for the whole machine by default, as an account of its own, `takt`, from boot. On a Mac it installs for you by default, since macOS VMs run only from a login; `--whole-machine` starts it at boot, for Linux container jobs only. `--user` installs it for you alone anywhere. See [Install Takt](/install/).
+**Installs.** On Linux and Windows Takt installs for the whole machine by default, as an account of its own, `takt`, from boot. On a Mac it installs for you by default, since macOS VMs run only from a login; `--whole-machine` starts it at boot, for Linux container jobs only. `--user` installs it for you alone anywhere. See [Install Takt](/installing/).
 
 **Several people on one machine.** With a whole-machine install, everyone in the `takt` group uses it (`sudo takt system add-user <name>` adds someone), and a `--here` job runs as the person who owns its checkout. A per-user install is its installer's alone.
 
