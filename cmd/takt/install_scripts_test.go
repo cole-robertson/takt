@@ -255,7 +255,8 @@ func TestInstallPS1Checksums(t *testing.T) {
 	cmd := exec.Command(pwsh, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", filepath.Join("..", "..", "install.ps1"))
 	cmd.Env = append(os.Environ(), "TAKT_VERSION=9.9.9", "TAKT_FROM_DIR="+dir, "TAKT_INSTALL_DIR="+filepath.Join(dir, "bin"), "TAKT_DRY_RUN=1")
 	out, err := cmd.CombinedOutput()
-	if err == nil || !strings.Contains(string(out), "doesn't match the release's checksum") {
+	// PowerShell wraps a long error across lines, so look for its start.
+	if err == nil || !strings.Contains(string(out), "doesn't match the release's") {
 		t.Errorf("err=%v\n%s", err, out)
 	}
 }
