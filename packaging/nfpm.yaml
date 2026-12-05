@@ -10,24 +10,37 @@ recommends:
 # Jobs need Docker and git. Each format names Docker as its distributions
 # package it, so a machine that has Docker's own packages (Docker CE)
 # keeps them: Debian and Ubuntu's docker.io or Docker CE's docker-ce,
-# Fedora's moby-engine or Docker CE's docker-ce (an RPM rich dependency),
-# Arch's and Alpine's docker.
+# Fedora's moby-engine, openSUSE's docker or Docker CE's docker-ce (an RPM
+# rich dependency), Arch's and Alpine's docker. Buildx is recommended
+# where a distribution may lack it (Debian 12 has no docker-buildx), which
+# apt, dnf and zypper install by default; Docker CE's plugin satisfies it
+# too. Compose is only for projects that use it.
 overrides:
   deb:
     depends:
     - docker.io | docker-ce
     - git
+    recommends:
+    - systemd
+    - docker-buildx | docker-buildx-plugin
+    - docker-compose-v2 | docker-compose | docker-compose-plugin
   rpm:
     depends:
-    - (moby-engine or docker-ce)
+    - (moby-engine or docker-ce or docker)
     - git
+    recommends:
+    - systemd
+    - (docker-buildx or docker-buildx-plugin)
+    - (docker-compose or docker-compose-plugin)
   archlinux:
     depends:
     - docker
+    - docker-buildx
     - git
   apk:
     depends:
     - docker
+    - docker-cli-buildx
     - git
 name: takt
 contents:

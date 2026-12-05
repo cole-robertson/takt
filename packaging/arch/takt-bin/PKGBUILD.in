@@ -6,6 +6,7 @@ pkgdesc="The agent-native job scheduler for your software factory"
 arch=('x86_64' 'aarch64')
 url="https://takt.now"
 license=('AGPL-3.0-only')
+depends=('docker' 'docker-buildx' 'git')
 optdepends=('systemd: user service and cgroup v2 resource limits for worker jobs')
 provides=('takt')
 conflicts=('takt' 'takt-git')
