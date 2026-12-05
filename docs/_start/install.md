@@ -15,7 +15,7 @@ description: Install Takt on each machine; the first starts your fleet, the next
 
    {% capture box %}{% include takt/install_box.html class="tk-install-platforms" %}{% endcapture %}{{ box | strip_newlines }}
 
-   On Debian, Ubuntu, Fedora, RHEL, Arch and the distributions built on them, it adds Takt's signed package repository and installs the `takt` package, which brings Docker and git. On a Mac it uses Homebrew, or the release archive without it. It prints each command as it runs it, and `--dry-run` prints them and changes nothing.
+   On Debian, Ubuntu, Fedora, RHEL, openSUSE, Arch and the distributions built on them, it adds Takt's signed package repository and installs the `takt` package, which brings Docker and git. On a Mac it uses Homebrew, or the release archive without it. It prints each command as it runs it, and `--dry-run` prints them and changes nothing.
 
 2. Join or start. It looks for a fleet on your network and tailnet, and asks one question: join the fleet it found, or start a new one here. Joining shows a code to approve on the coordinator.
 
@@ -59,7 +59,7 @@ Building the Windows image needs 60 GB free on the machine that builds it, and a
 | :--- | :--- |
 | Homebrew | `brew install crmne/tap/takt` |
 | Arch (AUR) | `yay -S takt-bin` |
-| Debian, Ubuntu, Fedora, Arch | the package repository, by hand: [below](#other-linux) |
+| Debian, Ubuntu, Fedora, openSUSE, Arch | the package repository, by hand: [below](#other-linux) |
 | Windows | the `.msi` files on the [releases page](https://github.com/crmne/takt/releases) |
 
 A package installs the program only. Then `takt install-wizard` joins a fleet or starts one, as the installer does.
@@ -88,7 +88,7 @@ curl -fsSL https://takt.now/install | sh -s -- --join <code>           # join wi
 
 ## Linux notes
 
-The `takt` package depends on Docker and git, so the installer brings them, and starts Docker where it isn't running (Fedora and Arch don't start it). Docker's own packages (`docker-ce` with its buildx and compose plugins) satisfy it too. On Arch the installer upgrades the system with Takt (`pacman -Syu`), as Arch expects; on Omarchy, which wants its own update command for that, it installs Takt alone.
+The `takt` package depends on Docker and git, and recommends buildx and Compose, so the installer brings them (Debian 12 has no buildx package: install Docker's own there), and starts Docker where it isn't running (Fedora, openSUSE and Arch don't start it). Docker's own packages (`docker-ce` with its buildx and compose plugins) satisfy it too. On Arch the installer upgrades the system with Takt (`pacman -Syu`), as Arch expects; on Omarchy, which wants its own update command for that, it installs Takt alone.
 
 | Situation | What to know |
 | :--- | :--- |
@@ -115,6 +115,11 @@ sudo apt update && sudo apt install takt
 # Fedora, RHEL
 sudo curl -fsSL https://pkgs.plenty.is/rpm/plenty.repo -o /etc/yum.repos.d/plenty.repo
 sudo dnf install takt
+
+# openSUSE
+curl -fsSL https://pkgs.plenty.is/rpm/plenty.asc -o plenty.asc && sudo rpm --import plenty.asc
+sudo zypper addrepo --refresh --gpgcheck-allow-unsigned-package https://pkgs.plenty.is/rpm plenty
+sudo zypper install takt
 
 # Arch
 curl -fsSL https://pkgs.plenty.is/arch/plenty.asc | sudo pacman-key --add -
@@ -154,7 +159,7 @@ Elsewhere, take the archive for your machine from the [releases page](https://gi
 
 Update the coordinator's machine. The workers follow it.
 
-On Linux, Takt updates with the rest of the system (`apt upgrade`, `dnf upgrade`, `pacman -Syu`). Elsewhere, run the installer again on the coordinator's machine. Takt updates where its services run, restarts them, and keeps their settings:
+On Linux, Takt updates with the rest of the system (`apt upgrade`, `dnf upgrade`, `zypper update`, `pacman -Syu`). Elsewhere, run the installer again on the coordinator's machine. Takt updates where its services run, restarts them, and keeps their settings:
 
 ```text
 Updated Takt 0.1.0 → 0.1.1 on build-box. Workers on other machines follow within a minute.

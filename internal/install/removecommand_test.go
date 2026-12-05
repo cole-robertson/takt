@@ -11,6 +11,7 @@ func TestRemoveCommand(t *testing.T) {
 	for _, c := range []struct{ path, owner, want string }{
 		{"/usr/bin/takt", "dpkg", "sudo apt remove takt"},
 		{"/usr/bin/takt", "rpm", "sudo dnf remove takt"},
+		{"/usr/bin/takt", "zypper", "sudo zypper remove takt"},
 		{"/usr/bin/takt", "pacman", "sudo pacman -R takt"},
 		{"/opt/homebrew/Cellar/takt/0.1.0/bin/takt", "", "brew uninstall takt"},
 		{"/usr/local/bin/takt", "", "sudo rm /usr/local/bin/takt"},

@@ -182,6 +182,8 @@ func RemoveCommand(p string, owner func(string) string) string {
 		return "sudo apt remove takt"
 	case "rpm":
 		return "sudo dnf remove takt"
+	case "zypper":
+		return "sudo zypper remove takt"
 	case "pacman":
 		return "sudo pacman -R takt"
 	}
@@ -192,7 +194,8 @@ func RemoveCommand(p string, owner func(string) string) string {
 }
 
 // ownedBy is the package manager whose package holds the file p: dpkg,
-// rpm or pacman; "" for none.
+// rpm (zypper where it manages rpm's packages, as on openSUSE) or pacman;
+// "" for none.
 func ownedBy(p string) string {
 	if runtime.GOOS != "linux" {
 		return ""
@@ -202,6 +205,9 @@ func ownedBy(p string) string {
 			continue
 		}
 		if exec.Command(q[0], q[1], p).Run() == nil {
+			if _, err := exec.LookPath("zypper"); err == nil && q[0] == "rpm" {
+				return "zypper"
+			}
 			return q[0]
 		}
 	}

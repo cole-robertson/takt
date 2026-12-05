@@ -37,7 +37,8 @@
 # TAKT_INSTALL_DIR), on Linux too, with no package and so no updates;
 # TAKT_VERSION picks its version; TAKT_PKGS_URL is another package
 # repository, signed by the same key; TAKT_OS_RELEASE reads another
-# os-release file.
+# os-release file. A coordinator's join line runs this script with
+# TAKT_NO_NEXT=1, as it joins the machine itself.
 #
 # Everything runs from main, called on the last line: a download cut short
 # defines nothing it runs, and any step that fails stops the installer with
@@ -160,13 +161,14 @@ package_manager() {
     *" debian "* | *" ubuntu "*) echo apt ;;
     *" fedora "* | *" rhel "* | *" centos "* | *" rocky "* | *" almalinux "* | *" ol "* | *" amzn "*) echo dnf ;;
     *" arch "*) echo pacman ;;
+    *" suse "* | *" opensuse "* | *" opensuse-"*) echo zypper ;;
   esac
   return 0
 }
 
 refuse_linux() {
   die "Takt has no package for ${PRETTY_NAME:-${ID:-this Linux}} yet, so nothing was installed." \
-    "Its packages are for Debian, Ubuntu, Fedora, RHEL and Arch Linux, and the distributions built on them (apt, dnf and pacman)." \
+    "Its packages are for Debian, Ubuntu, Fedora, RHEL, openSUSE and Arch Linux, and the distributions built on them (apt, dnf, zypper and pacman)." \
     "" \
     "To install it by hand, follow $MANUAL" \
     "If you know your way around, the release archive is at $RELEASES/latest"
@@ -213,6 +215,19 @@ install_dnf() {
   run $SUDO install -m 0644 "$WORK/$REPO_NAME.repo" /etc/yum.repos.d/$REPO_NAME.repo
   added
   quiet $SUDO dnf install -y takt
+}
+# install_zypper reads the same repository as dnf. rpm trusts the key
+# checked here; zypper checks the repository's signed metadata, which
+# carries every package's checksum, and each package's own signature where
+# it has one.
+install_zypper() {
+  get_key "$PKGS_URL/$RPM_PREFIX/$REPO_NAME.asc"
+  run $SUDO rpm --import "$WORK/key"
+  if [ -n "$DRY_RUN" ] || ! zypper --non-interactive repos "$REPO_NAME" >/dev/null 2>&1; then
+    quiet $SUDO zypper --non-interactive addrepo --refresh --gpgcheck-allow-unsigned-package "$PKGS_URL/$RPM_PREFIX" "$REPO_NAME"
+  fi
+  added
+  quiet $SUDO zypper --non-interactive install takt
 }
 
 # on_omarchy says whether this Arch is Omarchy, which wants every system
@@ -279,6 +294,7 @@ install_linux() {
     apt) install_apt ;;
     dnf) install_dnf ;;
     pacman) install_pacman ;;
+    zypper) install_zypper ;;
   esac
   start_docker
   BIN=/usr/bin/takt
@@ -469,8 +485,7 @@ if [ -n "$STAGED" ]; then
 fi
 if [ -n "$NO_WIZARD" ] || { [ -z "$ANSWERED" ] && ! (: </dev/tty) 2>/dev/null; }; then
   say ""
-  say "Next: run $(paint 1 "takt install-wizard") on a terminal to join a fleet or start one;"
-  say "or, from an agent: curl -fsSL https://takt.now/install | sh -s -- --join <code> (takt join-command prints one)."
+  [ -n "${TAKT_NO_NEXT:-}" ] || say "Next: $(paint 1 "takt install-wizard") joins a fleet or starts one."
   exit 0
 fi
 say ""

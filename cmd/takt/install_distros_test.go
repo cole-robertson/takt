@@ -113,9 +113,18 @@ func TestInstallScriptDryRunPerDistribution(t *testing.T) {
 			"--needed --noconfirm takt",
 		}},
 		{"Manjaro", "PRETTY_NAME=\"Manjaro Linux\"\nID=manjaro\nID_LIKE=arch\n", "pacman", []string{"with pacman", "--noconfirm takt"}},
+		{"openSUSE Tumbleweed", "PRETTY_NAME=\"openSUSE Tumbleweed\"\nID=\"opensuse-tumbleweed\"\nID_LIKE=\"opensuse suse\"\n", "zypper", []string{
+			"Installing Takt on openSUSE Tumbleweed, with zypper",
+			"+ curl -fsSL https://pkgs.plenty.is/rpm/plenty.asc -o ",
+			"+ check that the key's fingerprint is B0B95BF2B3E883399AD408210F7B5D50F63E25E8",
+			"+ sudo rpm --import ",
+			"+ sudo zypper --non-interactive addrepo --refresh --gpgcheck-allow-unsigned-package https://pkgs.plenty.is/rpm plenty\n",
+			"+ sudo zypper --non-interactive install takt\n",
+		}},
+		{"openSUSE Leap", "NAME=\"openSUSE Leap\"\nVERSION=\"15.6\"\nID=\"opensuse-leap\"\nID_LIKE=\"suse opensuse\"\nPRETTY_NAME=\"openSUSE Leap 15.6\"\n", "zypper", []string{"Installing Takt on openSUSE Leap 15.6, with zypper", "zypper --non-interactive install takt"}},
 	}
 	for _, c := range cases {
-		env, log := fakeSystem(t, c.release, "Linux", "x86_64", c.manager, "pacman-key", "pacman-conf")
+		env, log := fakeSystem(t, c.release, "Linux", "x86_64", c.manager, "pacman-key", "pacman-conf", "rpm")
 		out, ok := runInstall(t, env, "--dry-run", "--join", "K7P-4QX")
 		t.Logf("%s, --dry-run --join K7P-4QX:\n%s", c.name, out)
 		if !ok {
@@ -151,7 +160,7 @@ func TestInstallScriptPackageRepositoryOverride(t *testing.T) {
 // steps and the release archive. It never falls back to something else.
 func TestInstallScriptRefusesOtherDistributions(t *testing.T) {
 	for _, c := range []struct{ name, release, manager string }{
-		{"openSUSE Tumbleweed", "PRETTY_NAME=\"openSUSE Tumbleweed\"\nID=\"opensuse-tumbleweed\"\nID_LIKE=\"opensuse suse\"\n", "zypper"},
+		{"Void Linux", "PRETTY_NAME=\"Void Linux\"\nID=\"void\"\n", "xbps-install"},
 		{"NixOS 25.05 (Warbler)", "PRETTY_NAME=\"NixOS 25.05 (Warbler)\"\nID=nixos\n", "nix"},
 		{"Alpine Linux v3.21", "PRETTY_NAME=\"Alpine Linux v3.21\"\nID=alpine\n", "apk"},
 	} {
@@ -160,7 +169,7 @@ func TestInstallScriptRefusesOtherDistributions(t *testing.T) {
 		t.Logf("%s:\n%s", c.name, out)
 		for _, w := range []string{
 			"Takt has no package for " + c.name + " yet, so nothing was installed.",
-			"Debian, Ubuntu, Fedora, RHEL and Arch Linux",
+			"Debian, Ubuntu, Fedora, RHEL, openSUSE and Arch Linux",
 			"https://takt.now/install/#other-linux",
 			"https://github.com/crmne/takt/releases/latest",
 		} {
