@@ -6,8 +6,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strings"
 
+	"takt.now/takt/internal/launchd"
 	"takt.now/takt/internal/paths"
 	"takt.now/takt/internal/protect"
 )
@@ -139,12 +139,10 @@ func installLaunchd(home, binPath string) error {
 		return err
 	}
 	fmt.Printf("takt: wrote %s\n", plistPath)
-	domain := fmt.Sprintf("gui/%d", os.Getuid())
-	_ = exec.Command("launchctl", "bootout", domain+"/now.takt.coordinator").Run()
-	if out, err := exec.Command("launchctl", "bootstrap", domain, plistPath).CombinedOutput(); err != nil {
+	if err := launchd.Reload(fmt.Sprintf("gui/%d", os.Getuid()), "now.takt.coordinator", plistPath); err != nil {
 		// Without a GUI session (over ssh before anyone logged in) it starts
 		// at the next login.
-		fmt.Fprintf(os.Stderr, "takt: the coordinator starts at the next login on this Mac (%s)\n", strings.TrimSpace(string(out)))
+		fmt.Fprintf(os.Stderr, "takt: the coordinator starts at the next login on this Mac (%v)\n", err)
 	} else {
 		fmt.Println("takt: started the coordinator (launchd: now.takt.coordinator)")
 	}

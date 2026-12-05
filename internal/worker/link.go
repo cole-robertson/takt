@@ -25,6 +25,7 @@ import (
 
 	"takt.now/takt/internal/gitship"
 	"takt.now/takt/internal/install"
+	"takt.now/takt/internal/launchd"
 	"takt.now/takt/internal/link"
 	"takt.now/takt/internal/model"
 	"takt.now/takt/internal/paths"
@@ -310,12 +311,10 @@ func installService() error {
 		if err := os.WriteFile(path, []byte(plist), 0o644); err != nil {
 			return err
 		}
-		domain := fmt.Sprintf("gui/%d", os.Getuid())
-		_ = exec.Command("launchctl", "bootout", domain+"/"+launchdLabel).Run()
-		if out, err := exec.Command("launchctl", "bootstrap", domain, path).CombinedOutput(); err != nil {
+		if err := launchd.Reload(fmt.Sprintf("gui/%d", os.Getuid()), launchdLabel, path); err != nil {
 			// With FileVault, a Mac nobody has logged in to since boot has no GUI
 			// session; the agent starts at the next login.
-			fmt.Fprintf(os.Stderr, "takt: the worker starts at the next login on this Mac (%s)\n", strings.TrimSpace(string(out)))
+			fmt.Fprintf(os.Stderr, "takt: the worker starts at the next login on this Mac (%v)\n", err)
 		}
 		return nil
 	case "windows":

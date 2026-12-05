@@ -20,6 +20,7 @@ import (
 	"syscall"
 	"time"
 
+	"takt.now/takt/internal/launchd"
 	"takt.now/takt/internal/model"
 	"takt.now/takt/internal/paths"
 )
@@ -466,10 +467,8 @@ func startLinuxVMAgent() error {
 	if err := os.WriteFile(path, []byte(plist), 0o644); err != nil {
 		return err
 	}
-	domain := fmt.Sprintf("gui/%d", os.Getuid())
-	_ = exec.Command("launchctl", "bootout", domain+"/"+linuxVMAgent).Run()
-	if out, err := exec.Command("launchctl", "bootstrap", domain, path).CombinedOutput(); err != nil {
-		return fmt.Errorf("starting the VM: %v: %s", err, strings.TrimSpace(string(out)))
+	if err := launchd.Reload(fmt.Sprintf("gui/%d", os.Getuid()), linuxVMAgent, path); err != nil {
+		return fmt.Errorf("starting the VM: %v", err)
 	}
 	return nil
 }
