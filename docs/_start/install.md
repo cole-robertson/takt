@@ -171,7 +171,7 @@ How a worker moves to the coordinator's build depends on how Takt got onto it:
 
 | Installed with | The worker updates by |
 | --- | --- |
-| apt, dnf or pacman, from `pkgs.plenty.is` | Asking that package manager for the coordinator's exact version: `apt-get install takt=<version>`, `dnf install takt-<version>`, or `pacman -S takt` when pacman's copy of the repository has that version. A whole-machine install's worker asks root through its service; a worker that runs as you can't, and says what to run. |
+| apt, dnf, zypper or pacman, from `pkgs.plenty.is` | Asking that package manager for the coordinator's exact version: `apt-get install takt=<version>`, `dnf install takt-<version>`, `zypper install --oldpackage takt-<version>`, or `pacman -S takt` when pacman's copy of the repository has that version. A whole-machine install's worker asks root through its service; a worker that runs as you can't, and says what to run. |
 | Homebrew (Mac) | `brew upgrade takt`, when Homebrew offers the coordinator's version. |
 | The AUR's `takt-bin` | Nothing: your AUR helper updates it. |
 | Nothing else (a Mac without Homebrew, Windows) | Replacing itself with the coordinator's build. A release's build comes from its GitHub release and is checked against the release's signed checksums first. A machine on a release never moves to a pre-release on its own. |

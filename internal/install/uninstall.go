@@ -205,8 +205,12 @@ func ownedBy(p string) string {
 			continue
 		}
 		if exec.Command(q[0], q[1], p).Run() == nil {
-			if _, err := exec.LookPath("zypper"); err == nil && q[0] == "rpm" {
-				return "zypper"
+			if q[0] == "rpm" {
+				_, zypper := exec.LookPath("zypper")
+				_, dnf := exec.LookPath("dnf")
+				if zypper == nil && dnf != nil {
+					return "zypper"
+				}
 			}
 			return q[0]
 		}

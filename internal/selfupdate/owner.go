@@ -16,6 +16,7 @@ type Manager string
 const (
 	Apt      Manager = "apt"      // dpkg owns it (Debian, Ubuntu)
 	Dnf      Manager = "dnf"      // rpm owns it (Fedora, RHEL)
+	Zypper   Manager = "zypper"   // rpm owns it, and zypper manages it (openSUSE)
 	Pacman   Manager = "pacman"   // pacman owns it (Arch)
 	Homebrew Manager = "homebrew" // it is in Homebrew's Cellar (a Mac)
 )
@@ -129,6 +130,11 @@ func detect(goos, exe string, r Runner) Owner {
 		if r.Has("rpm") {
 			if out, err := r.Output(ctx, nil, "rpm", "-qf", "--queryformat", "%{NAME}", path); err == nil && firstLine(out) != "" {
 				o.Manager, o.Package = Dnf, firstLine(out)
+				// openSUSE's rpm packages are zypper's to change; a machine
+				// with dnf too uses dnf, as Fedora and RHEL do.
+				if r.Has("zypper") && !r.Has("dnf") {
+					o.Manager = Zypper
+				}
 				return o
 			}
 		}

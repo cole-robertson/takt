@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -43,6 +44,18 @@ func Offered(ctx context.Context, o Owner, r Runner) ([]string, error) {
 			return nil, err
 		}
 		return strings.Fields(out), nil
+	case Zypper:
+		// Takt's repository alone, under the alias the install script gives
+		// it; all of them where it has another.
+		_, refreshErr := r.Output(ctx, nil, "zypper", "--non-interactive", "refresh", ZypperRepo)
+		if refreshErr != nil {
+			_, refreshErr = r.Output(ctx, nil, "zypper", "--non-interactive", "refresh")
+		}
+		out, err := r.Output(ctx, nil, "zypper", "--non-interactive", "--xmlout", "search", "-s", "--match-exact", o.Package)
+		if err != nil {
+			return nil, errors.Join(refreshErr, err)
+		}
+		return parseZypperSearch(out, o.Package), nil
 	case Pacman:
 		out, err := r.Output(ctx, nil, "pacman", "-Si", o.Package)
 		if err != nil {
@@ -94,6 +107,35 @@ func parseMadison(out string) []string {
 				vs = append(vs, v)
 			}
 		}
+	}
+	return vs
+}
+
+// ZypperRepo is the alias the install script gives Takt's repository in
+// zypper.
+var ZypperRepo = "plenty"
+
+// zypperSolvable is one line of zypper's XML search results: a package and
+// its version-release ("edition"), with an epoch when it has one.
+var zypperSolvable = regexp.MustCompile(`<solvable\b[^>]*>`)
+
+var zypperAttr = regexp.MustCompile(`(\w+)="([^"]*)"`)
+
+// parseZypperSearch reads zypper --xmlout search -s's solvables named name,
+// each version once, as zypper spells it (0.2.0-1).
+func parseZypperSearch(out, name string) []string {
+	var vs []string
+	seen := map[string]bool{}
+	for _, s := range zypperSolvable.FindAllString(out, -1) {
+		a := map[string]string{}
+		for _, m := range zypperAttr.FindAllStringSubmatch(s, -1) {
+			a[m[1]] = m[2]
+		}
+		if a["name"] != name || (a["kind"] != "" && a["kind"] != "package") || a["edition"] == "" || seen[a["edition"]] {
+			continue
+		}
+		seen[a["edition"]] = true
+		vs = append(vs, a["edition"])
 	}
 	return vs
 }

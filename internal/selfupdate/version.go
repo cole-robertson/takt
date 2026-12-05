@@ -4,7 +4,7 @@
 // A worker runs the build its coordinator runs. How it gets there depends
 // on who put takt on the machine:
 //
-//   - A package manager (apt, dnf, pacman, Homebrew) owns the program: the
+//   - A package manager (apt, dnf, zypper, pacman, Homebrew) owns the program: the
 //     worker asks that package manager for the coordinator's exact version,
 //     and never writes over a file the package manager owns. When the
 //     package manager doesn't offer that version, or the worker can't run

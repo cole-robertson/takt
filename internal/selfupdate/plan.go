@@ -11,7 +11,7 @@ type Facts struct {
 	Want    string // the coordinator's build
 	Owner   Owner  // who installed the program
 	// CanRun: this process may run the owner's package manager (root for
-	// apt, dnf and pacman; the person, never root, for Homebrew).
+	// apt, dnf, zypper and pacman; the person, never root, for Homebrew).
 	CanRun bool
 	// Helper: a root helper runs the package manager for this worker (the
 	// worker of a whole-machine Linux install runs as Takt's account, and
@@ -137,6 +137,9 @@ func installSteps(m Manager, current, want, match string) [][]string {
 			verb = "downgrade"
 		}
 		return [][]string{{"dnf", verb, "-y", "takt-" + match}}
+	case Zypper:
+		// --oldpackage lets it go back with the coordinator too.
+		return [][]string{{"zypper", "--non-interactive", "install", "--oldpackage", "takt-" + match}}
 	case Pacman:
 		return [][]string{{"pacman", "-S", "--noconfirm", "takt"}}
 	case Homebrew:
@@ -166,6 +169,8 @@ func manualFix(m Manager, current, want string) string {
 			return "sudo dnf downgrade takt-" + v
 		}
 		return "sudo dnf install takt-" + v
+	case Zypper:
+		return "sudo zypper --non-interactive install --oldpackage takt-" + v
 	case Pacman:
 		return "sudo pacman -Syu"
 	case Homebrew:
