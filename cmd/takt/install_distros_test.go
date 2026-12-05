@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -259,7 +260,7 @@ func TestInstallScriptOnAMac(t *testing.T) {
 	// machine (a whole-machine install's link, say) would change the run.
 	dir := filepath.Join(t.TempDir(), "bin")
 	out, ok = runInstall(t, append(env, "TAKT_INSTALL_DIR="+dir), "--dry-run")
-	if !ok || !strings.Contains(out, "from its release archive") || !strings.Contains(out, "/takt_0.1.0_darwin_arm64.tar.gz") || !strings.Contains(out, " "+filepath.Join(dir, "takt")+"\n") || strings.Contains(out, "--from") {
+	if !ok || !strings.Contains(out, "from its release archive") || !strings.Contains(out, "/takt_"+installScriptVersion(t)+"_darwin_arm64.tar.gz") || !strings.Contains(out, " "+filepath.Join(dir, "takt")+"\n") || strings.Contains(out, "--from") {
 		t.Errorf("archive: ok=%v\n%s", ok, out)
 	}
 	if strings.Contains(out, ".local/bin") || strings.Contains(out, "export PATH") {
@@ -269,4 +270,19 @@ func TestInstallScriptOnAMac(t *testing.T) {
 	if err != nil || !strings.Contains(string(script), "\nINSTALL_DIR=\"${TAKT_INSTALL_DIR:-/usr/local/bin}\"\n") {
 		t.Errorf("the archive's folder isn't /usr/local/bin by default: %v", err)
 	}
+}
+
+// installScriptVersion is the release install.sh installs when no
+// TAKT_VERSION says otherwise.
+func installScriptVersion(t *testing.T) string {
+	t.Helper()
+	b, err := os.ReadFile("../../install.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`\nVERSION="\$\{TAKT_VERSION:-([^}]+)\}"`).FindSubmatch(b)
+	if m == nil {
+		t.Fatal("install.sh names no default version")
+	}
+	return string(m[1])
 }
