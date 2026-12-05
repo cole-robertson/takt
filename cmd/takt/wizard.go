@@ -259,8 +259,8 @@ func userInstallHint(goos string) string {
 func (w *wizard) installSystem(coordinator bool) string {
 	exe, _ := os.Executable()
 	var sys paths.System
+	var res sysinstall.Result
 	w.hush(func() {
-		var res sysinstall.Result
 		var err error
 		sys, res, err = sysinstall.Install(sysinstall.Options{Coordinator: coordinator, WorkerOnly: !coordinator, Person: w.person, Exe: exe, Out: w.out})
 		if err != nil {
@@ -269,13 +269,28 @@ func (w *wizard) installSystem(coordinator bool) string {
 		for _, m := range res.Migrated {
 			fmt.Fprintln(w.out, "takt: note: moved "+m)
 		}
-		for _, n := range res.Notes {
-			fmt.Fprintln(w.out, "takt: note: "+n)
-		}
 		setupContainersSlice(sys)
 	})
 	w.done("Takt runs for the whole machine from boot, as the account %s", sys.Account)
+	w.sayNotes(res.Notes)
 	return sys.State
+}
+
+// sayNotes says what the install did past its own step: a step done (the
+// coordinator's port opened in the firewall) with a ✓, anything else
+// dimmed beneath it.
+func (w *wizard) sayNotes(notes []string) {
+	for _, n := range notes {
+		if n == "" {
+			continue
+		}
+		text := strings.ToUpper(n[:1]) + n[1:]
+		if strings.HasPrefix(n, "opened ") {
+			w.done("%s", text)
+			continue
+		}
+		w.say("  %s", w.st.dim(text))
+	}
 }
 
 // ask asks a question with a default, which --yes or an empty answer takes.

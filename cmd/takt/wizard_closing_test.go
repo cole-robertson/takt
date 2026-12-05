@@ -102,6 +102,18 @@ func TestHushKeepsNotesOnly(t *testing.T) {
 	}
 }
 
+// The firewall port the install opened is a step done, said as the others
+// are; a note that isn't stays dimmed beneath them.
+func TestInstallNotes(t *testing.T) {
+	var out bytes.Buffer
+	w := &wizard{out: &out}
+	w.sayNotes([]string{"opened TCP 7743 in ufw, so other machines reach the coordinator", "", "couldn't close something"})
+	want := "✓ Opened TCP 7743 in ufw, so other machines reach the coordinator\n  Couldn't close something\n"
+	if out.String() != want {
+		t.Errorf("got %q", out.String())
+	}
+}
+
 // "Looking for a fleet..." ends with what it found, on the same line.
 func TestFoundLine(t *testing.T) {
 	for n, want := range map[int]string{0: "none found.", 1: "found one on a.", 3: "found 3, on a, b and c."} {
