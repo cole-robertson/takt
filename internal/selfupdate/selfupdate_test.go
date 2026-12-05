@@ -82,6 +82,8 @@ func TestDecideTable(t *testing.T) {
 			detail: "apt owns /usr/bin/takt, and this worker can't run apt", fix: "sudo apt-get update && sudo apt-get install takt=0.2.0"},
 		{name: "a per-user worker can't run dnf", f: Facts{Current: "0.1.0", Want: "0.2.0", Owner: dnfOwner}, action: Blocked,
 			fix: "sudo dnf install takt-0.2.0"},
+		{name: "no development build from a package repository", f: Facts{Current: "0.1.0", Want: "0.1.0+abc", Owner: aptOwner, Helper: true}, action: Blocked,
+			detail: "the coordinator runs the development build 0.1.0+abc, which no package repository has"},
 		{name: "no pre-release from a package repository", f: Facts{Current: "0.1.0", Want: "0.2.0-rc.1", Owner: aptOwner, CanRun: true}, action: Blocked,
 			detail: "pre-releases never go into the package repositories"},
 		{name: "Homebrew upgrades when it has the version", f: Facts{Current: "0.1.0", Want: "0.2.0", Owner: brewOwner, CanRun: true, Asked: true, Offered: []string{"0.2.0"}}, action: Install,

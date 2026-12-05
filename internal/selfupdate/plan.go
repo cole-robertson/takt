@@ -85,6 +85,9 @@ func decidePackaged(f Facts) Plan {
 	if o.Package != "takt" {
 		return Plan{Action: Blocked, Detail: fmt.Sprintf("the package %s owns %s, and Takt never writes over a package's files: update it as you installed it", o.Package, o.Path)}
 	}
+	if !IsRelease(f.Want) {
+		return Plan{Action: Blocked, Detail: fmt.Sprintf("the coordinator runs the development build %s, which no package repository has: %s owns %s, so this machine stays on %s", f.Want, managerName(o.Manager), o.Path, f.Current)}
+	}
 	if IsPrerelease(f.Want) {
 		return Plan{Action: Blocked, Detail: fmt.Sprintf("the coordinator runs the pre-release %s, and pre-releases never go into the package repositories: %s owns %s, so this machine stays on %s", f.Want, managerName(o.Manager), o.Path, f.Current)}
 	}
