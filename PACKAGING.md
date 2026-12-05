@@ -1,6 +1,6 @@
 # Packaging
 
-A release is a `v*` tag on `main`; [`.github/workflows/release.yml`](.github/workflows/release.yml) does the rest. [`native-packages.yaml`](native-packages.yaml) is the packaging configuration for [native-packages](https://native-packages.dev), pinned at 0.12.0 there and in both workflows (update all three together).
+A release is a `v*` tag on `main`; [`.github/workflows/release.yml`](.github/workflows/release.yml) does the rest. [`native-packages.yaml`](native-packages.yaml) is the packaging configuration for [native-packages](https://native-packages.dev), pinned at 0.14.0 there, in `native-packages.preview.yaml` and in both workflows (update them together; `packaging.yml` pins native-packages' reusable workflow by commit).
 
 ## Release
 
@@ -13,12 +13,27 @@ The workflow then:
 2. runs the tests and builds `takt` for Linux, macOS and Windows on amd64 and arm64 (`script/release-build`), each with what its archive holds;
 3. signs the Windows programs and builds the Windows Installer packages (Windows signing, below);
 4. signs and notarizes the macOS builds (macOS notarization, below);
-5. publishes the GitHub release: the archives (`takt_<version>_<os>_<arch>.tar.gz`, `.zip` for Windows, from `script/release-archive`), the MSIs and `checksums.txt`, with the notes as its description;
-6. runs [`.github/workflows/packaging.yml`](.github/workflows/packaging.yml) on the run's own archives: native-packages builds the DEB, RPM, Arch and Alpine packages, attaches them, and pushes the AUR (`takt-bin`) and Homebrew (`crmne/homebrew-tap`) recipes from `packaging/arch/` and `packaging/homebrew/` (each only when the repository variable `PUBLISH_AUR` or `PUBLISH_HOMEBREW` is `true`).
+5. publishes the GitHub release: the archives (`takt_<version>_<os>_<arch>.tar.gz`, `.zip` for Windows, from `script/release-archive`), the MSIs, `checksums.txt` and its signature `checksums.txt.sig` (Release key, below), with the notes as its description;
+6. runs [`.github/workflows/packaging.yml`](.github/workflows/packaging.yml) on the run's own archives: native-packages builds the DEB, RPM, Arch and Alpine packages, attaches them, publishes the DEB, RPM and Arch packages to the signed apt, dnf and pacman repositories at `https://pkgs.plenty.is` (Package repositories, below), and pushes the AUR (`takt-bin`) and Homebrew (`crmne/homebrew-tap`) recipes from `packaging/arch/` and `packaging/homebrew/`. Each destination publishes only when its repository variable is `true`: `PUBLISH_HOSTED`, `PUBLISH_AUR`, `PUBLISH_HOMEBREW`.
+
+## Package repositories
+
+Machines install Takt from their package manager, from the signed repositories at `https://pkgs.plenty.is`, which Takt shares with the other apps published there under the name `plenty`: apt at `/apt`, dnf at `/rpm` and pacman at `/arch`, signed with the OpenPGP key `B0B95BF2B3E883399AD408210F7B5D50F63E25E8`. The `apt`, `dnf` and `pacman` sections of `native-packages.yaml` configure them: native-packages publishes straight into the R2 bucket `pkgs` behind the site (one folder per repository), under a lock, keeping the newest 5 versions of each package, so a worker whose coordinator lags behind the newest release can still get the coordinator's version. Alpine packages are attached to the release only.
+
+native-packages' reusable workflow publishes them when the repository variable `PUBLISH_HOSTED` is `true`, for a stable release only, with these repository secrets:
+
+- `NATIVE_PACKAGES_GPG_KEY`: the repositories' OpenPGP secret key, ASCII-armoured (`NATIVE_PACKAGES_GPG_PASSPHRASE` too if it has a passphrase).
+- `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`: an R2 API token with Object Read & Write on the `pkgs` bucket alone.
+
+The packages depend on Docker and git, each in the name its distribution packages it, so a machine with Docker's own packages keeps them: `docker.io | docker-ce` and `git` for DEB, `(moby-engine or docker-ce)` and `git` for RPM, `docker` and `git` for Arch and Alpine. Their script after an install or upgrade (`packaging/postinstall.sh`) prints nothing unless someone has to act.
+
+## Release key
+
+A worker that nothing else installed (a Mac without Homebrew, Windows, a copy the installer made) replaces itself with a release's build only when the release's `checksums.txt` carries an Ed25519 signature made with the release key, whose public half each build carries in `internal/selfupdate/update-public-key.hex`. While that file is empty, releases go out unsigned and such workers say they can't update to them; once it names a key, the release workflow signs `checksums.txt` with the secret `TAKT_UPDATE_SIGNING_KEY` (the private key as PKCS#8 PEM) and fails without it. Make the key once as native-packages' guide "Release signatures and attestations" says, commit its public half, and keep the private half in that secret and a backup outside GitHub, never in a repository. Keep it for good: builds trust only the key they carry, so a new key reaches workers only through a build signed with the old one, or a fresh install.
 
 ## Prereleases
 
-A tag with a `-` (`v0.1.0-rc.1`, `-alpha.N`, `-beta.N`) runs the same workflow as a prerelease: everything is built, signed and notarized, and the GitHub release is marked a prerelease. Its notes are `docs/releases/0.1.0-rc.1.md` if committed, else those of the release it previews (`0.1.0.md`). Its Linux packages are DEB and RPM alone, from [`native-packages.preview.yaml`](native-packages.preview.yaml), attached to the prerelease; native-packages builds a prerelease no Arch or Alpine package or recipe and publishes it nowhere but GitHub, so the AUR, the Homebrew tap and takt.now never see one. Both configurations share the packages' metadata in [`packaging/nfpm.yaml`](packaging/nfpm.yaml). Delete a test prerelease with `gh release delete v0.1.0-rc.1 --cleanup-tag`.
+A tag with a `-` (`v0.1.0-rc.1`, `-alpha.N`, `-beta.N`) runs the same workflow as a prerelease: everything is built, signed and notarized, and the GitHub release is marked a prerelease. Its notes are `docs/releases/0.1.0-rc.1.md` if committed, else those of the release it previews (`0.1.0.md`). Its Linux packages are DEB and RPM alone, from [`native-packages.preview.yaml`](native-packages.preview.yaml), attached to the prerelease; native-packages builds a prerelease no Arch or Alpine package or recipe and publishes it nowhere but GitHub, so the AUR, the Homebrew tap, the repositories at pkgs.plenty.is and takt.now never see one. `native-packages.preview.yaml` has no `apt`, `dnf` or `pacman` section on purpose. Both configurations share the packages' metadata in [`packaging/nfpm.yaml`](packaging/nfpm.yaml). Delete a test prerelease with `gh release delete v0.1.0-rc.1 --cleanup-tag`.
 
 `takt.now/install` installs the newest release's archive for the machine it runs on.
 
@@ -57,3 +72,5 @@ A complete set signs and notarizes; none ships the builds unsigned; an incomplet
 - An Entra app trusting `crmne/takt`'s `windows-signing` environment, with the Signer role on the signing account: add it to `crmne/terraform` (`azure/signing.tf`) as Spotifast's is.
 - The Apple secrets above on the repository.
 - For the recipes: `AUR_SSH_KEY`, `AUR_KNOWN_HOSTS` and `HOMEBREW_TAP_SSH_KEY` secrets (`packaging.yml`).
+- For the package repositories: the `NATIVE_PACKAGES_GPG_KEY`, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` secrets, then the variable `PUBLISH_HOSTED` set to `true`.
+- For the release key: its public half in `internal/selfupdate/update-public-key.hex` and the secret `TAKT_UPDATE_SIGNING_KEY`.

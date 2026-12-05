@@ -104,7 +104,7 @@ jobs:
       - name: Install the packaging tools
         shell: pwsh
         run: |
-          gem install native-packages --version 0.12.0 --no-document
+          gem install native-packages --version 0.14.0 --no-document
           dotnet tool install wix --version 5.0.2 --tool-path "$env:RUNNER_TEMP\wix"
           "$env:RUNNER_TEMP\wix" | Out-File -Append $env:GITHUB_PATH
       - name: Sign in to Azure for code signing
@@ -166,7 +166,7 @@ jobs:
         with:
           ruby-version: '4.0'
       - name: Install native-packages
-        run: gem install native-packages --version 0.12.0 --no-document
+        run: gem install native-packages --version 0.14.0 --no-document
       # A command-line program is notarized as a directory: native-packages
       # signs a copy and submits it through a ZIP. A bare executable can't
       # carry a stapled ticket; Gatekeeper looks it up online.
@@ -208,6 +208,30 @@ jobs:
           path: dist
       - name: Checksums
         run: cd dist && sha256sum * > checksums.txt
+      # A worker that replaces itself with a release's build takes it only
+      # when checksums.txt carries this signature, made with the release key
+      # whose public half each build carries (internal/selfupdate/
+      # update-public-key.hex). Once that key is committed, a release
+      # without the signature fails here rather than ship unsigned.
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '4.0'
+      - name: Sign the checksums
+        env:
+          NATIVE_PACKAGES_SIGNING_KEY: ${{ secrets.TAKT_UPDATE_SIGNING_KEY }}
+        run: |
+          key=internal/selfupdate/update-public-key.hex
+          if [[ ! -s $key ]]; then
+            echo "::warning::No release key in $key: workers that replace themselves won't take this release's builds"
+            exit 0
+          fi
+          if [[ -z $NATIVE_PACKAGES_SIGNING_KEY ]]; then
+            echo "::error::Set the secret TAKT_UPDATE_SIGNING_KEY: $key names a release key, so releases must be signed"
+            exit 1
+          fi
+          gem install native-packages --version 0.14.0 --no-document
+          native-packages sign-checksums dist/checksums.txt --public-key "$key"
+          native-packages verify-checksums dist/checksums.txt --public-key "$key"
       # The archives the Linux packages and recipes start from (packaging).
       - uses: actions/upload-artifact@v7
         with:
