@@ -132,6 +132,7 @@ $answered = $env:TAKT_JOIN -or $env:TAKT_FLEET -or $env:TAKT_COORDINATOR -or $en
 # Updating a whole-machine install asks nothing, so it runs even with no
 # one to answer (over ssh).
 if ($env:TAKT_NO_WIZARD -eq "1" -or (-not $answered -and -not $Machine -and [Console]::IsInputRedirected)) {
+  if ($Machine) { Remove-Item -Recurse -Force $InstallDir -ErrorAction SilentlyContinue }
   Write-Host ""
   Write-Host "Next: run takt install-wizard to join a fleet or start one."
   return
