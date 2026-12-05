@@ -105,7 +105,7 @@ P='export PATH=$HOME/.local/bin:/usr/local/bin:$PATH;'
 # (environment.d, which their user manager has too).
 vm cache-elsewhere 'sudo mkdir -p /srv/takt-cache && sudo chown "$(id -un)" /srv/takt-cache && mkdir -p ~/.config/environment.d && echo TAKT_CACHE_DIR=/srv/takt-cache >~/.config/environment.d/takt.conf && systemctl --user set-environment TAKT_CACHE_DIR=/srv/takt-cache'
 vm setup-user "$P takt setup --user"
-waitfor 60 q "$P takt machines | grep -v offline | grep -q trialbox"
+waitfor 60 q "$P takt machines | grep -Ev 'offline|off since' | grep -q trialbox"
 vm user-job "$P mkdir -p ~/proj && cd ~/proj && takt run --here --name 'per-user job' -- echo per-user-ok"
 expect user-job-output per-user-ok
 KEY=$(q 'sha256sum ~/.local/state/takt/worker.key | cut -c1-16')
@@ -142,7 +142,7 @@ expect user-units-gone-none 0
 vm same-worker-key 'sudo sha256sum /var/lib/takt/state/worker.key | cut -c1-16'
 expect same-worker-key-kept "$KEY"
 vm cli-link 'readlink ~/.local/bin/takt; ls -l /usr/local/bin/takt'
-if waitfor 90 q "$P takt machines | grep trialbox | grep -vq offline"; then rec same-machine-online ok 0 ""; else rec same-machine-online FAIL 0 "trialbox isn't online"; fi
+if waitfor 90 q "$P takt machines | grep trialbox | grep -Evq 'offline|off since'"; then rec same-machine-online ok 0 ""; else rec same-machine-online FAIL 0 "trialbox isn't online"; fi
 vm machines "$P takt machines"
 vm status "$P takt status"
 
@@ -195,7 +195,7 @@ s=$(now)
 if waitfor 900 ssh_up; then rec reboot ok "$(secs "$s" "$(now)")" ""; else rec reboot FAIL 0 "no ssh after the reboot"; fi
 vm before-login 'w=$(systemctl show -p ActiveEnterTimestampMonotonic --value takt-worker.service); l=$(loginctl show-session "$XDG_SESSION_ID" -p TimestampMonotonic --value); echo "worker $w login $l"; [ "$w" -gt 0 ] && [ "$w" -lt "$l" ] && echo worker-before-login'
 expect worker-up-before-login worker-before-login
-if waitfor 120 q "$P takt machines | grep trialbox | grep -vq offline"; then rec online-after-reboot ok 0 ""; else rec online-after-reboot FAIL 0 "trialbox isn't online after the reboot"; fi
+if waitfor 120 q "$P takt machines | grep trialbox | grep -Evq 'offline|off since'"; then rec online-after-reboot ok 0 ""; else rec online-after-reboot FAIL 0 "trialbox isn't online after the reboot"; fi
 vm job-after-reboot "$P cd ~/proj && takt run --here --name 'after reboot' -- echo after-reboot-ok"
 expect job-after-reboot-output after-reboot-ok
 
@@ -210,7 +210,7 @@ vm join-command "$P takt join-command"
 line=$(printf '%s\n' "$OUT" | grep -m1 '^ *sh -c ' | sed 's/^ *//')
 if [ -n "$line" ]; then
   vm join-line "$P $line --name second"
-  if waitfor 90 q "$P takt machines | grep second | grep -vq offline"; then rec second-online ok 0 ""; else rec second-online FAIL 0 "second isn't online"; fi
+  if waitfor 90 q "$P takt machines | grep second | grep -Evq 'offline|off since'"; then rec second-online ok 0 ""; else rec second-online FAIL 0 "second isn't online"; fi
   vm remove-second "$P takt remove second"
   sleep 10
   vm worker-stays-stopped 'systemctl show -p ActiveState -p ExecMainStatus takt-worker.service'
@@ -246,7 +246,7 @@ vm ufw-port-open 'sudo ufw status | grep "^7743/tcp "'
 expect ufw-port-allowed "ALLOW"
 vm wizard-services 'systemctl is-active takt.service takt-worker.service; ps -o user= -p "$(systemctl show -p MainPID --value takt-worker.service)"'
 expect wizard-worker-as-takt "takt"
-if waitfor 90 q "$P takt status | grep trialbox | grep -vq offline"; then rec wizard-machine-online ok 0 ""; else rec wizard-machine-online FAIL 0 "trialbox isn't online"; fi
+if waitfor 90 q "$P takt status | grep trialbox | grep -Evq 'offline|off since'"; then rec wizard-machine-online ok 0 ""; else rec wizard-machine-online FAIL 0 "trialbox isn't online"; fi
 vm wizard-here-job "$P cd ~/proj && takt run --here --name 'after the wizard' -- sh -c 'echo wizard-user=\$(id -un)'"
 expect wizard-here-as-person "wizard-user=ann"
 # The installer run again, with a later build: it updates the install in
@@ -264,7 +264,7 @@ vm update-program 'echo "services run $(/usr/local/lib/takt/takt version)"; takt
 expect update-services-run-it "services run $NEW"
 vm update-config-after 'sudo sha256sum /var/lib/takt/state/worker.key /etc/takt/system.json; sudo grep -o "\"token\": *\"[^\"]*\"" /var/lib/takt/state/worker.json | sha256sum'
 [ "$OUT" = "$CONFIG" ] && rec update-config-kept ok 0 "" || rec update-config-kept FAIL 0 "the worker's key or token, or system.json, changed"
-if waitfor 90 q "$P takt status | grep trialbox | grep -vq offline"; then rec update-machine-online ok 0 ""; else rec update-machine-online FAIL 0 "trialbox isn't online after the update"; fi
+if waitfor 90 q "$P takt status | grep trialbox | grep -Evq 'offline|off since'"; then rec update-machine-online ok 0 ""; else rec update-machine-online FAIL 0 "trialbox isn't online after the update"; fi
 vm update-here-job "$P cd ~/proj && takt run --here --name 'after the update' -- echo after-update-ok"
 expect update-job-output after-update-ok
 vm update-again "TAKT_FROM_DIR=/tmp/update TAKT_VERSION=$NEW sh /tmp/update/install.sh --yes"
@@ -288,7 +288,7 @@ waitfor 30 fleet status
 line=$(fleet join-command --host 10.0.2.2 2>/dev/null | grep -m1 '^ *sh -c ' | sed 's/^ *//')
 if [ -n "$line" ]; then
   vm joined-per-user "$P $line --user --name joined"
-  if waitfor 90 sh -c "TAKT_STATE_DIR=$FLEET $TAKT_BIN status | grep -E '^  joined ' | grep -vq offline"; then rec joined-online ok 0 ""; else rec joined-online FAIL 0 "joined isn't online in the other fleet"; fi
+  if waitfor 90 sh -c "TAKT_STATE_DIR=$FLEET $TAKT_BIN status | grep -E '^  joined ' | grep -Evq 'offline|off since'"; then rec joined-online ok 0 ""; else rec joined-online FAIL 0 "joined isn't online in the other fleet"; fi
   # A runtime directory a killed runner left (the dev server's, stopped by
   # the first move), whose pid another process holds now, as after a
   # reboot: the move neither waits for that process nor signals it.
@@ -309,7 +309,7 @@ if [ -n "$line" ]; then
   expect joined-bystander-untouched "bystander-alive"
   vm joined-no-coordinator 'systemctl is-active takt-worker.service; test -e /etc/systemd/system/takt.service && echo has-a-coordinator-unit; pgrep -u takt -f "takt serve" >/dev/null && echo a-coordinator-runs; true'
   case $OUT in *has-a-coordinator-unit* | *a-coordinator-runs*) rec joined-stays-a-worker FAIL 0 "a coordinator was installed or runs" ;; *active*) rec joined-stays-a-worker ok 0 "" ;; *) rec joined-stays-a-worker FAIL 0 "the worker service isn't active" ;; esac
-  if waitfor 90 sh -c "TAKT_STATE_DIR=$FLEET $TAKT_BIN status | grep -E '^  joined ' | grep -vq offline"; then rec joined-online-after-move ok 0 ""; else rec joined-online-after-move FAIL 0 "joined isn't back in the other fleet"; fi
+  if waitfor 90 sh -c "TAKT_STATE_DIR=$FLEET $TAKT_BIN status | grep -E '^  joined ' | grep -Evq 'offline|off since'"; then rec joined-online-after-move ok 0 ""; else rec joined-online-after-move FAIL 0 "joined isn't back in the other fleet"; fi
   vm joined-serve-refused 'sudo -u takt env HOME=/var/lib/takt /usr/local/lib/takt/takt serve --web "" --link "127.0.0.1:7799"; echo exit=$?'
   expect joined-serve-says-why "belongs to the fleet of https://10.0.2.2:7743"
   expect joined-serve-exit "exit=78"

@@ -194,11 +194,18 @@ coordinator_up() { takt status; }
 if ! waitfor 20 coordinator_up; then background coordinator takt serve; fi
 waitfor 30 coordinator_up
 step user-setup-again takt setup --user
-machine_online() { takt machines 2>/dev/null | grep -v offline | grep -q '[a-z]'; }
+# Online: connected now, not "offline" nor "off since 13:06" (it was, and
+# its system shut down, or its service stopped).
+online() { grep -Ev 'offline|off since' | grep -q '[a-z]'; }
+machine_online() { takt machines 2>/dev/null | online; }
 if ! waitfor 20 machine_online; then background worker takt worker serve; fi
 if waitfor 60 machine_online; then rec user-worker-online ok 0 ""; else rec user-worker-online FAIL 0 "the per-user worker isn't online"; fi
 NAME=$(takt machines | awk 'NR == 1 { print $1 }')
+# The worker writes its key when it first describes the machine, just after
+# it connects.
 STATE="$HOME/Library/Application Support/takt"
+have_key() { [ -f "$HOME/Library/Application Support/takt/worker.key" ] || [ -f "$HOME/.local/state/takt/worker.key" ]; }
+waitfor 30 have_key
 [ -f "$STATE/worker.key" ] || STATE="$HOME/.local/state/takt"
 KEY_BEFORE=$(shasum -a 256 "$STATE/worker.key" | awk '{ print $1 }')
 step vms-off takt machine set "$NAME" --macos off --linux-vm off
@@ -218,9 +225,11 @@ check person-in-group "$ME isn't in group takt" sh -c "dseditgroup -o checkmembe
 check old-agents-gone "the per-user LaunchAgents are still there" sh -c '! ls "$HOME"/Library/LaunchAgents/now.takt.* 2>/dev/null'
 check old-state-gone "the per-user state is still there" test ! -e "$STATE/worker.key"
 check cli-relinked "~/.local/bin/takt isn't a link to /usr/local/bin/takt" sh -c '[ "$(readlink "$HOME/.local/bin/takt")" = /usr/local/bin/takt ]'
+sys_key() { sudo -n test -f /var/db/takt/state/worker.key; }
+waitfor 60 sys_key
 KEY_AFTER=$(sudo -n shasum -a 256 /var/db/takt/state/worker.key | awk '{ print $1 }')
 if [ -n "$KEY_BEFORE" ] && [ "$KEY_BEFORE" = "$KEY_AFTER" ]; then rec same-worker-key ok 0 ""; else rec same-worker-key FAIL 0 "the worker key changed"; fi
-same_name_online() { takt machines 2>/dev/null | awk -v n="$NAME" '$1 == n' | grep -vq offline; }
+same_name_online() { takt machines 2>/dev/null | awk -v n="$NAME" '$1 == n' | online; }
 if waitfor 90 same_name_online; then rec same-machine-online ok 0 ""; else rec same-machine-online FAIL 0 "$NAME isn't online again"; fi
 step status takt status
 step machines takt machines
@@ -275,8 +284,9 @@ coordinator_up() { takt status; }
 if ! waitfor 20 coordinator_up; then background coordinator takt serve; fi
 waitfor 30 coordinator_up
 NAME=$(takt machines 2>/dev/null | awk 'NR == 1 { print $1 }')
-machine_online() { takt machines 2>/dev/null | grep -v offline | grep -q '[a-z]'; }
+machine_online() { takt machines 2>/dev/null | online; }
 if ! waitfor 20 machine_online; then background worker takt worker serve; fi
+waitfor 30 have_key
 [ -n "$NAME" ] && takt machine set "$NAME" --macos off --linux-vm off >/dev/null 2>&1
 STATE="$HOME/Library/Application Support/takt"
 KEY_BEFORE=$(shasum -a 256 "$STATE/worker.key" | awk '{ print $1 }')
@@ -301,7 +311,7 @@ KEY_BACK=$(shasum -a 256 "$STATE/worker.key" 2>/dev/null | awk '{ print $1 }')
 if [ -n "$KEY_BEFORE" ] && [ "$KEY_BEFORE" = "$KEY_BACK" ]; then rec back-same-worker-key ok 0 ""; else rec back-same-worker-key FAIL 0 "the worker key changed or is gone"; fi
 if ! waitfor 20 coordinator_up; then background coordinator takt serve; fi
 waitfor 30 coordinator_up
-same_name_online() { takt machines 2>/dev/null | awk -v n="$NAME" '$1 == n' | grep -vq offline; }
+same_name_online() { takt machines 2>/dev/null | awk -v n="$NAME" '$1 == n' | online; }
 if ! waitfor 20 same_name_online; then background worker takt worker serve; fi
 if waitfor 90 same_name_online; then rec back-same-machine-online ok 0 ""; else rec back-same-machine-online FAIL 0 "$NAME isn't online again"; fi
 waitfor 60 sh -c "cd $HERE && takt run --here --name 'worker back' -- true" || true
@@ -481,9 +491,10 @@ if [ "$OS" != windows ] && printf '%s\n' "$SETUP_OUT" | grep -q 'takt worker ser
   background worker takt worker serve
 fi
 printf '%s\n' "$SETUP_OUT" | grep -q 'Takt is ready on' && rec summary ok 0 "" || rec summary FAIL 0 "the wizard printed no summary"
-# A machine line in takt status: two spaces, its name, its state.
-machines_part() { takt status 2>/dev/null | awk '/^Machines/ { on = 1; next } /^$/ { on = 0 } on && /^  [^ ]/'; }
-machine_online() { machines_part | grep -v 'offline' | grep -q '[a-z]'; }
+# A machine line in takt status: two spaces, its name, its state (the
+# table's header row is "  NAME  STATE ...").
+machines_part() { takt status 2>/dev/null | awk '/^Machines/ { on = 1; next } /^$/ { on = 0 } on && /^  [^ ]/ && !/^  NAME /'; }
+machine_online() { machines_part | grep -Ev 'offline|off since' | grep -q '[a-z]'; }
 if waitfor 60 machine_online; then rec worker-online ok 0 ""; else rec worker-online FAIL 0 "no machine online in takt status"; fi
 if [ "$OS" = darwin ]; then
   # A job's macOS VM runs no VMs of its own: its worker would download
@@ -524,7 +535,7 @@ check_machine() { # name home: it runs a job, then leaves cleanly
   if grep -q 'takt worker serve' "$LOGS/join-$mname.log"; then
     background "$mname-worker" env HOME="$mhome" "$mhome/.local/bin/takt" worker serve
   fi
-  m_online() { machines_part | grep "^  $mname " | grep -vq offline; }
+  m_online() { machines_part | grep "^  $mname " | grep -Evq 'offline|off since'; }
   if waitfor 60 m_online; then rec "$mname-online" ok 0 ""; else rec "$mname-online" FAIL 0 "$mname isn't online"; fi
   step "$mname-job" env HOME="$mhome" "$mhome/.local/bin/takt" run --here --name "$mname machine" -- echo "$mname-ok"
   case $OUT in *"$mname-ok"*) ;; *) rec "$mname-job-output" FAIL 0 "the job's output didn't come back" ;; esac
@@ -714,7 +725,7 @@ $bin = Join-Path $env:LOCALAPPDATA 'takt\bin'
 if ($Out -match 'Takt is ready on') { Rec 'summary' 'ok' 0 '' } else { Rec 'summary' 'FAIL' 0 'the wizard printed no summary' }
 Step 'version' { takt version }
 if (WaitFor 30 { CoordinatorUp }) { Rec 'coordinator-up' 'ok' 0 '' } else { Rec 'coordinator-up' 'FAIL' 0 "takt status can't reach the coordinator" }
-if (WaitFor 60 { (takt status 2>$null | Where-Object { $_ -match '^  \S' -and $_ -notmatch 'offline|Here \(|queued|here ' }) }) { Rec 'worker-online' 'ok' 0 '' } else { Rec 'worker-online' 'FAIL' 0 'no machine online in takt status' }
+if (WaitFor 60 { (takt status 2>$null | Where-Object { $_ -match '^  \S' -and $_ -notmatch 'offline|off since|Here \(|queued|here ' }) }) { Rec 'worker-online' 'ok' 0 '' } else { Rec 'worker-online' 'FAIL' 0 'no machine online in takt status' }
 Step 'status' { takt status }
 Step 'job' { takt run --here --name 'first run' -- echo first-run-ok }
 if ($Out -notmatch 'first-run-ok') { Rec 'job-output' 'FAIL' 0 "the job's output didn't come back" }
