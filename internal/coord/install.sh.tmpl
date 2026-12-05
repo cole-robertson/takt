@@ -83,21 +83,36 @@ if [ -n "$system" ]; then
   fi
   tmp=$(mktemp -d)
   trap 'rm -rf "$tmp"' EXIT
-  echo "takt: installing takt [[.Version]] for $os/$arch for the whole machine"
-  if ! curl -fsSk --pinnedpubkey "$PIN" -o "$tmp/takt" "$URL/bin/takt-$os-$arch"; then
-    echo "takt install: couldn't download takt for $os/$arch from $URL" >&2
-    exit 1
-  fi
   chmod 755 "$tmp"
-  chmod 755 "$tmp/takt"
+  [ -n "$SUDO" ] && echo "takt: sudo asks for your password once"
+  cli=/usr/local/bin/takt
+  if [ "$os" = linux ] && [ -n "[[.Packages]]" ]; then
+    # Linux installs the takt package from the signed repository, with
+    # Docker and git, as takt.now/install does: its script, from here.
+    if ! curl -fsSk --pinnedpubkey "$PIN" -o "$tmp/install.sh" "$URL/install.sh"; then
+      echo "takt install: couldn't download the installer from $URL" >&2
+      exit 1
+    fi
+    TAKT_NO_NEXT=1 sh "$tmp/install.sh" --no-wizard || exit $?
+    prog=/usr/bin/takt cli=/usr/bin/takt
+  else
+    # A pre-release or development coordinator, or a Mac: no package has
+    # this build, so the coordinator's own comes.
+    echo "takt: installing takt [[.Version]] for $os/$arch for the whole machine"
+    if ! curl -fsSk --pinnedpubkey "$PIN" -o "$tmp/takt" "$URL/bin/takt-$os-$arch"; then
+      echo "takt install: couldn't download takt for $os/$arch from $URL" >&2
+      exit 1
+    fi
+    chmod 755 "$tmp/takt"
+    prog=$tmp/takt
+  fi
   set -- system install --url "$URL" --urls "$URLS" --pin "$PIN" --token "$TOKEN"
   [ -n "$NAME" ] && set -- "$@" --name "$NAME"
-  [ -n "$SUDO" ] && echo "takt: sudo asks for your password once"
   # The coding agents are the person's: root's step skips them, and the
   # person's own shell teaches them after, with their PATH and home.
-  $SUDO "$tmp/takt" "$@" --no-agents || exit $?
+  $SUDO "$prog" "$@" --no-agents || exit $?
   if [ -z "$AGENTS" ] && [ "$(id -u)" != 0 ]; then
-    /usr/local/bin/takt agents setup || true
+    "$cli" agents setup || true
   fi
   exit 0
 fi

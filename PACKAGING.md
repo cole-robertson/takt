@@ -25,7 +25,7 @@ native-packages' reusable workflow publishes them when the repository variable `
 - `NATIVE_PACKAGES_GPG_KEY`: the repositories' OpenPGP secret key, ASCII-armoured (`NATIVE_PACKAGES_GPG_PASSPHRASE` too if it has a passphrase).
 - `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`: an R2 API token with Object Read & Write on the `pkgs` bucket alone.
 
-The packages depend on Docker and git, each in the name its distribution packages it, so a machine with Docker's own packages keeps them: `docker.io | docker-ce` and `git` for DEB, `(moby-engine or docker-ce)` and `git` for RPM, `docker` and `git` for Arch and Alpine. Their script after an install or upgrade (`packaging/postinstall.sh`) prints nothing unless someone has to act.
+The packages depend on Docker and git, each in the name its distribution packages it, so a machine with Docker's own packages keeps them: `docker.io | docker-ce` and `git` for DEB, `(moby-engine or docker-ce or docker)` and `git` for RPM (Fedora's, Docker CE's and openSUSE's Docker), `docker`, buildx and `git` for Arch and Alpine. DEB and RPM recommend buildx (`docker-buildx`, or Docker CE's `docker-buildx-plugin`) and Compose rather than depend on them, as Debian 12 has no `docker-buildx`; apt, dnf and zypper install recommendations by default. The AUR recipe names the Arch package's. Their script after an install or upgrade (`packaging/postinstall.sh`) prints nothing unless someone has to act.
 
 ## Release key
 
@@ -37,9 +37,7 @@ A tag with a `-` (`v0.1.0-rc.1`, `-alpha.N`, `-beta.N`) runs the same workflow a
 
 ## The install line
 
-`takt.now/install` ([`install.sh`](install.sh)) installs the `takt` package on Linux from the package repository at `https://pkgs.plenty.is` (`apt/`, `rpm/`, `arch/`), signed by the key `B0B95BF2B3E883399AD408210F7B5D50F63E25E8`, which the script pins and checks before trusting a download. On a Mac it runs `brew install crmne/tap/takt`, or installs the release's archive into `/usr/local/bin` without Homebrew. A distribution it has no package manager for gets a refusal that points at the manual steps, never a fallback. The script's prefixes and fingerprint sit together at its top; change them there when the repository moves or its key rotates. `TAKT_PKGS_URL` points it at another repository signed by the same key, for testing.
-
-The Linux packages depend on Docker (the distribution's own, or `docker-ce`), buildx and git (`packaging/nfpm.yaml`, `overrides`), so installing `takt` brings everything a worker needs. The AUR recipe names the same.
+`takt.now/install` ([`install.sh`](install.sh)) installs the `takt` package on Linux from the package repository at `https://pkgs.plenty.is` (`apt/`, `rpm/` for dnf and zypper, `arch/`), signed by the key `B0B95BF2B3E883399AD408210F7B5D50F63E25E8`, which the script pins and checks before trusting a download. On a Mac it runs `brew install crmne/tap/takt`, or installs the release's archive into `/usr/local/bin` without Homebrew. A distribution it has no package manager for gets a refusal that points at the manual steps, never a fallback. The script's prefixes and fingerprint sit together at its top; change them there when the repository moves or its key rotates. `TAKT_PKGS_URL` points it at another repository signed by the same key, for testing. A coordinator serves the same script at `/install.sh`, from its build, and its join line runs it on Linux when the coordinator runs a stable release; a pre-release or development coordinator serves its own build.
 
 To try the packages without publishing anything, run the Packaging workflow by hand with no version: it builds snapshot Linux packages and recipes and keeps them as a workflow artifact.
 

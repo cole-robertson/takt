@@ -200,7 +200,12 @@ vm job-after-reboot "$P cd ~/proj && takt run --here --name 'after reboot' -- ec
 expect job-after-reboot-output after-reboot-ok
 
 # 5. The join line, as another machine would run it: sudo once, the whole
-# machine. Here it joins this machine again under a new name.
+# machine. Here it joins this machine again under a new name. A stable
+# coordinator's line installs the takt package, which this trial's build
+# isn't: TAKT_RELEASE_URL marks the coordinator as a lab's, whose line
+# serves its own build instead.
+vm lab-release 'sudo mkdir -p /etc/systemd/system/takt.service.d && printf "[Service]\nEnvironment=TAKT_RELEASE_URL=http://127.0.0.1:9\n" | sudo tee /etc/systemd/system/takt.service.d/trial-release.conf >/dev/null && sudo systemctl daemon-reload && sudo systemctl restart takt.service && systemctl is-active takt.service'
+waitfor 60 q "$P takt status >/dev/null 2>&1" || rec lab-release FAIL 0 "the coordinator didn't come back"
 vm join-command "$P takt join-command"
 line=$(printf '%s\n' "$OUT" | grep -m1 '^ *sh -c ' | sed 's/^ *//')
 if [ -n "$line" ]; then
@@ -213,6 +218,7 @@ if [ -n "$line" ]; then
 else
   rec join-line FAIL 0 "takt join-command printed no sh line"
 fi
+vm lab-release-off 'sudo rm -rf /etc/systemd/system/takt.service.d && sudo systemctl daemon-reload && sudo systemctl restart takt.service'
 
 # 6. Uninstall: nothing is left.
 vm uninstall "$P takt uninstall --remove-account"

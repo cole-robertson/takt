@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -28,12 +29,14 @@ import (
 	"text/template"
 	"time"
 
+	"takt.now/takt"
 	"takt.now/takt/internal/worker"
 
 	"takt.now/takt/internal/install"
 	"takt.now/takt/internal/link"
 	"takt.now/takt/internal/model"
 	"takt.now/takt/internal/paths"
+	"takt.now/takt/internal/selfupdate"
 )
 
 // Machines join by running one line the coordinator prints (takt
@@ -612,6 +615,7 @@ func (c *Coordinator) ServeLink(ctx context.Context, addr string) error {
 	mux.Handle(link.ConnectPath, c.hub)
 	mux.HandleFunc("GET /install", c.serveInstaller)
 	mux.HandleFunc("GET /install.ps1", c.serveInstallerPS1)
+	mux.HandleFunc("GET /install.sh", c.serveInstallSh)
 	mux.HandleFunc("GET /version", func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintln(w, model.BuildVersion)
 	})
@@ -653,12 +657,34 @@ func (c *Coordinator) serveInstaller(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/x-shellscript")
-	_ = tmpl.Execute(w, map[string]string{
-		"URL":     "https://" + r.Host,
-		"URLs":    strings.Join(c.linkURLs(r.Host), ","),
-		"Pin":     c.linkPin,
-		"Version": model.BuildVersion,
-	})
+	_ = tmpl.Execute(w, installData(r.Host, c.linkURLs(r.Host), c.linkPin, model.BuildVersion))
+}
+
+// installData fills the join line's script. Packages says the package
+// repositories have this version (a stable release), so a Linux machine
+// installs Takt from them as takt.now/install does; a pre-release or
+// development coordinator serves its own build instead, as does one whose
+// TAKT_RELEASE_URL stands in for GitHub's releases (a lab's or a trial's,
+// whose builds no repository has).
+func installData(host string, urls []string, pin, version string) map[string]string {
+	packages := ""
+	if selfupdate.IsRelease(version) && !selfupdate.IsPrerelease(version) && os.Getenv("TAKT_RELEASE_URL") == "" {
+		packages = "1"
+	}
+	return map[string]string{
+		"URL":      "https://" + host,
+		"URLs":     strings.Join(urls, ","),
+		"Pin":      pin,
+		"Version":  version,
+		"Packages": packages,
+	}
+}
+
+// serveInstallSh serves install.sh, the one-line installer, which the join
+// line runs to install the package on Linux.
+func (c *Coordinator) serveInstallSh(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/x-shellscript")
+	_, _ = io.WriteString(w, takt.InstallScript)
 }
 
 // serveInstallerPS1 serves Join-Takt, the Windows installer.
