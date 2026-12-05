@@ -17,6 +17,13 @@ $Arch = switch ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitect
 }
 $Archive = "takt_${Version}_windows_${Arch}.zip"
 $InstallDir = if ($env:TAKT_INSTALL_DIR) { $env:TAKT_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA "takt\bin" }
+# Takt installed for the whole machine already (C:\ProgramData\takt): the
+# download, unpacked in a folder of its own, updates that install through
+# the wizard; no copy of its own goes in your folder or on your PATH.
+$ProgramDataDir = if ($env:ProgramData) { $env:ProgramData } else { "C:\ProgramData" }
+$MachineProgram = Join-Path $ProgramDataDir "takt\bin\takt.exe"
+$Machine = -not $env:TAKT_INSTALL_DIR -and (Test-Path (Join-Path $ProgramDataDir "takt\system.json")) -and (Test-Path $MachineProgram)
+if ($Machine) { $InstallDir = Join-Path ([System.IO.Path]::GetTempPath()) ("takt-update-" + [System.Guid]::NewGuid().ToString("N")) }
 if (-not $DryRun) { New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null }
 
 $TmpDir = Join-Path ([System.IO.Path]::GetTempPath()) ("takt-install-" + [System.Guid]::NewGuid().ToString("N"))
@@ -64,15 +71,19 @@ try {
   if ($DryRun) {
     # Nothing installed: the wizard, run from the download, says what it
     # would set up.
-    Write-Host "Would install takt $Version to $(Join-Path $InstallDir 'takt.exe')"
-    if (-not (($env:Path -split ";") -contains $InstallDir)) { Write-Host "Would add $InstallDir to your PATH" }
+    if ($Machine) {
+      Write-Host "Would update Takt for the whole machine ($MachineProgram) to $Version"
+    } else {
+      Write-Host "Would install takt $Version to $(Join-Path $InstallDir 'takt.exe')"
+      if (-not (($env:Path -split ";") -contains $InstallDir)) { Write-Host "Would add $InstallDir to your PATH" }
+    }
     Write-Host ""
     & (Join-Path $Unpacked "takt.exe") install-wizard --dry-run
     return
   }
   # Run again over an install, the wizard updates it: it says from which
   # version.
-  $Installed = Join-Path $InstallDir "takt.exe"
+  $Installed = if ($Machine) { $MachineProgram } else { Join-Path $InstallDir "takt.exe" }
   $script:From = if (Test-Path $Installed) { try { (& $Installed version 2>$null | Out-String).Trim() } catch { "" } } else { "" }
   # takt.exe, and takt-worker.exe, the windowless build Takt's Scheduled
   # Tasks run. Windows won't overwrite a program that runs (an upgrade
@@ -92,6 +103,9 @@ try {
   Remove-Item -Recurse -Force $TmpDir -ErrorAction SilentlyContinue
 }
 
+if ($Machine) {
+  Write-Host "Takt runs for this whole machine already (version $script:From): updating it to $Version"
+} else {
 # Read and written as the registry keeps it, so %VARS% in it stay.
 $EnvKey = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey("Environment", $true)
 $UserPath = [string]$EnvKey.GetValue("Path", "", "DoNotExpandEnvironmentNames")
@@ -104,6 +118,7 @@ if (-not (($UserPath -split ";") -contains $InstallDir)) {
 $EnvKey.Close()
 if (-not (($env:Path -split ";") -contains $InstallDir)) { $env:Path = "$InstallDir;$env:Path" }
 Write-Host "Takt $Version installed in $InstallDir"
+}
 
 # The wizard: join a fleet found on the network (it approves this machine
 # by a code), or start a new fleet here. TAKT_JOIN=<code>, TAKT_COORDINATOR=1,
@@ -114,7 +129,9 @@ Write-Host "Takt $Version installed in $InstallDir"
 # does, which runs here, and a new fleet takes a second step once its
 # coordinator runs (the wizard exits with 10 for it).
 $answered = $env:TAKT_JOIN -or $env:TAKT_FLEET -or $env:TAKT_COORDINATOR -or $env:TAKT_YES
-if ($env:TAKT_NO_WIZARD -eq "1" -or (-not $answered -and [Console]::IsInputRedirected)) {
+# Updating a whole-machine install asks nothing, so it runs even with no
+# one to answer (over ssh).
+if ($env:TAKT_NO_WIZARD -eq "1" -or (-not $answered -and -not $Machine -and [Console]::IsInputRedirected)) {
   Write-Host ""
   Write-Host "Next: run takt install-wizard to join a fleet or start one."
   return
@@ -139,4 +156,5 @@ if ($rc -eq 10) {
   $rc = $LASTEXITCODE
   & $RunTasks
 }
+if ($Machine) { Remove-Item -Recurse -Force $InstallDir -ErrorAction SilentlyContinue }
 if ($rc -ne 0) { throw "takt install: the wizard stopped (exit $rc); run takt install-wizard to try again" }

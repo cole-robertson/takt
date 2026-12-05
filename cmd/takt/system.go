@@ -251,6 +251,11 @@ func runSystem(args []string) {
 		fs := flag.NewFlagSet("system update", flag.ExitOnError)
 		quiet := fs.Bool("quiet", false, "Print nothing but errors (a package's script runs it so)")
 		_ = fs.Parse(args[1:])
+		if runtime.GOOS == "windows" {
+			// The installer updates a Windows install, through the wizard and
+			// one administrator prompt; there is no root here to check for.
+			fatal(errors.New("on Windows, the installer updates Takt for the whole machine: irm " + worker.WindowsInstallURL + " | iex"))
+		}
 		if os.Geteuid() != 0 {
 			fatal(errors.New("updating Takt for the whole machine needs an administrator: sudo takt system update"))
 		}
