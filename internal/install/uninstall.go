@@ -166,12 +166,16 @@ func StaysNote(p string) string {
 	return p + " stays: remove takt the way it was installed"
 }
 
+// resolveLinks follows a path's symbolic links: the filesystem's; tests
+// replace it, so the takt on the machine running them doesn't count.
+var resolveLinks = filepath.EvalSymlinks
+
 // RemoveCommand is the command that removes the takt at p: the package
 // manager's that owns it (owner says which, "" for none), Homebrew's, or
 // rm for the release archive's in /usr/local/bin; "" when it can't tell.
 func RemoveCommand(p string, owner func(string) string) string {
 	real := p
-	if r, err := filepath.EvalSymlinks(p); err == nil {
+	if r, err := resolveLinks(p); err == nil {
 		real = r
 	}
 	if strings.Contains(real, "/Cellar/takt/") {

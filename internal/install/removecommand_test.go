@@ -8,6 +8,10 @@ import (
 // takt uninstall leaves the program a package manager installed, and
 // says which command removes it.
 func TestRemoveCommand(t *testing.T) {
+	// Paths as they are, never this machine's links (a whole-machine
+	// install links /usr/local/bin/takt into /usr/local/lib/takt).
+	defer func(f func(string) (string, error)) { resolveLinks = f }(resolveLinks)
+	resolveLinks = func(p string) (string, error) { return p, nil }
 	for _, c := range []struct{ path, owner, want string }{
 		{"/usr/bin/takt", "dpkg", "sudo apt remove takt"},
 		{"/usr/bin/takt", "rpm", "sudo dnf remove takt"},
