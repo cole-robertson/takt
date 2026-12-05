@@ -7,7 +7,7 @@
   <p class="tk-sub">Your agents start builds and tests faster than one computer can run them. Takt queues them and runs them on every machine you own, so the one you're using never freezes.</p>
 
   {% include takt/install_box.html %}
-  <p class="tk-star">{% include github_star_button.html show_count=true %}</p>
+  <p class="tk-star">{% include github_star_button.html show_count=true %}{% include github_sponsor_button.html %}</p>
   <p class="tk-after">Free and open source · <a href="{{ '/installing/' | relative_url }}">Install guide</a> · <a href="{{ '/overview/' | relative_url }}">Docs</a></p>
   {%- if site.data.launch.post_url and site.data.launch.post_url != "" %}
   <p class="tk-post"><a href="{{ site.data.launch.post_url }}">{{ site.data.launch.post_title }}</a></p>

@@ -195,7 +195,7 @@
 .tk-after { margin: 16px auto 0; font-size: 15px; color: var(--tk-muted); }
 /* The star button sits in the hero, where people look, not only in the nav.
    Its count appears once GitHub answers. */
-.tk-star { margin: 20px auto 0; }
+.tk-star { margin: 20px auto 0; display: flex; justify-content: center; flex-wrap: wrap; gap: 12px; }
 .tk-star .VPMetricButton { min-height: 40px; padding: 0 18px; font-size: 15px; gap: 10px; }
 .tk-star .VPMetricButton .VPMetricButtonIcon { width: 18px; height: 18px; }
 .tk-post { margin: 10px auto 0; font-size: 15px; }
