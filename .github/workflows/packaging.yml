@@ -62,7 +62,7 @@ jobs:
       contents: write
     # v0.14.0 and the step that publishes the hosted repositories (apt, dnf
     # and pacman in native-packages.yaml) when PUBLISH_HOSTED is true.
-    uses: crmne/native-packages/.github/workflows/package.yml@9a355d746ee00b155d7c401c5cea4bba7dce7c9b
+    uses: crmne/native-packages/.github/workflows/package.yml@b96ca3743b294c1ab54d059f34d639844c6475b5
     with:
       version: ${{ inputs.version }}
       targets: linux-amd64,linux-arm64 # the Windows installers build on Windows (release.yml)
