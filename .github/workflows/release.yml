@@ -104,7 +104,7 @@ jobs:
       - name: Install the packaging tools
         shell: pwsh
         run: |
-          gem install native-packages --version 0.14.1 --no-document
+          gem install native-packages --version 0.14.3 --no-document
           dotnet tool install wix --version 5.0.2 --tool-path "$env:RUNNER_TEMP\wix"
           "$env:RUNNER_TEMP\wix" | Out-File -Append $env:GITHUB_PATH
       - name: Sign in to Azure for code signing
@@ -166,7 +166,7 @@ jobs:
         with:
           ruby-version: '4.0'
       - name: Install native-packages
-        run: gem install native-packages --version 0.14.1 --no-document
+        run: gem install native-packages --version 0.14.3 --no-document
       # A command-line program is notarized as a directory: native-packages
       # signs a copy and submits it through a ZIP. A bare executable can't
       # carry a stapled ticket; Gatekeeper looks it up online.
@@ -229,7 +229,7 @@ jobs:
             echo "::error::Set the secret TAKT_UPDATE_SIGNING_KEY: $key names a release key, so releases must be signed"
             exit 1
           fi
-          gem install native-packages --version 0.14.1 --no-document
+          gem install native-packages --version 0.14.3 --no-document
           native-packages sign-checksums dist/checksums.txt --public-key "$key"
           native-packages verify-checksums dist/checksums.txt --public-key "$key"
       # The archives the Linux packages and recipes start from (packaging).

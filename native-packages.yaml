@@ -7,7 +7,7 @@
 ---
 schema: 1
 tool:
-  version: 0.14.1
+  version: 0.14.3
   nfpm: 2.47.0
 nfpm: packaging/nfpm.yaml
 # Windows programs and installers are signed through Azure Artifact Signing
