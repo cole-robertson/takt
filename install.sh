@@ -54,7 +54,7 @@ ARCH_PREFIX=arch
 REPO_NAME=plenty
 KEY_FINGERPRINT=B0B95BF2B3E883399AD408210F7B5D50F63E25E8
 
-VERSION="${TAKT_VERSION:-0.1.1}"
+VERSION="${TAKT_VERSION:-0.1.2}"
 RELEASES=https://github.com/crmne/takt/releases
 MANUAL=https://takt.now/installing/#other-linux
 
