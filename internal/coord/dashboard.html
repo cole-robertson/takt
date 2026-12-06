@@ -2895,16 +2895,19 @@ function pairItem(p) {
 }
 const andList = (xs) => xs.length > 1 ? xs.slice(0, -1).join(', ') + ' and ' + xs[xs.length - 1] : (xs[0] || '');
 // needsYou lists what only a person can fix, machine by machine: one that
-// won't wake, one waiting for someone to log in, one whose setup needs a
+// won't wake while a job waits for it (one turned off with nothing waiting
+// for it is left alone), one waiting for someone to log in, one whose setup needs a
 // command (Docker that isn't usable, say), a VM that runs out of disk. Each
 // leads to the machine, where its fix is. Each item says its sentence for
 // one machine (say) and, under kind, for several at once (many).
-function needsYou(machines) {
+function needsYou(machines, queued = []) {
   const out = [];
+  const awaited = new Set(queued.flatMap(j => j.waits_on || []));
   machines.forEach(m => {
     const { st, asleep, off, waitLogin } = machineState(m);
     const n = machineLabel(m);
     if ((asleep || off) && !m.lid_closed && (m.wake_failures || 0) >= 3) {
+      if (!awaited.has(m.name)) return;
       out.push({ name: m.name, n, kind: 'wake', act: 'Show', laptop: !!m.laptop,
         say: `${n} ${off ? 'is off' : 'is asleep'} and won't wake: ${m.laptop ? 'open its lid or press its power button' : 'press its power button'}`,
         many: (its) => `${andList(its.map(i => i.n))} won't wake: ${its.some(i => i.laptop) ? 'open the lid or press the power button on each' : 'press the power button on each'}` });
@@ -2947,7 +2950,7 @@ function groupNeeds(items, total) {
 }
 function renderNeedsYou(st, machines) {
   const pairs = st.pairs || [];
-  const found = needsYou(machines);
+  const found = needsYou(machines, st.queued || []);
   const items = groupNeeds(found, pairs.length + found.length);
   const el = document.getElementById('needs-you');
   el.hidden = !pairs.length && !items.length;

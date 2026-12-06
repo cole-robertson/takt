@@ -272,6 +272,15 @@ func TestDashboardMobileNoHorizontalOverflow(t *testing.T) {
 			Needs: model.Needs{Cores: 4, MemMB: 4096, Features: []string{"on:tower"}}, CreatedAt: now.Add(-time.Duration(4+i) * time.Minute),
 		})
 	}
+	// A job only zenbook-windows can run, which Takt gave up waking: the
+	// needs-you list asks for it. With nothing waiting for it, it stays off
+	// that list, as a machine turned off on purpose.
+	_ = c.store.SaveJob(model.Job{
+		ID: "20261129-033000-q-zenwin", Project: "desktop", Kind: "desktop: Windows tests", RequestedBy: "Codex",
+		Command: "script/test.ps1", WorkDir: "/home/dev/Code/desktop", Here: true,
+		Priority: model.PriorityCheck, State: model.StateQueued,
+		Needs: model.Needs{Cores: 4, MemMB: 4096, Features: []string{"on:zenbook-windows"}}, CreatedAt: now.Add(-2 * time.Minute),
+	})
 	// Takt's canary, pinned to gpu-box by the operator.
 	_ = c.store.SaveJob(model.Job{
 		ID: "20261129-033000-q-canary", Project: "takt", Kind: "takt: deploy canary", RequestedBy: "takt deploy",
@@ -996,9 +1005,9 @@ func measure(t *testing.T, chromeBin, base, view string, width int, theme string
 	check(q.Q1Pills == "vaapi", "queued job's pills %q", q.Q1Pills)
 	check(strings.Contains(q.Named, "llmlib: full suite (all providers)"), "a job named with parentheses shows %q, want its name", q.Named)
 	if view == "compact" {
-		check(q.Lines == 8 && q.Items == 8 && len(q.TallLines) == 0, "compact queue: %d lines of %d jobs, taller than one line: %q", q.Lines, q.Items, q.TallLines)
+		check(q.Lines == 9 && q.Items == 9 && len(q.TallLines) == 0, "compact queue: %d lines of %d jobs, taller than one line: %q", q.Lines, q.Items, q.TallLines)
 	} else {
-		check(q.Lines == 0 && q.Items == 8, "full queue: %d rows, %d compact lines", q.Items, q.Lines)
+		check(q.Lines == 0 && q.Items == 9, "full queue: %d rows, %d compact lines", q.Items, q.Lines)
 	}
 	check(m.Log.JobPills == "cuda", "the failed job's pills in the log %q", m.Log.JobPills)
 	check(strings.Contains(m.Log.Event, "Windows image download failed") && strings.Contains(m.Log.Event, "gpu-box"), "machine event %q", m.Log.Event)

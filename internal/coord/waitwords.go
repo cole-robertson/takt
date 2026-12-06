@@ -19,6 +19,8 @@ import (
 // on gpubox", "Waits for mac-builder to wake"; see waitsentence.go).
 type waitWords struct {
 	why, room, short string
+	// wontWake names the machines it waits for that Takt gave up waking.
+	wontWake []string
 	// n is what the job reserves once placed: its learned size, clamped.
 	n model.Needs
 }
@@ -134,19 +136,24 @@ func refusalWords(j model.Job, n model.Needs, machines []model.MachineStatus, us
 				if m.HasFeature(f) {
 					label := machineLabelFor(m.Machine)
 					r := sched.Refuse(m.Machine, used[m.Name], j, n, now)
-					return waitWords{
+					w := waitWords{
 						why:   withNeeds("waits for "+label+": "+r.String(), "; "),
 						short: oneMachineSentence(label, r, n),
 					}
+					if m.WontWake() && !m.Online {
+						w.wontWake = []string{m.Name}
+					}
+					return w
 				}
 			}
 		}
 		// Only a machine Takt gave up waking could run it: say that, not
 		// "waking" it or "no online machine".
-		var wontWake []string
+		var wontWake, names []string
 		for _, m := range machines {
 			if m.WontWake() && !m.Online && sched.FeaturesFit(m.Machine, j, n) {
 				wontWake = append(wontWake, machineLabelFor(m.Machine))
+				names = append(names, m.Name)
 			}
 		}
 		if len(wontWake) > 0 {
@@ -155,8 +162,9 @@ func refusalWords(j model.Job, n model.Needs, machines []model.MachineStatus, us
 				why = "can't be woken by Wake-on-LAN (none came back after " + fmt.Sprint(model.MaxWakeTries) + " tries); they take jobs once one connects again"
 			}
 			return waitWords{
-				why:   withNeeds("waits for "+joinOr(wontWake)+": "+why, "; "),
-				short: "Waits for " + joinOr(wontWake) + ", which won't wake",
+				why:      withNeeds("waits for "+joinOr(wontWake)+": "+why, "; "),
+				short:    "Waits for " + joinOr(wontWake) + ", which won't wake",
+				wontWake: names,
 			}
 		}
 		short := "Waits for a machine to come online"

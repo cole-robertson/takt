@@ -22,3 +22,13 @@ func TestDashboardShowsALidClosedMachineAsleep(t *testing.T) {
 		}
 	}
 }
+
+// A machine Takt gave up waking is on the needs-you list only while a job
+// waits for it: one turned off on purpose, with nothing waiting, is not.
+func TestDashboardAsksToTurnOnOnlyAnAwaitedMachine(t *testing.T) {
+	for _, want := range []string{"queued.flatMap(j => j.waits_on || [])", "if (!awaited.has(m.name)) return;", "needsYou(machines, st.queued || [])"} {
+		if !bytes.Contains(dashboardHTML, []byte(want)) {
+			t.Fatalf("dashboard lacks %q", want)
+		}
+	}
+}

@@ -815,6 +815,7 @@ type Job struct {
 	WaitReason    string            `json:"wait_reason,omitempty"`  // Populated live in Status() for queued jobs
 	WaitRoom      string            `json:"wait_room,omitempty"`    // with WaitReason: what the machines it could use lack, when only room holds it (no job-specific needs)
 	WaitShort     string            `json:"wait_short,omitempty"`   // with WaitReason: it in a few words for the dashboard ("workstation full · server full", "needs cuda")
+	WaitsOn       []string          `json:"waits_on,omitempty"`     // with WaitReason: the machines it waits for that Takt gave up waking, so the dashboard asks a person to turn them on
 	Here          bool              `json:"here,omitempty"`         // --here: runs on the submitting machine, in its working directory as it is
 	NoImage       bool              `json:"no_image,omitempty"`     // its project has no image, so Takt made it --here (the dashboard says so)
 	PinMachine    string            `json:"pin_machine,omitempty"`  // operator-only: Takt's own tools (the canary) run a job on one machine
