@@ -61,10 +61,10 @@ jekyll_vitepress:
   seo:
     page_type: TechArticle
     image:
-      path: /assets/images/mark-512.png
-      alt: Takt
-      width: 512
-      height: 512
+      path: /assets/images/og.png
+      alt: "Takt: build your software factory on every computer you own, beside the Takt dashboard"
+      width: 1200
+      height: 630
     publisher:
       type: Organization
       name: Takt
