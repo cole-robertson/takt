@@ -57,4 +57,4 @@ A coordinator installed for the whole machine on Windows adds two Windows Firewa
 
 ## The dashboard and the website
 
-The dashboard page loads its fonts from Google Fonts in the browser that opens it. This site, takt.now, serves its own fonts and has no analytics.
+The dashboard page loads its fonts from Google Fonts in the browser that opens it. This site, takt.now, serves its own fonts and counts page views with [Plausible](https://plausible.io/data-policy), hosted at stats.paolino.me, which sets no cookies and stores no personal data.

@@ -157,10 +157,13 @@ jekyll_vitepress:
   versions:
     next: true
     # Files every release is built with, whatever its own copy holds, so
-    # the released docs at / get the current link preview.
+    # the released docs at / get the current link preview, analytics and
+    # the privacy page that describes them.
     overlay:
       - _plugins/social_image.rb
       - assets/images/og.png
+      - _includes/jekyll_vitepress/head_end.html
+      - _reference/network-and-privacy.md
 
 plugins:
   - jekyll-vitepress-theme
