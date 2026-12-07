@@ -60,11 +60,7 @@ defaults:
 jekyll_vitepress:
   seo:
     page_type: TechArticle
-    image:
-      path: /assets/images/og.png
-      alt: "Takt: build your software factory on every computer you own, beside the Takt dashboard"
-      width: 1200
-      height: 630
+    # The link preview image is set in _plugins/social_image.rb.
     publisher:
       type: Organization
       name: Takt
@@ -160,6 +156,11 @@ jekyll_vitepress:
     scroll_offset: 134
   versions:
     next: true
+    # Files every release is built with, whatever its own copy holds, so
+    # the released docs at / get the current link preview.
+    overlay:
+      - _plugins/social_image.rb
+      - assets/images/og.png
 
 plugins:
   - jekyll-vitepress-theme
