@@ -254,10 +254,10 @@ func machineRoute(m model.Machine, j model.Job) (available *CapabilityMachine, r
 			r.AskUser = true
 		}
 	case model.StateWaitingLogin:
-		state = "waiting for login: someone logs in on it"
+		state = "off or waiting for login: someone turns it on or logs in on it"
 		r.AskUser = true
 	case model.StateWaitingUnlock:
-		state = "waiting for disk unlock: someone unlocks its disk (FileVault) at its screen"
+		state = "off or waiting for disk unlock: someone turns it on or unlocks its disk (FileVault) at its screen"
 		r.AskUser = true
 	case model.StateNeedsSetup:
 		if fix := setupFix(m, ""); fix != "" && !strings.Contains(r.Command, fix) {

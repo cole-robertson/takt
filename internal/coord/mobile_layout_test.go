@@ -452,7 +452,7 @@ document.getElementById('f').addEventListener('load', () => {
         && /needs setup|Docker/.test(scope('laptop').textContent)
         && !!scope('nuc').querySelector('.dot.asleep')
         && !!scope('mac-builder').querySelector('.dot.offline') && /offline since/.test(scope('mac-builder').textContent)
-        && !!scope('macbook-air').querySelector('.dot.warn') && /waiting for login since/.test(scope('macbook-air').textContent),
+        && !!scope('macbook-air').querySelector('.dot.warn') && /off or waiting for login since/.test(scope('macbook-air').textContent),
       longHeads: ['zenbook-windows', 'workstation-old', 'render-node-basement-gpu'].map(n => text(head(n))),
       gpuRows: scope('gpu-box') ? scope('gpu-box').querySelectorAll('.jrow:not(.session)').length : 0,
       session: (() => {
@@ -924,7 +924,7 @@ func measure(t *testing.T, chromeBin, base, view string, width int, theme string
 		"Docker isn't usable on laptop and render-node-basement-gpu Show fix",
 		"Linux VM on mac-studio is nearly out of disk Show",
 		"zenbook-windows is asleep and won't wake: open its lid or press its power button Show",
-		"macbook-air waits for someone to log in Show",
+		"macbook-air is off or waits for someone to log in Show",
 	}
 	check(strings.Join(ny.Items, "\n") == strings.Join(wantNY, "\n"), "needs-you items:\n%s\nwant:\n%s", strings.Join(ny.Items, "\n"), strings.Join(wantNY, "\n"))
 	check(ny.Approve == "K7P-4QX,9TQ-2MD", "Approve buttons for %q", ny.Approve)

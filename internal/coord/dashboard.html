@@ -2510,7 +2510,7 @@ function machineState(m) {
   const waitLogin = shutDown && !!m.filevault;
   const asleep = m.asleep_since && !m.asleep_since.startsWith('0001');
   const off = shutDown && !waitLogin && !asleep;
-  const offLabel = !m.online && !asleep ? (waitLogin ? `waiting for ${m.system_service ? 'disk unlock' : 'login'} since ${fmtHHMM(m.shut_down_at)}` : off ? `off since ${fmtHHMM(m.shut_down_at)}` : (offAt ? `offline since ${offAt}` : 'offline')) : '';
+  const offLabel = !m.online && !asleep ? (waitLogin ? `off or waiting for ${m.system_service ? 'disk unlock' : 'login'} since ${fmtHHMM(m.shut_down_at)}` : off ? `off since ${fmtHHMM(m.shut_down_at)}` : (offAt ? `offline since ${offAt}` : 'offline')) : '';
   const paused = !!(m.paused_since && !m.paused_since.startsWith('0001'));
   const st = m.state || (m.online ? (paused ? 'jobs off' : 'ready') : 'offline');
   const dotClass = st === 'ready' ? '' : (st === 'getting ready' || st === 'needs setup') ? 'warn' : st === 'asleep' ? 'asleep' : st === 'jobs off' ? 'paused' : waitLogin ? 'warn' : 'offline';
@@ -2914,8 +2914,8 @@ function needsYou(machines, queued = []) {
     } else if (waitLogin) {
       const what = m.system_service ? 'unlock its disk' : 'log in';
       out.push({ name: m.name, n, kind: `login ${what}`, act: 'Show',
-        say: `${n} waits for someone to ${what}`,
-        many: (its) => `${andList(its.map(i => i.n))} wait for someone to ${m.system_service ? 'unlock their disks' : 'log in'}` });
+        say: `${n} is off or waits for someone to ${what}`,
+        many: (its) => `${andList(its.map(i => i.n))} are off or wait for someone to ${m.system_service ? 'unlock their disks' : 'log in'}` });
     } else if (st === 'needs setup') {
       const r = (m.readiness || []).find(r => r.blocking && r.fix) || {};
       if (r.what === 'Docker') {

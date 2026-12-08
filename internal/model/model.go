@@ -501,8 +501,8 @@ const (
 	StateNeedsSetup     = "needs setup"
 	StateAsleep         = "asleep"
 	StateMachineStopped = "jobs off"
-	StateWaitingLogin   = "waiting for login"
-	StateWaitingUnlock  = "waiting for disk unlock"
+	StateWaitingLogin   = "off or waiting for login"
+	StateWaitingUnlock  = "off or waiting for disk unlock"
 	StateOff            = "off"
 	StateOffline        = "offline"
 )
@@ -572,7 +572,9 @@ func (m Machine) Paused() bool {
 }
 
 // WaitingForLogin says whether m is a FileVault Mac that shut down and
-// hasn't come back: it runs nothing until someone logs in.
+// hasn't come back: turned off, or restarted and stopped at FileVault's
+// login, which has no network, so Takt can't tell the two apart. It runs
+// nothing until someone turns it on or logs in.
 func (m Machine) WaitingForLogin() bool {
 	return !m.Online && m.FileVault && !m.ShutDownAt.IsZero()
 }
