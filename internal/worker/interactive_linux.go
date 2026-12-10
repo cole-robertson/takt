@@ -22,18 +22,60 @@ import (
 // interactiveHost is what applying Interactive mode touches on this machine; tests
 // swap it for a fake systemctl and temporary paths.
 type interactiveHost struct {
-	real        bool // the machine itself: never touched from a test
-	systemd     func() bool
-	systemctl   func(args ...string) ([]byte, error)
-	unitPath    string // takt-containers.slice's unit file
-	jobsCgroup  func() string
-	setPriority func(pid, nice int) error
-	cgroupInfo  func() (driver string, rootless bool)
+	real           bool // the machine itself: never touched from a test
+	systemd        func() bool
+	systemdVersion func() int
+	systemctl      func(args ...string) ([]byte, error)
+	unitPath       string // takt-containers.slice's unit file
+	jobsCgroup     func() string
+	setPriority    func(pid, nice int) error
+	cgroupInfo     func() (driver string, rootless bool)
+}
+
+var (
+	systemdVerOnce  sync.Once
+	systemdVerMajor int
+)
+
+// parseSystemdMajor extracts the major release number from `systemctl --version`
+// output (e.g. "systemd 255 (255.4-1ubuntu8.4)" -> 255), or 0 when unparseable.
+func parseSystemdMajor(out string) int {
+	first, _, _ := strings.Cut(strings.TrimSpace(out), "\n")
+	fields := strings.Fields(first)
+	if len(fields) < 2 || fields[0] != "systemd" {
+		return 0
+	}
+	v, err := strconv.Atoi(fields[1])
+	if err != nil || v <= 0 {
+		return 0
+	}
+	return v
+}
+
+func detectSystemdMajor() int {
+	systemdVerOnce.Do(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		out, err := exec.CommandContext(ctx, "systemctl", "--version").CombinedOutput()
+		if err != nil {
+			return
+		}
+		systemdVerMajor = parseSystemdMajor(string(out))
+	})
+	return systemdVerMajor
+}
+
+func hostSystemdMajor() int {
+	if !interactiveHostSafe() || interactiveEnv.systemdVersion == nil {
+		return 0
+	}
+	return interactiveEnv.systemdVersion()
 }
 
 var interactiveEnv = interactiveHost{
-	real:    true,
-	systemd: hasSystemdUser,
+	real:           true,
+	systemd:        hasSystemdUser,
+	systemdVersion: detectSystemdMajor,
 	systemctl: func(args ...string) ([]byte, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
@@ -63,7 +105,7 @@ func containersSliceInstalled() bool {
 // session. --no-ask-password: without the polkit rule it fails at once
 // instead of waiting for a password nobody types.
 func containersSliceArgs(weight string) []string {
-	return append([]string{"--no-ask-password", "set-property", "--runtime", ContainersSlice, "CPUWeight=" + weight, "IOWeight=" + weight}, containersSliceOOM...)
+	return append([]string{"--no-ask-password", "set-property", "--runtime", ContainersSlice, "CPUWeight=" + weight, "IOWeight=" + weight}, containersSliceOOMProps(hostSystemdMajor())...)
 }
 
 // applyInteractiveOS lowers, or raises again, the slices every job here runs
@@ -250,7 +292,7 @@ func setupInteractive(username, root string, systemctl func(args ...string) ([]b
 	if err := os.WriteFile(filepath.Join(root, containersPolkitPath), []byte(PolkitRule(username)), 0o644); err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(root, containersSliceUnitPath), []byte(ContainersSliceUnit()), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(root, containersSliceUnitPath), []byte(containersSliceUnit(hostSystemdMajor())), 0o644); err != nil {
 		return err
 	}
 	for _, args := range [][]string{{"daemon-reload"}, {"start", ContainersSlice}} {

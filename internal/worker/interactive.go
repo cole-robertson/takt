@@ -48,10 +48,27 @@ const (
 // memory pressure the container job stalling most is killed, never an agent
 // session. The unit file carries it, and the worker sets it again at start
 // on machines set up before it existed.
+// ManagedOOMMemoryPressureDurationSec was added in systemd 256; older systemd
+// (such as Ubuntu 24.04's systemd 255) rejects the entire set-property call if
+// it is included, which also drops CPUWeight, IOWeight, and the other oomd
+// properties.
+const systemdOOMDurationMin = 256
+
 var containersSliceOOM = []string{"ManagedOOMMemoryPressure=kill", "ManagedOOMMemoryPressureLimit=60%", "ManagedOOMMemoryPressureDurationSec=20s"}
+
+func containersSliceOOMProps(systemdMajor int) []string {
+	if systemdMajor > 0 && systemdMajor < systemdOOMDurationMin {
+		return containersSliceOOM[:2]
+	}
+	return containersSliceOOM
+}
 
 // ContainersSliceUnit is takt-containers.slice's unit file.
 func ContainersSliceUnit() string {
+	return containersSliceUnit(0)
+}
+
+func containersSliceUnit(systemdMajor int) string {
 	return `[Unit]
 Description=Takt's container jobs
 Before=slices.target
@@ -67,7 +84,7 @@ IOAccounting=true
 MemoryAccounting=true
 CPUWeight=` + containersSliceWeight + `
 IOWeight=` + containersSliceWeight + `
-` + strings.Join(containersSliceOOM, "\n") + `
+` + strings.Join(containersSliceOOMProps(systemdMajor), "\n") + `
 `
 }
 
