@@ -202,22 +202,31 @@ func (c *Coordinator) trackRun(j model.Job) func() {
 // among overflow machines Takt bin-packs onto the fullest fitting one so idle
 // overflow machines can scale down.
 func (c *Coordinator) SetOverflow(name string, on bool, from string) error {
+	c.mu.Lock()
 	m, err := c.resolveMachine(name)
 	if err != nil {
+		c.mu.Unlock()
 		return err
 	}
 	if m.Overflow == on {
+		c.mu.Unlock()
 		return nil
 	}
 	m.Overflow = on
 	if err := c.store.UpsertMachine(m); err != nil {
+		c.mu.Unlock()
 		return err
 	}
+	c.mu.Unlock()
 	state := "off"
 	if on {
 		state = "on"
 	}
-	fmt.Fprintf(os.Stderr, "takt: overflow %s for %s (%s)\n", state, m.Name, from)
+	if from != "" {
+		fmt.Fprintf(os.Stderr, "takt: overflow %s for %s (%s)\n", state, m.Name, from)
+	} else {
+		fmt.Fprintf(os.Stderr, "takt: overflow %s for %s\n", state, m.Name)
+	}
 	c.triggerTick()
 	return nil
 }
