@@ -72,8 +72,10 @@ type joinToken struct {
 	// NotUsed: the machine joins with Run jobs here off (takt join-command
 	// --not-used), set in the same write that first records it, so no
 	// fleet job lands there first. NotUsedDone once that write happened.
-	NotUsed     bool `json:"not_used,omitempty"`
-	NotUsedDone bool `json:"not_used_done,omitempty"`
+	NotUsed      bool `json:"not_used,omitempty"`
+	NotUsedDone  bool `json:"not_used_done,omitempty"`
+	Overflow     bool `json:"overflow,omitempty"`
+	OverflowDone bool `json:"overflow_done,omitempty"`
 }
 
 type tokenStore struct {
@@ -141,6 +143,21 @@ func (t *tokenStore) takeNotUsed(name string) bool {
 	for i := range toks {
 		if toks[i].Machine == name && !toks[i].Revoked && toks[i].NotUsed && !toks[i].NotUsedDone {
 			toks[i].NotUsedDone = true
+			return t.save(toks) == nil
+		}
+	}
+	return false
+}
+
+// takeOverflow says whether name joined with a token that asked for the
+// overflow tier and that hasn't been applied yet, and marks it applied.
+func (t *tokenStore) takeOverflow(name string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	toks := t.load()
+	for i := range toks {
+		if toks[i].Machine == name && !toks[i].Revoked && toks[i].Overflow && !toks[i].OverflowDone {
+			toks[i].OverflowDone = true
 			return t.save(toks) == nil
 		}
 	}
@@ -416,6 +433,9 @@ type JoinOptions struct {
 	// NotUsed joins the machine with Run jobs here off: Takt sends it no
 	// fleet job until someone turns it on.
 	NotUsed bool `json:"not_used,omitempty"`
+	// Overflow marks the machine as an overflow machine: normal machines take
+	// jobs first, and overflow machines bin-pack so idle ones can scale down.
+	Overflow bool `json:"overflow,omitempty"`
 	// Host is the coordinator address the line fetches the installer from,
 	// first among those the worker tries (a tunnel's or a tailnet's), with
 	// or without a port.
@@ -508,7 +528,7 @@ func (c *Coordinator) joinLine(opts JoinOptions) (lines JoinLines, token string,
 	}
 	tok := "probe"
 	if !opts.Probe {
-		if tok, err = c.tokens.mintToken(joinToken{NotUsed: opts.NotUsed}); err != nil {
+		if tok, err = c.tokens.mintToken(joinToken{NotUsed: opts.NotUsed, Overflow: opts.Overflow}); err != nil {
 			return lines, "", err
 		}
 	}
@@ -835,6 +855,10 @@ func (c *Coordinator) linkConnected(name string, hello link.Hello) {
 	if c.tokens.takeNotUsed(name) && !m.Paused() {
 		m.PausedSince = time.Now()
 		fmt.Fprintf(os.Stderr, "takt: %s joined with Run jobs here off, as its join line asked\n", name)
+	}
+	if c.tokens.takeOverflow(name) && !m.Overflow {
+		m.Overflow = true
+		fmt.Fprintf(os.Stderr, "takt: %s joined as an overflow machine, as its join line asked\n", name)
 	}
 	m.VMsByDefault = hello.VMsByDefault && hello.OS == "windows"
 	m.Version = hello.Version

@@ -197,11 +197,36 @@ func (c *Coordinator) trackRun(j model.Job) func() {
 	}
 }
 
+// SetOverflow marks a machine as an overflow machine (on) or a normal one (off).
+// Normal machines always take jobs first when they fit without overcommitting;
+// among overflow machines Takt bin-packs onto the fullest fitting one so idle
+// overflow machines can scale down.
+func (c *Coordinator) SetOverflow(name string, on bool, from string) error {
+	m, err := c.resolveMachine(name)
+	if err != nil {
+		return err
+	}
+	if m.Overflow == on {
+		return nil
+	}
+	m.Overflow = on
+	if err := c.store.UpsertMachine(m); err != nil {
+		return err
+	}
+	state := "off"
+	if on {
+		state = "on"
+	}
+	fmt.Fprintf(os.Stderr, "takt: overflow %s for %s (%s)\n", state, m.Name, from)
+	c.triggerTick()
+	return nil
+}
+
 // keepCoordinatorFields copies onto a freshly probed machine record what
 // the coordinator decides and a probe can't know: whether Takt put it to
-// sleep, its auto-sleep, Interactive and capability settings and whether someone stopped using it.
+// sleep, its auto-sleep, overflow, Interactive and capability settings and whether someone stopped using it.
 func keepCoordinatorFields(updated *model.Machine, cur model.Machine) {
-	updated.AsleepSince, updated.AutoSleep, updated.PausedSince = cur.AsleepSince, cur.AutoSleep, cur.PausedSince
+	updated.AsleepSince, updated.AutoSleep, updated.Overflow, updated.PausedSince = cur.AsleepSince, cur.AutoSleep, cur.Overflow, cur.PausedSince
 	updated.Interactive, updated.InteractiveApplied = cur.Interactive, cur.InteractiveApplied
 	updated.WindowsVMs, updated.MacOSVMs, updated.LinuxVM = cur.WindowsVMs, cur.MacOSVMs, cur.LinuxVM
 	// A Windows job's own worker says nothing of its job in its probe: lose

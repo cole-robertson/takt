@@ -1959,7 +1959,7 @@ func (c *Coordinator) addRoutes(mux *http.ServeMux, remote bool) {
 		lines, err := c.JoinCommand(opts)
 		// not_used and host echo what the line does, so a client can tell
 		// a coordinator from before them, which ignores both.
-		writeJSON(w, map[string]any{"line": lines.Sh, "windows_line": lines.PowerShell, "hosts": joinHosts(opts), "not_used": opts.NotUsed, "host": opts.Host}, err)
+		writeJSON(w, map[string]any{"line": lines.Sh, "windows_line": lines.PowerShell, "hosts": joinHosts(opts), "not_used": opts.NotUsed, "overflow": opts.Overflow, "host": opts.Host}, err)
 	})))
 	// Machines asking to join through the installer: list them, and approve
 	// or deny one by its code (takt approve, takt deny).
@@ -2019,6 +2019,7 @@ func (c *Coordinator) addRoutes(mux *http.ServeMux, remote bool) {
 		}
 		var in struct {
 			AutoSleep   *bool `json:"auto_sleep"`
+			Overflow    *bool `json:"overflow"`
 			Interactive *bool `json:"interactive"`
 			WindowsVMs  *bool `json:"windows_vms"`
 			MacOSVMs    *bool `json:"macos_vms"`
@@ -2037,6 +2038,9 @@ func (c *Coordinator) addRoutes(mux *http.ServeMux, remote bool) {
 		var err error
 		if in.AutoSleep != nil {
 			err = c.SetAutoSleep(r.PathValue("name"), *in.AutoSleep, from)
+		}
+		if in.Overflow != nil && err == nil {
+			err = c.SetOverflow(r.PathValue("name"), *in.Overflow, from)
 		}
 		if in.Interactive != nil && err == nil {
 			err = c.SetInteractive(r.PathValue("name"), *in.Interactive, from)
