@@ -74,6 +74,11 @@ type joinToken struct {
 	// fleet job lands there first. NotUsedDone once that write happened.
 	NotUsed     bool `json:"not_used,omitempty"`
 	NotUsedDone bool `json:"not_used_done,omitempty"`
+	// Ephemeral: the machine is removed automatically after staying offline
+	// past the reconnect window (takt join --ephemeral). EphemeralDone once
+	// recorded on the machine.
+	Ephemeral     bool `json:"ephemeral,omitempty"`
+	EphemeralDone bool `json:"ephemeral_done,omitempty"`
 }
 
 type tokenStore struct {
@@ -141,6 +146,21 @@ func (t *tokenStore) takeNotUsed(name string) bool {
 	for i := range toks {
 		if toks[i].Machine == name && !toks[i].Revoked && toks[i].NotUsed && !toks[i].NotUsedDone {
 			toks[i].NotUsedDone = true
+			return t.save(toks) == nil
+		}
+	}
+	return false
+}
+
+// takeEphemeral says whether name joined with a token marked ephemeral that
+// hasn't been applied yet, and marks it applied.
+func (t *tokenStore) takeEphemeral(name string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	toks := t.load()
+	for i := range toks {
+		if toks[i].Machine == name && !toks[i].Revoked && toks[i].Ephemeral && !toks[i].EphemeralDone {
+			toks[i].EphemeralDone = true
 			return t.save(toks) == nil
 		}
 	}
@@ -416,6 +436,9 @@ type JoinOptions struct {
 	// NotUsed joins the machine with Run jobs here off: Takt sends it no
 	// fleet job until someone turns it on.
 	NotUsed bool `json:"not_used,omitempty"`
+	// Ephemeral marks the machine for automatic removal after it stays
+	// offline past the reconnect window.
+	Ephemeral bool `json:"ephemeral,omitempty"`
 	// Host is the coordinator address the line fetches the installer from,
 	// first among those the worker tries (a tunnel's or a tailnet's), with
 	// or without a port.
@@ -508,7 +531,7 @@ func (c *Coordinator) joinLine(opts JoinOptions) (lines JoinLines, token string,
 	}
 	tok := "probe"
 	if !opts.Probe {
-		if tok, err = c.tokens.mintToken(joinToken{NotUsed: opts.NotUsed}); err != nil {
+		if tok, err = c.tokens.mintToken(joinToken{NotUsed: opts.NotUsed, Ephemeral: opts.Ephemeral}); err != nil {
 			return lines, "", err
 		}
 	}
@@ -835,6 +858,10 @@ func (c *Coordinator) linkConnected(name string, hello link.Hello) {
 	if c.tokens.takeNotUsed(name) && !m.Paused() {
 		m.PausedSince = time.Now()
 		fmt.Fprintf(os.Stderr, "takt: %s joined with Run jobs here off, as its join line asked\n", name)
+	}
+	if c.tokens.takeEphemeral(name) && !m.Ephemeral {
+		m.Ephemeral = true
+		fmt.Fprintf(os.Stderr, "takt: %s joined as ephemeral (auto-removed when offline past the reconnect window)\n", name)
 	}
 	m.VMsByDefault = hello.VMsByDefault && hello.OS == "windows"
 	m.Version = hello.Version

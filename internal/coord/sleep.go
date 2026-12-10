@@ -356,7 +356,7 @@ func (c *Coordinator) powerTickLocked(machines []model.Machine, running, unplace
 	// firmware allows, and after model.MaxWakeTries misses Takt stops trying.
 	for _, m := range machines {
 		dozed := !m.Online && m.AutoSleep && !m.WaitingForLogin()
-		if !(m.Asleep() || dozed) || m.Power == nil || !m.Power.Wakeable || m.Paused() || m.WontWake() || m.LidClosed {
+		if !(m.Asleep() || dozed) || m.Power == nil || !m.Power.Wakeable || m.Paused() || m.Draining() || m.WontWake() || m.LidClosed {
 			continue
 		}
 		if t, ok := c.wokeAt[m.Name]; ok && now.Sub(t) < rewakeAfter {
@@ -402,7 +402,7 @@ func (c *Coordinator) powerTickLocked(machines []model.Machine, running, unplace
 	}
 	// Sleep: auto-sleep machines idle long enough with nothing queued they could run.
 	for _, m := range machines {
-		if !m.AutoSleep || m.Paused() || m.Asleep() || !m.Online || busy[m.Name] || !m.Power.Ready() || m.Coordinator {
+		if !m.AutoSleep || m.Paused() || m.Draining() || m.Asleep() || !m.Online || busy[m.Name] || !m.Power.Ready() || m.Coordinator {
 			continue
 		}
 		if m.Power.SleepsItself {

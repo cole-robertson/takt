@@ -936,10 +936,15 @@ func (c *Coordinator) scheduleTick() {
 		}
 	}
 	c.powerTickLocked(machines, running, unplaced, history, now)
+	toRemove := c.retireMachinesLocked(machines, running, now)
 	c.mu.Unlock()
 
 	for _, item := range toLaunch {
 		go c.runJob(item.job, item.m)
+	}
+	for _, r := range toRemove {
+		fmt.Fprintf(os.Stderr, "takt: %s %s; removing it from the fleet\n", r.name, r.why)
+		_ = c.RemoveMachine(r.name)
 	}
 }
 
@@ -1728,6 +1733,10 @@ func (c *Coordinator) Status() (model.StatusSummary, error) {
 		copy(cp, v)
 		telHist[k] = cp
 	}
+	lastBusy := make(map[string]time.Time, len(c.lastBusy))
+	for k, v := range c.lastBusy {
+		lastBusy[k] = v
+	}
 	c.mu.Unlock()
 
 	now := time.Now()
@@ -1752,6 +1761,11 @@ func (c *Coordinator) Status() (model.StatusSummary, error) {
 		}
 		u := usageByMachine[m.Name]
 		item.RunningJobs, item.ReservedCores, item.ReservedMemMB = u.Jobs, u.Cores, u.MemMB
+		if m.Online && u.Jobs == 0 {
+			if t := lastBusy[m.Name]; !t.IsZero() {
+				item.IdleSince = t
+			}
+		}
 		if t, ok := c.TunnelFor(m.Name); ok {
 			from := c.selfName()
 			if from == "" {
@@ -1957,9 +1971,9 @@ func (c *Coordinator) addRoutes(mux *http.ServeMux, remote bool) {
 			}
 		}
 		lines, err := c.JoinCommand(opts)
-		// not_used and host echo what the line does, so a client can tell
-		// a coordinator from before them, which ignores both.
-		writeJSON(w, map[string]any{"line": lines.Sh, "windows_line": lines.PowerShell, "hosts": joinHosts(opts), "not_used": opts.NotUsed, "host": opts.Host}, err)
+		// not_used, ephemeral and host echo what the line does, so a client
+		// can tell a coordinator from before them, which ignores them.
+		writeJSON(w, map[string]any{"line": lines.Sh, "windows_line": lines.PowerShell, "hosts": joinHosts(opts), "not_used": opts.NotUsed, "ephemeral": opts.Ephemeral, "host": opts.Host}, err)
 	})))
 	// Machines asking to join through the installer: list them, and approve
 	// or deny one by its code (takt approve, takt deny).
@@ -2052,6 +2066,24 @@ func (c *Coordinator) addRoutes(mux *http.ServeMux, remote bool) {
 		err := c.RemoveMachine(r.PathValue("name"))
 		writeJSON(w, map[string]string{"removed": r.PathValue("name")}, err)
 	})))
+	mux.HandleFunc("POST /machines/{name}/drain", withVersion(func(w http.ResponseWriter, r *http.Request) {
+		name := r.PathValue("name")
+		if !onlyItself(w, r, name) {
+			return
+		}
+		var req struct {
+			Cancel bool `json:"cancel"`
+			Remove bool `json:"remove"`
+		}
+		if r.ContentLength != 0 {
+			if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+				http.Error(w, err.Error(), 400)
+				return
+			}
+		}
+		res, err := c.DrainMachine(name, !req.Cancel, req.Remove)
+		writeJSON(w, res, err)
+	}))
 	mux.HandleFunc("POST /submit", withVersion(func(w http.ResponseWriter, r *http.Request) {
 		var req SubmitRequest
 		dec := json.NewDecoder(r.Body)

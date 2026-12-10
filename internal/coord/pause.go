@@ -48,9 +48,13 @@ func (c *Coordinator) StopUsing(name string, on bool) (PauseResult, error) {
 	switch {
 	case on && !m.Paused():
 		m.PausedSince = time.Now()
+		m.DrainingSince = time.Time{}
+		m.DrainRemove = false
 		fmt.Fprintf(os.Stderr, "takt: jobs off on %s\n", m.Name)
-	case !on && m.Paused():
+	case !on && (m.Paused() || m.Draining()):
 		m.PausedSince = time.Time{}
+		m.DrainingSince = time.Time{}
+		m.DrainRemove = false
 		fmt.Fprintf(os.Stderr, "takt: jobs on for %s again\n", m.Name)
 	default:
 		return PauseResult{Machine: m}, nil
@@ -192,6 +196,12 @@ func (c *Coordinator) trackRun(j model.Job) func() {
 		if c.runDone[key] == ch {
 			delete(c.runDone, key)
 		}
+		if j.Machine != "" {
+			if c.lastBusy == nil {
+				c.lastBusy = map[string]time.Time{}
+			}
+			c.lastBusy[j.Machine] = time.Now()
+		}
 		c.mu.Unlock()
 		close(ch)
 	}
@@ -202,6 +212,7 @@ func (c *Coordinator) trackRun(j model.Job) func() {
 // sleep, its auto-sleep, Interactive and capability settings and whether someone stopped using it.
 func keepCoordinatorFields(updated *model.Machine, cur model.Machine) {
 	updated.AsleepSince, updated.AutoSleep, updated.PausedSince = cur.AsleepSince, cur.AutoSleep, cur.PausedSince
+	updated.DrainingSince, updated.DrainRemove, updated.Ephemeral = cur.DrainingSince, cur.DrainRemove, cur.Ephemeral
 	updated.Interactive, updated.InteractiveApplied = cur.Interactive, cur.InteractiveApplied
 	updated.WindowsVMs, updated.MacOSVMs, updated.LinuxVM = cur.WindowsVMs, cur.MacOSVMs, cur.LinuxVM
 	// A Windows job's own worker says nothing of its job in its probe: lose
@@ -216,4 +227,107 @@ func keepCoordinatorFields(updated *model.Machine, cur model.Machine) {
 type PauseResult struct {
 	Machine  model.Machine `json:"machine"`
 	Requeued int           `json:"requeued"`
+}
+
+// DrainMachineResult is what draining or un-draining one machine answers.
+type DrainMachineResult struct {
+	Machine model.Machine `json:"machine"`
+	Running int           `json:"running"`
+	Removed bool          `json:"removed,omitempty"`
+}
+
+// EphemeralOfflineRemove is how long an ephemeral machine stays in the fleet
+// after going offline before the coordinator removes it automatically. It
+// matches LinkReattachWait so brief network blips still reconnect cleanly.
+var EphemeralOfflineRemove = 2 * time.Minute
+
+// DrainMachine stops new placements on one machine while letting its running
+// jobs finish (on), or lets it take jobs again (!on). With remove, the
+// machine is removed from the fleet once no jobs remain on it (immediately if
+// it is already idle).
+func (c *Coordinator) DrainMachine(name string, on, remove bool) (DrainMachineResult, error) {
+	m, err := c.resolveMachine(name)
+	if err != nil {
+		return DrainMachineResult{}, err
+	}
+	if on && remove && m.Coordinator {
+		return DrainMachineResult{}, fmt.Errorf("can't remove the coordinator's own machine %q", m.Name)
+	}
+	changed := false
+	if on {
+		if !m.Draining() {
+			m.DrainingSince = time.Now()
+			changed = true
+		}
+		if remove && !m.DrainRemove {
+			m.DrainRemove = true
+			changed = true
+		}
+	} else if m.Draining() || m.DrainRemove {
+		m.DrainingSince = time.Time{}
+		m.DrainRemove = false
+		changed = true
+	}
+	if changed {
+		if err := c.store.UpsertMachine(m); err != nil {
+			return DrainMachineResult{}, err
+		}
+		if on {
+			if m.DrainRemove {
+				fmt.Fprintf(os.Stderr, "takt: draining %s (will remove when idle)\n", m.Name)
+			} else {
+				fmt.Fprintf(os.Stderr, "takt: draining %s\n", m.Name)
+			}
+		} else {
+			fmt.Fprintf(os.Stderr, "takt: drain cancelled on %s; it takes jobs again\n", m.Name)
+		}
+	}
+	running := 0
+	if jobs, err := c.store.ListJobsByStates(model.StateRunning); err == nil {
+		for _, j := range jobs {
+			if j.Machine == m.Name && j.AttachedTo == "" {
+				running++
+			}
+		}
+	}
+	if on && m.DrainRemove && running == 0 {
+		if err := c.RemoveMachine(m.Name); err != nil {
+			return DrainMachineResult{}, err
+		}
+		return DrainMachineResult{Machine: m, Running: 0, Removed: true}, nil
+	}
+	if changed {
+		c.triggerTick()
+	}
+	return DrainMachineResult{Machine: m, Running: running}, nil
+}
+
+type machineRemoval struct {
+	name string
+	why  string
+}
+
+// retireMachinesLocked returns machines ready to be removed automatically:
+// machines drained with --remove that have no running jobs left, and
+// ephemeral machines that stayed offline past EphemeralOfflineRemove.
+func (c *Coordinator) retireMachinesLocked(machines []model.Machine, running []model.Job, now time.Time) []machineRemoval {
+	busy := map[string]bool{}
+	for _, j := range running {
+		if j.Machine != "" {
+			busy[j.Machine] = true
+		}
+	}
+	var out []machineRemoval
+	for _, m := range machines {
+		if m.Coordinator || m.EphemeralJob != "" || busy[m.Name] {
+			continue
+		}
+		switch {
+		case m.Draining() && m.DrainRemove:
+			out = append(out, machineRemoval{name: m.Name, why: "finished draining"})
+		case m.Ephemeral && !m.Online && !m.OfflineSince.IsZero() && now.Sub(m.OfflineSince) >= EphemeralOfflineRemove:
+			out = append(out, machineRemoval{name: m.Name, why: "is ephemeral and stayed offline past the reconnect window"})
+		}
+	}
+	return out
 }
