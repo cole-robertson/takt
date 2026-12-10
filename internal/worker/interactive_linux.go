@@ -63,7 +63,7 @@ func containersSliceInstalled() bool {
 // session. --no-ask-password: without the polkit rule it fails at once
 // instead of waiting for a password nobody types.
 func containersSliceArgs(weight string) []string {
-	return append([]string{"--no-ask-password", "set-property", "--runtime", ContainersSlice, "CPUWeight=" + weight, "IOWeight=" + weight}, containersSliceOOM...)
+	return append([]string{"--no-ask-password", "set-property", "--runtime", ContainersSlice, "CPUWeight=" + weight, "IOWeight=" + weight}, containersSliceOOM()...)
 }
 
 // applyInteractiveOS lowers, or raises again, the slices every job here runs

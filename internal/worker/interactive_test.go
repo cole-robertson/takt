@@ -56,10 +56,10 @@ func TestScopeArgsKillTheWholeScopeAtItsCap(t *testing.T) {
 	if got := strings.Join(scopeArgs(ExecRequest{JobID: "j", Command: "make test", Cores: 4}, "takt-j-r1"), " "); strings.Contains(got, "OOMPolicy") {
 		t.Fatalf("uncapped scope %q", got)
 	}
-	if v := parseSystemdVersion("systemd 262 (262.2-1-arch)\n+PAM +AUDIT\n"); v != 262 {
+	if v := systemdrun.ParseVersion("systemd 262 (262.2-1-arch)\n+PAM +AUDIT\n"); v != 262 {
 		t.Fatalf("version %d", v)
 	}
-	if v := parseSystemdVersion("bash: systemd-run: not found"); v != 0 {
+	if v := systemdrun.ParseVersion("bash: systemd-run: not found"); v != 0 {
 		t.Fatalf("version %d", v)
 	}
 }

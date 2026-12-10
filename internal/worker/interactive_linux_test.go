@@ -19,8 +19,11 @@ import (
 func fakeInteractive(t *testing.T, sliceInstalled bool) (calls *[]string, niced map[int]int, dir string) {
 	t.Helper()
 	dir = t.TempDir()
-	oldHost, oldState, oldSet := interactiveEnv, interactiveStatePath, interactiveSliceSet
-	t.Cleanup(func() { interactiveEnv, interactiveStatePath, interactiveSliceSet = oldHost, oldState, oldSet })
+	oldHost, oldState, oldSet, oldVersion := interactiveEnv, interactiveStatePath, interactiveSliceSet, systemdVersion
+	t.Cleanup(func() {
+		interactiveEnv, interactiveStatePath, interactiveSliceSet, systemdVersion = oldHost, oldState, oldSet, oldVersion
+	})
+	systemdVersion = func() int { return 262 }
 	calls = &[]string{}
 	niced = map[int]int{}
 	interactiveEnv = interactiveHost{
@@ -276,5 +279,32 @@ func TestContainersInteractiveNote(t *testing.T) {
 	}
 	if st := (model.Machine{Online: true, Readiness: []model.ReadyItem{item}}).MachineState(); st != model.StateReady {
 		t.Fatalf("the note changed the machine's state to %q", st)
+	}
+}
+
+// systemd before 257 (Ubuntu 24.04 has 255) doesn't know
+// ManagedOOMMemoryPressureDurationSec= and refuses a set-property call that
+// carries it, weights and all: Takt leaves it out there, in the call and in
+// the unit file, and keeps the rest.
+func TestContainersSliceWithoutOOMDurationBefore257(t *testing.T) {
+	calls, _, _ := fakeInteractive(t, true)
+	systemdVersion = func() int { return 256 }
+
+	applyInteractiveOS(true)
+	want := []string{
+		"--user set-property --runtime takt-jobs.slice CPUWeight=1 IOWeight=1",
+		"--no-ask-password set-property --runtime takt-containers.slice CPUWeight=1 IOWeight=1 ManagedOOMMemoryPressure=kill ManagedOOMMemoryPressureLimit=60%",
+	}
+	if !reflect.DeepEqual(*calls, want) {
+		t.Fatalf("systemctl %q, want %q", *calls, want)
+	}
+	unit := ContainersSliceUnit()
+	if strings.Contains(unit, "DurationSec") || !strings.Contains(unit, "ManagedOOMMemoryPressure=kill\nManagedOOMMemoryPressureLimit=60%\n") {
+		t.Fatalf("unit for systemd 256:\n%s", unit)
+	}
+
+	systemdVersion = func() int { return 257 }
+	if !strings.Contains(ContainersSliceUnit(), "ManagedOOMMemoryPressureDurationSec=20s") {
+		t.Fatal("systemd 257's unit lost the duration")
 	}
 }

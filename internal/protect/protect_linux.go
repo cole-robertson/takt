@@ -101,9 +101,17 @@ func userUnitDir() (string, error) {
 	return filepath.Join(base, "systemd", "user"), nil
 }
 
+// systemdVersion is this machine's systemd version (0 when unknown); tests
+// replace it.
+var systemdVersion = systemdrun.Version
+
 // sliceUnits are the three slices: takt.slice, and under it (by systemd's
 // dash naming) takt-agents.slice and takt-jobs.slice.
 func sliceUnits(memoryLow, memoryMax string) map[string]string {
+	oomDuration := ""
+	if systemdrun.TakesOOMDuration(systemdVersion()) {
+		oomDuration = "ManagedOOMMemoryPressureDurationSec=20s\n"
+	}
 	return map[string]string{
 		"takt.slice": fmt.Sprintf(`[Unit]
 Description=Takt coding agent sessions and jobs
@@ -147,8 +155,7 @@ CPUWeight=50
 IOWeight=50
 ManagedOOMMemoryPressure=kill
 ManagedOOMMemoryPressureLimit=60%
-ManagedOOMMemoryPressureDurationSec=20s
-`,
+` + oomDuration,
 	}
 }
 

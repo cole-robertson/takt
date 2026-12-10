@@ -94,3 +94,20 @@ func TestFindAgentAncestorStopsAtTheAgent(t *testing.T) {
 		t.Fatalf("missing process: %d %q", pid, name)
 	}
 }
+
+// systemd before 257 doesn't know ManagedOOMMemoryPressureDurationSec=:
+// takt-jobs.slice leaves it out there and keeps the oomd rule.
+func TestJobsSliceOOMDurationNeedsSystemd257(t *testing.T) {
+	old := systemdVersion
+	t.Cleanup(func() { systemdVersion = old })
+	for version, want := range map[int]bool{255: false, 256: false, 257: true, 0: true} {
+		systemdVersion = func() int { return version }
+		jobs := sliceUnits("4G", "28G")["takt-jobs.slice"]
+		if got := strings.Contains(jobs, "ManagedOOMMemoryPressureDurationSec=20s"); got != want {
+			t.Errorf("systemd %d: duration %v, want %v:\n%s", version, got, want, jobs)
+		}
+		if !strings.Contains(jobs, "ManagedOOMMemoryPressure=kill\nManagedOOMMemoryPressureLimit=60%\n") {
+			t.Errorf("systemd %d lost the oomd rule:\n%s", version, jobs)
+		}
+	}
+}

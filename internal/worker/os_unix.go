@@ -551,28 +551,6 @@ func writeExisting(p, s string) error {
 // systemdScopes says whether jobs here run in systemd scopes; tests replace it.
 var systemdScopes = hasSystemdUser
 
-// systemdVersion is this machine's systemd version (0 when unknown), read
-// once from systemd-run; tests replace it.
-var systemdVersion = sync.OnceValue(func() int {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, "systemd-run", "--version").Output()
-	if err != nil {
-		return 0
-	}
-	return parseSystemdVersion(string(out))
-})
-
-// parseSystemdVersion reads "systemd 262 (262.2-1-arch)" into 262.
-func parseSystemdVersion(out string) int {
-	f := strings.Fields(out)
-	if len(f) < 2 || f[0] != "systemd" {
-		return 0
-	}
-	n, _ := strconv.Atoi(f[1])
-	return n
-}
-
 // jobCgroupDir is the cgroup an Exec job in unit runs in, given its systemd
 // scope's (scoped, "" without one); tests point it at a fake tree.
 var jobCgroupDir = func(unit, scoped string) string { return scoped }

@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"takt.now/takt/internal/model"
+	"takt.now/takt/internal/systemdrun"
 )
 
 // Interactive mode, live: someone presses Interactive on the dashboard, plays a
@@ -43,14 +44,26 @@ const (
 	containersSliceInteractiveWeight = "1"
 )
 
+// systemdVersion is this machine's systemd version (0 when unknown); tests
+// replace it.
+var systemdVersion = systemdrun.Version
+
 // containersSliceOOM is systemd-oomd's rule for takt-containers.slice, the
 // same as the jobs' slice in a person's user manager (takt protect): under
 // memory pressure the container job stalling most is killed, never an agent
 // session. The unit file carries it, and the worker sets it again at start
-// on machines set up before it existed.
-var containersSliceOOM = []string{"ManagedOOMMemoryPressure=kill", "ManagedOOMMemoryPressureLimit=60%", "ManagedOOMMemoryPressureDurationSec=20s"}
+// on machines set up before it existed. The duration only where this
+// machine's systemd knows it.
+func containersSliceOOM() []string {
+	props := []string{"ManagedOOMMemoryPressure=kill", "ManagedOOMMemoryPressureLimit=60%"}
+	if systemdrun.TakesOOMDuration(systemdVersion()) {
+		props = append(props, "ManagedOOMMemoryPressureDurationSec=20s")
+	}
+	return props
+}
 
-// ContainersSliceUnit is takt-containers.slice's unit file.
+// ContainersSliceUnit is takt-containers.slice's unit file, for this
+// machine's systemd.
 func ContainersSliceUnit() string {
 	return `[Unit]
 Description=Takt's container jobs
@@ -67,7 +80,7 @@ IOAccounting=true
 MemoryAccounting=true
 CPUWeight=` + containersSliceWeight + `
 IOWeight=` + containersSliceWeight + `
-` + strings.Join(containersSliceOOM, "\n") + `
+` + strings.Join(containersSliceOOM(), "\n") + `
 `
 }
 
