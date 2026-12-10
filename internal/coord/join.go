@@ -152,19 +152,36 @@ func (t *tokenStore) takeNotUsed(name string) bool {
 	return false
 }
 
-// takeEphemeral says whether name joined with a token marked ephemeral that
-// hasn't been applied yet, and marks it applied.
-func (t *tokenStore) takeEphemeral(name string) bool {
+// pendingEphemeral says whether name joined with a token marked ephemeral
+// that hasn't been marked applied yet, without consuming it.
+func (t *tokenStore) pendingEphemeral(name string) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	toks := t.load()
-	for i := range toks {
-		if toks[i].Machine == name && !toks[i].Revoked && toks[i].Ephemeral && !toks[i].EphemeralDone {
-			toks[i].EphemeralDone = true
-			return t.save(toks) == nil
+	for _, tok := range t.load() {
+		if tok.Machine == name && !tok.Revoked && tok.Ephemeral && !tok.EphemeralDone {
+			return true
 		}
 	}
 	return false
+}
+
+// markEphemeralDone records that name's ephemeral join flag has been persisted
+// on its machine row.
+func (t *tokenStore) markEphemeralDone(name string) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	toks := t.load()
+	changed := false
+	for i := range toks {
+		if toks[i].Machine == name && !toks[i].Revoked && toks[i].Ephemeral && !toks[i].EphemeralDone {
+			toks[i].EphemeralDone = true
+			changed = true
+		}
+	}
+	if !changed {
+		return nil
+	}
+	return t.save(toks)
 }
 
 // mintCoordinator makes the token the coordinator's own machine joins with.
@@ -848,6 +865,9 @@ func (c *Coordinator) linkConnected(name string, hello link.Hello) {
 	if self {
 		c.adoptLegacyLocal(name)
 	}
+	// Serialize enrollment with probeRemote and DrainMachine under c.mu so an
+	// in-flight probe cannot overwrite newly applied coordinator fields.
+	c.mu.Lock()
 	m, ok, _ := c.store.GetMachine(name)
 	if !ok {
 		m = model.Machine{Name: name, OS: hello.OS, Arch: hello.Arch}
@@ -859,7 +879,8 @@ func (c *Coordinator) linkConnected(name string, hello link.Hello) {
 		m.PausedSince = time.Now()
 		fmt.Fprintf(os.Stderr, "takt: %s joined with Run jobs here off, as its join line asked\n", name)
 	}
-	if c.tokens.takeEphemeral(name) && !m.Ephemeral {
+	applyEphemeral := c.tokens.pendingEphemeral(name)
+	if applyEphemeral && !m.Ephemeral {
 		m.Ephemeral = true
 		fmt.Fprintf(os.Stderr, "takt: %s joined as ephemeral (auto-removed when offline past the reconnect window)\n", name)
 	}
@@ -882,17 +903,28 @@ func (c *Coordinator) linkConnected(name string, hello link.Hello) {
 		fmt.Fprintf(os.Stderr, "takt: %s connected by itself; Takt wakes it for work again\n", name)
 	}
 	m.WakeFailures = 0 // it reconnected: wake packets get their chance again
-	_ = c.store.UpsertMachine(m)
+	upsertErr := c.store.UpsertMachine(m)
+	wokenByTakt := !c.wokeAt[name].IsZero() && time.Since(c.wokeAt[name]) < 5*time.Minute
+	if upsertErr == nil {
+		c.noteConnectedLocked(name, wasAsleep || wokenByTakt, time.Now())
+	}
+	c.mu.Unlock()
+	if upsertErr != nil {
+		fmt.Fprintf(os.Stderr, "takt: saving %s on connect: %v\n", name, upsertErr)
+		c.hub.Drop(name)
+		return
+	}
+	if applyEphemeral {
+		if err := c.tokens.markEphemeralDone(name); err != nil {
+			fmt.Fprintf(os.Stderr, "takt: saving ephemeral token state for %s: %v\n", name, err)
+		}
+	}
 	fmt.Fprintf(os.Stderr, "takt: %s connected (takt %s, %s/%s)\n", name, hello.Version, hello.OS, hello.Arch)
 	go c.probeRemoteSince(m, false, linkUp) // it is online once it answers
 	// Its worker may have restarted or rebooted: send its Interactive mode again.
 	go c.applyInteractive(name)
 	go c.applyCapabilities(name, false)
 	go c.reapJustConnected(name)
-	c.mu.Lock()
-	wokenByTakt := !c.wokeAt[name].IsZero() && time.Since(c.wokeAt[name]) < 5*time.Minute
-	c.noteConnectedLocked(name, wasAsleep || wokenByTakt, time.Now())
-	c.mu.Unlock()
 	if wokenByTakt && hello.OS == "darwin" {
 		// Takt woke it for work: make the dark wake a full one, or macOS puts
 		// it back to sleep within seconds. A wake macOS made by itself is left

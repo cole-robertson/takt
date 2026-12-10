@@ -165,21 +165,97 @@ func TestEphemeralMachineAutoRemovesAfterOfflineWindow(t *testing.T) {
 		t.Fatalf("expected eph-1 Ephemeral=true on join: ok=%v m=%+v", ok, m)
 	}
 
-	// Simulate going offline within the reconnect window: must stay.
-	m.Online = false
-	m.OfflineSince = time.Now()
-	_ = c.store.UpsertMachine(m)
+	// Test offline retirement on a separate disconnected fixture so background
+	// connection-setup writes (applyInteractive) cannot overwrite its state.
+	offline := model.Machine{
+		Name: "eph-offline", OS: "linux", Arch: "amd64", Cores: 8, MemTotalMB: 16384,
+		Online: false, Ephemeral: true, OfflineSince: time.Now(),
+	}
+	if err := c.store.UpsertMachine(offline); err != nil {
+		t.Fatal(err)
+	}
+	// Within the reconnect window: must stay.
 	c.scheduleTick()
-	if _, ok, _ := c.store.GetMachine("eph-1"); !ok {
-		t.Fatal("eph-1 removed before reconnect window elapsed")
+	if _, ok, _ := c.store.GetMachine("eph-offline"); !ok {
+		t.Fatal("eph-offline removed before reconnect window elapsed")
 	}
 
 	// Past EphemeralOfflineRemove with no running jobs: removed automatically.
-	m.OfflineSince = time.Now().Add(-time.Second)
-	_ = c.store.UpsertMachine(m)
+	offline.OfflineSince = time.Now().Add(-time.Second)
+	_ = c.store.UpsertMachine(offline)
 	c.scheduleTick()
-	if _, ok, _ := c.store.GetMachine("eph-1"); ok {
-		t.Fatal("eph-1 should have been auto-removed after staying offline past reconnect window")
+	if _, ok, _ := c.store.GetMachine("eph-offline"); ok {
+		t.Fatal("eph-offline should have been auto-removed after staying offline past reconnect window")
+	}
+}
+
+// A draining machine is excluded from Available capabilities and routes with
+// the command to cancel its drain.
+func TestDrainingMachineExcludedFromCapabilities(t *testing.T) {
+	c, err := New(Config{StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+
+	m := model.Machine{
+		Name: "drain-box", OS: "linux", Arch: "amd64", Cores: 8, MemTotalMB: 16384,
+		Online: true, Features: []string{"linux", "amd64", "docker"},
+		Docker: &model.DockerEngine{Platform: "linux/amd64", CPUs: 8, MemMB: 16384},
+	}
+	if err := c.store.UpsertMachine(m); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.DrainMachine("drain-box", true, false); err != nil {
+		t.Fatal(err)
+	}
+
+	caps, err := c.Capabilities()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, avail := range caps.Any.Available {
+		if avail.Machine == "drain-box" {
+			t.Fatalf("draining machine listed as Available: %+v", avail)
+		}
+	}
+	found := false
+	for _, r := range caps.Any.Possible {
+		if r.Machine == "drain-box" && strings.Contains(r.Reason, "draining") && strings.Contains(r.Command, "takt machine drain drain-box --cancel") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("expected draining route with cancel command in caps.Any.Possible, got %+v", caps.Any.Possible)
+	}
+}
+
+// A failed auto-sleep attempt throttles further sleep retries without
+// resetting the idle_since timestamp exposed by Status.
+func TestFailedAutoSleepDoesNotResetIdleSince(t *testing.T) {
+	c, _, _ := powerCoord(t)
+	now := time.Now()
+	idleAt := now.Add(-AutoSleepAfter - 10*time.Minute).Truncate(time.Second)
+	m := model.Machine{
+		Name: "sleepy", OS: "linux", Arch: "amd64", Cores: 8, MemTotalMB: 16384,
+		Online: true, AutoSleep: true, Power: ready(),
+	}
+	if err := c.store.UpsertMachine(m); err != nil {
+		t.Fatal(err)
+	}
+	c.mu.Lock()
+	c.lastBusy = map[string]time.Time{"sleepy": idleAt}
+	c.powerTickLocked([]model.Machine{m}, nil, nil, nil, now)
+	c.mu.Unlock()
+
+	st, err := c.Status()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ms := range st.Machines {
+		if ms.Name == "sleepy" && !ms.IdleSince.Equal(idleAt) {
+			t.Fatalf("auto-sleep attempt reset IdleSince to %v, want %v", ms.IdleSince, idleAt)
+		}
 	}
 }
 

@@ -99,7 +99,8 @@ type Coordinator struct {
 	registry            *registry.Server
 	wokeAt              map[string]time.Time    // when Takt last sent a machine a wake packet
 	lidReportAt         map[string]time.Time    // when a machine's worker last reported its lid (lid.go)
-	lastBusy            map[string]time.Time    // when a machine last ran a job, for auto-sleep
+	lastBusy            map[string]time.Time    // when a machine last ran a job (or connected), for auto-sleep and idle_since
+	sleepAttemptAt      map[string]time.Time    // when Takt last attempted auto-sleep, to throttle retries without resetting lastBusy
 	sleepFn             func(name string) error // tests replace Sleep and Wake in the power tick
 	wakeFn              func(ctx context.Context, name string) (time.Duration, error)
 	mu                  sync.Mutex
@@ -579,8 +580,14 @@ func (c *Coordinator) probeRemoteSince(m model.Machine, fresh bool, linkUp time.
 			// placeholder address; keep the one a wake packet reaches.
 			updated.Power.MAC, updated.Power.Iface, updated.Power.Broadcast = m.Power.MAC, m.Power.Iface, m.Power.Broadcast
 		}
+		// Under c.mu, as markOffline, DrainMachine and linkConnected: read
+		// coordinator-owned fields and write the merged probe atomically so a
+		// stale probe cannot overwrite concurrent drain/pause/ephemeral updates
+		// or bring a machine back online after its link dropped.
 		lidChanged := false
-		if cur, ok, _ := c.store.GetMachine(m.Name); ok {
+		c.mu.Lock()
+		cur, ok, _ := c.store.GetMachine(m.Name)
+		if ok {
 			keepCoordinatorFields(&updated, cur)
 			// Its lid, as its worker says it now (an older worker never
 			// says closed): this catches a lid report that never arrived.
@@ -588,21 +595,16 @@ func (c *Coordinator) probeRemoteSince(m model.Machine, fresh bool, linkUp time.
 			// as it was before it: the report wins.
 			closed := updated.LidClosed
 			updated.LidClosed = cur.LidClosed
-			if !c.lidReportedSince(m.Name, asked) {
+			if at, reported := c.lidReportAt[m.Name]; !reported || at.Before(asked) {
 				lidChanged = applyLid(&updated, closed, time.Now())
 			}
 		}
 		c.stillAwake(&updated, time.Now())
 		decided := settleCapabilities(&updated)
 		updated.LastProbeAt = time.Now()
-		// Under c.mu, as markOffline: a link that dropped since the caller
-		// saw it up wins over the answer. Written after the drop, that
-		// answer would show a machine with no link online, and the jobs
-		// sent there would fail to start.
-		c.mu.Lock()
 		if c.linkDroppedAt[m.Name].After(linkUp) {
 			updated.Online, updated.OfflineSince = false, c.linkDroppedAt[m.Name]
-			if cur, ok, _ := c.store.GetMachine(m.Name); ok && !cur.Online && !cur.OfflineSince.IsZero() {
+			if ok && !cur.Online && !cur.OfflineSince.IsZero() {
 				updated.OfflineSince = cur.OfflineSince
 			}
 		} else {
@@ -944,7 +946,7 @@ func (c *Coordinator) scheduleTick() {
 	}
 	for _, r := range toRemove {
 		fmt.Fprintf(os.Stderr, "takt: %s %s; removing it from the fleet\n", r.name, r.why)
-		_ = c.RemoveMachine(r.name)
+		c.finishMachineRemoval(r.name)
 	}
 }
 

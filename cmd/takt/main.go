@@ -1456,7 +1456,11 @@ func runMachineDrain(stateDir string, args []string) {
 	label := displayMachineName(res.Machine)
 	switch {
 	case *o.cancel:
-		fmt.Printf("takt: drain cancelled for %s; it takes jobs again\n", label)
+		if res.Machine.Paused() {
+			fmt.Printf("takt: drain cancelled for %s; jobs are still off on it\n", label)
+		} else {
+			fmt.Printf("takt: drain cancelled for %s; it takes jobs again\n", label)
+		}
 	case res.Removed:
 		fmt.Printf("takt: %s had no running jobs and was removed from the fleet\n", label)
 	case res.Machine.DrainRemove:

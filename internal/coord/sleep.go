@@ -48,6 +48,7 @@ func (c *Coordinator) noteConnectedLocked(name string, woke bool, now time.Time)
 	}
 	c.connectedAt[name] = now
 	c.sawFresh[name] = false
+	delete(c.sleepAttemptAt, name)
 	if woke {
 		if c.lastBusy == nil {
 			c.lastBusy = map[string]time.Time{}
@@ -337,6 +338,7 @@ func (c *Coordinator) powerTickLocked(machines []model.Machine, running, unplace
 	for _, j := range running {
 		busy[j.Machine] = true
 		c.lastBusy[j.Machine] = now
+		delete(c.sleepAttemptAt, j.Machine)
 	}
 	if c.wakeSince == nil {
 		c.wakeSince = map[string]time.Time{}
@@ -411,6 +413,9 @@ func (c *Coordinator) powerTickLocked(machines []model.Machine, running, unplace
 		if c.keepsAwakeLocked(m, unplaced, history, now) != "" || now.Sub(c.lastBusy[m.Name]) < AutoSleepAfter {
 			continue
 		}
+		if t, ok := c.sleepAttemptAt[m.Name]; ok && now.Sub(t) < AutoSleepAfter {
+			continue
+		}
 		wanted := false
 		for _, j := range unplaced {
 			if sched.MachineFitsStatic(m, j, sched.EffectiveNeeds(j, history), now) {
@@ -422,7 +427,10 @@ func (c *Coordinator) powerTickLocked(machines []model.Machine, running, unplace
 			continue
 		}
 		name := m.Name
-		c.lastBusy[name] = now // one attempt per idle period
+		if c.sleepAttemptAt == nil {
+			c.sleepAttemptAt = map[string]time.Time{}
+		}
+		c.sleepAttemptAt[name] = now // one attempt per idle period without resetting lastBusy
 		sleep := c.Sleep
 		if c.sleepFn != nil {
 			sleep = c.sleepFn

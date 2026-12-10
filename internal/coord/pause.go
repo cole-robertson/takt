@@ -246,11 +246,14 @@ var EphemeralOfflineRemove = 2 * time.Minute
 // machine is removed from the fleet once no jobs remain on it (immediately if
 // it is already idle).
 func (c *Coordinator) DrainMachine(name string, on, remove bool) (DrainMachineResult, error) {
+	c.mu.Lock()
 	m, err := c.resolveMachine(name)
 	if err != nil {
+		c.mu.Unlock()
 		return DrainMachineResult{}, err
 	}
 	if on && remove && m.Coordinator {
+		c.mu.Unlock()
 		return DrainMachineResult{}, fmt.Errorf("can't remove the coordinator's own machine %q", m.Name)
 	}
 	changed := false
@@ -270,6 +273,7 @@ func (c *Coordinator) DrainMachine(name string, on, remove bool) (DrainMachineRe
 	}
 	if changed {
 		if err := c.store.UpsertMachine(m); err != nil {
+			c.mu.Unlock()
 			return DrainMachineResult{}, err
 		}
 		if on {
@@ -278,6 +282,8 @@ func (c *Coordinator) DrainMachine(name string, on, remove bool) (DrainMachineRe
 			} else {
 				fmt.Fprintf(os.Stderr, "takt: draining %s\n", m.Name)
 			}
+		} else if m.Paused() {
+			fmt.Fprintf(os.Stderr, "takt: drain cancelled on %s; jobs are still off on it\n", m.Name)
 		} else {
 			fmt.Fprintf(os.Stderr, "takt: drain cancelled on %s; it takes jobs again\n", m.Name)
 		}
@@ -291,15 +297,35 @@ func (c *Coordinator) DrainMachine(name string, on, remove bool) (DrainMachineRe
 		}
 	}
 	if on && m.DrainRemove && running == 0 {
-		if err := c.RemoveMachine(m.Name); err != nil {
+		if err := c.removeIdleMachineLocked(m.Name); err != nil {
+			c.mu.Unlock()
 			return DrainMachineResult{}, err
 		}
+		c.mu.Unlock()
+		c.finishMachineRemoval(m.Name)
 		return DrainMachineResult{Machine: m, Running: 0, Removed: true}, nil
 	}
+	c.mu.Unlock()
 	if changed {
 		c.triggerTick()
 	}
 	return DrainMachineResult{Machine: m, Running: running}, nil
+}
+
+// removeIdleMachineLocked revokes name's tokens and deletes its machine row
+// while c.mu is held. Callers must verify that no jobs are running on name
+// under c.mu, then call finishMachineRemoval(name) after releasing c.mu.
+func (c *Coordinator) removeIdleMachineLocked(name string) error {
+	c.tokens.revoke(name)
+	return c.store.DeleteMachine(name)
+}
+
+// finishMachineRemoval drops any live link, schedules tunnel cleanup and wakes
+// the scheduler after removeIdleMachineLocked has released c.mu.
+func (c *Coordinator) finishMachineRemoval(name string) {
+	c.hub.Drop(name)
+	c.RemoveTunnel(name, tunnelLinger)
+	c.triggerTick()
 }
 
 type machineRemoval struct {
@@ -307,9 +333,12 @@ type machineRemoval struct {
 	why  string
 }
 
-// retireMachinesLocked returns machines ready to be removed automatically:
-// machines drained with --remove that have no running jobs left, and
-// ephemeral machines that stayed offline past EphemeralOfflineRemove.
+// retireMachinesLocked atomically removes machines eligible for automatic
+// retirement while c.mu is held (preventing a concurrent drain cancel or
+// reconnect from racing with removal): machines drained with --remove that
+// have no running jobs left, and ephemeral machines offline past
+// EphemeralOfflineRemove. Callers must call finishMachineRemoval for each
+// returned entry after releasing c.mu.
 func (c *Coordinator) retireMachinesLocked(machines []model.Machine, running []model.Job, now time.Time) []machineRemoval {
 	busy := map[string]bool{}
 	for _, j := range running {
@@ -322,12 +351,20 @@ func (c *Coordinator) retireMachinesLocked(machines []model.Machine, running []m
 		if m.Coordinator || m.EphemeralJob != "" || busy[m.Name] {
 			continue
 		}
+		why := ""
 		switch {
 		case m.Draining() && m.DrainRemove:
-			out = append(out, machineRemoval{name: m.Name, why: "finished draining"})
+			why = "finished draining"
 		case m.Ephemeral && !m.Online && !m.OfflineSince.IsZero() && now.Sub(m.OfflineSince) >= EphemeralOfflineRemove:
-			out = append(out, machineRemoval{name: m.Name, why: "is ephemeral and stayed offline past the reconnect window"})
+			why = "is ephemeral and stayed offline past the reconnect window"
+		default:
+			continue
 		}
+		if err := c.removeIdleMachineLocked(m.Name); err != nil {
+			fmt.Fprintf(os.Stderr, "takt: removing %s (%s): %v\n", m.Name, why, err)
+			continue
+		}
+		out = append(out, machineRemoval{name: m.Name, why: why})
 	}
 	return out
 }
