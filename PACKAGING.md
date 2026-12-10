@@ -1,6 +1,6 @@
 # Packaging
 
-A release is a `v*` tag on `main`; [`.github/workflows/release.yml`](.github/workflows/release.yml) does the rest. [`native-packages.yaml`](native-packages.yaml) is the packaging configuration for [native-packages](https://native-packages.dev), pinned at 0.14.1 there, in `native-packages.preview.yaml` and in both workflows (update them together; `packaging.yml` pins native-packages' reusable workflow by commit).
+A release is a `v*` tag on `main`; [`.github/workflows/release.yml`](.github/workflows/release.yml) does the rest. [`native-packages.yaml`](native-packages.yaml) is the packaging configuration for [native-packages](https://native-packages.dev), pinned at 0.16.1 there, in `native-packages.preview.yaml` and in both workflows (update them together; `packaging.yml` pins native-packages' reusable workflow by commit).
 
 ## Release
 

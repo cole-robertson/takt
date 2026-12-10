@@ -8,7 +8,7 @@
 ---
 schema: 1
 tool:
-  version: 0.14.1
+  version: 0.16.1
   nfpm: 2.47.0
 nfpm: packaging/nfpm.yaml
 targets:
