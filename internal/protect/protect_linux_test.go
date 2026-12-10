@@ -95,34 +95,19 @@ func TestFindAgentAncestorStopsAtTheAgent(t *testing.T) {
 	}
 }
 
-// systemd 255 (Ubuntu 24.04) does not know ManagedOOMMemoryPressureDurationSec;
-// omitting it avoids unknown-key warnings while keeping the base oomd rules.
-func TestWriteSlicesOmitsOOMDurationBeforeSystemd256(t *testing.T) {
-	if got := parseSystemdMajor("systemd 255 (255.4-1ubuntu8.4)\n+PAM\n"); got != 255 {
-		t.Fatalf("parseSystemdMajor = %d, want 255", got)
-	}
-	old := systemdMajorVersion
-	t.Cleanup(func() { systemdMajorVersion = old })
-
-	systemdMajorVersion = func() int { return 255 }
-	dir := filepath.Join(t.TempDir(), "systemd", "user")
-	if _, err := writeSlices(dir, "4G", "28G"); err != nil {
-		t.Fatal(err)
-	}
-	jobs, _ := os.ReadFile(filepath.Join(dir, "takt-jobs.slice"))
-	if strings.Contains(string(jobs), "ManagedOOMMemoryPressureDurationSec") {
-		t.Fatalf("systemd 255 takt-jobs.slice still has DurationSec:\n%s", jobs)
-	}
-	if !strings.Contains(string(jobs), "ManagedOOMMemoryPressure=kill") || !strings.Contains(string(jobs), "ManagedOOMMemoryPressureLimit=60%") {
-		t.Fatalf("systemd 255 takt-jobs.slice lost base oomd rules:\n%s", jobs)
-	}
-
-	systemdMajorVersion = func() int { return 256 }
-	if _, err := writeSlices(dir, "4G", "28G"); err != nil {
-		t.Fatal(err)
-	}
-	jobs, _ = os.ReadFile(filepath.Join(dir, "takt-jobs.slice"))
-	if !strings.Contains(string(jobs), "ManagedOOMMemoryPressureDurationSec=20s") {
-		t.Fatalf("systemd 256 takt-jobs.slice should keep DurationSec:\n%s", jobs)
+// systemd before 257 doesn't know ManagedOOMMemoryPressureDurationSec=:
+// takt-jobs.slice leaves it out there and keeps the oomd rule.
+func TestJobsSliceOOMDurationNeedsSystemd257(t *testing.T) {
+	old := systemdVersion
+	t.Cleanup(func() { systemdVersion = old })
+	for version, want := range map[int]bool{255: false, 256: false, 257: true, 0: true} {
+		systemdVersion = func() int { return version }
+		jobs := sliceUnits("4G", "28G")["takt-jobs.slice"]
+		if got := strings.Contains(jobs, "ManagedOOMMemoryPressureDurationSec=20s"); got != want {
+			t.Errorf("systemd %d: duration %v, want %v:\n%s", version, got, want, jobs)
+		}
+		if !strings.Contains(jobs, "ManagedOOMMemoryPressure=kill\nManagedOOMMemoryPressureLimit=60%\n") {
+			t.Errorf("systemd %d lost the oomd rule:\n%s", version, jobs)
+		}
 	}
 }

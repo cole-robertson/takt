@@ -19,8 +19,11 @@ import (
 func fakeInteractive(t *testing.T, sliceInstalled bool) (calls *[]string, niced map[int]int, dir string) {
 	t.Helper()
 	dir = t.TempDir()
-	oldHost, oldState, oldSet := interactiveEnv, interactiveStatePath, interactiveSliceSet
-	t.Cleanup(func() { interactiveEnv, interactiveStatePath, interactiveSliceSet = oldHost, oldState, oldSet })
+	oldHost, oldState, oldSet, oldVersion := interactiveEnv, interactiveStatePath, interactiveSliceSet, systemdVersion
+	t.Cleanup(func() {
+		interactiveEnv, interactiveStatePath, interactiveSliceSet, systemdVersion = oldHost, oldState, oldSet, oldVersion
+	})
+	systemdVersion = func() int { return 262 }
 	calls = &[]string{}
 	niced = map[int]int{}
 	interactiveEnv = interactiveHost{
@@ -279,24 +282,13 @@ func TestContainersInteractiveNote(t *testing.T) {
 	}
 }
 
-// Ubuntu 24.04 ships systemd 255, before ManagedOOMMemoryPressureDurationSec
-// was added in 256. Including that property fails the entire set-property call,
-// so older systemd omits it while keeping weights and the other oomd rules.
-func TestContainersSliceOmitsOOMDurationBeforeSystemd256(t *testing.T) {
-	for input, want := range map[string]int{
-		"systemd 255 (255.4-1ubuntu8.4)\n+PAM +AUDIT\n": 255,
-		"systemd 256 (256.7-1)\n":                       256,
-		"systemd 257 (257.2)\n":                         257,
-		"not systemd\n":                                 0,
-		"":                                              0,
-	} {
-		if got := parseSystemdMajor(input); got != want {
-			t.Errorf("parseSystemdMajor(%q) = %d, want %d", input, got, want)
-		}
-	}
-
+// systemd before 257 (Ubuntu 24.04 has 255) doesn't know
+// ManagedOOMMemoryPressureDurationSec= and refuses a set-property call that
+// carries it, weights and all: Takt leaves it out there, in the call and in
+// the unit file, and keeps the rest.
+func TestContainersSliceWithoutOOMDurationBefore257(t *testing.T) {
 	calls, _, _ := fakeInteractive(t, true)
-	interactiveEnv.systemdVersion = func() int { return 255 }
+	systemdVersion = func() int { return 256 }
 
 	applyInteractiveOS(true)
 	want := []string{
@@ -304,27 +296,15 @@ func TestContainersSliceOmitsOOMDurationBeforeSystemd256(t *testing.T) {
 		"--no-ask-password set-property --runtime takt-containers.slice CPUWeight=1 IOWeight=1 ManagedOOMMemoryPressure=kill ManagedOOMMemoryPressureLimit=60%",
 	}
 	if !reflect.DeepEqual(*calls, want) {
-		t.Fatalf("systemd 255: systemctl %q", *calls)
+		t.Fatalf("systemctl %q, want %q", *calls, want)
+	}
+	unit := ContainersSliceUnit()
+	if strings.Contains(unit, "DurationSec") || !strings.Contains(unit, "ManagedOOMMemoryPressure=kill\nManagedOOMMemoryPressureLimit=60%\n") {
+		t.Fatalf("unit for systemd 256:\n%s", unit)
 	}
 
-	root := t.TempDir()
-	_ = os.MkdirAll(filepath.Join(root, "etc", "polkit-1"), 0o755)
-	_ = os.MkdirAll(filepath.Join(root, "etc", "systemd", "system"), 0o755)
-	if err := setupInteractive("alice", root, func(...string) ([]byte, error) { return nil, nil }); err != nil {
-		t.Fatal(err)
-	}
-	unit, _ := os.ReadFile(filepath.Join(root, containersSliceUnitPath))
-	if strings.Contains(string(unit), "ManagedOOMMemoryPressureDurationSec") {
-		t.Fatalf("systemd 255 slice unit still has DurationSec:\n%s", unit)
-	}
-	if !strings.Contains(string(unit), "ManagedOOMMemoryPressure=kill") || !strings.Contains(string(unit), "ManagedOOMMemoryPressureLimit=60%") {
-		t.Fatalf("systemd 255 slice unit dropped base oomd rules:\n%s", unit)
-	}
-
-	*calls = nil
-	interactiveEnv.systemdVersion = func() int { return 256 }
-	applyInteractiveOS(true)
-	if !strings.Contains((*calls)[1], "ManagedOOMMemoryPressureDurationSec=20s") {
-		t.Fatalf("systemd 256 should keep DurationSec: %q", (*calls)[1])
+	systemdVersion = func() int { return 257 }
+	if !strings.Contains(ContainersSliceUnit(), "ManagedOOMMemoryPressureDurationSec=20s") {
+		t.Fatal("systemd 257's unit lost the duration")
 	}
 }

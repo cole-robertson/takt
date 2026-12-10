@@ -3,7 +3,6 @@
 package protect
 
 import (
-	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -11,10 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"syscall"
-	"testing"
-	"time"
 
 	"takt.now/takt/internal/systemdrun"
 )
@@ -105,51 +101,16 @@ func userUnitDir() (string, error) {
 	return filepath.Join(base, "systemd", "user"), nil
 }
 
-const systemdOOMDurationMin = 256
-
-var (
-	systemdVerOnce      sync.Once
-	systemdVerMajor     int
-	systemdMajorVersion = detectSystemdMajor
-)
-
-// parseSystemdMajor extracts the major release number from `systemctl --version`
-// output (e.g. "systemd 255 (255.4-1ubuntu8.4)" -> 255), or 0 when unparseable.
-func parseSystemdMajor(out string) int {
-	first, _, _ := strings.Cut(strings.TrimSpace(out), "\n")
-	fields := strings.Fields(first)
-	if len(fields) < 2 || fields[0] != "systemd" {
-		return 0
-	}
-	v, err := strconv.Atoi(fields[1])
-	if err != nil || v <= 0 {
-		return 0
-	}
-	return v
-}
-
-func detectSystemdMajor() int {
-	if testing.Testing() {
-		return 0
-	}
-	systemdVerOnce.Do(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		out, err := exec.CommandContext(ctx, "systemctl", "--version").CombinedOutput()
-		if err != nil {
-			return
-		}
-		systemdVerMajor = parseSystemdMajor(string(out))
-	})
-	return systemdVerMajor
-}
+// systemdVersion is this machine's systemd version (0 when unknown); tests
+// replace it.
+var systemdVersion = systemdrun.Version
 
 // sliceUnits are the three slices: takt.slice, and under it (by systemd's
 // dash naming) takt-agents.slice and takt-jobs.slice.
 func sliceUnits(memoryLow, memoryMax string) map[string]string {
-	oomDuration := "ManagedOOMMemoryPressureDurationSec=20s\n"
-	if v := systemdMajorVersion(); v > 0 && v < systemdOOMDurationMin {
-		oomDuration = ""
+	oomDuration := ""
+	if systemdrun.TakesOOMDuration(systemdVersion()) {
+		oomDuration = "ManagedOOMMemoryPressureDurationSec=20s\n"
 	}
 	return map[string]string{
 		"takt.slice": fmt.Sprintf(`[Unit]
