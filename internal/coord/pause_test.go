@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"takt.now/takt/internal/link"
 	"takt.now/takt/internal/model"
 	"takt.now/takt/internal/sched"
 )
@@ -574,5 +575,46 @@ func TestDrainSurvivesStaleWritesAndFailedRevocation(t *testing.T) {
 	}
 	if _, ok, _ := c.store.GetMachine(m.Name); ok {
 		t.Fatal("stale update resurrected retired machine")
+	}
+}
+
+func TestRetirementRetriesWhenTokenWriteFails(t *testing.T) {
+	c, err := New(Config{StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	token, err := c.tokens.mint()
+	if err != nil {
+		t.Fatal(err)
+	}
+	hello := link.Hello{Machine: "burst"}
+	if _, err := c.tokens.auth(token, hello); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.store.UpsertMachine(model.Machine{Name: hello.Machine}); err != nil {
+		t.Fatal(err)
+	}
+	// Fail the atomic token write while keeping both stores readable.
+	block := c.tokens.path + ".tmp"
+	if err := os.Mkdir(block, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.DrainMachine(hello.Machine, true, true); err != nil {
+		t.Fatal(err)
+	}
+	c.scheduleTick()
+	if m, ok, err := c.store.GetMachine(hello.Machine); err != nil || !ok || !m.Draining() || !m.RemoveWhenDrained {
+		t.Fatalf("retirement lost while token still valid: %+v %v", m, err)
+	}
+	if err := os.Remove(block); err != nil {
+		t.Fatal(err)
+	}
+	c.scheduleTick()
+	if _, ok, err := c.store.GetMachine(hello.Machine); err != nil || ok {
+		t.Fatalf("retirement did not finish: %v", err)
+	}
+	if _, err := c.tokens.auth(token, hello); err != link.ErrRevoked {
+		t.Fatalf("retired worker could rejoin: %v", err)
 	}
 }
