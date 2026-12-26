@@ -101,6 +101,49 @@ Takt never touches Docker images or volumes that aren't its own, nor folders in 
 
 In the web dashboard or Herdr, expand a machine and open **Hardware details → Takt storage**. Its hourly reading shows free space on the cache disk, which may differ from the home disk. **Reclaimable** estimates the size of job checkouts and project caches eligible under pressure. **Protected** covers those currently in use or too recent to remove. A lock or shared disk blocks can reduce what cleanup frees. The image registry has its own policy and appears separately. These estimates exclude personal scratch folders, Docker volumes and external build caches.
 
+### Keep the cache out of btrfs snapshots
+
+Snapper and similar tools snapshot `/` before system updates. On btrfs those snapshots include Takt's cache, so the space Takt frees only comes back once the last snapshot holding it is deleted. A subvolume of its own keeps the cache out of them. Takt doesn't change your file system layout, so this one is yours to do.
+
+Check whether you need it. `btrfs` means the cache is on btrfs, and any number other than `256` means it isn't a subvolume yet:
+
+```sh
+stat -f -c %T /var/cache/takt
+sudo stat -c %i /var/cache/takt
+```
+
+Hold new jobs, and wait until `takt status` shows none running on that machine:
+
+```sh
+takt machine drain my-machine
+```
+
+Then move the cache into a subvolume. The copy shares its blocks with the original, so it needs no extra space:
+
+```sh
+sudo systemctl stop takt-worker
+sudo mv /var/cache/takt /var/cache/takt.old
+sudo btrfs subvolume create /var/cache/takt
+sudo cp -a --reflink=always /var/cache/takt.old/. /var/cache/takt/
+sudo systemctl start takt-worker
+sudo rm -rf /var/cache/takt.old
+takt machine drain my-machine --cancel
+```
+
+Snapshots you already have keep the old copy until you delete them.
+
+A snapshot holds an empty folder where the subvolume was, and nothing can be written to it. If you roll back to one, replace that folder, and Takt fills it again as jobs need it:
+
+```sh
+sudo systemctl stop takt-worker
+sudo rmdir /var/cache/takt
+sudo btrfs subvolume create /var/cache/takt
+sudo install -d -o takt -g takt -m 750 /var/cache/takt
+sudo systemctl start takt-worker
+```
+
+Docker's `/var/lib/docker` and `/var/lib/containerd` grow in snapshots the same way. They can hold your databases, so back those up before you move either one.
+
 ### A cleanup command of your own
 
 Takt removes only its own files. To free space another tool keeps, such as a shared compiler cache, set `TAKT_CLEANUP_COMMAND` in your own shell profile:

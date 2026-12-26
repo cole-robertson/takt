@@ -70,6 +70,8 @@ Workers move to the coordinator's build within a minute. When the CLI on a machi
 
 Takt removes what it keeps on its own schedule and leaves 15% of each disk free. See [What Takt keeps on a machine](/add-machines/#what-takt-keeps-on-a-machine). `TAKT_CACHE_DIR` moves the cache to a bigger disk.
 
+If the space doesn't come back on btrfs, system snapshots still hold it. See [Keep the cache out of btrfs snapshots](/add-machines/#keep-the-cache-out-of-btrfs-snapshots).
+
 ## Still stuck
 
 Open an [issue on GitHub](https://github.com/crmne/takt/issues) with `takt version` and the output of `takt doctor` and `takt status`.
