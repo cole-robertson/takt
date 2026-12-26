@@ -64,11 +64,12 @@ const (
 	// cargoTargetMaxPercent of its disk when that is less. Cargo never
 	// removes what it built, so one built every day grows by tens of GB a
 	// week; past its cap the whole dir goes on the next pass that finds no
-	// job holding it, like a cache past its age.
+	// job building in it, like a cache past its age.
 	cargoTargetMax        = 30 << 30
 	cargoTargetMaxPercent = 10
 	// cargoTargetLockName is the lock file beside a project's cargo target
-	// dir: jobs hold it shared, a removal exclusively.
+	// dirs: a job holds it shared while it takes one, a removal exclusively
+	// while it takes one away.
 	cargoTargetLockName = ".cargo-target.lock"
 	// cargoTarget is a project's first cargo target dir, in its cache dir.
 	// It was one per image, and every Dockerfile change left another of
@@ -84,8 +85,12 @@ const (
 	// cargoTargetUse is the lock file in a cargo target dir that the one
 	// job building into it holds.
 	cargoTargetUse = ".takt-use"
+	// cargoTargetFull is the file in a cargo target dir a pass found over
+	// its cap: jobs take another, so the dir falls idle and can go, however
+	// busy its project.
+	cargoTargetFull = ".takt-full"
 	// cargoTargetOnce starts the name of a cargo target dir that is one
-	// job's only.
+	// job's only, and of one on its way out.
 	cargoTargetOnce = cargoTarget + ".job-"
 	// cargoTargetMount is where a job sees its cargo target dir.
 	cargoTargetMount = "/takt-target"
@@ -492,7 +497,7 @@ func isCargoTarget(name string) (ok, spare bool) {
 		return true, false
 	}
 	if strings.HasPrefix(name, cargoTargetOnce) {
-		return true, true // left by a job that was cut off
+		return true, true
 	}
 	n, err := strconv.Atoi(strings.TrimPrefix(name, cargoTarget+"."))
 	ok = err == nil && n > 1 && name == cargoTargetName(n)

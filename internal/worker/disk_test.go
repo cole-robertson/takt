@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -644,6 +645,104 @@ func TestACargoTargetOverItsCapGoesWhole(t *testing.T) {
 	}
 	if _, err := os.Stat(under); err != nil {
 		t.Fatalf("the target under its cap went: %q", log.String())
+	}
+}
+
+// A project whose jobs never pause still gets rid of a target over its cap:
+// the pass marks it, the next jobs take another, and it goes as soon as the
+// job in it ends, whatever the project's other jobs do.
+func TestACargoTargetOverItsCapGoesFromABusyProject(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	dir := filepath.Join(root, "cache", "app")
+	_ = os.MkdirAll(dir, 0o755)
+	first, second := filepath.Join(dir, cargoTarget), filepath.Join(dir, cargoTargetName(2))
+	pass := func(sizes map[string]uint64) string {
+		// On a 100 GB disk the cap is 10 GB.
+		e := &tidyEnv{now: time.Now(), root: root, cacheDisk: fakeDisk(90*gb, 100*gb, 0), sizes: sizes}
+		var log bytes.Buffer
+		runTidy(ctx, []tidyStep{{list: e.cacheItems}}, &log)
+		return log.String()
+	}
+	exists := func(p string) bool { _, err := os.Stat(p); return err == nil }
+
+	_, releaseA := prepareCargoTarget(ctx, dir, "img")
+	_ = os.WriteFile(filepath.Join(first, "old"), nil, 0o644)
+	if log := pass(map[string]uint64{first: 11 * gb}); !exists(first) {
+		t.Fatalf("a target a job builds in went: %q", log)
+	}
+	name, releaseB := prepareCargoTarget(ctx, dir, "img")
+	releaseB()
+	if name != cargoTargetName(2) {
+		t.Fatalf("a second job got %q", name)
+	}
+	releaseA()
+	name, releaseB = prepareCargoTarget(ctx, dir, "img")
+	defer releaseB()
+	if name != cargoTargetName(2) {
+		t.Fatalf("a job after the first got %q, which is over its cap", name)
+	}
+	// Used a moment ago, and the project has a job: it goes all the same. A
+	// pass between the hourly ones measures nothing and goes by the mark.
+	if log := pass(nil); exists(first) || !exists(second) {
+		t.Fatalf("the full target is there: %v, the one in use: %v: %q", exists(first), exists(second), log)
+	}
+	if left := cargoTargets(dir); len(left) != 1 {
+		t.Fatalf("left %q", left)
+	}
+	// The name is free for a new one, which starts empty.
+	name, releaseA = prepareCargoTarget(ctx, dir, "img")
+	defer releaseA()
+	if name != cargoTarget || exists(filepath.Join(first, "old")) {
+		t.Fatalf("the next job got %q, with the old build in it: %v", name, exists(filepath.Join(first, "old")))
+	}
+}
+
+// A target a job emptied (cargo clean) is one like any other again.
+func TestACargoTargetBackUnderItsCapIsUsedAgain(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	dir := filepath.Join(root, "cache", "app")
+	_ = os.MkdirAll(dir, 0o755)
+	target := filepath.Join(dir, cargoTarget)
+	_, release := prepareCargoTarget(ctx, dir, "img")
+	for _, size := range []uint64{11 * gb, gb} {
+		e := &tidyEnv{now: time.Now(), root: root, cacheDisk: fakeDisk(90*gb, 100*gb, 0), sizes: map[string]uint64{target: size}}
+		runTidy(ctx, []tidyStep{{list: e.cacheItems}}, io.Discard)
+		if got, want := fileExists(filepath.Join(target, cargoTargetFull)), size > 10*gb; got != want {
+			t.Fatalf("at %d GB marked as full: %v", size/gb, got)
+		}
+	}
+	release()
+	name, release := prepareCargoTarget(ctx, dir, "img")
+	defer release()
+	if name != cargoTarget {
+		t.Fatalf("the next job got %q", name)
+	}
+}
+
+// A job past the last kept target has one that is its own: it stays while
+// the job runs, and goes on the next pass when the job was cut off.
+func TestAOneJobCargoTargetGoesOnlyWithoutItsJob(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	dir := filepath.Join(root, "cache", "app")
+	_ = os.MkdirAll(dir, 0o755)
+	for n := 1; n <= cargoTargetsMax; n++ {
+		_, release := prepareCargoTarget(ctx, dir, "img")
+		defer release()
+	}
+	live, release := prepareCargoTarget(ctx, dir, "img")
+	defer release()
+	cutOff := filepath.Join(dir, cargoTargetOnce+"1")
+	_ = os.MkdirAll(cutOff, 0o755)
+	e := &tidyEnv{now: time.Now(), root: root, cacheDisk: fakeDisk(90*gb, 100*gb, 0)}
+	runTidy(ctx, []tidyStep{{list: e.cacheItems}}, io.Discard)
+	if _, err := os.Stat(filepath.Join(dir, live)); err != nil {
+		t.Fatalf("a running job's own target went: %v", err)
+	}
+	if _, err := os.Stat(cutOff); !os.IsNotExist(err) {
+		t.Fatalf("a cut-off job's target stayed: %v", err)
 	}
 }
 

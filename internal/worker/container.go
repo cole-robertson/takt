@@ -581,17 +581,17 @@ func cacheMounts(ctx context.Context, repoRoot, repoID, image, home string, env 
 // A new one starts empty; a compile cache in the image (sccache, mbx) fills
 // it from the project's cache.
 //
-// The job holds the targets' lock shared until it calls the returned
-// release, after its container is gone: the disk policy removes a target
-// only while nobody holds it (cacheItems), and a job that starts during a
-// removal waits for it here.
+// The job holds its target's own lock until it calls the returned release,
+// after its container is gone: the disk policy removes a target only while
+// nobody holds that (removeCargoTarget). The project's lock keeps the two
+// from picking the same target at once.
 func prepareCargoTarget(ctx context.Context, cacheDir, image string) (name string, release func()) {
 	unlockAll, err := filelock.LockShared(cargoTargetLock(cacheDir))
 	if err != nil {
 		unlockAll = func() {}
 	}
-	name, unlock := takeCargoTarget(ctx, cacheDir)
-	release = func() { unlock(); unlockAll() }
+	name, release = takeCargoTarget(ctx, cacheDir)
+	unlockAll()
 	dir := filepath.Join(cacheDir, name)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return
@@ -626,10 +626,10 @@ func takeCargoTarget(ctx context.Context, cacheDir string) (name string, unlock 
 		if !ok {
 			continue
 		}
-		// The lock goes with the job's runner. A runner that was stopped or
-		// killed can leave its container building for as long as Docker
-		// takes to end it.
-		if mountedNow(ctx, dir) {
+		// One over its cap is about to go. And the lock goes with the job's
+		// runner: one that was stopped or killed can leave its container
+		// building for as long as Docker takes to end it.
+		if fileExists(filepath.Join(dir, cargoTargetFull)) || mountedNow(ctx, dir) {
 			unlock()
 			continue
 		}
@@ -640,7 +640,11 @@ func takeCargoTarget(ctx context.Context, cacheDir string) (name string, unlock 
 		return cargoTarget, func() {}
 	}
 	_ = os.Chmod(dir, 0o755) // as the others: the job may run as another user
+	free, ok := filelock.TryLock(filepath.Join(dir, cargoTargetUse))
 	return filepath.Base(dir), func() {
+		if ok {
+			defer free()
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
 		_ = removeCache(ctx, dir) // what stays goes as a spare one does
