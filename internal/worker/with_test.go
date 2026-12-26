@@ -7,9 +7,11 @@ import (
 	"bytes"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"takt.now/takt/internal/gitship"
 	"takt.now/takt/internal/model"
@@ -177,5 +179,64 @@ func TestWindowsTarGivesSubmodulesIndependentGitDirectories(t *testing.T) {
 	script := winJobScript(nil, []string{"", "plugins/lib"}, "", "", "echo ok")
 	if strings.LastIndex(script, `Set-Location -LiteralPath 'C:\w'`) < strings.Index(script, `Set-Location -LiteralPath 'C:\w\plugins\lib'`) {
 		t.Fatal("did not return to job root")
+	}
+}
+
+// Cargo compares times alone: a job's sources must be newer than whatever
+// another job built while this one waited for its image.
+func TestRenewCheckout(t *testing.T) {
+	root := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "outside")
+	git := func(dir string, args ...string) error {
+		return exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.invalid"}, args...)...).Run()
+	}
+	write := func(p, text string) {
+		t.Helper()
+		_ = os.MkdirAll(filepath.Dir(p), 0o755)
+		if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(outside, "not the job's")
+	req := ExecRequest{RepoPath: "app", With: []model.WithRepo{{Path: "lib"}}}
+	repos := jobRepos(root, req)
+	if len(repos) != 2 {
+		t.Fatalf("repos %q", repos)
+	}
+	for _, repo := range repos {
+		write(filepath.Join(repo, "src", "main.rs"), "fn main() {}")
+		if err := os.Symlink(outside, filepath.Join(repo, "link")); err != nil {
+			t.Fatal(err)
+		}
+		for _, args := range [][]string{{"init", "-q"}, {"add", "-A"}, {"commit", "-q", "-m", "x"}} {
+			if err := git(repo, args...); err != nil {
+				t.Fatalf("git %v: %v", args, err)
+			}
+		}
+	}
+	old := time.Now().Add(-time.Hour)
+	_ = os.Chtimes(outside, old, old)
+	for _, repo := range repos {
+		for _, f := range []string{"src", "src/main.rs", ".git/HEAD"} {
+			_ = os.Chtimes(filepath.Join(repo, f), old, old)
+		}
+	}
+	built := time.Now().Add(-time.Minute) // another job's build, after the checkout
+	if err := renewCheckout(root, repos); err != nil {
+		t.Fatal(err)
+	}
+	for _, repo := range repos {
+		// A build script can watch a folder or .git/HEAD as well as a file.
+		for _, f := range []string{"src", "src/main.rs", ".git/HEAD"} {
+			if info, err := os.Stat(filepath.Join(repo, f)); err != nil || !info.ModTime().After(built) {
+				t.Errorf("%s in %s is still older than the other job's build (%v)", f, repo, err)
+			}
+		}
+		if err := git(repo, "diff-index", "--quiet", "HEAD"); err != nil {
+			t.Errorf("git sees changes in %s: %v", repo, err)
+		}
+	}
+	if info, _ := os.Stat(outside); info.ModTime().After(built) {
+		t.Error("a file outside the checkout was touched through a link")
 	}
 }

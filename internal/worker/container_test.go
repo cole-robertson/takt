@@ -149,6 +149,26 @@ func TestCargoTargetIsPerProject(t *testing.T) {
 	}
 }
 
+// A job whose checkout was written before another job built into the target
+// dir it then gets must not see that build as newer than its own sources.
+func TestContainerSourcesAreNewerThanTheLastCargoBuild(t *testing.T) {
+	dir := dockerTest(t)
+	t.Setenv("TAKT_CACHE_DIR", t.TempDir())
+	src := filepath.Join(dir, "Cargo.toml")
+	_ = os.WriteFile(src, []byte("[package]\nname=\"x\"\n"), 0o644)
+	old := time.Now().Add(-time.Hour)
+	_ = os.Chtimes(src, old, old)
+	target := filepath.Join(buildCacheDir("takt-test-cargo"), cargoTarget)
+	_ = os.MkdirAll(target, 0o755)
+	_ = os.WriteFile(filepath.Join(target, "built"), nil, 0o644)
+	var out bytes.Buffer
+	res := runInContainer(context.Background(), ExecRequest{JobID: "renew-" + time.Now().Format("150405.000"), WorkDir: dir, RepoID: "takt-test-cargo",
+		Command: `test -e "$CARGO_TARGET_DIR/built" && test Cargo.toml -nt "$CARGO_TARGET_DIR/built"`, Container: &model.Container{Image: "alpine:3.20"}}, dir, &out)
+	if res.ExitCode != 0 {
+		t.Fatalf("exit %d infra=%q out=%s", res.ExitCode, res.InfraError, out.String())
+	}
+}
+
 // A child killed at the cap stops the whole job, even one that would have
 // passed without it, as on the host (TestExecDoesNotLetAJobPassAfterAnOOMKill).
 func TestContainerStopsWhenAChildIsKilledAtTheCap(t *testing.T) {

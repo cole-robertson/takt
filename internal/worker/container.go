@@ -27,6 +27,7 @@ import (
 
 	"takt.now/takt/internal/container"
 	"takt.now/takt/internal/filelock"
+	"takt.now/takt/internal/gitship"
 	"takt.now/takt/internal/model"
 	"takt.now/takt/internal/paths"
 	"takt.now/takt/internal/registry"
@@ -551,8 +552,8 @@ func cacheMounts(ctx context.Context, repoRoot, repoID, image, home string, env 
 		if _, ok := env["CARGO_TARGET_DIR"]; !ok {
 			var target string
 			target, release = prepareCargoTarget(ctx, cacheDir, imageID(ctx, image))
-			mounts = append(mounts, mount(target, "/takt-target"))
-			env["CARGO_TARGET_DIR"] = "/takt-target"
+			mounts = append(mounts, mount(target, cargoTargetMount))
+			env["CARGO_TARGET_DIR"] = cargoTargetMount
 		}
 		cargoHome := imageEnv(ctx, image, "CARGO_HOME")
 		if cargoHome == "" {
@@ -625,6 +626,38 @@ func takeCargoTarget(cacheDir string) (name string, unlock func()) {
 		}
 	}
 	return cargoTarget, func() {}
+}
+
+// renewCheckout marks everything in a job's checkout as written now. Cargo
+// takes a crate as built when its sources are no newer than the last build
+// in the target dir, whichever checkout that was of. The checkout is
+// written before the job has its target dir, so a job that held the dir in
+// between left a build newer than these sources, and cargo would run it.
+// repos are the repositories in root: each one's index gets the new times,
+// so git still sees its files as unchanged.
+func renewCheckout(root string, repos []string) error {
+	r, err := os.OpenRoot(root)
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+	now := time.Now()
+	var failed error
+	_ = fs.WalkDir(r.FS(), ".", func(p string, d fs.DirEntry, err error) error {
+		// A link's times are its target's, which is in here itself or isn't
+		// the job's.
+		if err == nil && (d.IsDir() || d.Type().IsRegular()) {
+			err = r.Chtimes(filepath.FromSlash(p), now, now)
+		}
+		if err != nil && failed == nil {
+			failed = err
+		}
+		return nil
+	})
+	for _, repo := range repos {
+		gitship.RefreshIndex(repo)
+	}
+	return failed
 }
 
 // rerunBuildScripts drops the fingerprints of build-script runs in a cargo
@@ -880,7 +913,45 @@ func runInContainer(ctx context.Context, req ExecRequest, repoRoot string, out i
 		return ExecResult{ExitCode: 1, FailReason: why}
 	}
 
-	// Sidecars start once the image is ready, so they don't idle through a build.
+	user := resolveJobUser(ctx, image, c.User, out)
+	markImageUsed(ctx, image)
+	if user.Image != image {
+		markImageUsed(ctx, user.Image)
+	}
+	if user.Root {
+		fmt.Fprintf(out, "takt: running in %s as root\n", image)
+	} else {
+		fmt.Fprintf(out, "takt: running in %s as uid %d\n", image, user.UID)
+	}
+	for k, v := range c.Env {
+		env[k] = v
+	}
+	if user.Home != "" {
+		env["HOME"] = user.Home
+	}
+	// The job's root: its checkout, or the folder that holds it and the
+	// repositories it builds against (--with), mounted whole at its own
+	// path so relative paths between them resolve.
+	jobRoot := jobRootOf(repoRoot, req)
+	for _, kv := range withEnv(req, jobRoot, hostJoin) {
+		k, v, _ := strings.Cut(kv, "=")
+		env[k] = v
+	}
+	mounts, releaseCaches := cacheMounts(ctx, repoRoot, project, image, user.Home, env)
+	defer releaseCaches() // runs after the container's removal, deferred below
+	if env["CARGO_TARGET_DIR"] == cargoTargetMount {
+		if err := renewCheckout(jobRoot, jobRepos(jobRoot, req)); err != nil {
+			fmt.Fprintf(out, "takt: could not mark the checkout newer than the last build, so cargo may reuse another job's: %v\n", err)
+		}
+	}
+	volumeMounts := imageVolumeMounts(lowerName(project), imageVolumes(ctx, image), mounts, jobRoot, req.WorkDir)
+	labelVolumes(ctx, lowerName(project), volumeMounts)
+	mounts = append(mounts, volumeMounts...)
+	if !user.Root {
+		ownCaches(ctx, image, mounts, user.UID, user.GID, out)
+	}
+	// Sidecars start once the image is ready, so they don't idle through a
+	// build, and once the checkout is renewed, as they can write into it.
 	if len(sidecars) > 0 {
 		sidecarProject := name
 		args := []string{"compose", "-p", sidecarProject}
@@ -918,38 +989,6 @@ func runInContainer(ctx context.Context, req ExecRequest, repoRoot string, out i
 				sidecarStats = append(sidecarStats, watchContainer(id))
 			}
 		}
-	}
-	user := resolveJobUser(ctx, image, c.User, out)
-	markImageUsed(ctx, image)
-	if user.Image != image {
-		markImageUsed(ctx, user.Image)
-	}
-	if user.Root {
-		fmt.Fprintf(out, "takt: running in %s as root\n", image)
-	} else {
-		fmt.Fprintf(out, "takt: running in %s as uid %d\n", image, user.UID)
-	}
-	for k, v := range c.Env {
-		env[k] = v
-	}
-	if user.Home != "" {
-		env["HOME"] = user.Home
-	}
-	// The job's root: its checkout, or the folder that holds it and the
-	// repositories it builds against (--with), mounted whole at its own
-	// path so relative paths between them resolve.
-	jobRoot := jobRootOf(repoRoot, req)
-	for _, kv := range withEnv(req, jobRoot, hostJoin) {
-		k, v, _ := strings.Cut(kv, "=")
-		env[k] = v
-	}
-	mounts, releaseCaches := cacheMounts(ctx, repoRoot, project, image, user.Home, env)
-	defer releaseCaches() // runs after the container's removal, deferred below
-	volumeMounts := imageVolumeMounts(lowerName(project), imageVolumes(ctx, image), mounts, jobRoot, req.WorkDir)
-	labelVolumes(ctx, lowerName(project), volumeMounts)
-	mounts = append(mounts, volumeMounts...)
-	if !user.Root {
-		ownCaches(ctx, image, mounts, user.UID, user.GID, out)
 	}
 	image = user.Image
 	for _, kv := range req.Env {

@@ -83,6 +83,8 @@ const (
 	// cargoTargetUse is the lock file in a cargo target dir that the one
 	// job building into it holds.
 	cargoTargetUse = ".takt-use"
+	// cargoTargetMount is where a job sees its cargo target dir.
+	cargoTargetMount = "/takt-target"
 	// cargoSpareMaxAge: a cargo target dir beyond the first that no job
 	// has used this long goes whole. Each is tens of GB, and a project
 	// needs as many only while that many of its jobs run at once.
