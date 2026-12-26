@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -62,16 +63,19 @@ func sshBin() string {
 	return "ssh"
 }
 
+func sshKeygenBin() string {
+	if s := os.Getenv("TAKT_SSH_KEYGEN"); s != "" {
+		return s
+	}
+	return "ssh-keygen"
+}
+
 // TunnelKey is the public key the coordinator's tunnels log in with,
 // made on first use.
 func (c *Coordinator) TunnelKey() (string, error) {
 	key := c.tunnelKeyPath()
 	if _, err := os.Stat(key); err != nil {
-		gen := os.Getenv("TAKT_SSH_KEYGEN")
-		if gen == "" {
-			gen = "ssh-keygen"
-		}
-		out, err := exec.Command(gen, "-q", "-t", "ed25519", "-N", "", "-C", TunnelKeyComment, "-f", key).CombinedOutput()
+		out, err := exec.Command(sshKeygenBin(), "-q", "-t", "ed25519", "-N", "", "-C", TunnelKeyComment, "-f", key).CombinedOutput()
 		if err != nil {
 			return "", fmt.Errorf("making the tunnel key with ssh-keygen: %v: %s", err, strings.TrimSpace(string(out)))
 		}
@@ -81,6 +85,139 @@ func (c *Coordinator) TunnelKey() (string, error) {
 		return "", err
 	}
 	return strings.TrimSpace(string(pub)), nil
+}
+
+// forgetTunnelKnownHost removes any cached host key for host:port from
+// tunnel_known_hosts so a recreated cloud VM reusing an address can connect.
+func (c *Coordinator) forgetTunnelKnownHost(host string, port int) error {
+	if host == "" {
+		return nil
+	}
+	known := filepath.Join(c.stateDir, "tunnel_known_hosts")
+	if _, err := os.Stat(known); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return fmt.Errorf("checking tunnel known_hosts: %w", err)
+	}
+	target := host
+	if port > 0 && port != 22 {
+		target = fmt.Sprintf("[%s]:%d", host, port)
+	}
+	if out, err := exec.Command(sshKeygenBin(), "-R", target, "-f", known).CombinedOutput(); err != nil {
+		return fmt.Errorf("clearing tunnel host key for %s: %v: %s", target, err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+func tunnelEndpointKey(host string, port int) string {
+	if port <= 0 {
+		port = 22
+	}
+	return fmt.Sprintf("%s:%d", host, port)
+}
+
+func endpointUsedByOther(ts []Tunnel, excludeMachine, host string, port int) bool {
+	want := tunnelEndpointKey(host, port)
+	for _, o := range ts {
+		if o.Machine != excludeMachine && tunnelEndpointKey(o.Host, o.Port) == want {
+			return true
+		}
+	}
+	return false
+}
+
+func validateTunnel(t Tunnel) error {
+	if t.Machine == "" || t.Host == "" || t.Remote <= 0 || t.Remote > 65535 {
+		return errors.New("a tunnel needs a machine, a host and a port")
+	}
+	if strings.HasPrefix(t.Host, "-") || strings.HasPrefix(t.User, "-") {
+		return errors.New("that host isn't one ssh can take")
+	}
+	return nil
+}
+
+type tunnelUpdate struct {
+	Host string `json:"host"`
+	User string `json:"user,omitempty"`
+	Port int    `json:"port,omitempty"`
+}
+
+func (c *Coordinator) configureTunnel(w http.ResponseWriter, r *http.Request) {
+	if allowed, ok := r.Context().Value(powerAdminKey{}).(bool); ok && !allowed {
+		http.Error(w, "configure tunnels as the coordinator service account or root", http.StatusForbidden)
+		return
+	}
+	var in tunnelUpdate
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in); err != nil {
+		http.Error(w, "invalid tunnel endpoint", http.StatusBadRequest)
+		return
+	}
+	t, err := c.UpdateTunnel(r.PathValue("name"), in.Host, in.User, in.Port)
+	writeJSON(w, t, err)
+}
+
+// UpdateTunnel updates a joined worker's reverse SSH tunnel target (for
+// example when a wake command recreates a cloud VM at a new address),
+// clearing stale known_hosts entries and restarting the tunnel.
+func (c *Coordinator) UpdateTunnel(name, host, user string, port int) (Tunnel, error) {
+	// Held until the tunnel is saved, so a removal can't finish in between
+	// and leave a tunnel behind for a machine that is gone.
+	c.membershipMu.Lock()
+	defer c.membershipMu.Unlock()
+	m, ok, err := c.store.GetMachine(name)
+	if err != nil {
+		return Tunnel{}, err
+	}
+	if !ok || m.Coordinator || m.EphemeralJob != "" {
+		return Tunnel{}, errors.New("choose a joined worker for tunnel updates")
+	}
+	if port < 0 || port > 65535 {
+		return Tunnel{}, errors.New("tunnel SSH port must be between 1 and 65535")
+	}
+	if _, err := c.TunnelKey(); err != nil {
+		return Tunnel{}, err
+	}
+	defaultRemote := 7743
+	if p, err := strconv.Atoi(c.linkPortNow()); err == nil && p > 0 {
+		defaultRemote = p
+	}
+	c.tunnels.mu.Lock()
+	defer c.tunnels.mu.Unlock()
+	ts := c.loadTunnels()
+	var prev Tunnel
+	hadPrev := false
+	for _, o := range ts {
+		if o.Machine == name {
+			prev, hadPrev = o, true
+			break
+		}
+	}
+	remote := prev.Remote
+	if remote <= 0 {
+		remote = defaultRemote
+	}
+	if user == "" && hadPrev {
+		user = prev.User
+	}
+	t := Tunnel{Machine: name, Host: host, User: user, Port: port, Remote: remote}
+	if err := validateTunnel(t); err != nil {
+		return Tunnel{}, err
+	}
+	if hadPrev && !endpointUsedByOther(ts, name, prev.Host, prev.Port) {
+		if err := c.forgetTunnelKnownHost(prev.Host, prev.Port); err != nil {
+			return Tunnel{}, err
+		}
+	}
+	if (!hadPrev || tunnelEndpointKey(prev.Host, prev.Port) != tunnelEndpointKey(t.Host, t.Port)) && !endpointUsedByOther(ts, name, t.Host, t.Port) {
+		if err := c.forgetTunnelKnownHost(t.Host, t.Port); err != nil {
+			return Tunnel{}, err
+		}
+	}
+	if err := c.saveAndStartTunnelLocked(ts, t); err != nil {
+		return Tunnel{}, err
+	}
+	return t, nil
 }
 
 func (c *Coordinator) loadTunnels() []Tunnel {
@@ -98,6 +235,8 @@ func (c *Coordinator) saveTunnels(ts []Tunnel) error {
 
 // TunnelFor is the tunnel a machine is reached through, if any.
 func (c *Coordinator) TunnelFor(machine string) (Tunnel, bool) {
+	c.tunnels.mu.Lock()
+	defer c.tunnels.mu.Unlock()
 	for _, t := range c.loadTunnels() {
 		if t.Machine == machine {
 			return t, true
@@ -108,29 +247,28 @@ func (c *Coordinator) TunnelFor(machine string) (Tunnel, bool) {
 
 // AddTunnel records a machine's tunnel and starts keeping it open.
 func (c *Coordinator) AddTunnel(t Tunnel) error {
-	if t.Machine == "" || t.Host == "" || t.Remote <= 0 || t.Remote > 65535 {
-		return errors.New("a tunnel needs a machine, a host and a port")
-	}
-	if strings.HasPrefix(t.Host, "-") || strings.HasPrefix(t.User, "-") {
-		return errors.New("that host isn't one ssh can take")
+	if err := validateTunnel(t); err != nil {
+		return err
 	}
 	if _, err := c.TunnelKey(); err != nil {
 		return err
 	}
 	c.tunnels.mu.Lock()
-	ts := c.loadTunnels()
-	kept := ts[:0]
+	defer c.tunnels.mu.Unlock()
+	return c.saveAndStartTunnelLocked(c.loadTunnels(), t)
+}
+
+func (c *Coordinator) saveAndStartTunnelLocked(ts []Tunnel, t Tunnel) error {
+	kept := make([]Tunnel, 0, len(ts)+1)
 	for _, o := range ts {
 		if o.Machine != t.Machine {
 			kept = append(kept, o)
 		}
 	}
-	err := c.saveTunnels(append(kept, t))
-	c.tunnels.mu.Unlock()
-	if err != nil {
+	if err := c.saveTunnels(append(kept, t)); err != nil {
 		return err
 	}
-	c.startTunnel(t)
+	c.startTunnelLocked(t)
 	return nil
 }
 
@@ -146,6 +284,7 @@ func (c *Coordinator) RemoveTunnel(machine string, delay time.Duration) bool {
 			cancel()
 			delete(c.tunnels.running, machine)
 		}
+		delete(c.tunnels.up, machine)
 		ts := c.loadTunnels()
 		kept := ts[:0]
 		for _, o := range ts {
@@ -215,6 +354,11 @@ func (c *Coordinator) TunnelUp(machine string) bool {
 
 func (c *Coordinator) startTunnel(t Tunnel) {
 	c.tunnels.mu.Lock()
+	defer c.tunnels.mu.Unlock()
+	c.startTunnelLocked(t)
+}
+
+func (c *Coordinator) startTunnelLocked(t Tunnel) {
 	if c.tunnels.running == nil {
 		c.tunnels.running = map[string]context.CancelFunc{}
 		c.tunnels.up = map[string]bool{}
@@ -222,9 +366,9 @@ func (c *Coordinator) startTunnel(t Tunnel) {
 	if cancel, ok := c.tunnels.running[t.Machine]; ok {
 		cancel()
 	}
+	c.tunnels.up[t.Machine] = false
 	ctx, cancel := context.WithCancel(context.Background())
 	c.tunnels.running[t.Machine] = cancel
-	c.tunnels.mu.Unlock()
 	go c.keepTunnel(ctx, t)
 }
 
@@ -241,9 +385,9 @@ func (c *Coordinator) keepTunnel(ctx context.Context, t Tunnel) {
 		cmd.Stderr = &stderr
 		err := cmd.Start()
 		if err == nil {
-			c.setTunnelUp(t.Machine, true)
+			c.setTunnelUp(ctx, t.Machine, true)
 			err = cmd.Wait()
-			c.setTunnelUp(t.Machine, false)
+			c.setTunnelUp(ctx, t.Machine, false)
 		}
 		if ctx.Err() != nil {
 			return
@@ -267,10 +411,12 @@ func (c *Coordinator) keepTunnel(ctx context.Context, t Tunnel) {
 	}
 }
 
-func (c *Coordinator) setTunnelUp(machine string, up bool) {
+// setTunnelUp records whether a tunnel is up, unless ctx was cancelled: a
+// tunnel that was replaced or removed must not change its successor's state.
+func (c *Coordinator) setTunnelUp(ctx context.Context, machine string, up bool) {
 	c.tunnels.mu.Lock()
 	defer c.tunnels.mu.Unlock()
-	if c.tunnels.up != nil {
+	if ctx.Err() == nil && c.tunnels.up != nil {
 		c.tunnels.up[machine] = up
 	}
 }

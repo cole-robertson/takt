@@ -157,7 +157,7 @@ func defineInitFlags(fs *flag.FlagSet) *initOptions {
 }
 
 type machineSetOptions struct {
-	wakeCommand, sleepCommand                        *string
+	wakeCommand, sleepCommand, tunnel                *string
 	auto, jobs, interactive, windows, macos, linuxVM *string
 	// submit is --trusted (--submit before): whether commands there may
 	// use and change the rest of the fleet.
@@ -170,6 +170,7 @@ func defineMachineSetFlags(fs *flag.FlagSet) *machineSetOptions {
 	o := &machineSetOptions{
 		wakeCommand:  fs.String("wake-command", "", "Coordinator command to start an overflow worker (set both commands, or clear both with empty strings)"),
 		sleepCommand: fs.String("sleep-command", "", "Coordinator command to stop the worker when idle"),
+		tunnel:       fs.String("tunnel", "", "Update a worker's reverse SSH tunnel endpoint on the coordinator, as [user@]host[:port]"),
 		jobs:         fs.String("jobs", "", "Run jobs there, or nothing (its running jobs go back to the queue)"),
 		auto:         fs.String("auto-sleep", "", "Sleep it when idle (after 10 minutes unless --auto-sleep-after says otherwise), and wake it when queued work needs it"),
 		autoAfter:    fs.String("auto-sleep-after", "", "How long it stays idle before auto-sleep puts it to sleep, such as 5m or 1h, from 1m to 24h (default: 10m)"),
@@ -407,7 +408,7 @@ var commands = []*command{
 		usage: []string{"takt machine set MACHINE OPTION on|off...", "takt machine set MACHINE OPTION VALUE..."},
 		flags: func(fs *flag.FlagSet) { defineMachineSetFlags(fs) },
 		options: []optionGroup{
-			{"Overflow workers", []string{"wake-command COMMAND", "sleep-command COMMAND"}},
+			{"Overflow workers", []string{"wake-command COMMAND", "sleep-command COMMAND", "tunnel ENDPOINT"}},
 			{"How Takt uses it", []string{"jobs on|off", "auto-sleep on|off", "auto-sleep-after TIME", "interactive on|off", "interactive-cores N", "interactive-mem SIZE"}},
 			{"What it may ask of the fleet", []string{"trusted on|off"}},
 			{"What it runs in VMs", []string{"windows on|off", "macos native|on|off", "linux-vm on|off"}},

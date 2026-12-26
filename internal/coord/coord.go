@@ -2243,6 +2243,7 @@ func (c *Coordinator) addRoutes(mux *http.ServeMux, remote bool) {
 		writeJSON(w, cfg, err)
 	})))
 	mux.HandleFunc("POST /machines/{name}/power-commands", withVersion(local(c.configurePower)))
+	mux.HandleFunc("POST /machines/{name}/tunnel", withVersion(local(c.configureTunnel)))
 	mux.HandleFunc("POST /machines/{name}/drain", withVersion(func(w http.ResponseWriter, r *http.Request) {
 		if !mayChange(w, r, r.PathValue("name")) {
 			return

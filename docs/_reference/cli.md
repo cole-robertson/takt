@@ -474,6 +474,8 @@ Overflow workers:
                       both commands, or clear both with empty strings)
   --sleep-command COMMAND
                       Coordinator command to stop the worker when idle
+  --tunnel ENDPOINT   Update a worker's reverse SSH tunnel endpoint on the
+                      coordinator, as [user@]host[:port]
 
 How Takt uses it:
   --jobs on|off       Run jobs there, or nothing (its running jobs go back

@@ -112,6 +112,7 @@ func (c *Coordinator) commandPower(ctx context.Context, name string, wake bool) 
 	} else {
 		run = exec.CommandContext(ctx, "/bin/sh", "-c", cmd)
 	}
+	run.Env = append(os.Environ(), "TAKT_MACHINE="+name)
 	// Provider output can include credentials. Never forward it to a job or log.
 	if err := run.Run(); err != nil {
 		reason := "could not start"
