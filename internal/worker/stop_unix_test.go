@@ -3,11 +3,13 @@
 package worker
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -261,5 +263,55 @@ func TestReapTakesWindowsVMsOfOldAttempts(t *testing.T) {
 		if got := reapable(c.job, c.attempt); got != c.want {
 			t.Errorf("%s r%d: reapable %v, want %v", c.job, c.attempt, got, c.want)
 		}
+	}
+}
+
+// fakeEngine has containers of jobs, "<job> <attempt>" to its id, and drops
+// the ones it is told to remove.
+func fakeEngine(ctrs map[string]string) dockerEngine {
+	return func(_ context.Context, args ...string) (string, error) {
+		var out []string
+		switch line := strings.Join(args, " "); {
+		case args[0] == "ps" && strings.Contains(line, "--format"):
+			for key := range ctrs {
+				out = append(out, strings.Fields(key)[0])
+			}
+		case args[0] == "ps":
+			for key, id := range ctrs {
+				job, attempt, _ := strings.Cut(key, " ")
+				if strings.Contains(line, "label=takt.job="+job) && (!strings.Contains(line, "takt.attempt=") || strings.HasSuffix(line, "takt.attempt="+attempt)) {
+					out = append(out, id)
+				}
+			}
+		case args[0] == "rm":
+			for key, id := range ctrs {
+				if slices.Contains(args, id) {
+					delete(ctrs, key)
+				}
+			}
+		}
+		return strings.Join(out, "\n"), nil
+	}
+}
+
+// A Mac runs its container jobs in its Linux VM, on an engine of their own:
+// a job canceled there built on for 20 minutes, in the cargo target dir the
+// next job had by then.
+func TestStoppingAJobReachesEveryEngine(t *testing.T) {
+	const canceled, live = "20261226-180400-94559f15", "20261226-181008-446fd0db"
+	host := map[string]string{}
+	vm := map[string]string{canceled + " 0": "c0", canceled + " 1": "c1", live + " 0": "c2"}
+	was := jobEngines
+	t.Cleanup(func() { jobEngines = was })
+	jobEngines = func() []dockerEngine { return []dockerEngine{fakeEngine(host), fakeEngine(vm)} }
+
+	StopContainers(canceled, 0)
+	if _, up := vm[canceled+" 0"]; up || len(vm) != 2 {
+		t.Fatalf("after stopping attempt 0 the VM has %v", vm)
+	}
+	// What a stop missed goes with the leftovers; a job still wanted stays.
+	ReapContainers(func(job string) bool { return job != live })
+	if _, up := vm[live+" 0"]; !up || len(vm) != 1 {
+		t.Fatalf("after the leftovers went the VM has %v", vm)
 	}
 }

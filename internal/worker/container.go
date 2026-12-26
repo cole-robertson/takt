@@ -1436,9 +1436,36 @@ func parseDockerSize(s string) int {
 	return 0
 }
 
+// dockerEngine runs one docker command on an engine and returns its output.
+type dockerEngine func(ctx context.Context, args ...string) (string, error)
+
+// jobEngines are the engines that run this machine's job containers: its
+// own, and a Mac's Linux VM's while the VM is up. Stopping a job on a Mac
+// ends the host's side of it, and its container in the VM knows nothing of
+// that. Tests replace it.
+var jobEngines = func() []dockerEngine {
+	var engines []dockerEngine
+	if dockerBin() != "docker" { // else no CLI on this machine
+		engines = append(engines, docker)
+	}
+	if runtime.GOOS == "darwin" && linuxVMProcessUp() {
+		engines = append(engines, func(ctx context.Context, args ...string) (string, error) {
+			out, err := exec.CommandContext(ctx, tartBin(), append([]string{"exec", LinuxVMName, "docker"}, args...)...).Output()
+			return strings.TrimSpace(string(out)), err
+		})
+	}
+	return engines
+}
+
 // StopContainers removes a job's containers and sidecar projects: one
 // attempt's, or every attempt's when attempt is -1.
 func StopContainers(jobID string, attempt int) {
+	for _, docker := range jobEngines() {
+		stopContainersOn(docker, jobID, attempt)
+	}
+}
+
+func stopContainersOn(docker dockerEngine, jobID string, attempt int) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	clean := sanitizeUnit(jobID)
@@ -1467,26 +1494,29 @@ func StopContainers(jobID string, attempt int) {
 
 func init() {
 	ReapContainers = func(reapable func(job string) bool) {
-		if dockerBin() == "docker" { // no CLI on this machine
-			return
+		for _, docker := range jobEngines() {
+			reapContainersOn(docker, reapable)
 		}
-		for id := range ListJobContainers() {
-			if reapable(id) {
-				StopContainers(id, -1)
-			}
+	}
+}
+
+func reapContainersOn(docker dockerEngine, reapable func(job string) bool) {
+	for id := range jobContainersOn(docker) {
+		if reapable(id) {
+			stopContainersOn(docker, id, -1)
 		}
-		// Sidecar projects left without their job container.
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		out, err := docker(ctx, "compose", "ls", "-a", "-q")
-		cancel()
-		if err != nil {
-			return
-		}
-		for _, p := range strings.Fields(out) {
-			id, ok := jobFromProject(p)
-			if ok && reapable(id) {
-				StopContainers(id, -1)
-			}
+	}
+	// Sidecar projects left without their job container.
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	out, err := docker(ctx, "compose", "ls", "-a", "-q")
+	cancel()
+	if err != nil {
+		return
+	}
+	for _, p := range strings.Fields(out) {
+		id, ok := jobFromProject(p)
+		if ok && reapable(id) {
+			stopContainersOn(docker, id, -1)
 		}
 	}
 }
@@ -1498,7 +1528,9 @@ func stopArgs(ids ...string) []string {
 }
 
 // ListJobContainers returns the sanitized job ids of Takt containers on this machine.
-func ListJobContainers() map[string]bool {
+func ListJobContainers() map[string]bool { return jobContainersOn(docker) }
+
+func jobContainersOn(docker dockerEngine) map[string]bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	out, err := docker(ctx, "ps", "-a", "--filter", "label=takt.job", "--format", `{{.Label "takt.job"}}`)
