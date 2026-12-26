@@ -48,6 +48,7 @@ type tunnels struct {
 	mu      sync.Mutex
 	running map[string]context.CancelFunc
 	up      map[string]bool
+	runGen  map[string]uint64
 }
 
 func (c *Coordinator) tunnelsPath() string { return filepath.Join(c.stateDir, "tunnels.json") }
@@ -98,6 +99,12 @@ func (c *Coordinator) saveTunnels(ts []Tunnel) error {
 
 // TunnelFor is the tunnel a machine is reached through, if any.
 func (c *Coordinator) TunnelFor(machine string) (Tunnel, bool) {
+	c.tunnels.mu.Lock()
+	defer c.tunnels.mu.Unlock()
+	return c.tunnelForLocked(machine)
+}
+
+func (c *Coordinator) tunnelForLocked(machine string) (Tunnel, bool) {
 	for _, t := range c.loadTunnels() {
 		if t.Machine == machine {
 			return t, true
@@ -118,6 +125,7 @@ func (c *Coordinator) AddTunnel(t Tunnel) error {
 		return err
 	}
 	c.tunnels.mu.Lock()
+	defer c.tunnels.mu.Unlock()
 	ts := c.loadTunnels()
 	kept := ts[:0]
 	for _, o := range ts {
@@ -125,12 +133,10 @@ func (c *Coordinator) AddTunnel(t Tunnel) error {
 			kept = append(kept, o)
 		}
 	}
-	err := c.saveTunnels(append(kept, t))
-	c.tunnels.mu.Unlock()
-	if err != nil {
+	if err := c.saveTunnels(append(kept, t)); err != nil {
 		return err
 	}
-	c.startTunnel(t)
+	c.startTunnelLocked(t)
 	return nil
 }
 
@@ -146,6 +152,10 @@ func (c *Coordinator) RemoveTunnel(machine string, delay time.Duration) bool {
 			cancel()
 			delete(c.tunnels.running, machine)
 		}
+		if c.tunnels.runGen != nil {
+			c.tunnels.runGen[machine]++
+		}
+		delete(c.tunnels.up, machine)
 		ts := c.loadTunnels()
 		kept := ts[:0]
 		for _, o := range ts {
@@ -163,11 +173,72 @@ func (c *Coordinator) RemoveTunnel(machine string, delay time.Duration) bool {
 	return true
 }
 
-// StartTunnels keeps every recorded tunnel open, for as long as ctx.
-func (c *Coordinator) StartTunnels(ctx context.Context) {
-	for _, t := range c.loadTunnels() {
-		c.startTunnel(t)
+// PauseTunnel stops keeping a machine's tunnel open without forgetting it,
+// used while a command-power machine is asleep.
+func (c *Coordinator) PauseTunnel(machine string) {
+	c.tunnels.mu.Lock()
+	defer c.tunnels.mu.Unlock()
+	if cancel, ok := c.tunnels.running[machine]; ok {
+		cancel()
+		delete(c.tunnels.running, machine)
 	}
+	if c.tunnels.runGen != nil {
+		c.tunnels.runGen[machine]++
+	}
+	delete(c.tunnels.up, machine)
+}
+
+// pauseTunnelIfAsleep pauses a command-power worker's tunnel after a failed
+// wake only if the worker has not connected and is still marked asleep,
+// serialized with linkConnected under membershipMu.
+func (c *Coordinator) pauseTunnelIfAsleep(machine string) {
+	c.membershipMu.Lock()
+	defer c.membershipMu.Unlock()
+	if c.hub != nil && c.hub.Connected(machine) {
+		return
+	}
+	if c.store != nil {
+		if m, ok, err := c.store.GetMachine(machine); err == nil && ok && m.Asleep() {
+			c.PauseTunnel(machine)
+		}
+	}
+}
+
+// ResumeTunnel starts a machine's recorded tunnel again if it is paused,
+// serialized with AddTunnel and RemoveTunnel.
+func (c *Coordinator) ResumeTunnel(machine string) {
+	c.tunnels.mu.Lock()
+	defer c.tunnels.mu.Unlock()
+	if _, running := c.tunnels.running[machine]; running {
+		return
+	}
+	if t, ok := c.tunnelForLocked(machine); ok {
+		c.startTunnelLocked(t)
+	}
+}
+
+// TunnelRunning says whether the coordinator is currently keeping a machine's
+// tunnel open (false when paused while asleep).
+func (c *Coordinator) TunnelRunning(machine string) bool {
+	c.tunnels.mu.Lock()
+	defer c.tunnels.mu.Unlock()
+	_, ok := c.tunnels.running[machine]
+	return ok
+}
+
+// StartTunnels keeps every recorded tunnel open, for as long as ctx, skipping
+// command-power machines that are currently asleep.
+func (c *Coordinator) StartTunnels(ctx context.Context) {
+	c.tunnels.mu.Lock()
+	for _, t := range c.loadTunnels() {
+		if c.store != nil {
+			if m, ok, err := c.store.GetMachine(t.Machine); err == nil && ok && m.CommandPower && m.Asleep() {
+				continue
+			}
+		}
+		c.startTunnelLocked(t)
+	}
+	c.tunnels.mu.Unlock()
 	go func() {
 		<-ctx.Done()
 		c.tunnels.mu.Lock()
@@ -213,23 +284,25 @@ func (c *Coordinator) TunnelUp(machine string) bool {
 	return c.tunnels.up[machine]
 }
 
-func (c *Coordinator) startTunnel(t Tunnel) {
-	c.tunnels.mu.Lock()
+func (c *Coordinator) startTunnelLocked(t Tunnel) {
 	if c.tunnels.running == nil {
 		c.tunnels.running = map[string]context.CancelFunc{}
 		c.tunnels.up = map[string]bool{}
+		c.tunnels.runGen = map[string]uint64{}
 	}
 	if cancel, ok := c.tunnels.running[t.Machine]; ok {
 		cancel()
 	}
+	c.tunnels.up[t.Machine] = false
+	c.tunnels.runGen[t.Machine]++
+	gen := c.tunnels.runGen[t.Machine]
 	ctx, cancel := context.WithCancel(context.Background())
 	c.tunnels.running[t.Machine] = cancel
-	c.tunnels.mu.Unlock()
-	go c.keepTunnel(ctx, t)
+	go c.keepTunnel(ctx, t, gen)
 }
 
 // keepTunnel runs ssh for t until ctx ends, reconnecting with backoff.
-func (c *Coordinator) keepTunnel(ctx context.Context, t Tunnel) {
+func (c *Coordinator) keepTunnel(ctx context.Context, t Tunnel, gen uint64) {
 	backoff := tunnelBackoff
 	for ctx.Err() == nil {
 		for c.linkPortNow() == "" && ctx.Err() == nil {
@@ -241,9 +314,9 @@ func (c *Coordinator) keepTunnel(ctx context.Context, t Tunnel) {
 		cmd.Stderr = &stderr
 		err := cmd.Start()
 		if err == nil {
-			c.setTunnelUp(t.Machine, true)
+			c.setTunnelUp(t.Machine, gen, true)
 			err = cmd.Wait()
-			c.setTunnelUp(t.Machine, false)
+			c.setTunnelUp(t.Machine, gen, false)
 		}
 		if ctx.Err() != nil {
 			return
@@ -267,10 +340,10 @@ func (c *Coordinator) keepTunnel(ctx context.Context, t Tunnel) {
 	}
 }
 
-func (c *Coordinator) setTunnelUp(machine string, up bool) {
+func (c *Coordinator) setTunnelUp(machine string, gen uint64, up bool) {
 	c.tunnels.mu.Lock()
 	defer c.tunnels.mu.Unlock()
-	if c.tunnels.up != nil {
+	if c.tunnels.up != nil && c.tunnels.runGen[machine] == gen {
 		c.tunnels.up[machine] = up
 	}
 }

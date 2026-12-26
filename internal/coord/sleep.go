@@ -169,6 +169,13 @@ func (c *Coordinator) sleepMachine(name string, automatic bool) error {
 		_ = c.setAsleepSince(name, time.Time{})
 		return fmt.Errorf("%s didn't go to sleep: %v", name, err)
 	}
+	if m.CommandPower {
+		c.membershipMu.Lock()
+		if cur, ok, err := c.store.GetMachine(name); err == nil && ok && cur.Asleep() {
+			c.PauseTunnel(name)
+		}
+		c.membershipMu.Unlock()
+	}
 	fmt.Fprintf(os.Stderr, "takt: put %s to sleep\n", name)
 	c.triggerTick()
 	return nil
@@ -303,7 +310,12 @@ func (c *Coordinator) Wake(ctx context.Context, name string) (time.Duration, err
 			}
 			return 0, err
 		}
-		return c.waitForWorker(ctx, m, start, nil)
+		c.ResumeTunnel(name)
+		dur, err := c.waitForWorker(ctx, m, start, nil)
+		if err != nil {
+			c.pauseTunnelIfAsleep(name)
+		}
+		return dur, err
 	}
 	all, _ := c.store.ListMachines()
 	coordBroadcast := ""

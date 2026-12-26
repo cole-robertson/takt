@@ -1,6 +1,7 @@
 package coord
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -98,5 +99,134 @@ func TestTunnelKeptOpenAndClosed(t *testing.T) {
 	time.Sleep(300 * time.Millisecond)
 	if b2, _ := os.ReadFile(log); len(b2) != len(b1) {
 		t.Error("ssh still runs after the tunnel closed")
+	}
+}
+
+func TestTunnelPausesOnSleepAndResumesOnWake(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake ssh is a shell script")
+	}
+	bin := t.TempDir()
+	sshLog := filepath.Join(bin, "ssh.log")
+	write := func(name, body string) {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("ssh", `echo "$*" >>`+sshLog+"\n")
+	write("ssh-keygen", `while [ $# -gt 0 ]; do [ "$1" = -f ] && f=$2; shift; done; echo private >"$f"; echo "ssh-ed25519 AAAAtest takt-tunnel" >"$f.pub"`+"\n")
+	t.Setenv("TAKT_SSH", filepath.Join(bin, "ssh"))
+	t.Setenv("TAKT_SSH_KEYGEN", filepath.Join(bin, "ssh-keygen"))
+	oldB, oldL := tunnelBackoff, tunnelLinger
+	tunnelBackoff, tunnelLinger = 50*time.Millisecond, 100*time.Millisecond
+	defer func() { tunnelBackoff, tunnelLinger = oldB, oldL }()
+
+	stateDir := t.TempDir()
+	c, err := New(Config{StateDir: stateDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	serveLink(t, c)
+	_, token, err := c.joinLine(JoinOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.probeFn = idleProbe
+	if err := c.store.UpsertMachine(model.Machine{Name: "burst", OS: "linux", Cores: 8, MemTotalMB: 16000, MemAvailMB: 15000}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.setPowerCommands("burst", powerCommands{Wake: "true", Sleep: "true"}); err != nil {
+		t.Fatal(err)
+	}
+	joinWith(t, c, "burst", token)
+	waitFor(t, "online", 5*time.Second, func() bool { cur, _, _ := c.store.GetMachine("burst"); return cur.Online })
+
+	if err := c.AddTunnel(Tunnel{Machine: "burst", Host: "203.0.113.5", User: "takt", Port: 2222, Remote: 17743}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "initial tunnel ssh", 5*time.Second, func() bool {
+		b, _ := os.ReadFile(sshLog)
+		return strings.Contains(string(b), "203.0.113.5")
+	})
+
+	if err := c.Sleep("burst"); err != nil {
+		t.Fatal(err)
+	}
+	// Give any in-flight fake ssh invocation time to exit, then confirm retries stop.
+	time.Sleep(100 * time.Millisecond)
+	b1, _ := os.ReadFile(sshLog)
+	time.Sleep(250 * time.Millisecond)
+	if b2, _ := os.ReadFile(sshLog); len(b2) != len(b1) {
+		t.Error("ssh kept reconnecting while the machine was asleep")
+	}
+	if _, ok := c.TunnelFor("burst"); !ok {
+		t.Error("sleeping dropped the recorded tunnel instead of pausing it")
+	}
+	st, err := c.Status()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tunnelNote := ""
+	for _, m := range st.Machines {
+		if m.Name == "burst" {
+			for _, r := range m.Readiness {
+				if r.What == "SSH tunnel" {
+					tunnelNote = r.Detail
+				}
+			}
+		}
+	}
+	if !strings.Contains(tunnelNote, "paused while asleep") || strings.Contains(tunnelNote, "reconnecting") {
+		t.Errorf("paused tunnel card says %q, want paused while asleep", tunnelNote)
+	}
+	c.Close()
+
+	// A restarted coordinator skips tunnels for command-power machines that are asleep.
+	sshLog2 := filepath.Join(bin, "ssh2.log")
+	write("ssh2", `echo "$*" >>`+sshLog2+"\n")
+	t.Setenv("TAKT_SSH", filepath.Join(bin, "ssh2"))
+	c2, err := New(Config{StateDir: stateDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c2.Close()
+	serveLink(t, c2)
+	c2.probeFn = idleProbe
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	c2.StartTunnels(ctx)
+	time.Sleep(200 * time.Millisecond)
+	if b, _ := os.ReadFile(sshLog2); len(b) != 0 {
+		t.Errorf("StartTunnels started ssh for a sleeping machine: %s", b)
+	}
+
+	// Waking the machine resumes its tunnel; if the wake times out without the
+	// worker reconnecting, the tunnel is paused again instead of retrying forever.
+	wakeCtx, wakeCancel := context.WithTimeout(context.Background(), 350*time.Millisecond)
+	defer wakeCancel()
+	if _, err := c2.Wake(wakeCtx, "burst"); err == nil {
+		t.Fatal("expected Wake to time out without a reconnecting worker")
+	}
+	if b, _ := os.ReadFile(sshLog2); !strings.Contains(string(b), "203.0.113.5") {
+		t.Errorf("Wake did not resume the tunnel: %s", b)
+	}
+	time.Sleep(100 * time.Millisecond)
+	afterFail1, _ := os.ReadFile(sshLog2)
+	time.Sleep(250 * time.Millisecond)
+	if afterFail2, _ := os.ReadFile(sshLog2); len(afterFail2) != len(afterFail1) {
+		t.Error("ssh kept retrying after a failed wake")
+	}
+
+	// If a worker connects concurrently with a failed-wake cleanup,
+	// pauseTunnelIfAsleep leaves the connected worker's tunnel running.
+	c2.ResumeTunnel("burst")
+	joinWith(t, c2, "burst", token)
+	waitFor(t, "reconnected worker", 5*time.Second, func() bool {
+		cur, _, _ := c2.store.GetMachine("burst")
+		return cur.Online && !cur.Asleep()
+	})
+	c2.pauseTunnelIfAsleep("burst")
+	if !c2.TunnelRunning("burst") {
+		t.Error("pauseTunnelIfAsleep disconnected a reconnected worker")
 	}
 }
