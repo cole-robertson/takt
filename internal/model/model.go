@@ -145,15 +145,18 @@ type Machine struct {
 	SystemService bool        `json:"system_service,omitempty"`
 	Power         *power.Info `json:"power,omitempty"`        // whether it can sleep and be woken over the network
 	AsleepSince   time.Time   `json:"asleep_since,omitempty"` // Takt put it to sleep; a magic packet wakes it
+	AwakeSince    time.Time   `json:"awake_since,omitempty"`  // when the current awake cycle began (for --max-awake)
 	// LidClosed: its worker said its lid is closed with a lid action that
 	// sleeps it (a Windows laptop). It is asleep, Takt never wakes it, and
 	// it takes no jobs until the lid opens.
 	LidClosed bool `json:"lid_closed,omitempty"`
 	// DrainingSince is when someone drained it: it takes no new job while
 	// the ones running there finish, and with RemoveWhenDrained Takt
-	// removes it from the fleet once they have.
+	// removes it from the fleet once they have. With SleepWhenDrained,
+	// Takt puts it to sleep once its running jobs finish (for --max-awake).
 	DrainingSince     time.Time `json:"draining_since,omitempty"`
 	RemoveWhenDrained bool      `json:"remove_when_drained,omitempty"`
+	SleepWhenDrained  bool      `json:"sleep_when_drained,omitempty"`
 	// WakeFailures counts the wakes in a row it didn't come back from. At
 	// MaxWakeTries Takt stops sending it wake packets (see WontWake) until
 	// it connects again by itself.
@@ -170,6 +173,7 @@ type Machine struct {
 	// mode keeps for the person at it (0: Takt's own share, see
 	// sched.KeepCores and sched.KeepMemMB).
 	AutoSleepAfterSec    int `json:"auto_sleep_after_sec,omitempty"`
+	MaxAwakeSec          int `json:"max_awake_sec,omitempty"`
 	InteractiveKeepCores int `json:"interactive_keep_cores,omitempty"`
 	InteractiveKeepMemMB int `json:"interactive_keep_mem_mb,omitempty"`
 	// SubmitOff: commands on this machine (its CLI and its agents, with its
@@ -684,6 +688,9 @@ const (
 	DefaultAutoSleepAfter = 10 * time.Minute
 	MinAutoSleepAfter     = time.Minute
 	MaxAutoSleepAfter     = 24 * time.Hour
+
+	MinMaxAwake = 10 * time.Minute
+	MaxMaxAwake = 7 * 24 * time.Hour
 )
 
 // SleepsAfter is how long m stays idle before auto-sleep puts it to sleep.
@@ -692,6 +699,21 @@ func (m Machine) SleepsAfter() time.Duration {
 		return time.Duration(m.AutoSleepAfterSec) * time.Second
 	}
 	return DefaultAutoSleepAfter
+}
+
+// MaxAwake is how long an overflow worker may stay awake before Takt drains
+// and sleeps it (0: no limit).
+func (m Machine) MaxAwake() time.Duration {
+	if m.MaxAwakeSec > 0 {
+		return time.Duration(m.MaxAwakeSec) * time.Second
+	}
+	return 0
+}
+
+// MaxAwakeExpired says whether m is an online overflow worker whose awake
+// cycle has already reached its configured max-awake limit.
+func (m Machine) MaxAwakeExpired(now time.Time) bool {
+	return m.CommandPower && m.AutoSleep && m.MaxAwake() > 0 && m.Online && !m.Asleep() && !m.AwakeSince.IsZero() && now.Sub(m.AwakeSince) >= m.MaxAwake()
 }
 
 // IdleWords says an idle time as people do: "10 minutes", "1 hour", "90

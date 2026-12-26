@@ -65,7 +65,7 @@ func (c *Coordinator) StopUsing(name string, on bool) (PauseResult, error) {
 		c.mu.Unlock()
 		return PauseResult{Machine: m}, nil
 	}
-	m.DrainingSince, m.RemoveWhenDrained = time.Time{}, false
+	m.DrainingSince, m.RemoveWhenDrained, m.SleepWhenDrained = time.Time{}, false, false
 	err = c.store.SetAdmission(m)
 	c.mu.Unlock()
 	if err != nil {
@@ -215,10 +215,10 @@ func (c *Coordinator) trackRun(j model.Job) func() {
 // sleep, its auto-sleep, Interactive and capability settings and whether
 // someone stopped using it or drained it.
 func keepCoordinatorFields(updated *model.Machine, cur model.Machine) {
-	updated.AsleepSince, updated.AutoSleep, updated.PausedSince = cur.AsleepSince, cur.AutoSleep, cur.PausedSince
-	updated.DrainingSince, updated.RemoveWhenDrained = cur.DrainingSince, cur.RemoveWhenDrained
+	updated.AsleepSince, updated.AwakeSince, updated.AutoSleep, updated.PausedSince = cur.AsleepSince, cur.AwakeSince, cur.AutoSleep, cur.PausedSince
+	updated.DrainingSince, updated.RemoveWhenDrained, updated.SleepWhenDrained = cur.DrainingSince, cur.RemoveWhenDrained, cur.SleepWhenDrained
 	updated.Interactive, updated.InteractiveApplied = cur.Interactive, cur.InteractiveApplied
-	updated.AutoSleepAfterSec, updated.InteractiveKeepCores, updated.InteractiveKeepMemMB = cur.AutoSleepAfterSec, cur.InteractiveKeepCores, cur.InteractiveKeepMemMB
+	updated.AutoSleepAfterSec, updated.MaxAwakeSec, updated.InteractiveKeepCores, updated.InteractiveKeepMemMB = cur.AutoSleepAfterSec, cur.MaxAwakeSec, cur.InteractiveKeepCores, cur.InteractiveKeepMemMB
 	updated.WindowsVMs, updated.MacOSVMs, updated.LinuxVM = cur.WindowsVMs, cur.MacOSVMs, cur.LinuxVM
 	updated.MacNative = cur.MacNative
 	updated.SubmitOff = cur.SubmitOff
@@ -268,7 +268,7 @@ func (c *Coordinator) DrainMachine(name string, on, remove bool) (DrainResult, e
 		}
 		m.RemoveWhenDrained = m.RemoveWhenDrained || remove
 	} else {
-		m.DrainingSince, m.RemoveWhenDrained = time.Time{}, false
+		m.DrainingSince, m.RemoveWhenDrained, m.SleepWhenDrained = time.Time{}, false, false
 	}
 	err = c.store.SetAdmission(m)
 	c.mu.Unlock()

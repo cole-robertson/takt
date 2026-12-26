@@ -48,6 +48,7 @@ func (c *Coordinator) noteConnectedLocked(name string, woke bool, now time.Time)
 		c.connectedAt = map[string]time.Time{}
 		c.sawFresh = map[string]bool{}
 	}
+	delete(c.sleepAttempt, name)
 	c.connectedAt[name] = now
 	c.sawFresh[name] = false
 	if woke {
@@ -170,8 +171,25 @@ func (c *Coordinator) sleepMachine(name string, automatic bool) error {
 		return fmt.Errorf("%s didn't go to sleep: %v", name, err)
 	}
 	fmt.Fprintf(os.Stderr, "takt: put %s to sleep\n", name)
+	if err := c.finishSleep(name); err != nil {
+		c.triggerTick()
+		return fmt.Errorf("%s went to sleep, but clearing its sleep state failed: %w", name, err)
+	}
 	c.triggerTick()
 	return nil
+}
+
+func (c *Coordinator) finishSleep(name string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	m, ok, err := c.store.GetMachine(name)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return nil
+	}
+	return c.store.FinishSleep(name, m.SleepWhenDrained && !m.RemoveWhenDrained)
 }
 
 func (c *Coordinator) beginSleep(name string, automatic bool) error {
@@ -181,7 +199,8 @@ func (c *Coordinator) beginSleep(name string, automatic bool) error {
 	if err != nil {
 		return err
 	}
-	if !ok || m.Coordinator || m.Asleep() || !m.Online || automatic && (m.Draining() || !m.AutoSleep) {
+	drainBlocks := m.Draining() && (!m.SleepWhenDrained || m.RemoveWhenDrained)
+	if !ok || m.Coordinator || m.Asleep() || !m.Online || automatic && (drainBlocks || !m.AutoSleep) {
 		return fmt.Errorf("%s is no longer eligible for sleep", name)
 	}
 	jobs, err := c.store.ListJobsByStates(model.StateRunning)
@@ -447,6 +466,77 @@ func (c *Coordinator) SetAutoSleepAfter(name string, after time.Duration, from s
 	return c.store.UpdateMachine(m)
 }
 
+// SetMaxAwake sets how long an overflow worker may stay awake before Takt
+// drains and sleeps it, from model.MinMaxAwake to model.MaxMaxAwake, or 0 to
+// disable the limit. It stays set while command power or auto-sleep is off.
+func (c *Coordinator) SetMaxAwake(name string, maxAwake time.Duration, from string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	m, ok, err := c.store.GetMachine(name)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("no machine named %q", name)
+	}
+	if m.Coordinator {
+		return errors.New("the coordinator's own machine never sleeps")
+	}
+	if maxAwake != 0 && (maxAwake < model.MinMaxAwake || maxAwake > model.MaxMaxAwake) {
+		return fmt.Errorf("max-awake must be between 10 minutes and 168 hours, or off, not %s", model.IdleWords(maxAwake))
+	}
+	sec := int(maxAwake / time.Second)
+	if err := c.store.SetMaxAwake(name, sec); err != nil {
+		return err
+	}
+	if m.MaxAwakeSec != sec {
+		if from == "" {
+			from = "an API call"
+		}
+		m.MaxAwakeSec = sec
+		if sec == 0 {
+			fmt.Fprintf(os.Stderr, "takt: cleared max-awake for %s, from %s\n", name, from)
+		} else {
+			fmt.Fprintf(os.Stderr, "takt: %s drains and sleeps after %s awake, from %s\n", name, model.IdleWords(m.MaxAwake()), from)
+		}
+	}
+	return nil
+}
+
+// prepareMaxAwakeLocked updates max-awake drain state before sched.Plan: it
+// clears any completed sleep drain whose post-sleep write failed, and marks
+// online overflow workers past their max-awake limit as draining so the
+// planner sends them no new jobs.
+func (c *Coordinator) prepareMaxAwakeLocked(machines []model.Machine, now time.Time) {
+	for i := range machines {
+		m := machines[i]
+		if m.Asleep() && m.SleepWhenDrained && !m.RemoveWhenDrained {
+			if err := c.store.FinishSleep(m.Name, true); err == nil {
+				m.AwakeSince = time.Time{}
+				m.DrainingSince, m.SleepWhenDrained = time.Time{}, false
+				machines[i] = m
+			}
+			continue
+		}
+		if !m.CommandPower || !m.AutoSleep || m.MaxAwake() <= 0 || !m.Online || m.Asleep() || m.Coordinator || m.Paused() || m.Draining() {
+			continue
+		}
+		since := m.AwakeSince
+		if since.IsZero() {
+			since = c.connectedAt[m.Name]
+		}
+		if since.IsZero() || now.Sub(since) < m.MaxAwake() {
+			continue
+		}
+		m.DrainingSince = now
+		m.SleepWhenDrained = true
+		if err := c.store.SetAdmission(m); err == nil {
+			machines[i] = m
+			fmt.Fprintf(os.Stderr, "takt: draining %s after %s awake (max-awake %s)\n", m.Name, now.Sub(since).Round(time.Second), model.IdleWords(m.MaxAwake()))
+		}
+	}
+}
+
 func (c *Coordinator) runningOn(name string) int {
 	running, _ := c.store.ListJobsByStates(model.StateRunning)
 	n := 0
@@ -543,34 +633,46 @@ func (c *Coordinator) powerTickForLocked(machines []model.Machine, running, unpl
 			}
 		}
 	}
-	// Sleep: auto-sleep machines idle long enough with nothing queued they could run.
-	// Not a draining one: someone is working on it, or it is about to leave
-	// the fleet, and a sleep written after its removal would add it back.
+	// Sleep: auto-sleep machines idle long enough with nothing queued they could run,
+	// or max-awake machines that finished draining.
+	// Not a manually draining or retiring one: someone is working on it, or it is
+	// about to leave the fleet, and a sleep written after its removal would add it back.
 	for _, m := range machines {
-		if !m.AutoSleep || m.Draining() || m.Asleep() || !m.Online || busy[m.Name] || (!m.CommandPower && !m.Power.Ready()) || m.Coordinator {
+		sleepDrained := m.Draining() && m.SleepWhenDrained && !m.RemoveWhenDrained
+		if !m.AutoSleep || (m.Draining() && !sleepDrained) || m.Asleep() || !m.Online || busy[m.Name] || (!m.CommandPower && !m.Power.Ready()) || m.Coordinator {
 			continue
 		}
-		// Jobs off means its person may be using it: it sleeps only once
-		// its worker says nobody has for its SleepsAfter, and is left awake
-		// where the worker can't tell.
-		if m.Paused() && (m.InputIdleSec == nil || time.Duration(*m.InputIdleSec)*time.Second < m.SleepsAfter()) {
-			continue
-		}
-		if !m.CommandPower && m.Power.SleepsItself {
-			continue // one that sleeps by its own timer goes when idle, by itself
-		}
-		if c.keepsAwakeLocked(m, unplaced, history, now) != "" || now.Sub(c.lastBusy[m.Name]) < m.SleepsAfter() {
-			continue
-		}
-		wanted := false
-		for _, j := range unplaced {
-			if sched.MachineFitsStatic(m, j, sched.EffectiveNeeds(j, history), now) {
-				wanted = true
-				break
+		if sleepDrained {
+			if c.powerBusy[m.Name] || (!c.sleepAttempt[m.Name].IsZero() && now.Sub(c.sleepAttempt[m.Name]) < rewakeAfter) {
+				continue
 			}
-		}
-		if wanted {
-			continue
+			if c.sleepAttempt == nil {
+				c.sleepAttempt = map[string]time.Time{}
+			}
+			c.sleepAttempt[m.Name] = now
+		} else {
+			// Jobs off means its person may be using it: it sleeps only once
+			// its worker says nobody has for its SleepsAfter, and is left awake
+			// where the worker can't tell.
+			if m.Paused() && (m.InputIdleSec == nil || time.Duration(*m.InputIdleSec)*time.Second < m.SleepsAfter()) {
+				continue
+			}
+			if !m.CommandPower && m.Power.SleepsItself {
+				continue // one that sleeps by its own timer goes when idle, by itself
+			}
+			if c.keepsAwakeLocked(m, unplaced, history, now) != "" || now.Sub(c.lastBusy[m.Name]) < m.SleepsAfter() {
+				continue
+			}
+			wanted := false
+			for _, j := range unplaced {
+				if sched.MachineFitsStatic(m, j, sched.EffectiveNeeds(j, history), now) {
+					wanted = true
+					break
+				}
+			}
+			if wanted {
+				continue
+			}
 		}
 		name := m.Name
 		c.lastBusy[name] = now // one attempt per idle period

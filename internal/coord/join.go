@@ -1067,6 +1067,9 @@ func (c *Coordinator) workerLeave(w http.ResponseWriter, r *http.Request) {
 func (c *Coordinator) linkConnected(name string, hello link.Hello) {
 	c.upgrading.Delete(name)
 	// Authorization can finish just before a retirement revokes this link.
+	c.mu.Lock()
+	wokenByTakt := !c.wokeAt[name].IsZero() && time.Since(c.wokeAt[name]) < 5*time.Minute
+	c.mu.Unlock()
 	c.membershipMu.Lock()
 	c.tokens.mu.Lock()
 	revoked := false
@@ -1114,6 +1117,9 @@ func (c *Coordinator) linkConnected(name string, hello link.Hello) {
 			fmt.Fprintf(os.Stderr, "takt: %s woke up (asleep since %s)\n", name, m.AsleepSince.Local().Format("15:04"))
 		}
 		m.AsleepSince = time.Time{}
+		if m.AwakeSince.IsZero() || wokenByTakt {
+			m.AwakeSince = linkUp
+		}
 	}
 	if m.WontWake() {
 		fmt.Fprintf(os.Stderr, "takt: %s connected by itself; Takt wakes it for work again\n", name)
@@ -1128,7 +1134,6 @@ func (c *Coordinator) linkConnected(name string, hello link.Hello) {
 	go c.applyCapabilities(name, false)
 	go c.reapJustConnected(name)
 	c.mu.Lock()
-	wokenByTakt := !c.wokeAt[name].IsZero() && time.Since(c.wokeAt[name]) < 5*time.Minute
 	c.noteConnectedLocked(name, wasAsleep || wokenByTakt, time.Now())
 	c.mu.Unlock()
 	if wokenByTakt && hello.OS == "darwin" {

@@ -1562,7 +1562,7 @@ func runMachineSet(stateDir string, args []string) {
 		}
 		set = set || v != ""
 	}
-	values, err := parseMachineValues(*o.autoAfter, *o.keepCores, *o.keepMem)
+	values, err := parseMachineValues(*o.autoAfter, *o.maxAwake, *o.keepCores, *o.keepMem)
 	if err != nil {
 		fatal(usageErr("machine set", err.Error()))
 	}
@@ -1604,6 +1604,16 @@ func runMachineSet(stateDir string, args []string) {
 			line += fmt.Sprintf(", once auto-sleep is on (takt machine set %s --auto-sleep on)", name)
 		}
 		fmt.Println(line)
+	}
+	if values.maxAwake != nil {
+		if err := client.SetMaxAwake(context.Background(), name, *values.maxAwake); err != nil {
+			fatal(machineErr(name, err))
+		}
+		if *values.maxAwake == 0 {
+			fmt.Printf("takt: cleared max-awake for %s\n", name)
+		} else {
+			fmt.Printf("takt: %s drains and sleeps after %s awake\n", name, model.IdleWords(*values.maxAwake))
+		}
 	}
 	if values.cores != nil || values.memMB != nil {
 		if err := client.SetInteractiveKeep(context.Background(), name, values.cores, values.memMB); err != nil {
@@ -1666,16 +1676,18 @@ func runMachineSet(stateDir string, args []string) {
 // machineValues are the values takt machine set takes beside its switches:
 // nil where the flag wasn't given, 0 for default (Takt's own again).
 type machineValues struct {
-	after        *time.Duration
-	cores, memMB *int
+	after, maxAwake *time.Duration
+	cores, memMB    *int
 }
 
-func (v machineValues) any() bool { return v.after != nil || v.cores != nil || v.memMB != nil }
+func (v machineValues) any() bool {
+	return v.after != nil || v.maxAwake != nil || v.cores != nil || v.memMB != nil
+}
 
-// parseMachineValues reads --auto-sleep-after (5m, 1h30m), --interactive-cores
-// (a count) and --interactive-mem (8G, 512M); each also takes default. The
-// coordinator checks them against the machine's size.
-func parseMachineValues(after, cores, mem string) (machineValues, error) {
+// parseMachineValues reads --auto-sleep-after (5m, 1h30m), --max-awake (5h30m,
+// off), --interactive-cores (a count) and --interactive-mem (8G, 512M); each
+// also takes default. The coordinator checks them against the machine's size.
+func parseMachineValues(after, maxAwake, cores, mem string) (machineValues, error) {
 	var v machineValues
 	zero := 0
 	if after != "" {
@@ -1687,6 +1699,16 @@ func parseMachineValues(after, cores, mem string) (machineValues, error) {
 			}
 		}
 		v.after = &d
+	}
+	if maxAwake != "" {
+		var d time.Duration
+		if maxAwake != "off" && maxAwake != "default" {
+			var err error
+			if d, err = time.ParseDuration(maxAwake); err != nil || d < model.MinMaxAwake || d > model.MaxMaxAwake {
+				return v, fmt.Errorf("--max-awake takes a time from 10m to 168h, such as 5h30m, or off")
+			}
+		}
+		v.maxAwake = &d
 	}
 	if cores != "" {
 		v.cores = &zero
@@ -1749,6 +1771,8 @@ func runMachineDrain(stateDir string, args []string) {
 	switch {
 	case *o.cancel && m.Paused():
 		fmt.Printf("takt: %s is no longer draining, and its jobs are still off. takt machine set %s --jobs on lets it run jobs again\n", label, m.Name)
+	case *o.cancel && m.MaxAwakeExpired(time.Now()):
+		fmt.Printf("takt: %s is no longer draining, but its max-awake limit (%s) has elapsed so Takt will drain it again on the next tick. Run takt machine set %s --max-awake off to disable the limit\n", label, model.IdleWords(m.MaxAwake()), m.Name)
 	case *o.cancel:
 		fmt.Printf("takt: %s is no longer draining; it takes jobs\n", label)
 	case m.RemoveWhenDrained && res.Running == 0:
@@ -1771,7 +1795,11 @@ func runStopUsing(stateDir, name string, on bool) {
 	m := res.Machine
 	label := displayMachineName(m)
 	if !on {
-		fmt.Printf("takt: jobs on for %s again; it takes jobs\n", label)
+		if m.MaxAwakeExpired(time.Now()) {
+			fmt.Printf("takt: jobs on for %s again, but its max-awake limit (%s) has elapsed so Takt will drain it again on the next tick. Run takt machine set %s --max-awake off to disable the limit\n", label, model.IdleWords(m.MaxAwake()), m.Name)
+		} else {
+			fmt.Printf("takt: jobs on for %s again; it takes jobs\n", label)
+		}
 		return
 	}
 	requeued := "nothing was running there"

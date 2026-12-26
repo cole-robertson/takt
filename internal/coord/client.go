@@ -670,6 +670,28 @@ func (c *Client) SetAutoSleepAfter(ctx context.Context, name string, after time.
 	return c.doJSON(ctx, "POST", "/machines/"+url.PathEscape(name)+"/settings", map[string]int{"auto_sleep_after_sec": int(after / time.Second)}, nil)
 }
 
+// SetMaxAwake sets how long an overflow worker may stay awake before Takt
+// drains and sleeps it; 0 disables the limit.
+func (c *Client) SetMaxAwake(ctx context.Context, name string, maxAwake time.Duration) error {
+	want := int(maxAwake / time.Second)
+	if err := c.doJSON(ctx, "POST", "/machines/"+url.PathEscape(name)+"/settings", map[string]int{"max_awake_sec": want}, nil); err != nil {
+		return err
+	}
+	ms, err := c.Machines(ctx)
+	if err != nil {
+		return fmt.Errorf("verifying max-awake on %s: %w", name, err)
+	}
+	for _, m := range ms {
+		if m.Name == name {
+			if m.MaxAwakeSec != want {
+				return fmt.Errorf("the coordinator did not store --max-awake for %s (upgrade the coordinator to use --max-awake)", name)
+			}
+			return nil
+		}
+	}
+	return fmt.Errorf("no machine named %q", name)
+}
+
 // SetInteractiveKeep sets the cores and the memory Interactive mode keeps
 // on a machine for the person at it. A nil one stays as it is; 0 is Takt's
 // own share again.

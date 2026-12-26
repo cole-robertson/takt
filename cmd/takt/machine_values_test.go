@@ -21,11 +21,15 @@ func TestMachineSetValues(t *testing.T) {
 		if err := fs.Parse(args); err != nil {
 			t.Fatalf("%v: %v", args, err)
 		}
-		return parseMachineValues(*o.autoAfter, *o.keepCores, *o.keepMem)
+		return parseMachineValues(*o.autoAfter, *o.maxAwake, *o.keepCores, *o.keepMem)
 	}
-	v, err := parse("--auto-sleep-after", "5m", "--interactive-cores", "4", "--interactive-mem", "8G")
-	if err != nil || v.after == nil || *v.after != 5*time.Minute || v.cores == nil || *v.cores != 4 || v.memMB == nil || *v.memMB != 8192 {
-		t.Fatalf("5m, 4 cores, 8G: %+v %v", v, err)
+	v, err := parse("--auto-sleep-after", "5m", "--max-awake", "5h30m", "--interactive-cores", "4", "--interactive-mem", "8G")
+	if err != nil || v.after == nil || *v.after != 5*time.Minute || v.maxAwake == nil || *v.maxAwake != 5*time.Hour+30*time.Minute || v.cores == nil || *v.cores != 4 || v.memMB == nil || *v.memMB != 8192 {
+		t.Fatalf("5m, 5h30m, 4 cores, 8G: %+v %v", v, err)
+	}
+	v, err = parse("--max-awake", "off")
+	if err != nil || v.maxAwake == nil || *v.maxAwake != 0 || !v.any() {
+		t.Fatalf("--max-awake off: %+v %v", v, err)
 	}
 	v, err = parse("--auto-sleep-after", "1h30m", "--interactive-mem", "512M")
 	if err != nil || *v.after != 90*time.Minute || v.cores != nil || *v.memMB != 512 || !v.any() {
@@ -44,6 +48,9 @@ func TestMachineSetValues(t *testing.T) {
 		{"--auto-sleep-after", "30s", "from 1m to 24h"},
 		{"--auto-sleep-after", "25h", "from 1m to 24h"},
 		{"--auto-sleep-after", "on", "from 1m to 24h"},
+		{"--max-awake", "5m", "from 10m to 168h"},
+		{"--max-awake", "200h", "from 10m to 168h"},
+		{"--max-awake", "on", "from 10m to 168h"},
 		{"--interactive-cores", "0", "a number of cores"},
 		{"--interactive-cores", "two", "a number of cores"},
 		{"--interactive-mem", "lots", "a size such as 8G"},
