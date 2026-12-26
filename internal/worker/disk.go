@@ -77,12 +77,16 @@ const (
 	// in a shared one, cargo's lock makes them build one after another, and
 	// jobs on different commits overwrite each other's crates.
 	cargoTarget = "cargo-target"
-	// cargoTargetsMax is how many cargo target dirs a project may have:
-	// jobs beyond it share the first, as all did before.
+	// cargoTargetsMax is how many cargo target dirs of a project stay for
+	// its next jobs. A job beyond them gets one that goes when it ends
+	// (cargoTargetOnce).
 	cargoTargetsMax = 12
 	// cargoTargetUse is the lock file in a cargo target dir that the one
 	// job building into it holds.
 	cargoTargetUse = ".takt-use"
+	// cargoTargetOnce starts the name of a cargo target dir that is one
+	// job's only.
+	cargoTargetOnce = cargoTarget + ".job-"
 	// cargoTargetMount is where a job sees its cargo target dir.
 	cargoTargetMount = "/takt-target"
 	// cargoSpareMaxAge: a cargo target dir beyond the first that no job
@@ -486,6 +490,9 @@ func cargoTargetName(n int) string {
 func isCargoTarget(name string) (ok, spare bool) {
 	if name == cargoTarget {
 		return true, false
+	}
+	if strings.HasPrefix(name, cargoTargetOnce) {
+		return true, true // left by a job that was cut off
 	}
 	n, err := strconv.Atoi(strings.TrimPrefix(name, cargoTarget+"."))
 	ok = err == nil && n > 1 && name == cargoTargetName(n)

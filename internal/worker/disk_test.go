@@ -836,7 +836,7 @@ func TestJobsAtOnceEachGetACargoTargetOfTheirOwn(t *testing.T) {
 	}
 }
 
-func TestMoreJobsThanCargoTargetsShareTheFirst(t *testing.T) {
+func TestAJobPastTheLastCargoTargetGetsOneOfItsOwn(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "cache", "app")
 	_ = os.MkdirAll(dir, 0o755)
 	for n := 1; n <= cargoTargetsMax; n++ {
@@ -846,10 +846,43 @@ func TestMoreJobsThanCargoTargetsShareTheFirst(t *testing.T) {
 			t.Fatalf("job %d got %q", n, name)
 		}
 	}
+	a, releaseA := prepareCargoTarget(context.Background(), dir, "img")
+	b, releaseB := prepareCargoTarget(context.Background(), dir, "img")
+	defer releaseB()
+	if a == b || !strings.HasPrefix(a, cargoTargetOnce) || !strings.HasPrefix(b, cargoTargetOnce) {
+		t.Fatalf("two jobs past the last target got %q and %q", a, b)
+	}
+	if ok, spare := isCargoTarget(a); !ok || !spare {
+		t.Fatalf("%q, left by a job that was cut off, wouldn't go as a spare target", a)
+	}
+	_ = os.WriteFile(filepath.Join(dir, a, "app"), nil, 0o644)
+	releaseA()
+	if _, err := os.Stat(filepath.Join(dir, a)); !os.IsNotExist(err) {
+		t.Fatalf("%q stayed after its job: %v", a, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, b)); err != nil {
+		t.Fatalf("another job's target went with it: %v", err)
+	}
+}
+
+// A stopped job's runner goes before its container, and its lock with it.
+func TestACargoTargetAContainerStillBuildsInIsTaken(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "cache", "app")
+	_ = os.MkdirAll(dir, 0o755)
+	building := filepath.Join(dir, cargoTarget)
+	was := mountedNow
+	t.Cleanup(func() { mountedNow = was })
+	mountedNow = func(_ context.Context, dir string) bool { return dir == building }
 	name, release := prepareCargoTarget(context.Background(), dir, "img")
-	defer release()
+	release()
+	if name != cargoTargetName(2) {
+		t.Fatalf("got %q while a container still builds in the first", name)
+	}
+	building = ""
+	name, release = prepareCargoTarget(context.Background(), dir, "img")
+	release()
 	if name != cargoTarget {
-		t.Fatalf("the job past the last target got %q", name)
+		t.Fatalf("got %q once the container had gone", name)
 	}
 }
 

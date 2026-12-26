@@ -590,7 +590,7 @@ func prepareCargoTarget(ctx context.Context, cacheDir, image string) (name strin
 	if err != nil {
 		unlockAll = func() {}
 	}
-	name, unlock := takeCargoTarget(cacheDir)
+	name, unlock := takeCargoTarget(ctx, cacheDir)
 	release = func() { unlock(); unlockAll() }
 	dir := filepath.Join(cacheDir, name)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -612,20 +612,52 @@ func prepareCargoTarget(ctx context.Context, cacheDir, image string) (name strin
 }
 
 // takeCargoTarget takes the first of a project's cargo target dirs that no
-// job holds, making it when need be. With cargoTargetsMax of them taken the
-// job shares the first.
-func takeCargoTarget(cacheDir string) (name string, unlock func()) {
+// job uses, making it when need be. With cargoTargetsMax of them taken the
+// job gets one that goes when it ends: in a shared one, another job's build
+// can replace the crates and binaries it is about to run.
+func takeCargoTarget(ctx context.Context, cacheDir string) (name string, unlock func()) {
 	for n := 1; n <= cargoTargetsMax; n++ {
 		name := cargoTargetName(n)
 		dir := filepath.Join(cacheDir, name)
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			break
 		}
-		if unlock, ok := filelock.TryLock(filepath.Join(dir, cargoTargetUse)); ok {
-			return name, unlock
+		unlock, ok := filelock.TryLock(filepath.Join(dir, cargoTargetUse))
+		if !ok {
+			continue
+		}
+		// The lock goes with the job's runner. A runner that was stopped or
+		// killed can leave its container building for as long as Docker
+		// takes to end it.
+		if mountedNow(ctx, dir) {
+			unlock()
+			continue
+		}
+		return name, unlock
+	}
+	dir, err := os.MkdirTemp(cacheDir, cargoTargetOnce+"*")
+	if err != nil {
+		return cargoTarget, func() {}
+	}
+	_ = os.Chmod(dir, 0o755) // as the others: the job may run as another user
+	return filepath.Base(dir), func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		_ = removeCache(ctx, dir) // what stays goes as a spare one does
+	}
+}
+
+// mountedNow says whether a running container has dir mounted. Tests replace it.
+var mountedNow = func(ctx context.Context, dir string) bool {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	out, _ := docker(ctx, "ps", "--no-trunc", "--format", "{{.Mounts}}")
+	for _, m := range strings.FieldsFunc(out, func(r rune) bool { return r == ',' || r == '\n' }) {
+		if m == dir {
+			return true
 		}
 	}
-	return cargoTarget, func() {}
+	return false
 }
 
 // renewCheckout marks everything in a job's checkout as written now. Cargo

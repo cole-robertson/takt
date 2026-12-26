@@ -169,6 +169,28 @@ func TestContainerSourcesAreNewerThanTheLastCargoBuild(t *testing.T) {
 	}
 }
 
+func TestMountedNowSeesARunningContainer(t *testing.T) {
+	dir := filepath.Join(dockerTest(t), cargoTarget)
+	_ = os.MkdirAll(dir, 0o755)
+	if mountedNow(t.Context(), dir) {
+		t.Fatal("mounted before any container has it")
+	}
+	id, err := docker(t.Context(), "run", "-d", "--rm", "-v", "/etc:/etc-here:ro", "-v", bindVolume(dir, "/takt-target", false), "alpine:3.20", "sleep", "60")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := mountedNow(t.Context(), dir)
+	if _, err := docker(t.Context(), "rm", "-f", id); err != nil {
+		t.Fatal(err)
+	}
+	if !seen {
+		t.Fatal("a running container's mount wasn't seen")
+	}
+	if mountedNow(t.Context(), dir) {
+		t.Fatal("still mounted after the container went")
+	}
+}
+
 // A child killed at the cap stops the whole job, even one that would have
 // passed without it, as on the host (TestExecDoesNotLetAJobPassAfterAnOOMKill).
 func TestContainerStopsWhenAChildIsKilledAtTheCap(t *testing.T) {
