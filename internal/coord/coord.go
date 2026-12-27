@@ -1499,12 +1499,13 @@ func (c *Coordinator) completeJobExecution(ctx context.Context, j model.Job, m m
 		c.handleInfraFailure(cur, m, res.InfraError, res.PeakMemMB)
 		return
 	}
-	if res.PrepareSec > 0 || res.CheckoutSec > 0 || res.RunSec > 0 || res.SidecarPeakMB > 0 || res.OOMKills != cur.OOMKills || res.RanContainers || res.ContainersCounted || res.PeakGPUMemMB != cur.PeakGPUMemMB {
+	if res.PrepareSec > 0 || res.CheckoutSec > 0 || res.RunSec > 0 || res.SidecarPeakMB > 0 || res.OOMKills != cur.OOMKills || res.RanContainers || res.ContainersCounted || res.DiskMB > 0 || res.PeakGPUMemMB != cur.PeakGPUMemMB {
 		if latest, ok, _ := c.store.GetJob(j.ID); ok {
 			latest.PeakGPUMemMB = res.PeakGPUMemMB
 			latest.RanContainers = res.RanContainers
 			latest.ContainersCounted = res.ContainersCounted
 			latest.SidecarPeakMB = res.SidecarPeakMB
+			latest.DiskMB = res.DiskMB
 			latest.PrepareSec = res.PrepareSec
 			latest.CheckoutSec = res.CheckoutSec
 			latest.RunSec = res.RunSec
@@ -1709,12 +1710,12 @@ func (c *Coordinator) finishJobSharing(jobID string, state model.JobState, exitC
 		sizedMem, sizedAvg, sizedPeak = 0, 0, 0
 	}
 	if state == model.StateDone {
-		_ = c.store.RecordRun(store.Run{Project: j.Project, Kind: j.Kind, Family: j.Family, Machine: m.Name, DurationSec: dur, PeakMemMB: sizedMem, PeakGPUMemMB: j.PeakGPUMemMB, SidecarPeakMB: j.SidecarPeakMB, AvgCores: sizedAvg, PeakCores: sizedPeak, Outcome: "done", At: now})
+		_ = c.store.RecordRun(store.Run{Project: j.Project, Kind: j.Kind, Family: j.Family, Machine: m.Name, DurationSec: dur, PeakMemMB: sizedMem, PeakGPUMemMB: j.PeakGPUMemMB, SidecarPeakMB: j.SidecarPeakMB, DiskMB: j.DiskMB, AvgCores: sizedAvg, PeakCores: sizedPeak, Outcome: "done", At: now})
 		if hist, err := c.store.LoadHistoryStats(); err == nil && !unmeasured {
 			j.SizingHint = sched.OverAskHint(j, hist)
 		}
 	} else if state == model.StateFailed {
-		_ = c.store.RecordRun(store.Run{Project: j.Project, Kind: j.Kind, Family: j.Family, Machine: m.Name, DurationSec: dur, PeakMemMB: sizedMem, PeakGPUMemMB: j.PeakGPUMemMB, SidecarPeakMB: j.SidecarPeakMB, AvgCores: sizedAvg, PeakCores: sizedPeak, Outcome: "failed", At: now})
+		_ = c.store.RecordRun(store.Run{Project: j.Project, Kind: j.Kind, Family: j.Family, Machine: m.Name, DurationSec: dur, PeakMemMB: sizedMem, PeakGPUMemMB: j.PeakGPUMemMB, SidecarPeakMB: j.SidecarPeakMB, DiskMB: j.DiskMB, AvgCores: sizedAvg, PeakCores: sizedPeak, Outcome: "failed", At: now})
 		active, _ := c.store.ListJobsByStates(model.StateQueued, model.StateRunning)
 		for _, act := range sched.GroupFailFast(j, active) {
 			c.cancelLocked(act.JobID, act.Reason, "fail_fast")

@@ -210,3 +210,31 @@ func TestMachineUpdatesPreserveSubmissionPolicy(t *testing.T) {
 		snapshot = got
 	}
 }
+
+// What runs add to the disk is learned from those that measured it, failed
+// ones too: a build fills the disk whether its tests pass or not.
+func TestHistoryLearnsWhatAJobAddsToTheDisk(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "takt.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	for i, r := range []Run{{DiskMB: 1000, Outcome: "done"}, {DiskMB: 5000, Outcome: "failed"}, {DiskMB: 3000, Outcome: "done"}, {Outcome: "done"}} {
+		r.Project, r.Kind, r.Machine, r.DurationSec, r.At = "app", "build", "w", 60, time.Now().Add(time.Duration(i)*time.Second)
+		if err := s.RecordRun(r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stats, err := s.LoadHistoryStats()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, h := range stats {
+		if h.DiskMB != 4000 || h.DiskRuns != 3 {
+			t.Errorf("%d MB from %d runs, want 4000 from 3", h.DiskMB, h.DiskRuns)
+		}
+	}
+	if len(stats) != 1 {
+		t.Errorf("%d kinds", len(stats))
+	}
+}

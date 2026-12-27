@@ -83,6 +83,9 @@ type Needs struct {
 	// GPUForecastGuess says GPUForecastMB is Takt's default: the job named
 	// no amount and no run of it, or of a similar job, measured any.
 	GPUForecastGuess bool `json:"gpu_forecast_guess,omitempty"`
+	// Set by sched.EffectiveNeeds only: what a run of the job usually adds
+	// to its machine's disk and leaves there. 0: no run measured any.
+	DiskMB int `json:"disk_mb,omitempty"`
 }
 
 // Container says how a job runs in Docker: which image (a ref, or built from the
@@ -530,9 +533,12 @@ func (m Machine) NoGit() bool {
 // Mac's Linux VM, a Windows machine's WSL 2 distro): its Docker's free
 // space and size, as last read (the VM may be stopped since).
 type VMDisk struct {
-	Name      string    `json:"name"` // "Linux VM"
-	FreeBytes uint64    `json:"free_bytes"`
-	SizeBytes uint64    `json:"size_bytes"`
+	Name      string `json:"name"` // "Linux VM"
+	FreeBytes uint64 `json:"free_bytes"`
+	SizeBytes uint64 `json:"size_bytes"`
+	// IdleBytes is what build folders no job uses take: Takt removes them
+	// as the disk runs short.
+	IdleBytes uint64    `json:"idle_bytes,omitempty"`
 	At        time.Time `json:"at"`
 	// GrowToGB is set while Takt has the VM stopped to grow its disk from
 	// GrowFromGB (in GB, as the VM's disk is set): jobs for the VM wait.
@@ -986,6 +992,7 @@ type Job struct {
 	PeakMemMB     int       `json:"peak_mem_mb,omitempty"`
 	PeakGPUMemMB  int       `json:"peak_gpu_mem_mb,omitempty"` // the most GPU memory its processes held, where its machine measures it
 	SidecarPeakMB int       `json:"sidecar_peak_mb,omitempty"` // compose sidecars' measured peak, summed
+	DiskMB        int       `json:"disk_mb,omitempty"`         // what it added to its machine's disk and left there; at least 1 where measured
 	OOMKills      int       `json:"oom_kills,omitempty"`       // its processes the kernel killed at its memory cap while it went on
 	// RanContainers says a container client (docker, podman) ran among its
 	// processes: the containers' memory and cores weren't measured, so its
@@ -1230,6 +1237,8 @@ type HistoryStats struct {
 	FailedPeakMB  int     `json:"failed_peak_mb,omitempty"`  // highest peak of failed runs (store.FailedRaisesSize): it may raise the size, never set it
 	CapKillMB     int     `json:"cap_kill_mb,omitempty"`     // highest memory cap a run was killed at: its peak is that cap, not what it needed
 	P95AvgCores   float64 `json:"p95_avg_cores"`             // p95 of each run's average cores: what it keeps busy, not its bursts
+	DiskMB        int     `json:"disk_mb,omitempty"`         // 75th percentile of what its runs added to the disk, over the runs that measured it
+	DiskRuns      int     `json:"disk_runs,omitempty"`       // how many did
 	PassCount     int     `json:"pass_count"`
 	InfraFails    int     `json:"infra_fails"`
 }

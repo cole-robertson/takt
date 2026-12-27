@@ -521,6 +521,10 @@ func (e *tidyEnv) overCap(path string, limit uint64, inUse bool) bool {
 		if fileExists(mark) {
 			return true
 		}
+		// The size its last job left, which says that no job has it now.
+		size, measured = readCargoTargetSize(path)
+	}
+	if !measured {
 		if inUse {
 			return false
 		}
@@ -694,7 +698,9 @@ func keepDisksTidy(ctx context.Context) {
 		}
 		hourly := time.Since(last) >= DiskTidyEvery
 		if !hourly && !disksShort(ctx, keepFreePercent) {
-			continue
+			if _, full := idleCargoTargets(cacheRoot()); !full {
+				continue
+			}
 		}
 		if hourly {
 			last = time.Now()
@@ -736,7 +742,8 @@ func workDisk(ctx context.Context) *model.VMDisk {
 	if !ok || size == 0 {
 		return nil
 	}
-	return &model.VMDisk{Name: "disk", FreeBytes: free, SizeBytes: size, At: time.Now()}
+	idle, _ := idleCargoTargets(cacheRoot())
+	return &model.VMDisk{Name: "disk", FreeBytes: free, SizeBytes: size, IdleBytes: idle, At: time.Now()}
 }
 
 // leastFreePercent is how much of this machine's, or VM's, disk must be

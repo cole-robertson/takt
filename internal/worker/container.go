@@ -517,7 +517,7 @@ func pruneImages(tag string) {
 // directory, which the disk policy (disk.go) tidies. The job calls release
 // once its container is gone: until then the policy leaves its cargo
 // target dir alone.
-func cacheMounts(ctx context.Context, repoRoot, repoID, image, home string, env map[string]string) (mounts []string, release func()) {
+func cacheMounts(ctx context.Context, repoRoot, repoID, image, home string, env map[string]string) (mounts []string, target string, release func()) {
 	release = func() {}
 	cacheDir := buildCacheDir(lowerName(repoID))
 	mount := func(name, dst string) string {
@@ -550,9 +550,10 @@ func cacheMounts(ctx context.Context, repoRoot, repoID, image, home string, env 
 	set("XDG_CACHE_HOME", "/takt-cache/xdg")
 	if _, err := os.Stat(filepath.Join(repoRoot, "Cargo.toml")); err == nil {
 		if _, ok := env["CARGO_TARGET_DIR"]; !ok {
-			var target string
-			target, release = prepareCargoTarget(ctx, cacheDir, imageID(ctx, image))
-			mounts = append(mounts, mount(target, cargoTargetMount))
+			var name string
+			name, release = prepareCargoTarget(ctx, cacheDir, imageID(ctx, image))
+			target = filepath.Join(cacheDir, name)
+			mounts = append(mounts, mount(name, cargoTargetMount))
 			env["CARGO_TARGET_DIR"] = cargoTargetMount
 		}
 		cargoHome := imageEnv(ctx, image, "CARGO_HOME")
@@ -567,7 +568,7 @@ func cacheMounts(ctx context.Context, repoRoot, repoID, image, home string, env 
 		}
 		mounts = append(mounts, mount("cargo-registry", cargoHome+"/registry"), mount("cargo-git", cargoHome+"/git"))
 	}
-	return mounts, release
+	return mounts, target, release
 }
 
 // prepareCargoTarget makes the project's cargo target dir ready for a job
@@ -884,7 +885,7 @@ func jobShares(req ExecRequest) []string {
 // runInContainer runs req.Command in the project's image with the checkout
 // mounted at its own path, the job's memory cap and CPU weight, its compose
 // sidecars, and warm cache volumes.
-func runInContainer(ctx context.Context, req ExecRequest, repoRoot string, out io.Writer) ExecResult {
+func runInContainer(ctx context.Context, req ExecRequest, repoRoot string, out io.Writer) (result ExecResult) {
 	out = shareWriter(out) // the OOM watch writes to it too
 	if req.TimeoutSec > 0 {
 		var cancel context.CancelFunc
@@ -973,8 +974,12 @@ func runInContainer(ctx context.Context, req ExecRequest, repoRoot string, out i
 		k, v, _ := strings.Cut(kv, "=")
 		env[k] = v
 	}
-	mounts, releaseCaches := cacheMounts(ctx, repoRoot, project, image, user.Home, env)
+	mounts, target, releaseCaches := cacheMounts(ctx, repoRoot, project, image, user.Home, env)
 	defer releaseCaches() // runs after the container's removal, deferred below
+	if target != "" {
+		before, known := takeCargoTargetSize(target)
+		defer func() { result.DiskMB = leaveCargoTarget(target, before, known) }()
+	}
 	if env["CARGO_TARGET_DIR"] == cargoTargetMount {
 		if err := renewCheckout(jobRoot, jobRepos(jobRoot, req)); err != nil {
 			fmt.Fprintf(out, "takt: could not mark the checkout newer than the last build, so cargo may reuse another job's: %v\n", err)

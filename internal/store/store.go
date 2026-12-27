@@ -105,6 +105,7 @@ CREATE TABLE IF NOT EXISTS machine_order (
 		`ALTER TABLE job_history ADD COLUMN sidecar_peak_mb INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE job_history ADD COLUMN family TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE job_history ADD COLUMN peak_gpu_mem_mb INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE job_history ADD COLUMN disk_mb INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE machines DROP COLUMN ssh_host`, // from when machines were reached over SSH
 	} {
 		_, _ = s.db.Exec(stmt)
@@ -481,6 +482,7 @@ type Run struct {
 	PeakMemMB              int
 	PeakGPUMemMB           int // the most GPU memory it held, where its machine measures it
 	SidecarPeakMB          int // its compose sidecars' peaks, summed
+	DiskMB                 int // what it added to the disk (model.Job.DiskMB)
 	AvgCores, PeakCores    float64
 	Outcome                string
 	At                     time.Time
@@ -489,9 +491,9 @@ type Run struct {
 // RecordRun adds a run to the history sizing learns from.
 func (s *Store) RecordRun(r Run) error {
 	_, err := s.db.Exec(
-		`INSERT INTO job_history(project, kind, machine, family, duration_sec, peak_mem_mb, peak_gpu_mem_mb, sidecar_peak_mb, avg_cpu_cores, peak_cpu_cores, outcome, recorded_at)
-		 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		r.Project, r.Kind, r.Machine, r.Family, r.DurationSec, r.PeakMemMB, r.PeakGPUMemMB, r.SidecarPeakMB, r.AvgCores, r.PeakCores, r.Outcome, r.At.Unix(),
+		`INSERT INTO job_history(project, kind, machine, family, duration_sec, peak_mem_mb, peak_gpu_mem_mb, sidecar_peak_mb, disk_mb, avg_cpu_cores, peak_cpu_cores, outcome, recorded_at)
+		 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		r.Project, r.Kind, r.Machine, r.Family, r.DurationSec, r.PeakMemMB, r.PeakGPUMemMB, r.SidecarPeakMB, r.DiskMB, r.AvgCores, r.PeakCores, r.Outcome, r.At.Unix(),
 	)
 	return err
 }
@@ -543,7 +545,7 @@ func capKillOutvoted(passedSince []int, capMB int) bool {
 
 func (s *Store) LoadHistoryStats() (map[string]model.HistoryStats, error) {
 	rows, err := s.db.Query(
-		`SELECT project, kind, machine, family, duration_sec, peak_mem_mb, peak_gpu_mem_mb, sidecar_peak_mb, avg_cpu_cores, peak_cpu_cores, outcome FROM job_history ORDER BY recorded_at DESC, id DESC LIMIT 2000`,
+		`SELECT project, kind, machine, family, duration_sec, peak_mem_mb, peak_gpu_mem_mb, sidecar_peak_mb, disk_mb, avg_cpu_cores, peak_cpu_cores, outcome FROM job_history ORDER BY recorded_at DESC, id DESC LIMIT 2000`,
 	)
 	if err != nil {
 		return nil, err
@@ -557,6 +559,7 @@ func (s *Store) LoadHistoryStats() (map[string]model.HistoryStats, error) {
 		mems                   []float64
 		cores                  []float64
 		gpuMems                []float64
+		disks                  []float64
 		peakMem, sidecarPeak   int
 		pass, infra, sized     int
 		failedPeak             int
@@ -567,8 +570,8 @@ func (s *Store) LoadHistoryStats() (map[string]model.HistoryStats, error) {
 	for rows.Next() {
 		var project, kind, machine, family, outcome string
 		var dur, avgC, peakC float64
-		var peak, gpuPeak, sidecarPeak int
-		if err := rows.Scan(&project, &kind, &machine, &family, &dur, &peak, &gpuPeak, &sidecarPeak, &avgC, &peakC, &outcome); err != nil {
+		var peak, gpuPeak, sidecarPeak, diskMB int
+		if err := rows.Scan(&project, &kind, &machine, &family, &dur, &peak, &gpuPeak, &sidecarPeak, &diskMB, &avgC, &peakC, &outcome); err != nil {
 			return nil, err
 		}
 		k := kind + "\x00" + machine
@@ -592,6 +595,9 @@ func (s *Store) LoadHistoryStats() (map[string]model.HistoryStats, error) {
 		}
 		if outcome == "done" && peak > 0 {
 			passedSince[job] = append(passedSince[job], peak)
+		}
+		if diskMB > 0 {
+			b.disks = append(b.disks, float64(diskMB)) // a failed build fills the disk as a passing one does
 		}
 		if outcome == "done" && gpuPeak > 0 {
 			// Only a passing run says what the job takes of a GPU: a failed
@@ -642,6 +648,7 @@ func (s *Store) LoadHistoryStats() (map[string]model.HistoryStats, error) {
 		sort.Float64s(b.mems)
 		sort.Float64s(b.cores)
 		sort.Float64s(b.gpuMems)
+		sort.Float64s(b.disks)
 		out[k] = model.HistoryStats{
 			Project:       b.project,
 			Kind:          b.kind,
@@ -658,6 +665,8 @@ func (s *Store) LoadHistoryStats() (map[string]model.HistoryStats, error) {
 			FailedPeakMB:  b.failedPeak,
 			CapKillMB:     b.capKill,
 			P95AvgCores:   percentile(b.cores, 0.95),
+			DiskMB:        int(percentile(b.disks, 0.75)),
+			DiskRuns:      len(b.disks),
 			PassCount:     b.pass,
 			InfraFails:    b.infra,
 		}
