@@ -157,6 +157,24 @@ func TestAMachineNeverGoesBack(t *testing.T) {
 	}
 }
 
+func TestTheCoordinatorsOwnWorkerFollowsTheNewestRelease(t *testing.T) {
+	for _, c := range []struct {
+		coordinator, newest string
+		helper              bool
+		want                string
+	}{
+		{"0.4.1", "0.4.2", true, "0.4.2"},
+		{"0.4.1", "0.4.2", false, "0.4.1"}, // it would update alone, without the coordinator
+		{"0.4.2", "0.4.1", true, "0.4.2"},
+		{"0.4.1", "", true, "0.4.1"},
+		{"0.4.1", "x; rm -rf /", true, "0.4.1"},
+	} {
+		if got := Wanted(c.coordinator, c.newest, c.helper); got != c.want {
+			t.Errorf("coordinator %s, newest %q, root helper %v: %s, want %s", c.coordinator, c.newest, c.helper, got, c.want)
+		}
+	}
+}
+
 // Root's side of an update refuses too, whatever the worker asked for.
 func TestApplyNeverInstallsAnOlderVersion(t *testing.T) {
 	r := &fakeRunner{}

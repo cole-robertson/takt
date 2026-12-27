@@ -733,12 +733,19 @@ func postToCoordinator(cfg link.WorkerConfig, path string, body []byte) (string,
 // that answers, as the link itself connects: a Windows VM can't resolve a
 // .local name, so the first address alone isn't enough.
 func getFromCoordinator(ctx context.Context, client *http.Client, cfg link.WorkerConfig, path string) (*http.Response, error) {
+	token := cfg.Token
+	if fresh, ok := replacedTokens.Load(token); ok {
+		token = fresh.(string)
+	}
 	var last error
 	for _, u := range cfg.Addresses() {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(u, "/")+path, nil)
 		if err != nil {
 			last = err
 			continue
+		}
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
 		}
 		resp, err := client.Do(req)
 		if err == nil {

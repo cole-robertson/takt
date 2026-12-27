@@ -836,9 +836,7 @@ func (c *Coordinator) ServeLink(ctx context.Context, addr string) error {
 	mux.HandleFunc("GET /install", c.serveInstaller)
 	mux.HandleFunc("GET /install.ps1", c.serveInstallerPS1)
 	mux.HandleFunc("GET /install.sh", c.serveInstallSh)
-	mux.HandleFunc("GET /version", func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprintln(w, model.BuildVersion)
-	})
+	mux.HandleFunc("GET /version", c.serveVersion)
 	mux.HandleFunc("GET /bin/{file}", c.serveBinary)
 	mux.HandleFunc("GET /bin/canary/{file}", c.serveCanaryBinary)
 	mux.HandleFunc("POST /worker/upgrading", c.workerUpgrading)

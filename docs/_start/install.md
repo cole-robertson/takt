@@ -166,6 +166,8 @@ Elsewhere, take the archive for your machine from the [releases page](https://gi
 
 Update the coordinator's machine. The workers follow it.
 
+On Linux, with Takt's package installed for the whole machine, the coordinator also follows the fleet. When a trusted worker runs a newer release, because its system was updated first, the coordinator's machine installs that release from its own package repository within a minute, and restarts Takt. It never moves to a pre-release this way unless it runs one already.
+
 On Linux, Takt updates with the rest of the system (`apt upgrade`, `dnf upgrade`, `zypper update`, `pacman -Syu`). Elsewhere, run the installer again on the coordinator's machine. Takt updates where its services run, restarts them, and keeps their settings:
 
 ```text

@@ -118,6 +118,10 @@ func selfUpdate(ctx context.Context, cfg link.WorkerConfig, exe string, startup 
 	v, _ := io.ReadAll(io.LimitReader(resp.Body, 200))
 	resp.Body.Close()
 	want := strings.TrimSpace(string(v))
+	if newest := resp.Header.Get(selfupdate.NewestHeader); newest != "" {
+		// This is the coordinator's own machine, and a worker is ahead of it.
+		want = selfupdate.Wanted(want, newest, updateFacts(exe, newest).Helper)
+	}
 	if want == "" || want == model.BuildVersion || selfupdate.IsDevelopment(model.BuildVersion) {
 		noteUpdate(want, "", "")
 		return false

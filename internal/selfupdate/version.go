@@ -26,6 +26,22 @@ import (
 // never a development build (0.1.0-dev, 0.1.0+37a220a).
 var releaseVersion = regexp.MustCompile(`^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$`)
 
+// NewestHeader names, in a coordinator's answer to its own machine's worker,
+// the newest release its fleet runs when that is newer than the coordinator.
+const NewestHeader = "X-Takt-Newest-Release"
+
+// Wanted is the version a machine moves to: the coordinator's, or newest,
+// what the coordinator told its own machine's worker (NewestHeader), when
+// that worker can have root install a package (helper). The package restarts
+// the coordinator on the new build with it. Any other install would update
+// the worker alone.
+func Wanted(coordinator, newest string, helper bool) string {
+	if helper && Compare(newest, coordinator) > 0 {
+		return newest
+	}
+	return coordinator
+}
+
 // IsRelease says whether v is a published release's version, which has a
 // GitHub release with signed checksums and, if stable, packages.
 func IsRelease(v string) bool {
