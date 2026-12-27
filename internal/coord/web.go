@@ -348,7 +348,7 @@ func (c *Coordinator) WebHandler() http.Handler {
 		w.Header().Set("Connection", "keep-alive")
 
 		send := func() bool {
-			st, err := c.Status()
+			st, err := c.RecentStatus(panelStatusAge)
 			if err != nil {
 				return true
 			}

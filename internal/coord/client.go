@@ -540,6 +540,15 @@ func (c *Client) Status(ctx context.Context) (model.StatusSummary, error) {
 	return out, err
 }
 
+// RecentStatus is Status for those who ask again and again while they wait:
+// the coordinator may answer with one up to maxAge old, which it then
+// doesn't work out for each of them.
+func (c *Client) RecentStatus(ctx context.Context, maxAge time.Duration) (model.StatusSummary, error) {
+	var out model.StatusSummary
+	err := c.doJSON(ctx, "GET", "/status?max_age="+maxAge.String(), nil, &out)
+	return out, err
+}
+
 func (c *Client) Machines(ctx context.Context) ([]model.Machine, error) {
 	var out []model.Machine
 	err := c.doJSON(ctx, "GET", "/machines", nil, &out)

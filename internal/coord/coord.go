@@ -89,6 +89,7 @@ type Coordinator struct {
 	upgrading         sync.Map   // worker name -> deadline for a package install across a restart
 	capabilitiesSends sync.Map   // machine name -> *sync.Mutex: one settings send at a time
 	interactiveSends  sync.Map   // machine name -> *sync.Mutex: one Interactive update at a time
+	shared            sharedStatus
 	shipTurns         sync.Map   // repo ID and machine name -> chan struct{}: one bundle to a machine at a time
 	win               *winLeases // the Windows image's build lease (windows.go)
 	winOnce           sync.Once
@@ -1865,8 +1866,19 @@ func (c *Coordinator) AddMachine(m model.Machine) error {
 	return nil
 }
 
-// Status builds a full coordinator status summary.
+// Status builds a full coordinator status summary, shared by those who ask
+// at once (sharedStatus).
 func (c *Coordinator) Status() (model.StatusSummary, error) {
+	return c.shared.get(0, c.status)
+}
+
+// RecentStatus is a status at most maxAge old, for those who ask again and
+// again.
+func (c *Coordinator) RecentStatus(maxAge time.Duration) (model.StatusSummary, error) {
+	return c.shared.get(maxAge, c.status)
+}
+
+func (c *Coordinator) status() (model.StatusSummary, error) {
 	machines, err := c.store.ListMachines()
 	if err != nil {
 		return model.StatusSummary{}, err
@@ -2088,7 +2100,7 @@ func (c *Coordinator) addRoutes(mux *http.ServeMux, remote bool) {
 	}
 
 	mux.HandleFunc("GET /status", withVersion(func(w http.ResponseWriter, r *http.Request) {
-		st, err := c.Status()
+		st, err := c.RecentStatus(statusAge(r))
 		st.Admin = !c.submitOff(clientMachine(r))
 		writeJSON(w, st, err)
 	}))

@@ -1097,7 +1097,7 @@ func sayWhyItWaits(stateDir, id string, handBack bool) (stop func()) {
 				return
 			case <-t.C:
 			}
-			st, err := coord.NewClient(stateDir).Status(ctx)
+			st, err := coord.NewClient(stateDir).RecentStatus(ctx, 10*time.Second)
 			if err != nil {
 				continue
 			}
