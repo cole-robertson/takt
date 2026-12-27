@@ -698,6 +698,41 @@ func TestACargoTargetOverItsCapGoesFromABusyProject(t *testing.T) {
 	}
 }
 
+// On a short disk the idle targets of a busy project go, measured or not:
+// one job was left on a machine with 18 MB free, and eleven idle targets
+// waited for it to end.
+func TestIdleCargoTargetsGoFromABusyProjectOnAShortDisk(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	dir := filepath.Join(root, "cache", "app")
+	_ = os.MkdirAll(dir, 0o755)
+	var releases []func()
+	for range 3 {
+		_, release := prepareCargoTarget(ctx, dir, "img")
+		releases = append(releases, release)
+	}
+	defer releases[1]()
+	releases[0]()
+	releases[2]()
+	first, second, third := filepath.Join(dir, cargoTarget), filepath.Join(dir, cargoTargetName(2)), filepath.Join(dir, cargoTargetName(3))
+	hourAgo := time.Now().Add(-time.Hour)
+	_ = os.Chtimes(first, hourAgo, hourAgo)
+	_ = os.Chtimes(second, hourAgo, hourAgo)
+
+	e := &tidyEnv{now: time.Now(), root: root, cacheDisk: fakeDisk(gb, 100*gb, 0)}
+	var log bytes.Buffer
+	runTidy(ctx, []tidyStep{{list: e.cacheItems}}, &log)
+	if _, err := os.Stat(first); err == nil {
+		t.Errorf("an idle target stayed on a full disk: %q", log.String())
+	}
+	if _, err := os.Stat(second); err != nil {
+		t.Errorf("the target a job builds in went: %q", log.String())
+	}
+	if _, err := os.Stat(third); err != nil {
+		t.Errorf("a target used a moment ago went: %q", log.String())
+	}
+}
+
 // A target a job emptied (cargo clean) is one like any other again.
 func TestACargoTargetBackUnderItsCapIsUsedAgain(t *testing.T) {
 	ctx := context.Background()
