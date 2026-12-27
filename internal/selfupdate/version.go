@@ -1,8 +1,8 @@
 // Package selfupdate decides how a machine follows its coordinator's build,
 // and carries it out.
 //
-// A worker runs the build its coordinator runs. How it gets there depends
-// on who put takt on the machine:
+// A worker runs the build its coordinator runs, or a newer release: it only
+// moves forwards. How it gets there depends on who put takt on the machine:
 //
 //   - A package manager (apt, dnf, zypper, pacman, Homebrew) owns the program: the
 //     worker asks that package manager for the coordinator's exact version,

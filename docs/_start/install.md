@@ -221,11 +221,13 @@ How a worker moves to the coordinator's build depends on how Takt got onto it:
 
 | Installed with | The worker updates by |
 | --- | --- |
-| apt, dnf, zypper or pacman, from `pkgs.plenty.is` | Asking that package manager for the coordinator's exact version: `apt-get install takt=<version>`, `dnf install takt-<version>`, `zypper install --oldpackage takt-<version>`, or `pacman -S takt` after refreshing pacman's copy of Takt's own repositories, and of no other, so nothing else on the machine is left half upgraded. Takt refreshes a repository only when pacman installs signed packages alone from it (`SigLevel = Required`, as the installer sets). A whole-machine install's worker asks root through its service; a worker that runs as you can't, and says what to run. |
+| apt, dnf, zypper or pacman, from `pkgs.plenty.is` | Asking that package manager for the coordinator's exact version: `apt-get install takt=<version>`, `dnf install takt-<version>`, `zypper install takt-<version>`, or `pacman -S takt` after refreshing pacman's copy of Takt's own repositories, and of no other, so nothing else on the machine is left half upgraded. Takt refreshes a repository only when pacman installs signed packages alone from it (`SigLevel = Required`, as the installer sets). A whole-machine install's worker asks root through its service; a worker that runs as you can't, and says what to run. |
 | Homebrew (Mac) | `brew upgrade takt`, when Homebrew offers the coordinator's version. |
 | The AUR's `takt-bin` | Nothing: your AUR helper updates it. |
 | Nix | Nothing: `nix flake update takt`, then rebuild the machine's configuration. |
 | Nothing else (a Mac without Homebrew, Windows) | Replacing itself with the coordinator's build. A release's build comes from its GitHub release and is checked against the release's signed checksums first. A machine on a release never moves to a pre-release on its own. |
+
+A worker only ever moves to a newer version. One that is ahead of its coordinator, because you or the system updated it first, stays on its own version.
 
 Takt never writes over a file a package manager owns. When a worker can't update (the repository doesn't have that version yet, the coordinator runs a pre-release and this machine doesn't read the beta repository, or nothing on the machine may run the package manager), it stays on its build, tries again within the hour, and `takt status`, `takt doctor` and the worker's log say why, with the command that updates it when there is one.
 

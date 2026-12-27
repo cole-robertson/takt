@@ -67,13 +67,11 @@ func TestDecideTable(t *testing.T) {
 			detail: "Nix owns /nix/store/x-takt-0.1.0/bin/takt", fix: "nix flake update takt, then rebuild this machine's configuration (nixos-rebuild switch, darwin-rebuild switch, or nix profile upgrade takt)"},
 		{name: "apt as root asks apt first", f: Facts{Current: "0.1.0", Want: "0.2.0", Owner: aptOwner, CanRun: true}, action: Query},
 		{name: "apt offers the version", f: Facts{Current: "0.1.0", Want: "0.2.0", Owner: aptOwner, CanRun: true, Asked: true, Offered: []string{"0.2.0", "0.1.0"}}, action: Install,
-			steps: [][]string{{"apt-get", "install", "-y", "--allow-downgrades", "-o", "Dpkg::Options::=--force-confdef", "-o", "Dpkg::Options::=--force-confold", "takt=0.2.0"}}},
+			steps: [][]string{{"apt-get", "install", "-y", "-o", "Dpkg::Options::=--force-confdef", "-o", "Dpkg::Options::=--force-confold", "takt=0.2.0"}}},
 		{name: "apt hasn't it yet", f: Facts{Current: "0.1.0", Want: "0.2.0", Owner: aptOwner, CanRun: true, Asked: true, Offered: []string{"0.1.0"}}, action: Blocked,
 			detail: "apt doesn't offer takt 0.2.0 yet (it offers 0.1.0)"},
 		{name: "dnf upgrades to the exact version", f: Facts{Current: "0.1.0", Want: "0.2.0", Owner: dnfOwner, CanRun: true, Asked: true, Offered: []string{"0.2.0-1", "0.1.0-1"}}, action: Install,
 			steps: [][]string{{"dnf", "install", "-y", "takt-0.2.0-1"}}},
-		{name: "dnf goes back with the coordinator", f: Facts{Current: "0.2.0", Want: "0.1.0", Owner: dnfOwner, CanRun: true, Asked: true, Offered: []string{"0.2.0-1", "0.1.0-1"}}, action: Install,
-			steps: [][]string{{"dnf", "downgrade", "-y", "takt-0.1.0-1"}}},
 		{name: "pacman installs when its repository has it", f: Facts{Current: "0.1.0", Want: "0.2.0", Owner: pacmanOwner, CanRun: true, Asked: true, Offered: []string{"0.2.0-1"}}, action: Install,
 			steps: [][]string{{"pacman", "-S", "--noconfirm", "takt"}}},
 		{name: "pacman's repository is behind", f: Facts{Current: "0.1.0", Want: "0.2.0", Owner: pacmanOwner, CanRun: true, Asked: true, Offered: []string{"0.1.0-1"}}, action: Blocked,
@@ -90,7 +88,7 @@ func TestDecideTable(t *testing.T) {
 		// A pre-release comes from the beta repository, where a machine has it.
 		{name: "a pre-release asks the package manager", f: Facts{Current: "0.1.0", Want: "0.2.0-rc.1", Owner: aptOwner, CanRun: true}, action: Query},
 		{name: "apt offers a pre-release from the beta repository", f: Facts{Current: "0.1.0", Want: "0.2.0-rc.1", Owner: aptOwner, CanRun: true, Asked: true, Offered: []string{"0.2.0~rc.1", "0.1.0"}}, action: Install,
-			steps: [][]string{{"apt-get", "install", "-y", "--allow-downgrades", "-o", "Dpkg::Options::=--force-confdef", "-o", "Dpkg::Options::=--force-confold", "takt=0.2.0~rc.1"}}},
+			steps: [][]string{{"apt-get", "install", "-y", "-o", "Dpkg::Options::=--force-confdef", "-o", "Dpkg::Options::=--force-confold", "takt=0.2.0~rc.1"}}},
 		{name: "pacman offers a pre-release from the beta repository", f: Facts{Current: "0.1.0", Want: "0.2.0-rc.1", Owner: pacmanOwner, CanRun: true, Asked: true, Offered: []string{"0.2.0rc.1-1"}}, action: Install,
 			steps: [][]string{{"pacman", "-S", "--noconfirm", "takt"}}},
 		{name: "no pre-release without the beta repository", f: Facts{Current: "0.1.0", Want: "0.2.0-rc.1", Owner: dnfOwner, CanRun: true, Asked: true, Offered: []string{"0.1.0-1"}}, action: Blocked,
@@ -101,8 +99,6 @@ func TestDecideTable(t *testing.T) {
 			steps: [][]string{{"brew", "upgrade", "takt"}}},
 		{name: "Homebrew has another version", f: Facts{Current: "0.1.0", Want: "0.2.0", Owner: brewOwner, CanRun: true, Asked: true, Offered: []string{"0.3.0"}}, action: Blocked,
 			detail: "Homebrew doesn't offer takt 0.2.0 yet"},
-		{name: "Homebrew doesn't go back", f: Facts{Current: "0.2.0", Want: "0.1.0", Owner: brewOwner, CanRun: true}, action: Blocked,
-			detail: "Homebrew doesn't go back to an older version"},
 
 		// Nothing owns it: it replaces itself.
 		{name: "a release, checked against its signature", f: Facts{Current: "0.1.0", Want: "0.2.0", Owner: noOwner, HasKey: true}, action: Replace},
@@ -135,6 +131,38 @@ func TestDecideTable(t *testing.T) {
 				t.Errorf("verified = %v for %s", p.Verified, c.f.Want)
 			}
 		})
+	}
+}
+
+// A machine updated before its coordinator went back to the coordinator's
+// version: apt and dnf installed it, and with pacman, which offers only the
+// newest, the worker restarted every hour to ask for it.
+func TestAMachineNeverGoesBack(t *testing.T) {
+	owners := []Owner{noOwner, aptOwner, dnfOwner, zypperOwner, pacmanOwner, aurOwner, brewOwner, {Manager: Nix, Package: "takt", Path: "/nix/store/x/bin/takt"}}
+	for _, o := range owners {
+		for _, f := range []Facts{
+			{HasKey: true},
+			{Helper: true},
+			{CanRun: true},
+			{CanRun: true, Asked: true, Offered: []string{"0.2.0-1", "0.1.0-1", "0.1.0"}},
+		} {
+			f.Owner = o
+			for _, v := range [][2]string{{"0.2.0", "0.1.0"}, {"0.2.0", "0.2.0-rc.1"}, {"0.2.0-rc.2", "0.2.0-rc.1"}, {"0.2.0-rc.1", "0.1.0"}, {"0.10.0", "0.9.0"}} {
+				f.Current, f.Want = v[0], v[1]
+				if p := Decide(f); p.Action != Stay || p.Detail != "" {
+					t.Errorf("%s: %s with a coordinator on %s: %+v", o.Manager, f.Current, f.Want, p)
+				}
+			}
+		}
+	}
+}
+
+// Root's side of an update refuses too, whatever the worker asked for.
+func TestApplyNeverInstallsAnOlderVersion(t *testing.T) {
+	r := &fakeRunner{}
+	res := Apply(context.Background(), aptOwner, "0.2.0", "0.1.0", r)
+	if !res.OK || res.Detail != "takt 0.2.0 is installed already" || len(r.ran) != 0 {
+		t.Fatalf("%+v, ran %q", res, r.ran)
 	}
 }
 
@@ -222,7 +250,7 @@ func TestApplyAsksAptForTheExactVersion(t *testing.T) {
 	old := AptSources
 	AptSources = sources
 	t.Cleanup(func() { AptSources = old })
-	install := "apt-get install -y --allow-downgrades -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold takt=0.2.0"
+	install := "apt-get install -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold takt=0.2.0"
 	r := &fakeRunner{answers: map[string]string{
 		"apt-get update -qq -o Dir::Etc::sourcelist=" + sources + " -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0": "",
 		"apt-cache madison takt": "      takt |      0.2.0 | https://pkgs.example/apt stable/main amd64 Packages\n      takt |      0.1.0 | https://pkgs.example/apt stable/main amd64 Packages\n",

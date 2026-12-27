@@ -272,7 +272,7 @@ func Apply(ctx context.Context, o Owner, current, want string, r Runner) Result 
 		offered, err := Offered(ctx, o, r)
 		if err != nil {
 			res.Detail = fmt.Sprintf("couldn't ask %s which versions of takt it offers: %v", managerName(o.Manager), err)
-			res.Fix = manualFix(o.Manager, current, want)
+			res.Fix = manualFix(o.Manager, want)
 			return res
 		}
 		f.Asked, f.Offered = true, offered
@@ -281,7 +281,7 @@ func Apply(ctx context.Context, o Owner, current, want string, r Runner) Result 
 	switch p.Action {
 	case Stay:
 		res.OK = true
-		res.Detail = "takt " + want + " is installed already"
+		res.Detail = "takt " + current + " is installed already"
 		return res
 	case Blocked:
 		res.Detail, res.Fix = p.Detail, p.Fix
@@ -294,7 +294,7 @@ func Apply(ctx context.Context, o Owner, current, want string, r Runner) Result 
 	for _, step := range p.Steps {
 		if _, err := r.Output(ctx, p.Env, step[0], step[1:]...); err != nil {
 			res.Detail = fmt.Sprintf("%s failed: %v", strings.Join(step, " "), err)
-			res.Fix = manualFix(o.Manager, current, want)
+			res.Fix = manualFix(o.Manager, want)
 			return res
 		}
 	}

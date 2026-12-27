@@ -20,7 +20,7 @@ import (
 	"takt.now/takt/internal/selfupdate"
 )
 
-// A worker runs its coordinator's build. selfUpdate asks the coordinator
+// A worker runs its coordinator's build, or a newer release. selfUpdate asks the coordinator
 // for its version each minute, and updatePlan decides how this machine gets
 // it (internal/selfupdate): from the package manager that owns the program,
 // by replacing the program itself where nothing owns it, or not at all, in
