@@ -22,6 +22,7 @@ type snapshot struct {
 	PanelActions bool                  `json:"panel_actions,omitempty"`
 	Log          []row                 `json:"log,omitempty"`
 	Taught       bool                  `json:"taught,omitempty"`
+	Started      bool                  `json:"started,omitempty"` // an agent ran a job: the first steps are done
 	PendingPairs int                   `json:"pending_pairs,omitempty"`
 	Draining     bool                  `json:"draining,omitempty"`
 	GitFix       string                `json:"git_fix,omitempty"`

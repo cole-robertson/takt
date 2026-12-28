@@ -314,6 +314,16 @@ func TestHideAccountsWithoutUsage(t *testing.T) {
 	}
 }
 
+// The first steps end with an agent's job, with one machine or many.
+func TestFirstStepsEndWithAnAgentsJob(t *testing.T) {
+	for by, want := range map[string]bool{"ann": false, "Claude Code (w1:p1)": true, "Codex": true} {
+		s := fleet(model.StatusSummary{Recent: []model.Job{{ID: "one", RequestedBy: by}}}, time.Now())
+		if s.Started != want {
+			t.Errorf("%q: started %v", by, s.Started)
+		}
+	}
+}
+
 func TestDashboardDetails(t *testing.T) {
 	now := time.Now()
 	j := model.Job{ID: "one", ExitCode: 1, State: model.StateFailed, Kind: "Test", Project: "app", StartedAt: now.Add(-121 * time.Second), EndedAt: now, Command: "private-field", Env: []string{"private-field"}, SecretNames: []string{"private-field"}}

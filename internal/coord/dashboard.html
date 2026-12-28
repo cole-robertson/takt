@@ -3379,8 +3379,9 @@ document.addEventListener('click', (e) => {
 }, true);
 
 // A new fleet (one machine, or no job yet) opens with its first steps, each
-// ticked off as it happens: a first job, a second machine, a job from an
-// agent. The panel goes once all three are done, or when hidden.
+// ticked off as it happens: a first job, a job from an agent, and a second
+// machine for those who have one. The panel goes once the first two are
+// done, or when hidden.
 const agentHarnesses = new Set(['Claude Code', 'Codex', 'Antigravity', 'Cursor', 'Gemini']);
 const firstRunKey = 'takt.firstRunHidden';
 let firstRunHidden = false;
@@ -3389,19 +3390,20 @@ function renderFirstRun(st, machines) {
   const jobs = [].concat(st.running || [], st.queued || [], st.recent || []);
   const steps = [
     { done: jobs.length > 0, html: `Run a first job: <code>takt run -- echo hello</code> <button class="wake-btn fr-copy" type="button" data-text="takt run -- echo hello">Copy</button>` },
-    { done: machines.length > 1, html: `Add a machine: <code>takt join &lt;host&gt;</code> from here, or run the installer there` },
     { done: jobs.some(j => agentHarnesses.has(requester(j).name)), html: st.agents_taught
       ? `Start a new agent session. It already knows Takt.`
       : `Teach your coding agents Takt: <code>takt skill install</code>, then start a new session.` },
   ];
   const young = machines.length <= 1 || !jobs.length;
-  const show = !firstRunHidden && young && steps.some(s => !s.done) && machines.length > 0;
+  const show = !firstRunHidden && young && steps.some(s => !s.done && !s.optional) && machines.length > 0;
   const el = document.getElementById('first-run');
   el.hidden = !show;
   if (!show) { setHTML(el, ''); return; }
   const home = machines.find(m => m.coordinator) || machines[0];
   setHTML(el, `<div class="fr-head"><span class="fr-title">Your fleet is running on ${esc(home.name)}.</span><button class="wake-btn fr-hide" type="button">Hide</button></div>
-    <ol class="fr-steps">${steps.map((s, i) => `<li class="fr-step${s.done ? ' done' : ''}" data-step="${i + 1}"><span class="fr-tick" aria-label="${s.done ? 'done' : 'to do'}">${s.done ? '✓' : i + 1}</span><span class="fr-text">${s.html}</span></li>`).join('')}</ol>`);
+    // One machine is a whole fleet: this never keeps the panel open.
+    { done: machines.length > 1, optional: true, html: `If you have another computer, add it: <code>takt join &lt;host&gt;</code> from here, or run the installer there` },
+    <ol class="fr-steps">${steps.map((s, i) => `<li class="fr-step${s.done ? ' done' : ''}" data-step="${i + 1}"><span class="fr-tick" aria-label="${s.done ? 'done' : s.optional ? 'optional' : 'to do'}">${s.done ? '✓' : s.optional ? '+' : i + 1}</span><span class="fr-text">${s.html}</span></li>`).join('')}</ol>`);
 }
 document.addEventListener('click', async (e) => {
   const hide = e.target.closest && e.target.closest('.fr-hide');

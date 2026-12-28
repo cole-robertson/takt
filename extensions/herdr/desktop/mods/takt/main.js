@@ -1046,13 +1046,13 @@ export default class Takt extends View {
       .child(label("Needs you").text_color(t.amber).font_semibold())
       .children(needs.map(item => div().text_size(12).child(item))));
     if (this.data.git_fix) content.child(div().text_color(t.amber).child(this.data.git_fix));
-    if (!this.hideIntro && (hosts.length === 1 || !(queue.length || running.length || this.data.log?.length)) && hosts.length) {
+    if (!this.hideIntro && !this.data.started && (hosts.length === 1 || !(queue.length || running.length || this.data.log?.length)) && hosts.length) {
       content.child(v_flex().flex_none().gap(5).p(10).mt(8).rounded(8).bg(t.raised)
         .child(h_flex().items_center().child(label("Your fleet is running on " + (hosts.find(m => m.host?.coordinator) || hosts[0]).title).flex_1())
           .child(button("hide", "Hide", cx => {this.hideIntro=true;cx.notify();}, t)))
         .child(div().child("1  Run a first job: takt run -- echo hello"))
-        .child(div().child("2  Add a machine: takt join <host>"))
-        .child(div().child(this.data.taught ? "3  Start a new agent session." : "3  Teach your agents Takt: takt skill install")));
+        .child(div().child(this.data.taught ? "2  Start a new agent session." : "2  Teach your agents Takt: takt skill install"))
+        .when(hosts.length === 1, el => el.child(div().child("+  If you have another computer, add it: takt join <host>"))));
     }
     const wide = this.width > 980;
     const queueWidth = 320;
