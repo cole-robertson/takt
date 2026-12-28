@@ -111,8 +111,8 @@ func runMerge(target string, o *mergeOptions) {
 	if len(with) > 0 {
 		fmt.Printf("  %s %s with it.\n", andList(machineNames(with)), map[bool]string{true: "moves", false: "move"}[len(with) == 1])
 	}
-	for _, l := range left {
-		fmt.Printf("  %s isn't connected, so it can't move now: run the installer there to join it, unless it is in %s's fleet already.\n", l, into.name)
+	if len(left) > 0 {
+		fmt.Printf("  Not connected here, so not moved: %s. After the merge, Takt says which of them %s's fleet lacks.\n", andList(left), into.name)
 	}
 	fmt.Printf("  Job history stays on this machine and doesn't move, and trust is set again on %s.\n", into.name)
 	if !*o.yes && !confirm("Merge?") {
@@ -154,6 +154,55 @@ func runMerge(target string, o *mergeOptions) {
 	if err := finishMerge(plan, into.name); err != nil {
 		undo(fmt.Errorf("%w. The merge didn't finish. To try again, first run on %s: takt remove %s", err, into.name, self.Name))
 	}
+	if len(left) > 0 {
+		fmt.Print(notMoved(left, fleetNames(into.pin), into.name))
+	}
+}
+
+// fleetNames are the machines of the fleet with that pin, which this machine
+// has just joined, or nil when it doesn't answer in time.
+func fleetNames(pin string) []string {
+	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(time.Second) {
+		if ownFleetPin() != pin {
+			continue
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		st, err := coord.NewClient("").Status(ctx)
+		cancel()
+		if err != nil {
+			continue
+		}
+		var names []string
+		for _, m := range st.Machines {
+			names = append(names, m.Name)
+		}
+		return names
+	}
+	return nil
+}
+
+// notMoved says what to do about the machines that weren't connected: most
+// are often in the other fleet, which is why they weren't connected here.
+func notMoved(left, there []string, into string) string {
+	if there == nil {
+		return fmt.Sprintf("takt: couldn't check which of %s are in %s's fleet: takt status shows them. On any it lacks, run the installer.\n", andList(left), into)
+	}
+	var in, out []string
+	for _, l := range left {
+		if slices.Contains(there, l) {
+			in = append(in, l)
+		} else {
+			out = append(out, l)
+		}
+	}
+	text := ""
+	if len(in) > 0 {
+		text += fmt.Sprintf("takt: in %s's fleet already: %s\n", into, andList(in))
+	}
+	if len(out) > 0 {
+		text += fmt.Sprintf("takt: not in %s's fleet: %s. To add one, run the installer there.\n", into, andList(out))
+	}
+	return text
 }
 
 // runsHere says whether the coordinator that answered is this machine's.
@@ -379,6 +428,9 @@ func carryOutMerge(p mergePlan, into string) error {
 	}
 	if err := worker.Join(p.Self); err != nil {
 		return err
+	}
+	if err := coord.RemoveRegistry(coord.DefaultStateDir()); err != nil {
+		fmt.Printf("takt: couldn't remove the old fleet's container images: %v\n", err)
 	}
 	fmt.Printf("takt: merged. %s is a worker of %s's fleet now; takt status shows it\n", p.Self.Name, into)
 	return nil
