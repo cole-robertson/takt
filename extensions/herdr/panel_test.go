@@ -505,3 +505,75 @@ func TestFleetNeedsOnlyBlockingFixes(t *testing.T) {
 		t.Fatalf("during restart: %+v", p)
 	}
 }
+
+// Takt's services may run under another account than the panel's owner, so
+// the panel itself brings its files to the running build.
+func TestRefreshUpdatesInstalledPanels(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Setenv("AppData", filepath.Join(home, "AppData"))
+	t.Setenv("HERDR_APP_HOME", filepath.Join(home, "herdr-app"))
+	config, err := os.UserConfigDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mod := filepath.Join(home, "herdr-app", "mods", "takt")
+	tui := filepath.Join(config, "takt", "herdr-tui")
+	Refresh()
+	for _, p := range []string{mod, tui} {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Fatalf("installed %s unasked", p)
+		}
+	}
+	old := fstest.MapFS{"main.js": {Data: []byte("old")}}
+	if err := desktop.SyncBundle(mod, old, true, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := desktop.SyncBundle(tui, fstest.MapFS{"herdr-plugin.toml": {Data: []byte("old")}}, true, nil); err != nil {
+		t.Fatal(err)
+	}
+	Refresh()
+	for _, f := range []string{filepath.Join(mod, "main.js"), filepath.Join(tui, "herdr-plugin.toml")} {
+		if b, err := os.ReadFile(f); err != nil || string(b) == "old" {
+			t.Fatalf("%s wasn't updated: %v", f, err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(mod, "main.js"), []byte("mine"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	Refresh()
+	if b, _ := os.ReadFile(filepath.Join(mod, "main.js")); string(b) != "mine" {
+		t.Fatal("replaced an edited panel")
+	}
+}
+
+func TestAnOpenPanelNoticesAnUpdate(t *testing.T) {
+	name := filepath.Join(t.TempDir(), "takt.exe")
+	if err := os.WriteFile(name, []byte("old"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	p := watchProgram(name)
+	if p.updated() {
+		t.Fatal("updated without an update")
+	}
+	if err := os.Remove(name); err != nil {
+		t.Fatal(err)
+	}
+	if p.updated() {
+		t.Fatal("switches to a program that isn't there")
+	}
+	if err := os.WriteFile(name, []byte("new"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(name, time.Time{}, time.Now().Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if !p.updated() {
+		t.Fatal("missed the update")
+	}
+	if got := strings.Join(panelArgs("takt", "fleet", true), " "); got != "takt panel --demo fleet" {
+		t.Fatal(got)
+	}
+}

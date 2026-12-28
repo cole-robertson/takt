@@ -302,7 +302,9 @@ choose their order and understand when Takt can switch.
 
 `takt panel install` sets up both clients on this computer when Herdr
 TUI is available. If it is missing, install the TUI plugin later with
-`takt panel install tui`. Rerun the same command after upgrading Takt.
+`takt panel install tui`. The panels update with Takt: each checks as it
+loads, and an open terminal panel switches to the new Takt by itself. On
+Windows, reopen the terminal panel after an update.
 The installer refuses to overwrite an existing personal mod or edited
 files. It leaves Herdr's generated editor files alone.
 
