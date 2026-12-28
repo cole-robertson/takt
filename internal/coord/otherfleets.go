@@ -138,7 +138,7 @@ func (c *Coordinator) OtherFleets() []model.OtherFleet {
 	var out []model.OtherFleet
 	for pin, f := range o.found {
 		if !slices.Contains(apart, pin) {
-			out = append(out, model.OtherFleet{Name: f.name, Addr: f.addr, MergeCommand: "takt fleet merge " + c.fleetName()})
+			out = append(out, model.OtherFleet{Name: f.name, Addr: f.addr, MergeCommand: "takt fleet merge " + c.fleetName(), Here: c.fleetName()})
 		}
 	}
 	slices.SortFunc(out, func(a, b model.OtherFleet) int { return bytes.Compare([]byte(a.Name+a.Addr), []byte(b.Name+b.Addr)) })

@@ -3292,7 +3292,7 @@ function pairItem(p) {
 // Another fleet on the network splits the machines in two: merge them, or say
 // they are separate on purpose (takt fleet).
 function fleetItem(f) {
-  return `<li class="ny-item"><span class="ny-say">${esc(f.name)} runs a fleet of its own. To merge it into this one, run there: <code>${esc(f.merge_command)}</code></span> `
+  return `<li class="ny-item"><span class="ny-say">${esc(f.name)} runs a fleet of its own. To merge them with ${esc(f.here)} as coordinator, run <code>${esc(f.merge_command)}</code> on ${esc(f.name)}. With ${esc(f.name)} as coordinator, run <code>takt fleet merge ${esc(f.name)}</code> on ${esc(f.here)}.</span> `
     + `<span class="ny-act"><button class="wake-btn" type="button" data-separate="${esc(f.name)}" title="${esc(`Keep both, and stop mentioning ${f.name}'s: takt fleet separate ${f.name}`)}">Keep separate</button></span></li>`;
 }
 const andList = (xs) => xs.length > 1 ? xs.slice(0, -1).join(', ') + ' and ' + xs[xs.length - 1] : (xs[0] || '');
