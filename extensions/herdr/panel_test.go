@@ -327,9 +327,9 @@ func TestFirstStepsEndWithAnAgentsJob(t *testing.T) {
 func TestDashboardDetails(t *testing.T) {
 	now := time.Now()
 	j := model.Job{ID: "one", ExitCode: 1, State: model.StateFailed, Kind: "Test", Project: "app", StartedAt: now.Add(-121 * time.Second), EndedAt: now, Command: "private-field", Env: []string{"private-field"}, SecretNames: []string{"private-field"}}
-	s := fleet(model.StatusSummary{Recent: []model.Job{j}, Pairs: []model.PairPending{{Code: "private-field"}}, P90SubmitSec: 123}, now)
+	s := fleet(model.StatusSummary{Recent: []model.Job{j}, Pairs: []model.PairPending{{Code: "private-field"}}, P90SubmitSec: 123, OtherFleets: []model.OtherFleet{{Name: "chalk", MergeCommand: "takt fleet merge nuc"}}}, now)
 	b, err := json.Marshal(s)
-	if err != nil || strings.Contains(string(b), "private-field") || s.PendingPairs != 1 || len(s.Log) != 1 || s.Log[0].Hint != "2m01s" || s.Log[0].Badge != "failed" || s.Log[0].ExitCode != 1 || s.Wait != "wait p50 0s · p90 2m03s" {
+	if err != nil || strings.Contains(string(b), "private-field") || s.PendingPairs != 1 || len(s.OtherFleets) != 1 || !strings.Contains(s.OtherFleets[0], "run there: takt fleet merge nuc") || len(s.Log) != 1 || s.Log[0].Hint != "2m01s" || s.Log[0].Badge != "failed" || s.Log[0].ExitCode != 1 || s.Wait != "wait p50 0s · p90 2m03s" {
 		t.Fatal(s, err)
 	}
 	m := model.MachineStatus{Machine: model.Machine{AsleepSince: now}}

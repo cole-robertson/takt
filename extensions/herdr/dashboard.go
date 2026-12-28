@@ -203,6 +203,9 @@ func (s *snapshot) dashboard(st model.StatusSummary, now time.Time) {
 	}
 	s.PendingPairs = len(st.Pairs)
 	s.GitFix = clean(st.CoordinatorGitFix)
+	for _, f := range st.OtherFleets {
+		s.OtherFleets = append(s.OtherFleets, clean(f.Say()))
+	}
 	for _, j := range st.Recent {
 		r := jobRow(j, nil, now)
 		r.Kind = "recent"

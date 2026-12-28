@@ -1041,7 +1041,7 @@ export default class Takt extends View {
       }
       content.child(pairs);
     }
-    const needs = hosts.flatMap(m => (m.host?.needs || []).map(item => m.title + " · " + item));
+    const needs = hosts.flatMap(m => (m.host?.needs || []).map(item => m.title + " · " + item)).concat(this.data.other_fleets || []);
     if (needs.length) content.child(v_flex().flex_none().p(10).gap(4).mt(8).rounded(8).bg(t.raised)
       .child(label("Needs you").text_color(t.amber).font_semibold())
       .children(needs.map(item => div().text_size(12).child(item))));

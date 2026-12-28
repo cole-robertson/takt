@@ -26,6 +26,7 @@ type snapshot struct {
 	PendingPairs int                   `json:"pending_pairs,omitempty"`
 	Draining     bool                  `json:"draining,omitempty"`
 	GitFix       string                `json:"git_fix,omitempty"`
+	OtherFleets  []string              `json:"other_fleets,omitempty"`
 	Wait         string                `json:"wait,omitempty"`
 	View         string                `json:"view"`
 	Summary      string                `json:"summary"`

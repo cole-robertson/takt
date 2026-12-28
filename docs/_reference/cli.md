@@ -38,6 +38,7 @@ Machines:
   machine       Change a machine: jobs, drain, auto-sleep, Interactive, VMs
   sleep         Put a machine to sleep now
   wake          Wake a machine now
+  fleet         Merge two fleets into one, or keep them separate
   remove        Remove a machine from the fleet
 
 Setup:
@@ -609,6 +610,67 @@ Global options:
   -v, --verbose       Say more, the coordinator's own error details included
 ```
 
+### takt fleet
+
+Merge this fleet into another one on your network, or keep the two separate.
+
+Each coordinator looks for others on the local network, and takt status and the dashboard say when there is one.
+
+```text
+Usage:
+  takt fleet merge NAME [options]
+  takt fleet separate NAME
+
+Commands:
+  takt fleet merge     Merge this fleet into another one
+  takt fleet separate  Keep another fleet separate on purpose
+
+Global options:
+  -h, --help          Print this help
+  -v, --verbose       Say more, the coordinator's own error details included
+```
+
+### takt fleet merge
+
+Merge this fleet into the one NAME coordinates.
+
+Run it on the coordinator of the fleet that goes away. NAME is the coordinator that stays, or its address. This machine becomes a worker there, and its connected workers move along, keeping whether they run jobs, sleep by themselves and yield to you. Machines that aren't connected join later, with the installer.
+
+Nothing moves until someone approves it on the other coordinator, by the code both machines show. Takt refuses while this fleet has running or waiting jobs. Job history doesn't move: it stays on this machine.
+
+```text
+Examples:
+  takt fleet merge workstation
+
+Usage:
+  takt fleet merge NAME [options]
+
+The merge:
+  --name NAME         This machine's name in the other fleet, when that one
+                      has a machine of its name
+  --yes               Don't ask before merging. The other coordinator still
+                      has to approve
+
+Global options:
+  -h, --help          Print this help
+  -v, --verbose       Say more, the coordinator's own error details included
+```
+
+### takt fleet separate
+
+Keep the fleet NAME coordinates separate from this one, and stop mentioning it.
+
+The two share no jobs. Run it in the other fleet too, so that one stops mentioning yours.
+
+```text
+Usage:
+  takt fleet separate NAME
+
+Global options:
+  -h, --help          Print this help
+  -v, --verbose       Say more, the coordinator's own error details included
+```
+
 ### takt remove
 
 Remove a machine from the fleet.
@@ -683,6 +745,8 @@ By default Takt runs for the whole machine, from boot, as an account of its own:
 
 On a machine whose worker belongs to another fleet, takt setup moves that worker to the machine-wide install and runs no coordinator here, unless you pass --coordinator.
 
+When the network has a fleet already, takt setup asks before it starts another.
+
 Other machines join with takt join HOST, or by running the installer there.
 
 ```text
@@ -696,6 +760,8 @@ Who it runs for:
                       boot, for Linux container jobs only
   --coordinator       Run a coordinator here even though this machine's
                       worker belongs to another fleet
+  --separate          Start a fleet of its own here without asking, though
+                      the network has one already
   --no-agents         Don't install Takt's skill and MCP server for this
                       machine's coding agents
 

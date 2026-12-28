@@ -728,7 +728,7 @@ function fleet(content: HTMLElement) {
     }
     content.append(pairs)
   }
-  const needs = hosts.flatMap((m: any) => (m.host?.needs || []).map((item: string) => m.title + ' · ' + item))
+  const needs = hosts.flatMap((m: any) => (m.host?.needs || []).map((item: string) => m.title + ' · ' + item)).concat(p.data.other_fleets || [])
   if (needs.length) content.append(h('div', { class: 'card gap4' }, label('Needs you', 'amber semibold'),
     needs.map((item: string) => h('div', { class: 'small' }, item))))
   if (p.data.git_fix) content.append(h('div', { class: 'amber' }, p.data.git_fix))
