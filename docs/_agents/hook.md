@@ -36,7 +36,7 @@ Takt: this session's scratch folder is /home/you/.cache/takt/scratch/445f92d67f2
 | What the agent's commands see | The [agent launcher]({{ '/agents/' | relative_url }}) sets `TAKT_SCRATCH`, `TMPDIR`, `TEMP` and `TMP` before startup. A hook alone can export the folder to Claude shell commands and tell Codex the path |
 | When a folder goes | After three days without activity, once its process is gone. Each launcher invocation gets a new directory. Each new session removes the folders past their time, and [`takt gc`]({{ '/cli/#takt-gc' | relative_url }}) does it now |
 | Detached local jobs | Takt keeps a session folder used as a local job’s working directory, `TAKT_SCRATCH` or `TMPDIR`, or named by absolute path in its command or environment while that job is queued or running. If the coordinator is unavailable, cleanup keeps leased folders until it can check again. |
-| What is never removed | A folder holding a checkout with uncommitted changes, or with commits that are on no remote. `takt gc` names it |
+| What stays | A checkout with uncommitted changes, a stash, or commits that are on no remote. `takt gc` names its folder, and [clears the rest of it]({{ '/agent-cleanup/' | relative_url }}) after two weeks |
 
 The hook turns away `mkdir`, `git clone`, `git worktree add`, and Claude Code's Write tool when the path would create a new entry under `~/.cache`, `/tmp`, or `/var/tmp`. The agent gets its scratch folder path. Existing entries, such as a browser's or package manager's cache, stay usable.
 

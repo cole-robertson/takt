@@ -651,7 +651,7 @@ export default class Takt extends View {
           if (action.args[0] === "gc") {
             const report = JSON.parse(result.stdout);
             if (report.dry_run !== !!action.preview || !Array.isArray(report.folders)) throw new Error();
-            const count = report.folders.filter(f => f.removed === true).length;
+            const count = report.folders.filter(f => f.removed === true || f.cleared?.length > 0).length;
             if (action.preview && count) {
               this.pending = {
                 host, token, expires: Date.now() + 30000, args: ["gc", "--json"],
@@ -660,7 +660,7 @@ export default class Takt extends View {
               };
               this.watchConfirmation(this.pending, cx);
             } else {
-              this.notice = action.preview ? "No expired scratch" : "Folders removed: " + count;
+              this.notice = action.preview ? "No expired scratch" : "Folders cleaned: " + count;
             }
             return;
           }
