@@ -504,12 +504,25 @@ func (c *Coordinator) SetMaxAwake(name string, maxAwake time.Duration, from stri
 }
 
 // prepareMaxAwakeLocked updates max-awake drain state before sched.Plan: it
-// clears any completed sleep drain whose post-sleep write failed, and marks
+// clears any completed sleep drain whose post-sleep write failed, ends the
+// drain of one whose limit was lifted, and marks
 // online overflow workers past their max-awake limit as draining so the
 // planner sends them no new jobs.
 func (c *Coordinator) prepareMaxAwakeLocked(machines []model.Machine, now time.Time) {
 	for i := range machines {
 		m := machines[i]
+		if c.powerBusy[m.Name] {
+			continue // its sleep command is running, and may yet fail
+		}
+		if m.SleepWhenDrained && !m.RemoveWhenDrained && !m.Asleep() && (!m.CommandPower || !m.AutoSleep || m.MaxAwake() <= 0) {
+			// The limit was lifted, or nothing would put it to sleep: the
+			// drain it caused ends with it.
+			m.DrainingSince, m.SleepWhenDrained = time.Time{}, false
+			if err := c.store.SetAdmission(m); err == nil {
+				machines[i] = m
+			}
+			continue
+		}
 		if m.Asleep() && m.SleepWhenDrained && !m.RemoveWhenDrained {
 			if err := c.store.FinishSleep(m.Name, true); err == nil {
 				m.AwakeSince = time.Time{}

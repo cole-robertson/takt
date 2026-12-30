@@ -232,6 +232,70 @@ func TestMaxAwakeDrainsAndSleepsOverflowWorker(t *testing.T) {
 	}
 }
 
+func TestMaxAwakeDrainOutlastsAFailedSleepAndEndsWithItsLimit(t *testing.T) {
+	c, _, _ := powerCoord(t)
+	now := time.Now()
+	drained := model.Machine{Name: "burst", OS: "linux", Online: true, Cores: 4, MemTotalMB: 8192, MemAvailMB: 7000,
+		CommandPower: true, AutoSleep: true, MaxAwakeSec: 600, AwakeSince: now.Add(-time.Hour)}
+	if err := c.store.UpsertMachine(drained); err != nil {
+		t.Fatal(err)
+	}
+	prepare := func() model.Machine {
+		t.Helper()
+		ms, err := c.store.ListMachines()
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.mu.Lock()
+		c.prepareMaxAwakeLocked(ms, now)
+		c.mu.Unlock()
+		cur, _, _ := c.store.GetMachine("burst")
+		return cur
+	}
+	if m := prepare(); !m.SleepWhenDrained {
+		t.Fatal("an expired machine wasn't drained")
+	}
+
+	// While its sleep command runs it is marked asleep already. The command
+	// may fail, so a tick in between leaves the drain and its age alone.
+	if err := c.reservePower("burst"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.setAsleepSince("burst", now); err != nil {
+		t.Fatal(err)
+	}
+	if m := prepare(); !m.Draining() || !m.SleepWhenDrained || m.AwakeSince.IsZero() {
+		t.Errorf("a tick during the sleep command ended the drain: %+v", m)
+	}
+	if err := c.setAsleepSince("burst", time.Time{}); err != nil { // it failed
+		t.Fatal(err)
+	}
+	c.releasePower("burst")
+	if m := prepare(); !m.Draining() {
+		t.Error("takes new jobs on an expired machine after its sleep command failed")
+	}
+
+	// Lifting the limit ends the drain it caused.
+	if err := c.SetMaxAwake("burst", 0, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if m := prepare(); m.Draining() || m.SleepWhenDrained {
+		t.Error("still draining for a limit it no longer has")
+	}
+
+	// A person's drain stays theirs, over the limit's.
+	if err := c.SetMaxAwake("burst", 10*time.Minute, "test"); err != nil {
+		t.Fatal(err)
+	}
+	prepare()
+	if _, err := c.DrainMachine("burst", true, false); err != nil {
+		t.Fatal(err)
+	}
+	if m := prepare(); !m.Draining() || m.SleepWhenDrained {
+		t.Error("a person's drain ends by itself once the machine sleeps")
+	}
+}
+
 func TestMaxAwakeSettingsValidationProbeAndClientVerification(t *testing.T) {
 	c, _, _ := powerCoord(t)
 	m := model.Machine{Name: "burst", OS: "linux", Online: true, Cores: 4, MemTotalMB: 8192, MemAvailMB: 7000}

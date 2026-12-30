@@ -267,6 +267,7 @@ func (c *Coordinator) DrainMachine(name string, on, remove bool) (DrainResult, e
 			m.DrainingSince = time.Now()
 		}
 		m.RemoveWhenDrained = m.RemoveWhenDrained || remove
+		m.SleepWhenDrained = false // now a person's drain: it ends when they say
 	} else {
 		m.DrainingSince, m.RemoveWhenDrained, m.SleepWhenDrained = time.Time{}, false, false
 	}
