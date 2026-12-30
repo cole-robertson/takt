@@ -170,6 +170,9 @@ func (c *Coordinator) sleepMachine(name string, automatic bool) error {
 		_ = c.setAsleepSince(name, time.Time{})
 		return fmt.Errorf("%s didn't go to sleep: %v", name, err)
 	}
+	if m.CommandPower {
+		c.pauseAsleepTunnel(name)
+	}
 	fmt.Fprintf(os.Stderr, "takt: put %s to sleep\n", name)
 	if err := c.finishSleep(name); err != nil {
 		c.triggerTick()
@@ -190,6 +193,24 @@ func (c *Coordinator) finishSleep(name string) error {
 		return nil
 	}
 	return c.store.FinishSleep(name, m.SleepWhenDrained && !m.RemoveWhenDrained)
+}
+
+// pauseAsleepTunnel pauses the tunnel of a machine its sleep command just
+// stopped. A worker can connect or say it is awake in the meantime, and then
+// its tunnel stays open: whoever clears AsleepSince resumes it after, and the
+// second look here catches the ones that did so before the pause.
+func (c *Coordinator) pauseAsleepTunnel(name string) {
+	asleep := func() bool {
+		m, ok, err := c.store.GetMachine(name)
+		return err == nil && ok && m.Asleep()
+	}
+	if !asleep() {
+		return
+	}
+	c.PauseTunnel(name)
+	if !asleep() {
+		c.ResumeTunnel(name)
+	}
 }
 
 func (c *Coordinator) beginSleep(name string, automatic bool) error {
@@ -316,7 +337,12 @@ func (c *Coordinator) Wake(ctx context.Context, name string) (time.Duration, err
 	c.wokeAt[name] = start
 	c.mu.Unlock()
 	if m.CommandPower {
-		if err := c.commandPower(ctx, name, true); err != nil {
+		// Whatever comes of the wake, the tunnel stays open from here until
+		// the next sleep: a machine that starts late, or by hand after a
+		// failed command, costs money and can connect no other way.
+		err := c.commandPower(ctx, name, true)
+		c.ResumeTunnel(name)
+		if err != nil {
 			if ctx.Err() == nil {
 				c.noteWakeFailed(name)
 			}

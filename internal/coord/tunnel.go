@@ -27,12 +27,12 @@ import (
 // Tunnel is one machine's reverse tunnel.
 type Tunnel struct {
 	Machine  string    `json:"machine"`
-	Host     string    `json:"host"`                // what ssh connects to (resolved by takt join: no alias needed here)
-	User     string    `json:"user,omitempty"`      // the login there
-	Port     int       `json:"port,omitempty"`      // its ssh port
-	Remote   int       `json:"remote"`              // the port it listens on, on the host's 127.0.0.1
-	AddedAt  time.Time `json:"added_at,omitempty"`  // distinguishes newly added tunnels from legacy entries without RemoveAt
-	RemoveAt time.Time `json:"remove_at,omitempty"` // when a lingering removal finishes, persisted across restarts
+	Host     string    `json:"host"`               // what ssh connects to (resolved by takt join: no alias needed here)
+	User     string    `json:"user,omitempty"`     // the login there
+	Port     int       `json:"port,omitempty"`     // its ssh port
+	Remote   int       `json:"remote"`             // the port it listens on, on the host's 127.0.0.1
+	AddedAt  time.Time `json:"added_at,omitzero"`  // distinguishes newly added tunnels from legacy entries without RemoveAt
+	RemoveAt time.Time `json:"remove_at,omitzero"` // when a lingering removal finishes, persisted across restarts
 }
 
 // TunnelKeyComment marks the key line takt join adds to the host's
@@ -119,7 +119,7 @@ func tunnelEndpointKey(host string, port int) string {
 	if port <= 0 {
 		port = 22
 	}
-	return fmt.Sprintf("%s:%d", host, port)
+	return fmt.Sprintf("%s:%d", strings.ToLower(host), port) // ssh ignores a host name's case
 }
 
 func endpointUsedByOther(ts []Tunnel, excludeMachine, host string, port int) bool {
@@ -254,6 +254,10 @@ func (c *Coordinator) saveTunnels(ts []Tunnel) error {
 func (c *Coordinator) TunnelFor(machine string) (Tunnel, bool) {
 	c.tunnels.mu.Lock()
 	defer c.tunnels.mu.Unlock()
+	return c.tunnelForLocked(machine)
+}
+
+func (c *Coordinator) tunnelForLocked(machine string) (Tunnel, bool) {
 	for _, t := range c.loadTunnels() {
 		if t.Machine == machine {
 			return t, true
@@ -373,11 +377,46 @@ func (c *Coordinator) RemoveTunnel(machine string, delay time.Duration) bool {
 	return true
 }
 
+// PauseTunnel stops keeping a machine's tunnel open without forgetting it,
+// used while a command-power machine is asleep.
+func (c *Coordinator) PauseTunnel(machine string) {
+	c.tunnels.mu.Lock()
+	defer c.tunnels.mu.Unlock()
+	if cancel, ok := c.tunnels.running[machine]; ok {
+		cancel()
+		delete(c.tunnels.running, machine)
+	}
+	delete(c.tunnels.up, machine)
+}
+
+// ResumeTunnel starts a machine's recorded tunnel again if it is paused,
+// serialized with AddTunnel and RemoveTunnel.
+func (c *Coordinator) ResumeTunnel(machine string) {
+	c.tunnels.mu.Lock()
+	defer c.tunnels.mu.Unlock()
+	if _, running := c.tunnels.running[machine]; running {
+		return
+	}
+	if t, ok := c.tunnelForLocked(machine); ok {
+		c.startTunnelLocked(t)
+	}
+}
+
+// TunnelRunning says whether the coordinator is currently keeping a machine's
+// tunnel open (false when paused while asleep).
+func (c *Coordinator) TunnelRunning(machine string) bool {
+	c.tunnels.mu.Lock()
+	defer c.tunnels.mu.Unlock()
+	_, ok := c.tunnels.running[machine]
+	return ok
+}
+
 // StartTunnels keeps every recorded tunnel open, for as long as ctx, pruning
 // entries with durable removal evidence (an expired RemoveAt, or a legacy
 // entry without AddedAt whose machine left and has a revoked token) while
 // preserving pending joins, same-name rejoins, and bounded removal lingers
-// across coordinator restarts.
+// across coordinator restarts. A command-power machine that is asleep keeps
+// its tunnel paused, unless a wake was tried since: it may be up by now.
 func (c *Coordinator) StartTunnels(ctx context.Context) {
 	now := time.Now().UTC()
 	c.tunnels.mu.Lock()
@@ -409,6 +448,11 @@ func (c *Coordinator) StartTunnels(ctx context.Context) {
 		}
 	}
 	for _, t := range kept {
+		if c.store != nil {
+			if m, ok, err := c.store.GetMachine(t.Machine); err == nil && ok && m.CommandPower && m.Asleep() && m.WakeFailures == 0 {
+				continue
+			}
+		}
 		c.startTunnelLocked(t)
 	}
 	for m, rem := range lingerRemaining {
@@ -462,12 +506,6 @@ func (c *Coordinator) TunnelUp(machine string) bool {
 	c.tunnels.mu.Lock()
 	defer c.tunnels.mu.Unlock()
 	return c.tunnels.up[machine]
-}
-
-func (c *Coordinator) startTunnel(t Tunnel) {
-	c.tunnels.mu.Lock()
-	defer c.tunnels.mu.Unlock()
-	c.startTunnelLocked(t)
 }
 
 func (c *Coordinator) startTunnelLocked(t Tunnel) {

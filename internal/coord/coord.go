@@ -1957,7 +1957,11 @@ func (c *Coordinator) status() (model.StatusSummary, error) {
 			}
 			detail := "reached through an SSH tunnel from " + from + " (" + t.Host + ")"
 			if !c.TunnelUp(m.Name) {
-				detail += ", reconnecting"
+				if m.Asleep() && !c.TunnelRunning(m.Name) {
+					detail += ", paused while asleep"
+				} else {
+					detail += ", reconnecting"
+				}
 			}
 			item.Readiness = append(append([]model.ReadyItem(nil), item.Readiness...), model.ReadyItem{What: "SSH tunnel", Detail: detail, Info: true})
 		}

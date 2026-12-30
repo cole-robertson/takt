@@ -1141,6 +1141,9 @@ func (c *Coordinator) linkConnected(name string, hello link.Hello) {
 	}
 	m.WakeFailures = 0 // it reconnected: wake packets get their chance again
 	_ = c.store.UpsertMachine(m)
+	if wasAsleep && !m.LidClosed {
+		c.ResumeTunnel(name)
+	}
 	c.membershipMu.Unlock()
 	fmt.Fprintf(os.Stderr, "takt: %s connected (takt %s, %s/%s)\n", name, hello.Version, hello.OS, hello.Arch)
 	go c.probeRemoteSince(m, false, linkUp) // it is online once it answers
