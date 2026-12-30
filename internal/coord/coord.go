@@ -110,6 +110,7 @@ type Coordinator struct {
 	wokeAt              map[string]time.Time // when Takt last sent a machine a wake packet
 	lidReportAt         map[string]time.Time // when a machine's worker last reported its lid (lid.go)
 	lastBusy            map[string]time.Time // when a machine last ran a job, for auto-sleep
+	sleepAttempt        map[string]time.Time // when Takt last tried to sleep a max-awake drained machine
 	powerBusy           map[string]bool
 	sleepFn             func(name string) error // tests replace Sleep and Wake in the power tick
 	wakeFn              func(ctx context.Context, name string) (time.Duration, error)
@@ -630,10 +631,11 @@ func (c *Coordinator) probeRemoteSince(m model.Machine, fresh bool, linkUp time.
 			return nil
 		}
 		updated.AutoSleep, updated.CommandPower = cur.AutoSleep, cur.CommandPower
+		updated.MaxAwakeSec, updated.AwakeSince = cur.MaxAwakeSec, cur.AwakeSince
 		if !cur.AsleepSince.Equal(m.AsleepSince) && !lidChanged {
 			updated.AsleepSince = cur.AsleepSince
 		}
-		updated.PausedSince, updated.DrainingSince, updated.RemoveWhenDrained = cur.PausedSince, cur.DrainingSince, cur.RemoveWhenDrained
+		updated.PausedSince, updated.DrainingSince, updated.RemoveWhenDrained, updated.SleepWhenDrained = cur.PausedSince, cur.DrainingSince, cur.RemoveWhenDrained, cur.SleepWhenDrained
 		if c.linkDroppedAt[m.Name].After(linkUp) {
 			updated.Online, updated.OfflineSince = false, c.linkDroppedAt[m.Name]
 			if !cur.Online && !cur.OfflineSince.IsZero() {
@@ -931,6 +933,7 @@ func (c *Coordinator) scheduleTick() {
 	realQueued = placeable
 
 	now := time.Now()
+	c.prepareMaxAwakeLocked(machines, now)
 	actions := sched.Plan(sched.Snapshot{
 		Now:        now,
 		Machines:   machines,
@@ -2286,6 +2289,7 @@ func (c *Coordinator) addRoutes(mux *http.ServeMux, remote bool) {
 			LinuxVM     *bool `json:"linux_vm"`
 			// The values beside the switches; 0 is Takt's own again.
 			AutoSleepAfterSec    *int `json:"auto_sleep_after_sec"`
+			MaxAwakeSec          *int `json:"max_awake_sec"`
 			InteractiveKeepCores *int `json:"interactive_keep_cores"`
 			InteractiveKeepMemMB *int `json:"interactive_keep_mem_mb"`
 			// Submit: whether commands on it may send jobs to other
@@ -2325,6 +2329,14 @@ func (c *Coordinator) addRoutes(mux *http.ServeMux, remote bool) {
 		}
 		if in.AutoSleepAfterSec != nil && err == nil {
 			err = c.SetAutoSleepAfter(r.PathValue("name"), time.Duration(*in.AutoSleepAfterSec)*time.Second, from)
+		}
+		if in.MaxAwakeSec != nil && err == nil {
+			sec := *in.MaxAwakeSec
+			if sec < 0 || sec > int(model.MaxMaxAwake/time.Second) {
+				err = errors.New("max-awake must be between 10 minutes and 168 hours, or off")
+			} else {
+				err = c.SetMaxAwake(r.PathValue("name"), time.Duration(sec)*time.Second, from)
+			}
 		}
 		if (in.InteractiveKeepCores != nil || in.InteractiveKeepMemMB != nil) && err == nil {
 			err = c.SetInteractiveKeep(r.PathValue("name"), in.InteractiveKeepCores, in.InteractiveKeepMemMB, from)

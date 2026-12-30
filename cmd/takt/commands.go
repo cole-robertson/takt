@@ -163,7 +163,7 @@ type machineSetOptions struct {
 	// use and change the rest of the fleet.
 	submit *string
 	// The values beside the switches: "" is not asked, "default" Takt's own.
-	autoAfter, keepCores, keepMem *string
+	autoAfter, maxAwake, keepCores, keepMem *string
 }
 
 func defineMachineSetFlags(fs *flag.FlagSet) *machineSetOptions {
@@ -174,6 +174,7 @@ func defineMachineSetFlags(fs *flag.FlagSet) *machineSetOptions {
 		jobs:         fs.String("jobs", "", "Run jobs there, or nothing (its running jobs go back to the queue)"),
 		auto:         fs.String("auto-sleep", "", "Sleep it when idle (after 10 minutes unless --auto-sleep-after says otherwise), and wake it when queued work needs it"),
 		autoAfter:    fs.String("auto-sleep-after", "", "How long it stays idle before auto-sleep puts it to sleep, such as 5m or 1h, from 1m to 24h (default: 10m)"),
+		maxAwake:     fs.String("max-awake", "", "How long an overflow worker may stay awake before Takt drains and sleeps it, such as 5h30m, from 10m to 168h (off: no limit)"),
 		interactive:  fs.String("interactive", "", "Someone uses it: Takt keeps cores and memory free for them, and runs jobs at the lowest priority"),
 		keepCores:    fs.String("interactive-cores", "", "How many cores Interactive mode keeps free, from 1 to all but one (default: 2, or 1 on a machine with 4 or fewer)"),
 		keepMem:      fs.String("interactive-mem", "", "How much memory Interactive mode keeps free, such as 8G, from 1G to all but 1G (default: 4G)"),
@@ -192,7 +193,7 @@ type machineDrainOptions struct{ remove, cancel *bool }
 func defineMachineDrainFlags(fs *flag.FlagSet) *machineDrainOptions {
 	return &machineDrainOptions{
 		remove: fs.Bool("remove", false, "Remove it from the fleet once its running jobs end, as takt remove does"),
-		cancel: fs.Bool("cancel", false, "Stop draining it: it takes jobs again"),
+		cancel: fs.Bool("cancel", false, "Stop draining it: it takes jobs again unless an expired --max-awake limit drains it again (disable with --max-awake off)"),
 	}
 }
 
@@ -408,7 +409,7 @@ var commands = []*command{
 		usage: []string{"takt machine set MACHINE OPTION on|off...", "takt machine set MACHINE OPTION VALUE..."},
 		flags: func(fs *flag.FlagSet) { defineMachineSetFlags(fs) },
 		options: []optionGroup{
-			{"Overflow workers", []string{"wake-command COMMAND", "sleep-command COMMAND", "tunnel ENDPOINT"}},
+			{"Overflow workers", []string{"wake-command COMMAND", "sleep-command COMMAND", "max-awake TIME", "tunnel ENDPOINT"}},
 			{"How Takt uses it", []string{"jobs on|off", "auto-sleep on|off", "auto-sleep-after TIME", "interactive on|off", "interactive-cores N", "interactive-mem SIZE"}},
 			{"What it may ask of the fleet", []string{"trusted on|off"}},
 			{"What it runs in VMs", []string{"windows on|off", "macos native|on|off", "linux-vm on|off"}},

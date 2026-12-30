@@ -10,9 +10,11 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"takt.now/takt/internal/model"
 	"testing"
 	"time"
+
+	"takt.now/takt/internal/link"
+	"takt.now/takt/internal/model"
 )
 
 func TestCommandPowerPermissionsAndPrivacy(t *testing.T) {
@@ -111,5 +113,188 @@ func TestCommandPowerWakesOnceAndSleepsJoinedWorker(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(log); string(b) != "start:burst\nstop:burst\n" {
 		t.Fatalf("power calls %q", b)
+	}
+}
+
+func TestMaxAwakeDrainsAndSleepsOverflowWorker(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses POSIX shell fixtures")
+	}
+	c, _, _ := powerCoord(t)
+	serveLink(t, c)
+	_, token, err := c.joinLine(JoinOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.probeFn = idleProbe
+	m := model.Machine{Name: "burst", OS: "linux", Cores: 8, MemTotalMB: 16000, MemAvailMB: 15000}
+	if err := c.store.UpsertMachine(m); err != nil {
+		t.Fatal(err)
+	}
+	log := filepath.Join(t.TempDir(), "commands")
+	if err := c.setPowerCommands(m.Name, powerCommands{
+		Wake:  fmt.Sprintf("echo start >> %q", log),
+		Sleep: fmt.Sprintf("echo stop >> %q", log),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.SetMaxAwake(m.Name, 5*time.Minute, "test"); err == nil {
+		t.Fatal("accepted max-awake below 10m")
+	}
+	if err := c.SetMaxAwake(m.Name, 10*time.Minute, "test"); err != nil {
+		t.Fatal(err)
+	}
+	c.sleepFn = nil
+	c.wakeFn = nil
+	joinWith(t, c, m.Name, token)
+	waitFor(t, "online", 5*time.Second, func() bool { cur, _, _ := c.store.GetMachine(m.Name); return cur.Online })
+
+	// Simulate an active running job and a queued job when max-awake expires.
+	// The pre-plan pass must mark the worker draining before sched.Plan places
+	// the queued job onto it.
+	runningJob := model.Job{ID: "job-1", Command: "sleep 60", State: model.StateRunning, Machine: m.Name, StartedAt: time.Now(), Detached: true}
+	if err := c.store.SaveJob(runningJob); err != nil {
+		t.Fatal(err)
+	}
+	queuedJob := model.Job{ID: "job-2", Command: "echo hi", State: model.StateQueued, Detached: true, Needs: model.Needs{Cores: 1, MemMB: 512}}
+	if err := c.store.SaveJob(queuedJob); err != nil {
+		t.Fatal(err)
+	}
+	cur, _, _ := c.store.GetMachine(m.Name)
+	expiredAwake := time.Now().Add(-11 * time.Minute)
+	cur.AwakeSince = expiredAwake
+	if err := c.store.UpsertMachine(cur); err != nil {
+		t.Fatal(err)
+	}
+	// A transport reconnect while awake must preserve AwakeSince.
+	c.linkConnected(m.Name, link.Hello{OS: "linux", Arch: "amd64", Version: "test"})
+	cur, _, _ = c.store.GetMachine(m.Name)
+	if !cur.AwakeSince.Equal(expiredAwake) {
+		t.Fatalf("reconnect reset AwakeSince: got %v, want %v", cur.AwakeSince, expiredAwake)
+	}
+
+	c.scheduleTick()
+	cur, _, _ = c.store.GetMachine(m.Name)
+	if !cur.Draining() || !cur.SleepWhenDrained {
+		t.Fatalf("expected draining with sleep_when_drained, got %+v", cur)
+	}
+	if j2, _, _ := c.store.GetJob(queuedJob.ID); j2.Machine == m.Name {
+		t.Fatalf("queued job was placed on expired worker before drain took effect: %+v", j2)
+	}
+	if cur.Asleep() {
+		t.Fatal("slept while a job was still running")
+	}
+	if b, _ := os.ReadFile(log); len(b) != 0 {
+		t.Fatalf("sleep command ran while job was still active: %q", b)
+	}
+	queuedJob.State = model.StateCancelled
+	if err := c.store.SaveJob(queuedJob); err != nil {
+		t.Fatal(err)
+	}
+
+	// Once the running job ends, the next tick sleeps the worker and clears
+	// drain and AwakeSince.
+	runningJob.State = model.StateDone
+	if err := c.store.SaveJob(runningJob); err != nil {
+		t.Fatal(err)
+	}
+	c.scheduleTick()
+	waitFor(t, "max-awake sleep", 5*time.Second, func() bool {
+		b, _ := os.ReadFile(log)
+		return strings.Contains(string(b), "stop\n")
+	})
+	waitFor(t, "drain cleared after sleep", 5*time.Second, func() bool {
+		cur, _, _ := c.store.GetMachine(m.Name)
+		return cur.Asleep() && !cur.Draining() && !cur.SleepWhenDrained && cur.AwakeSince.IsZero()
+	})
+
+	// Simulate a failed post-sleep drain cleanup write: the next tick must
+	// clear the stale drain flags on the asleep machine so it can wake again.
+	cur, _, _ = c.store.GetMachine(m.Name)
+	cur.DrainingSince = time.Now().Add(-time.Minute)
+	cur.SleepWhenDrained = true
+	if err := c.store.SetAdmission(cur); err != nil {
+		t.Fatal(err)
+	}
+	c.scheduleTick()
+	cur, _, _ = c.store.GetMachine(m.Name)
+	if cur.Draining() || cur.SleepWhenDrained {
+		t.Fatalf("tick did not recover stale sleep drain on asleep worker: %+v", cur)
+	}
+
+	// Clear max-awake.
+	if err := c.SetMaxAwake(m.Name, 0, "test"); err != nil {
+		t.Fatal(err)
+	}
+	cur, _, _ = c.store.GetMachine(m.Name)
+	if cur.MaxAwakeSec != 0 {
+		t.Fatalf("failed to clear max-awake: %d", cur.MaxAwakeSec)
+	}
+}
+
+func TestMaxAwakeSettingsValidationProbeAndClientVerification(t *testing.T) {
+	c, _, _ := powerCoord(t)
+	m := model.Machine{Name: "burst", OS: "linux", Online: true, Cores: 4, MemTotalMB: 8192, MemAvailMB: 7000}
+	if err := c.store.UpsertMachine(m); err != nil {
+		t.Fatal(err)
+	}
+
+	// Reject overflowing and negative max_awake_sec values before Duration conversion.
+	mux := http.NewServeMux()
+	c.addRoutes(mux, false)
+	for _, body := range []string{
+		`{"max_awake_sec":-1}`,
+		`{"max_awake_sec":36028797018964568}`,
+		`{"max_awake_sec":36028797018963968}`,
+		`{"max_awake_sec":-36028797018963968}`,
+	} {
+		r := httptest.NewRequest("POST", "/machines/burst/settings", strings.NewReader(body))
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		if w.Code == http.StatusOK {
+			t.Fatalf("%s: unexpectedly accepted with 200", body)
+		}
+	}
+
+	// A concurrent probe finishing after SetMaxAwake must preserve MaxAwakeSec.
+	probeStarted := make(chan struct{})
+	releaseProbe := make(chan struct{})
+	c.probeFn = func(ctx context.Context, m model.Machine) (model.Machine, error) {
+		close(probeStarted)
+		<-releaseProbe
+		return m, nil
+	}
+	probeDone := make(chan error, 1)
+	go func() {
+		probeDone <- c.probeRemoteSince(m, false, time.Now())
+	}()
+	<-probeStarted
+	if err := c.SetMaxAwake(m.Name, 30*time.Minute, "test"); err != nil {
+		t.Fatal(err)
+	}
+	close(releaseProbe)
+	if err := <-probeDone; err != nil {
+		t.Fatal(err)
+	}
+	cur, _, _ := c.store.GetMachine(m.Name)
+	if cur.MaxAwakeSec != 1800 {
+		t.Fatalf("probe overwrote MaxAwakeSec: got %d, want 1800", cur.MaxAwakeSec)
+	}
+
+	// Client.SetMaxAwake must fail if an older coordinator ignores max_awake_sec.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/machines/burst/settings":
+			_, _ = w.Write([]byte(`{"machine":"burst"}`))
+		case "/machines":
+			_ = json.NewEncoder(w).Encode([]model.Machine{{Name: "burst", MaxAwakeSec: 0}})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	cl := &Client{base: srv.URL, http: srv.Client()}
+	if err := cl.SetMaxAwake(context.Background(), "burst", 30*time.Minute); err == nil {
+		t.Fatal("expected Client.SetMaxAwake error when coordinator did not store max_awake_sec")
 	}
 }

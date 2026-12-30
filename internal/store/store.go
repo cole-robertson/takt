@@ -127,7 +127,12 @@ func (s *Store) UpdateMachine(m model.Machine) error {
 
 // SetAdmission changes only the admission fields, never stale probe data.
 func (s *Store) SetAdmission(m model.Machine) error {
-	patch, err := json.Marshal(map[string]any{"paused_since": m.PausedSince, "draining_since": m.DrainingSince, "remove_when_drained": m.RemoveWhenDrained})
+	patch, err := json.Marshal(map[string]any{
+		"paused_since":        m.PausedSince,
+		"draining_since":      m.DrainingSince,
+		"remove_when_drained": m.RemoveWhenDrained,
+		"sleep_when_drained":  m.SleepWhenDrained,
+	})
 	if err != nil {
 		return err
 	}
@@ -149,11 +154,52 @@ func (s *Store) writeMachine(m model.Machine, rename, existing bool) error {
              'command_power', machines.data -> 'command_power',
              '_wake', machines.data -> '_wake',
              '_sleep', machines.data -> '_sleep',
+             'max_awake_sec', machines.data -> 'max_awake_sec',
              'draining_since', machines.data -> 'draining_since',
-             'remove_when_drained', machines.data -> 'remove_when_drained'))
+             'remove_when_drained', machines.data -> 'remove_when_drained',
+             'sleep_when_drained', machines.data -> 'sleep_when_drained'))
 		 END`,
 		m.Name, string(raw), rename, existing,
 	)
+	return err
+}
+
+// FinishSleep records that a machine completed sleep by clearing its
+// awake-cycle timestamp and, when clearDrain is true, its max-awake drain
+// flags in one atomic update.
+func (s *Store) FinishSleep(name string, clearDrain bool) error {
+	patch := map[string]any{"awake_since": time.Time{}}
+	if clearDrain {
+		patch["draining_since"] = time.Time{}
+		patch["sleep_when_drained"] = false
+	}
+	raw, err := json.Marshal(patch)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec("UPDATE machines SET data=json_patch(data,?) WHERE name=?", string(raw), name)
+	return err
+}
+
+// SetMaxAwake changes just the max-awake limit, without writing back stale
+// telemetry or recreating a machine that has since left.
+func (s *Store) SetMaxAwake(name string, sec int) error {
+	var (
+		result sql.Result
+		err    error
+	)
+	if sec <= 0 {
+		result, err = s.db.Exec(`UPDATE machines SET data=json_remove(data,'$.max_awake_sec') WHERE name=?`, name)
+	} else {
+		result, err = s.db.Exec(`UPDATE machines SET data=json_set(data,'$.max_awake_sec',?) WHERE name=?`, sec, name)
+	}
+	if err != nil {
+		return err
+	}
+	n, err := result.RowsAffected()
+	if err == nil && n == 0 {
+		return fmt.Errorf("no machine named %q", name)
+	}
 	return err
 }
 
@@ -201,8 +247,9 @@ func (s *Store) RenameMachine(from, to string) error {
 	// The settings people made are the old record's; what the machine
 	// is like comes from its new probe.
 	cur.AutoSleep, cur.Interactive, cur.PausedSince = old.AutoSleep, old.Interactive, old.PausedSince
-	cur.AutoSleepAfterSec, cur.InteractiveKeepCores, cur.InteractiveKeepMemMB = old.AutoSleepAfterSec, old.InteractiveKeepCores, old.InteractiveKeepMemMB
-	cur.DrainingSince, cur.RemoveWhenDrained = old.DrainingSince, old.RemoveWhenDrained
+	cur.AutoSleepAfterSec, cur.MaxAwakeSec, cur.InteractiveKeepCores, cur.InteractiveKeepMemMB = old.AutoSleepAfterSec, old.MaxAwakeSec, old.InteractiveKeepCores, old.InteractiveKeepMemMB
+	cur.AwakeSince = old.AwakeSince
+	cur.DrainingSince, cur.RemoveWhenDrained, cur.SleepWhenDrained = old.DrainingSince, old.RemoveWhenDrained, old.SleepWhenDrained
 	cur.WindowsVMs, cur.MacOSVMs, cur.LinuxVM = old.WindowsVMs, old.MacOSVMs, old.LinuxVM
 	cur.MacNative = old.MacNative
 	cur.SubmitOff = old.SubmitOff

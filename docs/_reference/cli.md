@@ -474,6 +474,9 @@ Overflow workers:
                       both commands, or clear both with empty strings)
   --sleep-command COMMAND
                       Coordinator command to stop the worker when idle
+  --max-awake TIME    How long an overflow worker may stay awake before Takt
+                      drains and sleeps it, such as 5h30m, from 10m to 168h
+                      (off: no limit)
   --tunnel ENDPOINT   Update a worker's reverse SSH tunnel endpoint on the
                       coordinator, as [user@]host[:port]
 
@@ -543,7 +546,9 @@ Usage:
 The drain:
   --remove            Remove it from the fleet once its running jobs end, as
                       takt remove does
-  --cancel            Stop draining it: it takes jobs again
+  --cancel            Stop draining it: it takes jobs again unless an
+                      expired --max-awake limit drains it again (disable
+                      with --max-awake off)
 
 Global options:
   -h, --help          Print this help
