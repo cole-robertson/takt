@@ -146,6 +146,9 @@ func (c *Coordinator) setAsleep(name string, asleep bool, now time.Time) {
 	}
 	c.mu.Unlock()
 	if !asleep {
+		if !m.Asleep() {
+			c.ResumeTunnel(name)
+		}
 		fmt.Fprintf(os.Stderr, "takt: %s woke up\n", name)
 		c.triggerTick()
 		return

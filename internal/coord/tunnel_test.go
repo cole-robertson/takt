@@ -412,6 +412,11 @@ func TestUpdateTunnelPermissionsEndpointAndKnownHosts(t *testing.T) {
 		t.Errorf("expected ssh-keygen -R for new unshared endpoint, got:\n%s", kb)
 	}
 
+	// A host name's case makes no other endpoint.
+	if tunnelEndpointKey("VPS.example.com", 0) != tunnelEndpointKey("vps.example.com", 22) {
+		t.Error("the same host in capitals counts as another endpoint")
+	}
+
 	// Host-key cleanup failure aborts UpdateTunnel before saving or restarting.
 	write("ssh-keygen", `if [ "$1" = -R ]; then echo "keygen failed" >&2; exit 1; fi; while [ $# -gt 0 ]; do [ "$1" = -f ] && f=$2; shift; done; echo private >"$f"; echo "ssh-ed25519 AAAAtest takt-tunnel" >"$f.pub"`+"\n")
 	if _, err := c.UpdateTunnel("burst", "203.0.113.11", "", 19043); err == nil {
@@ -594,8 +599,8 @@ func TestTunnelPausesOnSleepAndResumesOnWake(t *testing.T) {
 		t.Errorf("StartTunnels started ssh for a sleeping machine: %s", b)
 	}
 
-	// Waking the machine resumes its tunnel; if the wake times out without the
-	// worker reconnecting, the tunnel is paused again instead of retrying forever.
+	// Waking the machine resumes its tunnel, and a wake nobody answered in
+	// time leaves it open: the machine may still be starting.
 	wakeCtx, wakeCancel := context.WithTimeout(context.Background(), 350*time.Millisecond)
 	defer wakeCancel()
 	if _, err := c2.Wake(wakeCtx, "burst"); err == nil {
@@ -604,23 +609,31 @@ func TestTunnelPausesOnSleepAndResumesOnWake(t *testing.T) {
 	if b, _ := os.ReadFile(sshLog2); !strings.Contains(string(b), "203.0.113.5") {
 		t.Errorf("Wake did not resume the tunnel: %s", b)
 	}
-	time.Sleep(100 * time.Millisecond)
-	afterFail1, _ := os.ReadFile(sshLog2)
-	time.Sleep(250 * time.Millisecond)
-	if afterFail2, _ := os.ReadFile(sshLog2); len(afterFail2) != len(afterFail1) {
-		t.Error("ssh kept retrying after a failed wake")
+	if !c2.TunnelRunning("burst") {
+		t.Error("a machine that starts late has no tunnel to connect through")
 	}
 
-	// If a worker connects concurrently with a failed-wake cleanup,
-	// pauseTunnelIfAsleep leaves the connected worker's tunnel running.
-	c2.ResumeTunnel("burst")
-	joinWith(t, c2, "burst", token)
-	waitFor(t, "reconnected worker", 5*time.Second, func() bool {
-		cur, _, _ := c2.store.GetMachine("burst")
-		return cur.Online && !cur.Asleep()
-	})
-	c2.pauseTunnelIfAsleep("burst")
+	// So does a failed wake command: the machine may be started by hand.
+	c2.PauseTunnel("burst")
+	if err := c2.setPowerCommands("burst", powerCommands{Wake: "false", Sleep: "true"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c2.Wake(context.Background(), "burst"); err == nil {
+		t.Fatal("the wake command failed, but Wake didn't")
+	}
 	if !c2.TunnelRunning("burst") {
-		t.Error("pauseTunnelIfAsleep disconnected a reconnected worker")
+		t.Error("a failed wake command left the tunnel paused")
+	}
+
+	// The worker saying it is awake opens a paused tunnel, and a pause that
+	// comes after it leaves the tunnel alone.
+	c2.PauseTunnel("burst")
+	c2.setAsleep("burst", false, time.Now())
+	if !c2.TunnelRunning("burst") {
+		t.Error("a machine that said it is awake has a paused tunnel")
+	}
+	c2.pauseAsleepTunnel("burst")
+	if !c2.TunnelRunning("burst") {
+		t.Error("paused the tunnel of a machine that is awake")
 	}
 }

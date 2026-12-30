@@ -129,6 +129,10 @@ In a Windows coordinator's wake command, write `%TAKT_MACHINE%` instead of `$TAK
 
 This clears cached host keys for the old and new endpoint in `tunnel_known_hosts` (unless another tunnel still uses that endpoint), returns an error if host-key cleanup fails, and restarts the reverse tunnel while keeping the machine's configured remote port.
 
+A recreated worker must keep its Takt identity and the coordinator's restricted key in the SSH account's `authorized_keys`, which joining with `--tunnel` put there. A snapshot of the joined worker has both. When two workers share an address and port, the cached host key stays for the other one. If that host key changed, move both workers to another address and back.
+
+While an overflow worker sleeps, its tunnel is paused, so start it with `takt wake burst-1` instead of from the provider's console. Takt opens the tunnel again as soon as it tries to wake the worker, and keeps it open even if the worker starts late.
+
 ### Provider examples
 
 Replace the example IDs, names, zones and app names. Check the provider's rules for your instance type and plan.
