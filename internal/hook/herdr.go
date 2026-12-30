@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -109,7 +110,10 @@ func herdrResume(getenv func(string) string, agent string, pid int, in input) {
 		return
 	}
 	token := getenv("OSC7577_TOKEN")
-	if token == "" || in.HookEventName != "SessionStart" {
+	if isScrubbedToken(token) {
+		token = loadHerdrToken(getenv, pid)
+	}
+	if isScrubbedToken(token) || in.HookEventName != "SessionStart" {
 		return
 	}
 	if parent := getenv("CODEX_THREAD_ID"); parent != "" && parent != in.SessionID {
@@ -132,10 +136,118 @@ func herdrResume(getenv func(string) string, agent string, pid int, in input) {
 	_, _ = tty.WriteString(report)
 }
 
+// isScrubbedToken reports whether token is empty or replaced in-place with
+// asterisks (as Codex 0.180+ does to OSC7577_TOKEN at startup).
+func isScrubbedToken(token string) bool {
+	return token == "" || strings.Trim(token, "*") == ""
+}
+
+func herdrTokenDir(getenv func(string) string) string {
+	if rt := getenv("XDG_RUNTIME_DIR"); filepath.IsAbs(rt) {
+		return filepath.Join(rt, "takt", "herdr-tokens")
+	}
+	rt := fmt.Sprintf("/run/user/%d", os.Getuid())
+	if fi, err := os.Stat(rt); err == nil && fi.IsDir() {
+		return filepath.Join(rt, "takt", "herdr-tokens")
+	}
+	return ""
+}
+
+// SaveHerdrToken stashes OSC7577_TOKEN in a private 0600 runtime file before
+// execing Codex, because Codex 0.180+ overwrites OSC7577_TOKEN in environ with
+// asterisks before running SessionStart hooks. Bound to both PID and terminal ID.
+func SaveHerdrToken(getenv func(string) string, agent string, pid int) {
+	if runtime.GOOS != "linux" || agent != "codex" || pid <= 1 {
+		return
+	}
+	if getenv("TAKT_JOB_ID") != "" || getenv("TAKT_AGENTS") == "off" || getenv("TAKT_HERDR_RESUME") == "off" {
+		return
+	}
+	termID := getenv("HC_TERMINAL_ID")
+	sess := getenv("TAKT_AGENT_SESSION")
+	token := getenv("OSC7577_TOKEN")
+	if termID == "" || !accountID.MatchString(sess) || isScrubbedToken(token) || strings.ContainsAny(termID+token, "\r\n\x00") {
+		return
+	}
+	dir := herdrTokenDir(getenv)
+	if dir == "" {
+		return
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return
+	}
+	sweepHerdrTokens(dir)
+	tmp, err := os.CreateTemp(dir, ".tok-*")
+	if err != nil {
+		return
+	}
+	defer os.Remove(tmp.Name())
+	_, err = fmt.Fprintf(tmp, "%d\n%s\n%s\n", pid, termID, token)
+	if err != nil || tmp.Chmod(0o600) != nil || tmp.Close() != nil {
+		return
+	}
+	_ = os.Rename(tmp.Name(), filepath.Join(dir, sess))
+}
+
+func loadHerdrToken(getenv func(string) string, pid int) string {
+	if runtime.GOOS != "linux" || pid <= 1 {
+		return ""
+	}
+	termID := getenv("HC_TERMINAL_ID")
+	sess := getenv("TAKT_AGENT_SESSION")
+	if termID == "" || !accountID.MatchString(sess) {
+		return ""
+	}
+	dir := herdrTokenDir(getenv)
+	if dir == "" {
+		return ""
+	}
+	path := filepath.Join(dir, sess)
+	fi, err := os.Lstat(path)
+	if err != nil || !fi.Mode().IsRegular() {
+		return ""
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	lines := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+	if len(lines) != 3 || lines[0] != strconv.Itoa(pid) || lines[1] != termID || isScrubbedToken(lines[2]) {
+		return ""
+	}
+	return lines[2]
+}
+
+func sweepHerdrTokens(dir string) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if e.IsDir() || strings.HasPrefix(e.Name(), ".") {
+			continue
+		}
+		path := filepath.Join(dir, e.Name())
+		data, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		first, _, _ := strings.Cut(string(data), "\n")
+		pid, err := strconv.Atoi(first)
+		if err != nil || pid <= 1 {
+			_ = os.Remove(path)
+			continue
+		}
+		if _, err := os.Stat(fmt.Sprintf("/proc/%d", pid)); os.IsNotExist(err) {
+			_ = os.Remove(path)
+		}
+	}
+}
+
 var accountID = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,47}$`)
 
 func resumeReport(exe, agent string, pid int, id, cwd, token string, now int64, profile, origin string) string {
-	if pid <= 1 || !strings.HasPrefix(cwd, "/") || strings.ContainsRune(cwd, 0) || token == "" {
+	if pid <= 1 || !strings.HasPrefix(cwd, "/") || strings.ContainsRune(cwd, 0) || isScrubbedToken(token) {
 		return ""
 	}
 	argv := []string{exe, "agent"}

@@ -5,6 +5,9 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -93,5 +96,63 @@ func TestResumeAutomaticAccount(t *testing.T) {
 	}
 	if resumeReport("/bin/takt", "Claude Code", 42, id, "/a", "test", 123, "", "--bad") != "" {
 		t.Fatal("invalid automatic account")
+	}
+}
+
+func TestScrubbedHerdrTokenFallback(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux recovery")
+	}
+	const id = "00000000-1234-5678-abcd-000000000001"
+	if resumeReport("/bin/takt", "Codex", 42, id, "/a", strings.Repeat("*", 32), 123, "", "") != "" {
+		t.Fatal("accepted scrubbed asterisk token")
+	}
+	rt := t.TempDir()
+	pid := os.Getpid()
+	baseEnv := map[string]string{
+		"XDG_RUNTIME_DIR":    rt,
+		"HC_TERMINAL_ID":     "t4c",
+		"TAKT_AGENT_SESSION": "5TUVHH4D2MH455BD6BP6TGGEME",
+		"OSC7577_TOKEN":      "0123456789abcdef0123456789abcdef",
+	}
+	getenv := func(m map[string]string) func(string) string {
+		return func(k string) string { return m[k] }
+	}
+	// Stale token for a dead PID should be swept on save.
+	tokDir := filepath.Join(rt, "takt", "herdr-tokens")
+	if err := os.MkdirAll(tokDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	stale := filepath.Join(tokDir, "DEADSESSION")
+	if err := os.WriteFile(stale, []byte("999999999\nt1\nabc\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	SaveHerdrToken(getenv(baseEnv), "codex", pid)
+	if _, err := os.Stat(stale); !os.IsNotExist(err) {
+		t.Fatal("stale dead-PID token was not swept")
+	}
+
+	// Simulate Codex 0.180+ scrubbing OSC7577_TOKEN to asterisks.
+	scrubbed := map[string]string{
+		"XDG_RUNTIME_DIR":    rt,
+		"HC_TERMINAL_ID":     "t4c",
+		"TAKT_AGENT_SESSION": "5TUVHH4D2MH455BD6BP6TGGEME",
+		"OSC7577_TOKEN":      strings.Repeat("*", 32),
+	}
+	if got := loadHerdrToken(getenv(scrubbed), pid); got != baseEnv["OSC7577_TOKEN"] {
+		t.Fatalf("got %q, want %q", got, baseEnv["OSC7577_TOKEN"])
+	}
+	// Mismatched PID or terminal ID must not load the token.
+	if got := loadHerdrToken(getenv(scrubbed), pid+1); got != "" {
+		t.Fatalf("loaded token for wrong PID: %q", got)
+	}
+	wrongTerm := map[string]string{
+		"XDG_RUNTIME_DIR":    rt,
+		"HC_TERMINAL_ID":     "t99",
+		"TAKT_AGENT_SESSION": "5TUVHH4D2MH455BD6BP6TGGEME",
+	}
+	if got := loadHerdrToken(getenv(wrongTerm), pid); got != "" {
+		t.Fatalf("loaded token for wrong terminal: %q", got)
 	}
 }

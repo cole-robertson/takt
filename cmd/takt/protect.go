@@ -89,6 +89,7 @@ func runAgent(args []string) {
 	}
 	if runtime.GOOS == "linux" { // the agent keeps this process's ID
 		hook.HerdrLaunch(os.Getenv, typed, os.Getpid())
+		hook.SaveHerdrToken(os.Getenv, agentName("", cmdArgs[0]), os.Getpid())
 	}
 	if err := protect.RunAgent(*name, *memHigh, *memMax, cmdArgs); err != nil {
 		fatal(err)
