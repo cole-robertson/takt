@@ -148,3 +148,62 @@ func TestHerdrReportsRespectPersonalFiles(t *testing.T) {
 		}
 	}
 }
+
+func TestRefreshHomeUpdatesLaunchersAndHerdrReports(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux recovery")
+	}
+	home, _ := agentsHome(t, "agy", "hc")
+	t.Setenv("SHELL", "/usr/bin/fish")
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	takt := fakeTakt(t, home)
+	prev := runningTakt
+	runningTakt = func() string { return takt }
+	t.Cleanup(func() { runningTakt = prev })
+
+	// Simulate an older Takt install: managed launchers without HC_LOGIN_CAPTURE
+	// and without Antigravity's hooks.json yet.
+	if err := InstallLaunchers(home, takt); err != nil {
+		t.Fatal(err)
+	}
+	actPath := filepath.Join(home, launcherDir, "activate.fish")
+	oldAct := stamped(launcherMark + "\n# older activation without core login capture\n")
+	if err := os.WriteFile(actPath, []byte(oldAct), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if LaunchersInstalled(home) {
+		t.Fatal("older activate.fish unexpectedly satisfied LaunchersInstalled")
+	}
+
+	if err := RefreshHome(home); err != nil {
+		t.Fatal(err)
+	}
+	if !LaunchersInstalled(home) {
+		t.Fatal("RefreshHome did not update managed activate.fish")
+	}
+	hooksPath := filepath.Join(home, ".gemini/config/hooks.json")
+	data, err := os.ReadFile(hooksPath)
+	if err != nil {
+		t.Fatalf("RefreshHome did not install Antigravity hooks.json: %v", err)
+	}
+	if n := strings.Count(string(data), "hook herdr-resume"); n != 2 {
+		t.Fatalf("want 2 Antigravity hooks, got %d: %s", n, data)
+	}
+
+	// Disabled or user-edited files stay untouched on subsequent refreshes.
+	disabled := `{"takt-herdr":{"enabled":false}}`
+	write(t, hooksPath, disabled)
+	editedAct := string(oldAct) + "# user edit\n"
+	if err := os.WriteFile(actPath, []byte(editedAct), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := RefreshHome(home); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(hooksPath); string(got) != disabled {
+		t.Fatalf("RefreshHome overwrote disabled hooks.json: %s", got)
+	}
+	if got, _ := os.ReadFile(actPath); string(got) != editedAct {
+		t.Fatalf("RefreshHome overwrote edited activate.fish: %s", got)
+	}
+}

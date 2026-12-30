@@ -209,7 +209,54 @@ func writeManaged(path, body string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return err
 	}
-	return os.WriteFile(path, []byte(body), 0700)
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".takt-launcher-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	_, err = tmp.WriteString(body)
+	if err := errors.Join(err, tmp.Chmod(0700), tmp.Close()); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
+}
+
+func hasManagedLaunchers(home string) bool {
+	root := filepath.Join(home, launcherDir)
+	for _, shell := range []string{"fish", "sh", "ps1"} {
+		if data, err := readRegular(filepath.Join(root, "activate."+shell)); err == nil && managed(string(data)) {
+			return true
+		}
+	}
+	return false
+}
+
+// RefreshLaunchers updates existing managed agent launchers and shell
+// activation scripts to this build after an update. It never installs
+// launchers for someone who hasn't enabled them, and leaves edited files alone.
+func RefreshLaunchers(home string) {
+	if !hasManagedLaunchers(home) {
+		return
+	}
+	takt := runningTakt()
+	if !filepath.IsAbs(takt) || strings.ContainsAny(takt, "\n\r") {
+		return
+	}
+	if b := filepath.Base(takt); b != "takt" && b != "takt.exe" {
+		return
+	}
+	root := filepath.Join(home, launcherDir)
+	if runtime.GOOS != "windows" {
+		for _, name := range agentCommands {
+			_ = writeManaged(filepath.Join(root, name, name), shim(takt, name))
+		}
+	}
+	for _, shell := range []string{"fish", "sh", "ps1"} {
+		path := filepath.Join(root, "activate."+shell)
+		if data, err := readRegular(path); err == nil && managed(string(data)) {
+			_ = writeManaged(path, shellActivation(shell, takt))
+		}
+	}
 }
 
 func InstallLaunchers(home, takt string) error {

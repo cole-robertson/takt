@@ -66,6 +66,7 @@ func runAgent(args []string) {
 			cmdArgs = interactiveArgs(cmdArgs)
 		}
 		if runtime.GOOS == "linux" && os.Getenv("HC_TERMINAL_ID") != "" && os.Getenv("TAKT_HERDR_RESUME") != "off" {
+			install.RefreshLaunchers(userHome())
 			install.RefreshHerdrReports(userHome())
 			cmdArgs = herdrArgs(cmdArgs)
 		}

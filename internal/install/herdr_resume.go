@@ -132,13 +132,24 @@ func (f resumeFile) programs() map[string]string {
 	return progs
 }
 
-// RefreshHerdrReports adds the hooks a newer Takt has to a file that runs
-// Takt's already, with the same takt. It never installs the first one. An
-// update runs nothing in the person's home, so this runs as an agent starts:
-// after a reboot, several at once.
+// RefreshHerdrReports brings Herdr recovery hooks up to date after an update.
+// For files that already run Takt's hook, it adds any new events with the same
+// takt. When managed launchers and Herdr Core are installed, it also installs
+// recovery hooks for newly supported agents without requiring takt herdr setup
+// again. An update runs nothing in the person's home, so this runs as an agent
+// starts: after a reboot, several at once.
 func RefreshHerdrReports(home string) {
 	if runtime.GOOS != "linux" {
 		return
+	}
+	if hasManagedLaunchers(home) {
+		if _, err := exec.LookPath("hc"); err == nil {
+			takt := runningTakt()
+			if b := filepath.Base(takt); filepath.IsAbs(takt) && (b == "takt" || b == "takt.exe") {
+				_, _ = HerdrReports(home, takt)
+				return
+			}
+		}
 	}
 	for _, f := range resumeFiles(home) {
 		if f.provider == "opencode" || f.provider == "amp" {
@@ -303,7 +314,16 @@ export const TaktHerdr = async ({client}) => ({
 	if err := os.MkdirAll(filepath.Dir(f.path), 0700); err != nil {
 		return false, err
 	}
-	return true, os.WriteFile(f.path, data, 0600)
+	tmp, err := os.CreateTemp(filepath.Dir(f.path), ".takt-herdr-*")
+	if err != nil {
+		return false, err
+	}
+	defer os.Remove(tmp.Name())
+	_, err = tmp.Write(data)
+	if err := errors.Join(err, tmp.Chmod(0600), tmp.Close()); err != nil {
+		return false, err
+	}
+	return true, os.Rename(tmp.Name(), f.path)
 }
 
 // Check recovery plugins only where Herdr Core and the agent are installed.

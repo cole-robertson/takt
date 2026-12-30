@@ -778,13 +778,15 @@ func (a codingAgent) mcpRemoveHow(home string) string {
 }
 
 // RefreshHome brings what Takt keeps in a person's home folder to this
-// build after an update: the agents' skill and hooks, and Herdr's desktop
-// panel. The services do it where they run as that person. Where Takt runs
-// under its own account they can't reach the folder, so the commands the
-// person's agents and panels run do it too. Edited and uninstalled panels
-// stay as they are; the error says which.
+// build after an update: the agents' skill and hooks, managed launchers,
+// Herdr recovery hooks, and Herdr's desktop panel. The services do it where
+// they run as that person. Where Takt runs under its own account they can't
+// reach the folder, so the commands the person's agents and panels run do it
+// too. Edited and uninstalled panels stay as they are; the error says which.
 func RefreshHome(home string) error {
 	RefreshSkills(home)
+	RefreshLaunchers(home)
+	RefreshHerdrReports(home)
 	return desktop.Ensure(home)
 }
 
