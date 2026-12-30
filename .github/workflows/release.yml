@@ -63,7 +63,7 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-          cache: true
+          cache: false
       # The dashboard tests run the runner's Chromium, whose sandbox
       # aborts while Ubuntu's AppArmor forbids it user namespaces.
       - name: Let Chromium sandbox itself
@@ -113,7 +113,7 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-          cache: true
+          cache: false
       - uses: ruby/setup-ruby@v1
         with:
           ruby-version: '4.1'
@@ -191,7 +191,7 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-          cache: true
+          cache: false
       - uses: ruby/setup-ruby@v1
         with:
           ruby-version: '4.1'
