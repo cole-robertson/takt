@@ -117,6 +117,9 @@ type ExecResult struct {
 	// the machine measures it (jobsGPUMemHere). The worker fills it in as
 	// it answers the result, from its own readings: the runner takes none.
 	PeakGPUMemMB int `json:"peak_gpu_mem_mb,omitempty"`
+	// DiskMB is what the job added to its machine's disk and left there, in
+	// its cargo target dir: at least 1 where it was measured.
+	DiskMB int `json:"disk_mb,omitempty"`
 }
 
 // homeDiskGB is the free and total gigabytes of the disk the home

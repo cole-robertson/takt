@@ -83,6 +83,9 @@ type Needs struct {
 	// GPUForecastGuess says GPUForecastMB is Takt's default: the job named
 	// no amount and no run of it, or of a similar job, measured any.
 	GPUForecastGuess bool `json:"gpu_forecast_guess,omitempty"`
+	// Set by sched.EffectiveNeeds only: what a run of the job usually adds
+	// to its machine's disk and leaves there. 0: no run measured any.
+	DiskMB int `json:"disk_mb,omitempty"`
 }
 
 // Container says how a job runs in Docker: which image (a ref, or built from the
@@ -145,15 +148,18 @@ type Machine struct {
 	SystemService bool        `json:"system_service,omitempty"`
 	Power         *power.Info `json:"power,omitempty"`        // whether it can sleep and be woken over the network
 	AsleepSince   time.Time   `json:"asleep_since,omitempty"` // Takt put it to sleep; a magic packet wakes it
+	AwakeSince    time.Time   `json:"awake_since,omitempty"`  // when the current awake cycle began (for --max-awake)
 	// LidClosed: its worker said its lid is closed with a lid action that
 	// sleeps it (a Windows laptop). It is asleep, Takt never wakes it, and
 	// it takes no jobs until the lid opens.
 	LidClosed bool `json:"lid_closed,omitempty"`
 	// DrainingSince is when someone drained it: it takes no new job while
 	// the ones running there finish, and with RemoveWhenDrained Takt
-	// removes it from the fleet once they have.
+	// removes it from the fleet once they have. With SleepWhenDrained,
+	// Takt puts it to sleep once its running jobs finish (for --max-awake).
 	DrainingSince     time.Time `json:"draining_since,omitempty"`
 	RemoveWhenDrained bool      `json:"remove_when_drained,omitempty"`
+	SleepWhenDrained  bool      `json:"sleep_when_drained,omitempty"`
 	// WakeFailures counts the wakes in a row it didn't come back from. At
 	// MaxWakeTries Takt stops sending it wake packets (see WontWake) until
 	// it connects again by itself.
@@ -170,6 +176,7 @@ type Machine struct {
 	// mode keeps for the person at it (0: Takt's own share, see
 	// sched.KeepCores and sched.KeepMemMB).
 	AutoSleepAfterSec    int `json:"auto_sleep_after_sec,omitempty"`
+	MaxAwakeSec          int `json:"max_awake_sec,omitempty"`
 	InteractiveKeepCores int `json:"interactive_keep_cores,omitempty"`
 	InteractiveKeepMemMB int `json:"interactive_keep_mem_mb,omitempty"`
 	// SubmitOff: commands on this machine (its CLI and its agents, with its
@@ -530,9 +537,12 @@ func (m Machine) NoGit() bool {
 // Mac's Linux VM, a Windows machine's WSL 2 distro): its Docker's free
 // space and size, as last read (the VM may be stopped since).
 type VMDisk struct {
-	Name      string    `json:"name"` // "Linux VM"
-	FreeBytes uint64    `json:"free_bytes"`
-	SizeBytes uint64    `json:"size_bytes"`
+	Name      string `json:"name"` // "Linux VM"
+	FreeBytes uint64 `json:"free_bytes"`
+	SizeBytes uint64 `json:"size_bytes"`
+	// IdleBytes is what build folders no job uses take: Takt removes them
+	// as the disk runs short.
+	IdleBytes uint64    `json:"idle_bytes,omitempty"`
 	At        time.Time `json:"at"`
 	// GrowToGB is set while Takt has the VM stopped to grow its disk from
 	// GrowFromGB (in GB, as the VM's disk is set): jobs for the VM wait.
@@ -684,6 +694,9 @@ const (
 	DefaultAutoSleepAfter = 10 * time.Minute
 	MinAutoSleepAfter     = time.Minute
 	MaxAutoSleepAfter     = 24 * time.Hour
+
+	MinMaxAwake = 10 * time.Minute
+	MaxMaxAwake = 7 * 24 * time.Hour
 )
 
 // SleepsAfter is how long m stays idle before auto-sleep puts it to sleep.
@@ -692,6 +705,21 @@ func (m Machine) SleepsAfter() time.Duration {
 		return time.Duration(m.AutoSleepAfterSec) * time.Second
 	}
 	return DefaultAutoSleepAfter
+}
+
+// MaxAwake is how long an overflow worker may stay awake before Takt drains
+// and sleeps it (0: no limit).
+func (m Machine) MaxAwake() time.Duration {
+	if m.MaxAwakeSec > 0 {
+		return time.Duration(m.MaxAwakeSec) * time.Second
+	}
+	return 0
+}
+
+// MaxAwakeExpired says whether m is an online overflow worker whose awake
+// cycle has already reached its configured max-awake limit.
+func (m Machine) MaxAwakeExpired(now time.Time) bool {
+	return m.CommandPower && m.AutoSleep && m.MaxAwake() > 0 && m.Online && !m.Asleep() && !m.AwakeSince.IsZero() && now.Sub(m.AwakeSince) >= m.MaxAwake()
 }
 
 // IdleWords says an idle time as people do: "10 minutes", "1 hour", "90
@@ -986,6 +1014,7 @@ type Job struct {
 	PeakMemMB     int       `json:"peak_mem_mb,omitempty"`
 	PeakGPUMemMB  int       `json:"peak_gpu_mem_mb,omitempty"` // the most GPU memory its processes held, where its machine measures it
 	SidecarPeakMB int       `json:"sidecar_peak_mb,omitempty"` // compose sidecars' measured peak, summed
+	DiskMB        int       `json:"disk_mb,omitempty"`         // what it added to its machine's disk and left there; at least 1 where measured
 	OOMKills      int       `json:"oom_kills,omitempty"`       // its processes the kernel killed at its memory cap while it went on
 	// RanContainers says a container client (docker, podman) ran among its
 	// processes: the containers' memory and cores weren't measured, so its
@@ -1230,6 +1259,8 @@ type HistoryStats struct {
 	FailedPeakMB  int     `json:"failed_peak_mb,omitempty"`  // highest peak of failed runs (store.FailedRaisesSize): it may raise the size, never set it
 	CapKillMB     int     `json:"cap_kill_mb,omitempty"`     // highest memory cap a run was killed at: its peak is that cap, not what it needed
 	P95AvgCores   float64 `json:"p95_avg_cores"`             // p95 of each run's average cores: what it keeps busy, not its bursts
+	DiskMB        int     `json:"disk_mb,omitempty"`         // 75th percentile of what its runs added to the disk, over the runs that measured it
+	DiskRuns      int     `json:"disk_runs,omitempty"`       // how many did
 	PassCount     int     `json:"pass_count"`
 	InfraFails    int     `json:"infra_fails"`
 }
@@ -1324,6 +1355,24 @@ type StatusSummary struct {
 	// when it has none: it takes no project's snapshot without it, so no
 	// job from a project starts. Empty when it has git.
 	CoordinatorGitFix string `json:"coordinator_git_fix,omitempty"`
+	// OtherFleets are other coordinators on the local network, unless kept
+	// apart on purpose (takt fleet separate).
+	OtherFleets []OtherFleet `json:"other_fleets,omitempty"`
+}
+
+// OtherFleet is another coordinator on the local network.
+type OtherFleet struct {
+	Name string `json:"name"` // its machine
+	Addr string `json:"addr"`
+	// MergeCommand, run on Name, merges its fleet into this one, which Here
+	// coordinates.
+	MergeCommand string `json:"merge_command"`
+	Here         string `json:"here"`
+}
+
+// Say is what a person reads of it.
+func (f OtherFleet) Say() string {
+	return fmt.Sprintf("%[1]s runs a fleet of its own. To merge them with %[2]s as coordinator, run on %[1]s: %[3]s. With %[1]s as coordinator, run on %[2]s: takt fleet merge %[1]s. To keep both: takt fleet separate %[1]s", f.Name, f.Here, f.MergeCommand)
 }
 
 // PairPending is a machine asking to join, as status shows it.
@@ -1333,6 +1382,8 @@ type PairPending struct {
 	OS      string    `json:"os,omitempty"`
 	From    string    `json:"from,omitempty"`
 	At      time.Time `json:"at"`
+	// With are the machines it brings from the fleet it ran.
+	With []string `json:"with,omitempty"`
 }
 
 // Event is one line of the dashboard's event log: a machine's background

@@ -105,6 +105,7 @@ CREATE TABLE IF NOT EXISTS machine_order (
 		`ALTER TABLE job_history ADD COLUMN sidecar_peak_mb INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE job_history ADD COLUMN family TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE job_history ADD COLUMN peak_gpu_mem_mb INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE job_history ADD COLUMN disk_mb INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE machines DROP COLUMN ssh_host`, // from when machines were reached over SSH
 	} {
 		_, _ = s.db.Exec(stmt)
@@ -126,7 +127,12 @@ func (s *Store) UpdateMachine(m model.Machine) error {
 
 // SetAdmission changes only the admission fields, never stale probe data.
 func (s *Store) SetAdmission(m model.Machine) error {
-	patch, err := json.Marshal(map[string]any{"paused_since": m.PausedSince, "draining_since": m.DrainingSince, "remove_when_drained": m.RemoveWhenDrained})
+	patch, err := json.Marshal(map[string]any{
+		"paused_since":        m.PausedSince,
+		"draining_since":      m.DrainingSince,
+		"remove_when_drained": m.RemoveWhenDrained,
+		"sleep_when_drained":  m.SleepWhenDrained,
+	})
 	if err != nil {
 		return err
 	}
@@ -148,11 +154,52 @@ func (s *Store) writeMachine(m model.Machine, rename, existing bool) error {
              'command_power', machines.data -> 'command_power',
              '_wake', machines.data -> '_wake',
              '_sleep', machines.data -> '_sleep',
+             'max_awake_sec', machines.data -> 'max_awake_sec',
              'draining_since', machines.data -> 'draining_since',
-             'remove_when_drained', machines.data -> 'remove_when_drained'))
+             'remove_when_drained', machines.data -> 'remove_when_drained',
+             'sleep_when_drained', machines.data -> 'sleep_when_drained'))
 		 END`,
 		m.Name, string(raw), rename, existing,
 	)
+	return err
+}
+
+// FinishSleep records that a machine completed sleep by clearing its
+// awake-cycle timestamp and, when clearDrain is true, its max-awake drain
+// flags in one atomic update.
+func (s *Store) FinishSleep(name string, clearDrain bool) error {
+	patch := map[string]any{"awake_since": time.Time{}}
+	if clearDrain {
+		patch["draining_since"] = time.Time{}
+		patch["sleep_when_drained"] = false
+	}
+	raw, err := json.Marshal(patch)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec("UPDATE machines SET data=json_patch(data,?) WHERE name=?", string(raw), name)
+	return err
+}
+
+// SetMaxAwake changes just the max-awake limit, without writing back stale
+// telemetry or recreating a machine that has since left.
+func (s *Store) SetMaxAwake(name string, sec int) error {
+	var (
+		result sql.Result
+		err    error
+	)
+	if sec <= 0 {
+		result, err = s.db.Exec(`UPDATE machines SET data=json_remove(data,'$.max_awake_sec') WHERE name=?`, name)
+	} else {
+		result, err = s.db.Exec(`UPDATE machines SET data=json_set(data,'$.max_awake_sec',?) WHERE name=?`, sec, name)
+	}
+	if err != nil {
+		return err
+	}
+	n, err := result.RowsAffected()
+	if err == nil && n == 0 {
+		return fmt.Errorf("no machine named %q", name)
+	}
 	return err
 }
 
@@ -200,8 +247,9 @@ func (s *Store) RenameMachine(from, to string) error {
 	// The settings people made are the old record's; what the machine
 	// is like comes from its new probe.
 	cur.AutoSleep, cur.Interactive, cur.PausedSince = old.AutoSleep, old.Interactive, old.PausedSince
-	cur.AutoSleepAfterSec, cur.InteractiveKeepCores, cur.InteractiveKeepMemMB = old.AutoSleepAfterSec, old.InteractiveKeepCores, old.InteractiveKeepMemMB
-	cur.DrainingSince, cur.RemoveWhenDrained = old.DrainingSince, old.RemoveWhenDrained
+	cur.AutoSleepAfterSec, cur.MaxAwakeSec, cur.InteractiveKeepCores, cur.InteractiveKeepMemMB = old.AutoSleepAfterSec, old.MaxAwakeSec, old.InteractiveKeepCores, old.InteractiveKeepMemMB
+	cur.AwakeSince = old.AwakeSince
+	cur.DrainingSince, cur.RemoveWhenDrained, cur.SleepWhenDrained = old.DrainingSince, old.RemoveWhenDrained, old.SleepWhenDrained
 	cur.WindowsVMs, cur.MacOSVMs, cur.LinuxVM = old.WindowsVMs, old.MacOSVMs, old.LinuxVM
 	cur.MacNative = old.MacNative
 	cur.SubmitOff = old.SubmitOff
@@ -481,6 +529,7 @@ type Run struct {
 	PeakMemMB              int
 	PeakGPUMemMB           int // the most GPU memory it held, where its machine measures it
 	SidecarPeakMB          int // its compose sidecars' peaks, summed
+	DiskMB                 int // what it added to the disk (model.Job.DiskMB)
 	AvgCores, PeakCores    float64
 	Outcome                string
 	At                     time.Time
@@ -489,9 +538,9 @@ type Run struct {
 // RecordRun adds a run to the history sizing learns from.
 func (s *Store) RecordRun(r Run) error {
 	_, err := s.db.Exec(
-		`INSERT INTO job_history(project, kind, machine, family, duration_sec, peak_mem_mb, peak_gpu_mem_mb, sidecar_peak_mb, avg_cpu_cores, peak_cpu_cores, outcome, recorded_at)
-		 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		r.Project, r.Kind, r.Machine, r.Family, r.DurationSec, r.PeakMemMB, r.PeakGPUMemMB, r.SidecarPeakMB, r.AvgCores, r.PeakCores, r.Outcome, r.At.Unix(),
+		`INSERT INTO job_history(project, kind, machine, family, duration_sec, peak_mem_mb, peak_gpu_mem_mb, sidecar_peak_mb, disk_mb, avg_cpu_cores, peak_cpu_cores, outcome, recorded_at)
+		 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		r.Project, r.Kind, r.Machine, r.Family, r.DurationSec, r.PeakMemMB, r.PeakGPUMemMB, r.SidecarPeakMB, r.DiskMB, r.AvgCores, r.PeakCores, r.Outcome, r.At.Unix(),
 	)
 	return err
 }
@@ -543,7 +592,7 @@ func capKillOutvoted(passedSince []int, capMB int) bool {
 
 func (s *Store) LoadHistoryStats() (map[string]model.HistoryStats, error) {
 	rows, err := s.db.Query(
-		`SELECT project, kind, machine, family, duration_sec, peak_mem_mb, peak_gpu_mem_mb, sidecar_peak_mb, avg_cpu_cores, peak_cpu_cores, outcome FROM job_history ORDER BY recorded_at DESC, id DESC LIMIT 2000`,
+		`SELECT project, kind, machine, family, duration_sec, peak_mem_mb, peak_gpu_mem_mb, sidecar_peak_mb, disk_mb, avg_cpu_cores, peak_cpu_cores, outcome FROM job_history ORDER BY recorded_at DESC, id DESC LIMIT 2000`,
 	)
 	if err != nil {
 		return nil, err
@@ -557,6 +606,7 @@ func (s *Store) LoadHistoryStats() (map[string]model.HistoryStats, error) {
 		mems                   []float64
 		cores                  []float64
 		gpuMems                []float64
+		disks                  []float64
 		peakMem, sidecarPeak   int
 		pass, infra, sized     int
 		failedPeak             int
@@ -567,8 +617,8 @@ func (s *Store) LoadHistoryStats() (map[string]model.HistoryStats, error) {
 	for rows.Next() {
 		var project, kind, machine, family, outcome string
 		var dur, avgC, peakC float64
-		var peak, gpuPeak, sidecarPeak int
-		if err := rows.Scan(&project, &kind, &machine, &family, &dur, &peak, &gpuPeak, &sidecarPeak, &avgC, &peakC, &outcome); err != nil {
+		var peak, gpuPeak, sidecarPeak, diskMB int
+		if err := rows.Scan(&project, &kind, &machine, &family, &dur, &peak, &gpuPeak, &sidecarPeak, &diskMB, &avgC, &peakC, &outcome); err != nil {
 			return nil, err
 		}
 		k := kind + "\x00" + machine
@@ -592,6 +642,9 @@ func (s *Store) LoadHistoryStats() (map[string]model.HistoryStats, error) {
 		}
 		if outcome == "done" && peak > 0 {
 			passedSince[job] = append(passedSince[job], peak)
+		}
+		if diskMB > 0 {
+			b.disks = append(b.disks, float64(diskMB)) // a failed build fills the disk as a passing one does
 		}
 		if outcome == "done" && gpuPeak > 0 {
 			// Only a passing run says what the job takes of a GPU: a failed
@@ -642,6 +695,7 @@ func (s *Store) LoadHistoryStats() (map[string]model.HistoryStats, error) {
 		sort.Float64s(b.mems)
 		sort.Float64s(b.cores)
 		sort.Float64s(b.gpuMems)
+		sort.Float64s(b.disks)
 		out[k] = model.HistoryStats{
 			Project:       b.project,
 			Kind:          b.kind,
@@ -658,6 +712,8 @@ func (s *Store) LoadHistoryStats() (map[string]model.HistoryStats, error) {
 			FailedPeakMB:  b.failedPeak,
 			CapKillMB:     b.capKill,
 			P95AvgCores:   percentile(b.cores, 0.95),
+			DiskMB:        int(percentile(b.disks, 0.75)),
+			DiskRuns:      len(b.disks),
 			PassCount:     b.pass,
 			InfraFails:    b.infra,
 		}

@@ -38,6 +38,7 @@ Machines:
   machine       Change a machine: jobs, drain, auto-sleep, Interactive, VMs
   sleep         Put a machine to sleep now
   wake          Wake a machine now
+  fleet         Merge two fleets into one, or keep them separate
   remove        Remove a machine from the fleet
 
 Setup:
@@ -473,6 +474,11 @@ Overflow workers:
                       both commands, or clear both with empty strings)
   --sleep-command COMMAND
                       Coordinator command to stop the worker when idle
+  --max-awake TIME    How long an overflow worker may stay awake before Takt
+                      drains and sleeps it, such as 5h30m, from 10m to 168h
+                      (off: no limit)
+  --tunnel ENDPOINT   Update a worker's reverse SSH tunnel endpoint on the
+                      coordinator, as [user@]host[:port]
 
 How Takt uses it:
   --jobs on|off       Run jobs there, or nothing (its running jobs go back
@@ -540,7 +546,9 @@ Usage:
 The drain:
   --remove            Remove it from the fleet once its running jobs end, as
                       takt remove does
-  --cancel            Stop draining it: it takes jobs again
+  --cancel            Stop draining it: it takes jobs again unless an
+                      expired --max-awake limit drains it again (disable
+                      with --max-awake off)
 
 Global options:
   -h, --help          Print this help
@@ -603,6 +611,67 @@ Takt sends the machine a Wake-on-LAN packet and waits for its worker to come bac
 ```text
 Usage:
   takt wake MACHINE
+
+Global options:
+  -h, --help          Print this help
+  -v, --verbose       Say more, the coordinator's own error details included
+```
+
+### takt fleet
+
+Merge this fleet into another one on your network, or keep the two separate.
+
+Each coordinator looks for others on the local network, and takt status and the dashboard say when there is one.
+
+```text
+Usage:
+  takt fleet merge NAME [options]
+  takt fleet separate NAME
+
+Commands:
+  takt fleet merge     Merge this fleet into another one
+  takt fleet separate  Keep another fleet separate on purpose
+
+Global options:
+  -h, --help          Print this help
+  -v, --verbose       Say more, the coordinator's own error details included
+```
+
+### takt fleet merge
+
+Merge this fleet into the one NAME coordinates.
+
+Run it on the coordinator of the fleet that goes away. NAME is the coordinator that stays, or its address. This machine becomes a worker there, and its connected workers move along, keeping whether they run jobs, sleep by themselves and yield to you. Machines that aren't connected join later, with the installer.
+
+Nothing moves until someone approves it on the other coordinator, by the code both machines show. Takt refuses while this fleet has running or waiting jobs. Job history doesn't move: it stays on this machine.
+
+```text
+Examples:
+  takt fleet merge workstation
+
+Usage:
+  takt fleet merge NAME [options]
+
+The merge:
+  --name NAME         This machine's name in the other fleet, when that one
+                      has a machine of its name
+  --yes               Don't ask before merging. The other coordinator still
+                      has to approve
+
+Global options:
+  -h, --help          Print this help
+  -v, --verbose       Say more, the coordinator's own error details included
+```
+
+### takt fleet separate
+
+Keep the fleet NAME coordinates separate from this one, and stop mentioning it.
+
+The two share no jobs. Run it in the other fleet too, so that one stops mentioning yours.
+
+```text
+Usage:
+  takt fleet separate NAME
 
 Global options:
   -h, --help          Print this help
@@ -683,6 +752,8 @@ By default Takt runs for the whole machine, from boot, as an account of its own:
 
 On a machine whose worker belongs to another fleet, takt setup moves that worker to the machine-wide install and runs no coordinator here, unless you pass --coordinator.
 
+When the network has a fleet already, takt setup asks before it starts another.
+
 Other machines join with takt join HOST, or by running the installer there.
 
 ```text
@@ -696,6 +767,8 @@ Who it runs for:
                       boot, for Linux container jobs only
   --coordinator       Run a coordinator here even though this machine's
                       worker belongs to another fleet
+  --separate          Start a fleet of its own here without asking, though
+                      the network has one already
   --no-agents         Don't install Takt's skill and MCP server for this
                       machine's coding agents
 
@@ -918,11 +991,12 @@ Global options:
 
 List live agent sessions and retained scratch folders on this machine.
 
-Reads local session markers without contacting a coordinator. Protection is checked against the live process. A retained folder may still contain unsaved work.
+Reads local session markers without contacting a coordinator. Protection is checked against the live process. Beside a retained folder it says when Takt cleans it up. takt sessions keep keeps one whole, for good; takt sessions release undoes that. FOLDER is the folder's path or its name.
 
 ```text
 Usage:
   takt sessions [--json]
+  takt sessions keep|release FOLDER
 
 Output:
   --json              Print JSON instead, which is stable to parse
@@ -991,7 +1065,7 @@ Remove the scratch folders of agent sessions that are long over.
 
 takt agent and the Claude Code and Codex session hooks give each session a scratch folder ($TAKT_SCRATCH, in ~/.cache/takt/scratch, or in TAKT_SCRATCH_DIR when that is set) and the hooks turn away commands that would make a new folder under ~/.cache or /tmp instead. A folder goes three days after its session ended; each new session removes the ones past their time, and takt gc does it now.
 
-A folder holding a checkout with uncommitted changes, or with commits that are on no remote, is never removed: takt gc names it. Set TAKT_SCRATCH=off for a session without one.
+A folder holding a checkout with uncommitted changes, or with commits that are on no remote, stays: takt gc names it. Two weeks after its session ended, Takt clears the rest of such a folder: the checkouts with nothing unsaved, caches and other folders. The unsaved checkouts, the repositories they need, loose files and anything changed in those two weeks stay. takt gc --dry-run lists what would go, and takt sessions keep keeps a folder whole. Set TAKT_SCRATCH=off for a session without one.
 
 With --worktrees, also check this repository's Claude Code agent worktrees. A worktree must be clean, unlocked, untouched for at least three days, and merged into the default branch. Its local branch stays in Git. With --cache, run the worker's age and disk-space policy on this machine's Takt project caches.
 

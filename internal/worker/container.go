@@ -27,6 +27,7 @@ import (
 
 	"takt.now/takt/internal/container"
 	"takt.now/takt/internal/filelock"
+	"takt.now/takt/internal/gitship"
 	"takt.now/takt/internal/model"
 	"takt.now/takt/internal/paths"
 	"takt.now/takt/internal/registry"
@@ -516,7 +517,7 @@ func pruneImages(tag string) {
 // directory, which the disk policy (disk.go) tidies. The job calls release
 // once its container is gone: until then the policy leaves its cargo
 // target dir alone.
-func cacheMounts(ctx context.Context, repoRoot, repoID, image, home string, env map[string]string) (mounts []string, release func()) {
+func cacheMounts(ctx context.Context, repoRoot, repoID, image, home string, env map[string]string) (mounts []string, target string, release func()) {
 	release = func() {}
 	cacheDir := buildCacheDir(lowerName(repoID))
 	mount := func(name, dst string) string {
@@ -549,10 +550,11 @@ func cacheMounts(ctx context.Context, repoRoot, repoID, image, home string, env 
 	set("XDG_CACHE_HOME", "/takt-cache/xdg")
 	if _, err := os.Stat(filepath.Join(repoRoot, "Cargo.toml")); err == nil {
 		if _, ok := env["CARGO_TARGET_DIR"]; !ok {
-			var target string
-			target, release = prepareCargoTarget(ctx, cacheDir, imageID(ctx, image))
-			mounts = append(mounts, mount(target, "/takt-target"))
-			env["CARGO_TARGET_DIR"] = "/takt-target"
+			var name string
+			name, release = prepareCargoTarget(ctx, cacheDir, imageID(ctx, image))
+			target = filepath.Join(cacheDir, name)
+			mounts = append(mounts, mount(name, cargoTargetMount))
+			env["CARGO_TARGET_DIR"] = cargoTargetMount
 		}
 		cargoHome := imageEnv(ctx, image, "CARGO_HOME")
 		if cargoHome == "" {
@@ -566,7 +568,7 @@ func cacheMounts(ctx context.Context, repoRoot, repoID, image, home string, env 
 		}
 		mounts = append(mounts, mount("cargo-registry", cargoHome+"/registry"), mount("cargo-git", cargoHome+"/git"))
 	}
-	return mounts, release
+	return mounts, target, release
 }
 
 // prepareCargoTarget makes the project's cargo target dir ready for a job
@@ -580,17 +582,17 @@ func cacheMounts(ctx context.Context, repoRoot, repoID, image, home string, env 
 // A new one starts empty; a compile cache in the image (sccache, mbx) fills
 // it from the project's cache.
 //
-// The job holds the targets' lock shared until it calls the returned
-// release, after its container is gone: the disk policy removes a target
-// only while nobody holds it (cacheItems), and a job that starts during a
-// removal waits for it here.
+// The job holds its target's own lock until it calls the returned release,
+// after its container is gone: the disk policy removes a target only while
+// nobody holds that (removeCargoTarget). The project's lock keeps the two
+// from picking the same target at once.
 func prepareCargoTarget(ctx context.Context, cacheDir, image string) (name string, release func()) {
 	unlockAll, err := filelock.LockShared(cargoTargetLock(cacheDir))
 	if err != nil {
 		unlockAll = func() {}
 	}
-	name, unlock := takeCargoTarget(cacheDir)
-	release = func() { unlock(); unlockAll() }
+	name, release = takeCargoTarget(ctx, cacheDir)
+	unlockAll()
 	dir := filepath.Join(cacheDir, name)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return
@@ -611,20 +613,88 @@ func prepareCargoTarget(ctx context.Context, cacheDir, image string) (name strin
 }
 
 // takeCargoTarget takes the first of a project's cargo target dirs that no
-// job holds, making it when need be. With cargoTargetsMax of them taken the
-// job shares the first.
-func takeCargoTarget(cacheDir string) (name string, unlock func()) {
+// job uses, making it when need be. With cargoTargetsMax of them taken the
+// job gets one that goes when it ends: in a shared one, another job's build
+// can replace the crates and binaries it is about to run.
+func takeCargoTarget(ctx context.Context, cacheDir string) (name string, unlock func()) {
 	for n := 1; n <= cargoTargetsMax; n++ {
 		name := cargoTargetName(n)
 		dir := filepath.Join(cacheDir, name)
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			break
 		}
-		if unlock, ok := filelock.TryLock(filepath.Join(dir, cargoTargetUse)); ok {
-			return name, unlock
+		unlock, ok := filelock.TryLock(filepath.Join(dir, cargoTargetUse))
+		if !ok {
+			continue
+		}
+		// One over its cap is about to go. And the lock goes with the job's
+		// runner: one that was stopped or killed can leave its container
+		// building for as long as Docker takes to end it.
+		if fileExists(filepath.Join(dir, cargoTargetFull)) || mountedNow(ctx, dir) {
+			unlock()
+			continue
+		}
+		return name, unlock
+	}
+	dir, err := os.MkdirTemp(cacheDir, cargoTargetOnce+"*")
+	if err != nil {
+		return cargoTarget, func() {}
+	}
+	_ = os.Chmod(dir, 0o755) // as the others: the job may run as another user
+	free, ok := filelock.TryLock(filepath.Join(dir, cargoTargetUse))
+	return filepath.Base(dir), func() {
+		if ok {
+			defer free()
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		_ = removeCache(ctx, dir) // what stays goes as a spare one does
+	}
+}
+
+// mountedNow says whether a running container has dir mounted. Tests replace it.
+var mountedNow = func(ctx context.Context, dir string) bool {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	out, _ := docker(ctx, "ps", "--no-trunc", "--format", "{{.Mounts}}")
+	for _, m := range strings.FieldsFunc(out, func(r rune) bool { return r == ',' || r == '\n' }) {
+		if m == dir {
+			return true
 		}
 	}
-	return cargoTarget, func() {}
+	return false
+}
+
+// renewCheckout marks everything in a job's checkout as written now. Cargo
+// takes a crate as built when its sources are no newer than the last build
+// in the target dir, whichever checkout that was of. The checkout is
+// written before the job has its target dir, so a job that held the dir in
+// between left a build newer than these sources, and cargo would run it.
+// repos are the repositories in root: each one's index gets the new times,
+// so git still sees its files as unchanged.
+func renewCheckout(root string, repos []string) error {
+	r, err := os.OpenRoot(root)
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+	now := time.Now()
+	var failed error
+	_ = fs.WalkDir(r.FS(), ".", func(p string, d fs.DirEntry, err error) error {
+		// A link's times are its target's, which is in here itself or isn't
+		// the job's.
+		if err == nil && (d.IsDir() || d.Type().IsRegular()) {
+			err = r.Chtimes(filepath.FromSlash(p), now, now)
+		}
+		if err != nil && failed == nil {
+			failed = err
+		}
+		return nil
+	})
+	for _, repo := range repos {
+		gitship.RefreshIndex(repo)
+	}
+	return failed
 }
 
 // rerunBuildScripts drops the fingerprints of build-script runs in a cargo
@@ -815,7 +885,7 @@ func jobShares(req ExecRequest) []string {
 // runInContainer runs req.Command in the project's image with the checkout
 // mounted at its own path, the job's memory cap and CPU weight, its compose
 // sidecars, and warm cache volumes.
-func runInContainer(ctx context.Context, req ExecRequest, repoRoot string, out io.Writer) ExecResult {
+func runInContainer(ctx context.Context, req ExecRequest, repoRoot string, out io.Writer) (result ExecResult) {
 	out = shareWriter(out) // the OOM watch writes to it too
 	if req.TimeoutSec > 0 {
 		var cancel context.CancelFunc
@@ -880,7 +950,49 @@ func runInContainer(ctx context.Context, req ExecRequest, repoRoot string, out i
 		return ExecResult{ExitCode: 1, FailReason: why}
 	}
 
-	// Sidecars start once the image is ready, so they don't idle through a build.
+	user := resolveJobUser(ctx, image, c.User, out)
+	markImageUsed(ctx, image)
+	if user.Image != image {
+		markImageUsed(ctx, user.Image)
+	}
+	if user.Root {
+		fmt.Fprintf(out, "takt: running in %s as root\n", image)
+	} else {
+		fmt.Fprintf(out, "takt: running in %s as uid %d\n", image, user.UID)
+	}
+	for k, v := range c.Env {
+		env[k] = v
+	}
+	if user.Home != "" {
+		env["HOME"] = user.Home
+	}
+	// The job's root: its checkout, or the folder that holds it and the
+	// repositories it builds against (--with), mounted whole at its own
+	// path so relative paths between them resolve.
+	jobRoot := jobRootOf(repoRoot, req)
+	for _, kv := range withEnv(req, jobRoot, hostJoin) {
+		k, v, _ := strings.Cut(kv, "=")
+		env[k] = v
+	}
+	mounts, target, releaseCaches := cacheMounts(ctx, repoRoot, project, image, user.Home, env)
+	defer releaseCaches() // runs after the container's removal, deferred below
+	if target != "" {
+		before, known := takeCargoTargetSize(target)
+		defer func() { result.DiskMB = leaveCargoTarget(target, before, known) }()
+	}
+	if env["CARGO_TARGET_DIR"] == cargoTargetMount {
+		if err := renewCheckout(jobRoot, jobRepos(jobRoot, req)); err != nil {
+			fmt.Fprintf(out, "takt: could not mark the checkout newer than the last build, so cargo may reuse another job's: %v\n", err)
+		}
+	}
+	volumeMounts := imageVolumeMounts(lowerName(project), imageVolumes(ctx, image), mounts, jobRoot, req.WorkDir)
+	labelVolumes(ctx, lowerName(project), volumeMounts)
+	mounts = append(mounts, volumeMounts...)
+	if !user.Root {
+		ownCaches(ctx, image, mounts, user.UID, user.GID, out)
+	}
+	// Sidecars start once the image is ready, so they don't idle through a
+	// build, and once the checkout is renewed, as they can write into it.
 	if len(sidecars) > 0 {
 		sidecarProject := name
 		args := []string{"compose", "-p", sidecarProject}
@@ -918,38 +1030,6 @@ func runInContainer(ctx context.Context, req ExecRequest, repoRoot string, out i
 				sidecarStats = append(sidecarStats, watchContainer(id))
 			}
 		}
-	}
-	user := resolveJobUser(ctx, image, c.User, out)
-	markImageUsed(ctx, image)
-	if user.Image != image {
-		markImageUsed(ctx, user.Image)
-	}
-	if user.Root {
-		fmt.Fprintf(out, "takt: running in %s as root\n", image)
-	} else {
-		fmt.Fprintf(out, "takt: running in %s as uid %d\n", image, user.UID)
-	}
-	for k, v := range c.Env {
-		env[k] = v
-	}
-	if user.Home != "" {
-		env["HOME"] = user.Home
-	}
-	// The job's root: its checkout, or the folder that holds it and the
-	// repositories it builds against (--with), mounted whole at its own
-	// path so relative paths between them resolve.
-	jobRoot := jobRootOf(repoRoot, req)
-	for _, kv := range withEnv(req, jobRoot, hostJoin) {
-		k, v, _ := strings.Cut(kv, "=")
-		env[k] = v
-	}
-	mounts, releaseCaches := cacheMounts(ctx, repoRoot, project, image, user.Home, env)
-	defer releaseCaches() // runs after the container's removal, deferred below
-	volumeMounts := imageVolumeMounts(lowerName(project), imageVolumes(ctx, image), mounts, jobRoot, req.WorkDir)
-	labelVolumes(ctx, lowerName(project), volumeMounts)
-	mounts = append(mounts, volumeMounts...)
-	if !user.Root {
-		ownCaches(ctx, image, mounts, user.UID, user.GID, out)
 	}
 	image = user.Image
 	for _, kv := range req.Env {
@@ -1436,9 +1516,36 @@ func parseDockerSize(s string) int {
 	return 0
 }
 
+// dockerEngine runs one docker command on an engine and returns its output.
+type dockerEngine func(ctx context.Context, args ...string) (string, error)
+
+// jobEngines are the engines that run this machine's job containers: its
+// own, and a Mac's Linux VM's while the VM is up. Stopping a job on a Mac
+// ends the host's side of it, and its container in the VM knows nothing of
+// that. Tests replace it.
+var jobEngines = func() []dockerEngine {
+	var engines []dockerEngine
+	if dockerBin() != "docker" { // else no CLI on this machine
+		engines = append(engines, docker)
+	}
+	if runtime.GOOS == "darwin" && linuxVMProcessUp() {
+		engines = append(engines, func(ctx context.Context, args ...string) (string, error) {
+			out, err := exec.CommandContext(ctx, tartBin(), append([]string{"exec", LinuxVMName, "docker"}, args...)...).Output()
+			return strings.TrimSpace(string(out)), err
+		})
+	}
+	return engines
+}
+
 // StopContainers removes a job's containers and sidecar projects: one
 // attempt's, or every attempt's when attempt is -1.
 func StopContainers(jobID string, attempt int) {
+	for _, docker := range jobEngines() {
+		stopContainersOn(docker, jobID, attempt)
+	}
+}
+
+func stopContainersOn(docker dockerEngine, jobID string, attempt int) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	clean := sanitizeUnit(jobID)
@@ -1467,26 +1574,29 @@ func StopContainers(jobID string, attempt int) {
 
 func init() {
 	ReapContainers = func(reapable func(job string) bool) {
-		if dockerBin() == "docker" { // no CLI on this machine
-			return
+		for _, docker := range jobEngines() {
+			reapContainersOn(docker, reapable)
 		}
-		for id := range ListJobContainers() {
-			if reapable(id) {
-				StopContainers(id, -1)
-			}
+	}
+}
+
+func reapContainersOn(docker dockerEngine, reapable func(job string) bool) {
+	for id := range jobContainersOn(docker) {
+		if reapable(id) {
+			stopContainersOn(docker, id, -1)
 		}
-		// Sidecar projects left without their job container.
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		out, err := docker(ctx, "compose", "ls", "-a", "-q")
-		cancel()
-		if err != nil {
-			return
-		}
-		for _, p := range strings.Fields(out) {
-			id, ok := jobFromProject(p)
-			if ok && reapable(id) {
-				StopContainers(id, -1)
-			}
+	}
+	// Sidecar projects left without their job container.
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	out, err := docker(ctx, "compose", "ls", "-a", "-q")
+	cancel()
+	if err != nil {
+		return
+	}
+	for _, p := range strings.Fields(out) {
+		id, ok := jobFromProject(p)
+		if ok && reapable(id) {
+			stopContainersOn(docker, id, -1)
 		}
 	}
 }
@@ -1498,7 +1608,9 @@ func stopArgs(ids ...string) []string {
 }
 
 // ListJobContainers returns the sanitized job ids of Takt containers on this machine.
-func ListJobContainers() map[string]bool {
+func ListJobContainers() map[string]bool { return jobContainersOn(docker) }
+
+func jobContainersOn(docker dockerEngine) map[string]bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	out, err := docker(ctx, "ps", "-a", "--filter", "label=takt.job", "--format", `{{.Label "takt.job"}}`)

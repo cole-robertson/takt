@@ -71,7 +71,7 @@ A package installs the program only. Then `takt install-wizard` joins a fleet or
 ## What the installer does
 
 1. **Installs Takt for the whole machine.** On Linux and Windows, Takt runs as a service that starts at boot with nobody logged in. On Linux your password for `sudo` is the only interruption. On Windows the installer lists what its administrator step does, then shows a User Account Control prompt, which may open behind the window as a flashing shield on the taskbar; if nobody approves it within 5 minutes, the installer stops, changes nothing, and says how to try again. On a Mac it installs for you, since macOS VMs run only from a login; `--whole-machine` runs it from boot instead, for Linux container jobs only.
-2. **Asks: join or start?** It looks for a fleet on your network and your tailnet, and offers to join one, to start a new fleet here, or to take a join code.
+2. **Asks: join or start?** It looks for a fleet on your network and your tailnet, and offers to join one, to start a new fleet here, or to take a join code. If you start a new one though a fleet is there, it asks again, because two fleets [share no jobs](/how-it-works/#several-fleets).
 3. **Waits for approval.** Joining shows a short code, like `K7P-4QX`. Approve it on the coordinator's dashboard, or there with `takt approve K7P-4QX`, after checking it's the code this machine shows. Requests expire after 15 minutes. If the fleet has a machine by this name already, it asks for another.
 4. **Sets up this machine** with its host name, running the fleet's jobs, and Interactive mode when Takt finds someone uses it (laptops). Auto-sleep stays off until you turn it on; see [Sleep and wake](/sleep-and-wake/#what-setup-changes). `takt machine set` changes any of these later.
 5. **Teaches your coding agents** to use Takt when it finds any. With none, `takt skill install` adds the skill later. See [Use Takt with agents](/agents/).
@@ -89,6 +89,8 @@ curl -fsSL https://takt.now/install | sh -s -- --coordinator --yes     # start a
 curl -fsSL https://takt.now/install | sh -s -- --fleet <name> --yes    # join the fleet found here
 curl -fsSL https://takt.now/install | sh -s -- --join <code>           # join with a code from takt join-command
 ```
+
+When the network has a fleet already, `--coordinator --yes` stops and changes nothing. Add `--separate` to start another one anyway.
 
 ## Linux notes
 
@@ -145,6 +147,7 @@ Elsewhere, take the archive for your machine from the [releases page](https://gi
 | :--- | :--- |
 | Where `takt` goes | With Homebrew, Homebrew's own folder; without it, `/usr/local/bin`, which takes your password once. Every shell finds it in either. |
 | Apple's Command Line Tools | Jobs get their code with git, which a Mac has once the Command Line Tools are in. The installer and the join line install them before the worker starts, with one sudo prompt. Without a terminal to ask on (a join line over plain SSH), the line says to run `xcode-select --install` at the Mac's screen, or `sudo takt system command-line-tools` in a terminal there; the Mac takes jobs once they are in. |
+| Privacy settings | Homebrew installs Takt as an app bundle, so macOS can keep one entry for it under System Settings > Privacy & Security across upgrades. Releases before that left an entry for each version. To clear them, remove all of Takt's entries with the minus button, then allow it again: macOS asks for folders when Takt next needs them, but Full Disk Access you turn on yourself. |
 | Local network | Once Takt's services start, macOS asks whether "takt" may find devices on local networks, with Don't Allow selected. Answer Allow: without it this Mac can't find or reach your fleet. To change it later, use System Settings > Privacy & Security > Local Network; `takt doctor` says when it's off. |
 | Running in the background | macOS notes that "takt" can run in the background. That is Takt's coordinator and worker, which start at your login; System Settings > General > Login Items & Extensions lists them. |
 | Downloads | A new per-user Mac skips macOS VM downloads. Use the bundled MXC sandbox for automatic macOS jobs or request native execution explicitly for trusted jobs. The optional Linux VM for containers downloads about 3 GB when enabled. Enabling isolated macOS jobs with `takt machine set <name> --macos on` adds one macOS image with Xcode (about 71 GB). See [Mac execution modes](/windows-and-macos/#macos). |
@@ -165,6 +168,8 @@ Elsewhere, take the archive for your machine from the [releases page](https://gi
 ## Update Takt
 
 Update the coordinator's machine. The workers follow it.
+
+On Linux, with Takt's package installed for the whole machine, the coordinator also follows the fleet. When a trusted worker runs a newer release, because its system was updated first, the coordinator's machine installs that release from its own package repository within a minute, and restarts Takt. It never moves to a pre-release this way unless it runs one already.
 
 On Linux, Takt updates with the rest of the system (`apt upgrade`, `dnf upgrade`, `zypper update`, `pacman -Syu`). Elsewhere, run the installer again on the coordinator's machine. Takt updates where its services run, restarts them, and keeps their settings:
 
@@ -221,11 +226,13 @@ How a worker moves to the coordinator's build depends on how Takt got onto it:
 
 | Installed with | The worker updates by |
 | --- | --- |
-| apt, dnf, zypper or pacman, from `pkgs.plenty.is` | Asking that package manager for the coordinator's exact version: `apt-get install takt=<version>`, `dnf install takt-<version>`, `zypper install --oldpackage takt-<version>`, or `pacman -S takt` after refreshing pacman's copy of Takt's own repositories, and of no other, so nothing else on the machine is left half upgraded. Takt refreshes a repository only when pacman installs signed packages alone from it (`SigLevel = Required`, as the installer sets). A whole-machine install's worker asks root through its service; a worker that runs as you can't, and says what to run. |
+| apt, dnf, zypper or pacman, from `pkgs.plenty.is` | Asking that package manager for the coordinator's exact version: `apt-get install takt=<version>`, `dnf install takt-<version>`, `zypper install takt-<version>`, or `pacman -S takt` after refreshing pacman's copy of Takt's own repositories, and of no other, so nothing else on the machine is left half upgraded. Takt refreshes a repository only when pacman installs signed packages alone from it (`SigLevel = Required`, as the installer sets). A whole-machine install's worker asks root through its service; a worker that runs as you can't, and says what to run. |
 | Homebrew (Mac) | `brew upgrade takt`, when Homebrew offers the coordinator's version. |
 | The AUR's `takt-bin` | Nothing: your AUR helper updates it. |
 | Nix | Nothing: `nix flake update takt`, then rebuild the machine's configuration. |
 | Nothing else (a Mac without Homebrew, Windows) | Replacing itself with the coordinator's build. A release's build comes from its GitHub release and is checked against the release's signed checksums first. A machine on a release never moves to a pre-release on its own. |
+
+A worker only ever moves to a newer version. One that is ahead of its coordinator, because you or the system updated it first, stays on its own version.
 
 Takt never writes over a file a package manager owns. When a worker can't update (the repository doesn't have that version yet, the coordinator runs a pre-release and this machine doesn't read the beta repository, or nothing on the machine may run the package manager), it stays on its build, tries again within the hour, and `takt status`, `takt doctor` and the worker's log say why, with the command that updates it when there is one.
 

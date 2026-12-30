@@ -101,6 +101,16 @@ func jobRootOf(repoRoot string, req ExecRequest) string {
 	return root
 }
 
+// jobRepos are the repositories checked out under the job's root: its own
+// and each it builds against.
+func jobRepos(root string, req ExecRequest) []string {
+	repos := []string{jobRepoRoot(root, req)}
+	for _, w := range req.With {
+		repos = append(repos, filepath.Join(root, filepath.FromSlash(w.Path)))
+	}
+	return repos
+}
+
 // withEnv are the job's TAKT_WITH_<NAME>=<where it is> variables: root is
 // the job's root as the job sees it, and join puts a slash-separated place
 // under it the way the job's system writes paths.

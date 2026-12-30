@@ -12,7 +12,9 @@ import (
 	"regexp"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"takt.now/takt/internal/filelock"
@@ -418,7 +420,8 @@ func (e *tidyEnv) liveMounts(ctx context.Context) ([]dContainer, map[string]bool
 // cacheItems: each project's caches in the cache dir, and the volumes its
 // image declares. Unused for projectCacheMaxAge they go; under pressure
 // the least recently used go first. A cargo target dir over its cap
-// (cargoTargetCap) goes whole once no job holds it.
+// (cargoTargetCap) goes whole once no job builds in it, and no job starts
+// in it until then.
 func (e *tidyEnv) cacheItems(ctx context.Context) []tidyItem {
 	ctrs, mounted, err := e.liveMounts(ctx)
 	if err != nil {
@@ -457,34 +460,26 @@ func (e *tidyEnv) cacheItems(ctx context.Context) []tidyItem {
 			path := filepath.Join(dir, en.Name())
 			used := info.ModTime()
 			projectUse[p.Name()] = latest(projectUse[p.Name()], used)
-			if inUse(path, mounted) || e.now.Sub(used) < recentlyUsed {
-				continue
-			}
+			busy := inUse(path, mounted)
+			recent := e.now.Sub(used) < recentlyUsed
 			remove := func(ctx context.Context) error { return removeCache(ctx, path) }
-			what, overCap := path, false
-			isTarget, spare := isCargoTarget(en.Name())
-			if isTarget {
+			what, goes := path, e.now.Sub(used) > projectCacheMaxAge
+			if isTarget, spare := isCargoTarget(en.Name()); isTarget {
 				// Past its cap a target goes whole, as a cache past its age.
-				size, measured := e.sizes[path]
-				if !measured {
-					size = dirBytes(path)
-				}
-				if limit := cargoTargetCap(diskSize(e.cacheDisk)); size > limit {
-					overCap = true
+				if limit := cargoTargetCap(diskSize(e.cacheDisk)); e.overCap(path, limit, busy || recent) {
+					goes = true
 					what = fmt.Sprintf("%s (over its cap of %d GB)", path, limit>>30)
 				}
-				lock := cargoTargetLock(dir)
-				remove = func(ctx context.Context) error {
-					unlock, ok := filelock.TryLock(lock)
-					if !ok {
-						return errInUse // a job holds it
-					}
-					defer unlock()
-					return removeCache(ctx, path)
-				}
+				once := strings.HasPrefix(en.Name(), cargoTargetOnce)
+				goes = goes || once || spare && e.now.Sub(used) > cargoSpareMaxAge
+				// No job starts in one that goes, and one still in it holds its lock.
+				recent = recent && !goes
+				remove = func(ctx context.Context) error { return e.removeCargoTarget(ctx, path) }
 			}
-			out = append(out, tidyItem{path: path, what: what, kind: tidyCaches, disk: e.cacheDisk, used: used,
-				expired: overCap || e.now.Sub(used) > projectCacheMaxAge || (spare && e.now.Sub(used) > cargoSpareMaxAge), remove: remove})
+			if busy || recent {
+				continue
+			}
+			out = append(out, tidyItem{path: path, what: what, kind: tidyCaches, disk: e.cacheDisk, used: used, expired: goes, remove: remove})
 		}
 	}
 	if e.docker == nil {
@@ -513,6 +508,70 @@ func (e *tidyEnv) cacheItems(ctx context.Context) []tidyItem {
 			remove:  func(ctx context.Context) error { return e.docker.RemoveVolume(ctx, name) }})
 	}
 	return out
+}
+
+// overCap says whether a cargo target dir takes more than limit, and marks
+// it so that jobs take another (cargoTargetFull). In a busy project some job
+// has it at nearly every pass, and it would only grow. One in use is judged
+// by the hourly measurement alone: walking it takes minutes.
+func (e *tidyEnv) overCap(path string, limit uint64, inUse bool) bool {
+	mark := filepath.Join(path, cargoTargetFull)
+	size, measured := e.sizes[path]
+	if !measured {
+		if fileExists(mark) {
+			return true
+		}
+		// The size its last job left, which says that no job has it now.
+		size, measured = readCargoTargetSize(path)
+	}
+	if !measured {
+		if inUse {
+			return false
+		}
+		size = dirBytes(path)
+	}
+	over := size > limit
+	if !e.preview && over != fileExists(mark) {
+		if over {
+			_ = os.WriteFile(mark, nil, 0o644)
+		} else {
+			_ = os.Remove(mark) // a job emptied it
+		}
+	}
+	return over
+}
+
+// removeCargoTarget removes a cargo target dir unless a job builds in it.
+// Others of the project may: each holds the lock of its own. The dir gets
+// another name first, so a job that starts during the removal, minutes for
+// a big one, neither waits for it nor builds into what is going.
+func (e *tidyEnv) removeCargoTarget(ctx context.Context, path string) error {
+	dir := filepath.Dir(path)
+	unlockAll, ok := filelock.TryLock(cargoTargetLock(dir))
+	if !ok {
+		return errInUse // a job is taking one
+	}
+	letJobsChoose := sync.OnceFunc(unlockAll)
+	defer letJobsChoose()
+	unlock, ok := filelock.TryLock(filepath.Join(path, cargoTargetUse))
+	if !ok {
+		return errInUse
+	}
+	defer unlock()
+	// A stopped job's container can outlive its lock, and the pass listed
+	// what is mounted a while ago.
+	if _, mounted, err := e.liveMounts(ctx); err != nil || inUse(path, mounted) {
+		return errInUse
+	}
+	delete(e.sizes, path) // the next dir of this name is another
+	if !strings.HasPrefix(filepath.Base(path), cargoTargetOnce) {
+		going := filepath.Join(dir, cargoTargetOnce+strconv.FormatInt(time.Now().UnixNano(), 36))
+		if err := os.Rename(path, going); err == nil {
+			path = going
+			letJobsChoose()
+		}
+	}
+	return removeCache(ctx, path)
 }
 
 // diskSize is d's size, 0 when unknown.
@@ -639,7 +698,9 @@ func keepDisksTidy(ctx context.Context) {
 		}
 		hourly := time.Since(last) >= DiskTidyEvery
 		if !hourly && !disksShort(ctx, keepFreePercent) {
-			continue
+			if _, full := idleCargoTargets(cacheRoot()); !full {
+				continue
+			}
 		}
 		if hourly {
 			last = time.Now()
@@ -681,7 +742,8 @@ func workDisk(ctx context.Context) *model.VMDisk {
 	if !ok || size == 0 {
 		return nil
 	}
-	return &model.VMDisk{Name: "disk", FreeBytes: free, SizeBytes: size, At: time.Now()}
+	idle, _ := idleCargoTargets(cacheRoot())
+	return &model.VMDisk{Name: "disk", FreeBytes: free, SizeBytes: size, IdleBytes: idle, At: time.Now()}
 }
 
 // leastFreePercent is how much of this machine's, or VM's, disk must be

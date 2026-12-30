@@ -20,7 +20,7 @@ import (
 	"takt.now/takt/internal/selfupdate"
 )
 
-// A worker runs its coordinator's build. selfUpdate asks the coordinator
+// A worker runs its coordinator's build, or a newer release. selfUpdate asks the coordinator
 // for its version each minute, and updatePlan decides how this machine gets
 // it (internal/selfupdate): from the package manager that owns the program,
 // by replacing the program itself where nothing owns it, or not at all, in
@@ -118,6 +118,10 @@ func selfUpdate(ctx context.Context, cfg link.WorkerConfig, exe string, startup 
 	v, _ := io.ReadAll(io.LimitReader(resp.Body, 200))
 	resp.Body.Close()
 	want := strings.TrimSpace(string(v))
+	if newest := resp.Header.Get(selfupdate.NewestHeader); newest != "" {
+		// This is the coordinator's own machine, and a worker is ahead of it.
+		want = selfupdate.Wanted(want, newest, updateFacts(exe, newest).Helper)
+	}
 	if want == "" || want == model.BuildVersion || selfupdate.IsDevelopment(model.BuildVersion) {
 		noteUpdate(want, "", "")
 		return false

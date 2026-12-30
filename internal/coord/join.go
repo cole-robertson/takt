@@ -197,6 +197,23 @@ func (t *tokenStore) coordinatorMachine(name string) bool {
 	return false
 }
 
+// isRevoked reports whether name has durable revocation evidence in tokens.json
+// (at least one revoked token for name and no active non-revoked token).
+func (t *tokenStore) isRevoked(name string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	revoked := false
+	for _, x := range t.load() {
+		if x.Machine == name {
+			if !x.Revoked {
+				return false
+			}
+			revoked = true
+		}
+	}
+	return revoked
+}
+
 var machineName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 
 // auth checks a worker's token. An unused token binds to the name the
@@ -836,9 +853,7 @@ func (c *Coordinator) ServeLink(ctx context.Context, addr string) error {
 	mux.HandleFunc("GET /install", c.serveInstaller)
 	mux.HandleFunc("GET /install.ps1", c.serveInstallerPS1)
 	mux.HandleFunc("GET /install.sh", c.serveInstallSh)
-	mux.HandleFunc("GET /version", func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprintln(w, model.BuildVersion)
-	})
+	mux.HandleFunc("GET /version", c.serveVersion)
 	mux.HandleFunc("GET /bin/{file}", c.serveBinary)
 	mux.HandleFunc("GET /bin/canary/{file}", c.serveCanaryBinary)
 	mux.HandleFunc("POST /worker/upgrading", c.workerUpgrading)
@@ -977,7 +992,7 @@ func binaryPath(file string) (string, bool) {
 		return "/proc/self/exe", true
 	}
 	exe, err := os.Executable()
-	return exe, err == nil
+	return paths.Standalone(exe), err == nil
 }
 
 func (c *Coordinator) serveBinary(w http.ResponseWriter, r *http.Request) {
@@ -1067,6 +1082,9 @@ func (c *Coordinator) workerLeave(w http.ResponseWriter, r *http.Request) {
 func (c *Coordinator) linkConnected(name string, hello link.Hello) {
 	c.upgrading.Delete(name)
 	// Authorization can finish just before a retirement revokes this link.
+	c.mu.Lock()
+	wokenByTakt := !c.wokeAt[name].IsZero() && time.Since(c.wokeAt[name]) < 5*time.Minute
+	c.mu.Unlock()
 	c.membershipMu.Lock()
 	c.tokens.mu.Lock()
 	revoked := false
@@ -1114,6 +1132,9 @@ func (c *Coordinator) linkConnected(name string, hello link.Hello) {
 			fmt.Fprintf(os.Stderr, "takt: %s woke up (asleep since %s)\n", name, m.AsleepSince.Local().Format("15:04"))
 		}
 		m.AsleepSince = time.Time{}
+		if m.AwakeSince.IsZero() || wokenByTakt {
+			m.AwakeSince = linkUp
+		}
 	}
 	if m.WontWake() {
 		fmt.Fprintf(os.Stderr, "takt: %s connected by itself; Takt wakes it for work again\n", name)
@@ -1131,7 +1152,6 @@ func (c *Coordinator) linkConnected(name string, hello link.Hello) {
 	go c.applyCapabilities(name, false)
 	go c.reapJustConnected(name)
 	c.mu.Lock()
-	wokenByTakt := !c.wokeAt[name].IsZero() && time.Since(c.wokeAt[name]) < 5*time.Minute
 	c.noteConnectedLocked(name, wasAsleep || wokenByTakt, time.Now())
 	c.mu.Unlock()
 	if wokenByTakt && hello.OS == "darwin" {

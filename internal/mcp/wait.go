@@ -166,7 +166,7 @@ func sendProgress(ctx context.Context, client *coord.Client, req *mcp.CallToolRe
 			case <-t.C:
 			}
 			msg := fmt.Sprintf("job %s: waited %s", id, time.Since(start).Round(time.Second))
-			if j, ok := currentJob(ctx, client, id); ok {
+			if j, ok := recentJob(ctx, client, id); ok {
 				msg = progressLine(j, time.Now())
 			}
 			_ = req.Session.NotifyProgress(ctx, &mcp.ProgressNotificationParams{
@@ -182,6 +182,17 @@ func sendProgress(ctx context.Context, client *coord.Client, req *mcp.CallToolRe
 // currentJob is the job as status shows it while queued or running.
 func currentJob(ctx context.Context, client *coord.Client, id string) (model.Job, bool) {
 	st, err := client.Status(ctx)
+	return jobIn(st, err, id)
+}
+
+// recentJob is currentJob a few seconds old, for progress sent again and
+// again while a job waits or runs.
+func recentJob(ctx context.Context, client *coord.Client, id string) (model.Job, bool) {
+	st, err := client.RecentStatus(ctx, 5*time.Second)
+	return jobIn(st, err, id)
+}
+
+func jobIn(st model.StatusSummary, err error, id string) (model.Job, bool) {
 	if err != nil {
 		return model.Job{}, false
 	}

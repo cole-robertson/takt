@@ -115,9 +115,19 @@ takt machine set burst-1 \
   --sleep-command 'gcloud compute instances stop burst-1 --zone europe-west4-a'
 ```
 
-This enables auto-sleep. Takt tries your regular workers first, including waking a sleeping machine that fits. If they cannot take the job, the scheduler can select an overflow worker. A successful start still has to bring the worker online. Takt runs a stop command after the idle period, which defaults to ten minutes. Use `takt machine set burst-1 --auto-sleep-after 5m` to change it.
+This enables auto-sleep. Takt tries your regular workers first, including waking a sleeping machine that fits. If they cannot take the job, the scheduler can select an overflow worker. A successful start still has to bring the worker online. Takt runs a stop command after the idle period, which defaults to ten minutes. Use `takt machine set burst-1 --auto-sleep-after 5m` to change it. For sandboxes or spot instances with a maximum lifetime, set `--max-awake 5h30m`: Takt drains the worker once its awake cycle reaches that limit (preserved across reconnects and coordinator restarts until it sleeps), lets running jobs finish, and runs the stop command once it is idle. Cancelling the drain or turning jobs on again clears the current drain, but an expired limit drains the worker again on the next tick until you clear it with `--max-awake off`.
 
-The coordinator runs each command through its shell with a two-minute timeout. Use repeatable commands that return promptly. A failed command appears in the event log without the command text or provider output. Check your provider console after a failed stop or a start that never reconnects. Takt cannot safely stop a disconnected machine. Stopping compute may leave storage, addresses and other resources billable. A spot worker must retain its identity and reconnect after interruption.
+The coordinator runs each command through its shell with a two-minute timeout and sets `TAKT_MACHINE` to the worker's name so one script can manage several overflow workers. Use repeatable commands that return promptly. A failed command appears in the event log without the command text or provider output. Check your provider console after a failed stop or a start that never reconnects. Takt cannot safely stop a disconnected machine. Stopping compute may leave storage, addresses and other resources billable. A spot worker must retain its identity and reconnect after interruption.
+
+If an overflow worker joined with `--tunnel` gets a new SSH address or host key when your wake command recreates it, update the coordinator's reverse tunnel from the wake command:
+
+```sh
+takt machine set "$TAKT_MACHINE" --tunnel "user@203.0.113.5:2222"
+```
+
+In a Windows coordinator's wake command, write `%TAKT_MACHINE%` instead of `$TAKT_MACHINE`.
+
+This clears cached host keys for the old and new endpoint in `tunnel_known_hosts` (unless another tunnel still uses that endpoint), returns an error if host-key cleanup fails, and restarts the reverse tunnel while keeping the machine's configured remote port.
 
 ### Provider examples
 

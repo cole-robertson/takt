@@ -64,11 +64,12 @@ const (
 	// cargoTargetMaxPercent of its disk when that is less. Cargo never
 	// removes what it built, so one built every day grows by tens of GB a
 	// week; past its cap the whole dir goes on the next pass that finds no
-	// job holding it, like a cache past its age.
+	// job building in it, like a cache past its age.
 	cargoTargetMax        = 30 << 30
 	cargoTargetMaxPercent = 10
 	// cargoTargetLockName is the lock file beside a project's cargo target
-	// dir: jobs hold it shared, a removal exclusively.
+	// dirs: a job holds it shared while it takes one, a removal exclusively
+	// while it takes one away.
 	cargoTargetLockName = ".cargo-target.lock"
 	// cargoTarget is a project's first cargo target dir, in its cache dir.
 	// It was one per image, and every Dockerfile change left another of
@@ -77,12 +78,22 @@ const (
 	// in a shared one, cargo's lock makes them build one after another, and
 	// jobs on different commits overwrite each other's crates.
 	cargoTarget = "cargo-target"
-	// cargoTargetsMax is how many cargo target dirs a project may have:
-	// jobs beyond it share the first, as all did before.
+	// cargoTargetsMax is how many cargo target dirs of a project stay for
+	// its next jobs. A job beyond them gets one that goes when it ends
+	// (cargoTargetOnce).
 	cargoTargetsMax = 12
 	// cargoTargetUse is the lock file in a cargo target dir that the one
 	// job building into it holds.
 	cargoTargetUse = ".takt-use"
+	// cargoTargetFull is the file in a cargo target dir a pass found over
+	// its cap: jobs take another, so the dir falls idle and can go, however
+	// busy its project.
+	cargoTargetFull = ".takt-full"
+	// cargoTargetOnce starts the name of a cargo target dir that is one
+	// job's only, and of one on its way out.
+	cargoTargetOnce = cargoTarget + ".job-"
+	// cargoTargetMount is where a job sees its cargo target dir.
+	cargoTargetMount = "/takt-target"
 	// cargoSpareMaxAge: a cargo target dir beyond the first that no job
 	// has used this long goes whole. Each is tens of GB, and a project
 	// needs as many only while that many of its jobs run at once.
@@ -484,6 +495,9 @@ func cargoTargetName(n int) string {
 func isCargoTarget(name string) (ok, spare bool) {
 	if name == cargoTarget {
 		return true, false
+	}
+	if strings.HasPrefix(name, cargoTargetOnce) {
+		return true, true
 	}
 	n, err := strconv.Atoi(strings.TrimPrefix(name, cargoTarget+"."))
 	ok = err == nil && n > 1 && name == cargoTargetName(n)

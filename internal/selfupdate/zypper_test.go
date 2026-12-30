@@ -39,7 +39,7 @@ func TestDetectZypper(t *testing.T) {
 	}
 }
 
-// zypper follows the coordinator's exact version, up or down, as root;
+// zypper installs the coordinator's exact version, as root;
 // a worker that runs as the person is told the zypper command.
 func TestDecideZypper(t *testing.T) {
 	for _, c := range []struct {
@@ -48,8 +48,7 @@ func TestDecideZypper(t *testing.T) {
 		offered       []string
 		steps         [][]string
 	}{
-		{"up", "0.1.0", "0.2.0", []string{"0.1.0-1", "0.2.0-1"}, [][]string{{"zypper", "--non-interactive", "install", "--oldpackage", "takt-0.2.0-1"}}},
-		{"back with the coordinator", "0.2.0", "0.1.0", []string{"0.1.0-1", "0.2.0-1"}, [][]string{{"zypper", "--non-interactive", "install", "--oldpackage", "takt-0.1.0-1"}}},
+		{"up", "0.1.0", "0.2.0", []string{"0.1.0-1", "0.2.0-1"}, [][]string{{"zypper", "--non-interactive", "install", "takt-0.2.0-1"}}},
 	} {
 		p := Decide(Facts{Current: c.current, Want: c.want, Owner: zypperOwner, CanRun: true, Asked: true, Offered: c.offered})
 		if p.Action != Install || !reflect.DeepEqual(p.Steps, c.steps) {
@@ -60,7 +59,7 @@ func TestDecideZypper(t *testing.T) {
 		t.Errorf("as root, it asks zypper first: %+v", p)
 	}
 	p := Decide(Facts{Current: "0.1.0", Want: "0.2.0", Owner: zypperOwner})
-	if p.Action != Blocked || p.Fix != "sudo zypper --non-interactive install --oldpackage takt-0.2.0" || !strings.Contains(p.Detail, "can't run zypper") {
+	if p.Action != Blocked || p.Fix != "sudo zypper --non-interactive install takt-0.2.0" || !strings.Contains(p.Detail, "can't run zypper") {
 		t.Errorf("per user: %+v", p)
 	}
 	if p := Decide(Facts{Current: "0.1.0", Want: "0.2.0", Owner: zypperOwner, Helper: true}); p.Action != Ask {
@@ -78,10 +77,10 @@ func TestApplyAsksZypperForTheExactVersion(t *testing.T) {
 	r := &fakeRunner{answers: map[string]string{
 		"zypper --non-interactive refresh plenty": "",
 		search: zypperSearch,
-		"zypper --non-interactive install --oldpackage takt-0.2.0-1": "",
+		"zypper --non-interactive install takt-0.2.0-1": "",
 	}}
 	res := Apply(context.Background(), zypperOwner, "0.1.0", "0.2.0", r)
-	want := []string{"zypper --non-interactive refresh plenty", search, "zypper --non-interactive install --oldpackage takt-0.2.0-1"}
+	want := []string{"zypper --non-interactive refresh plenty", search, "zypper --non-interactive install takt-0.2.0-1"}
 	if !res.OK || !reflect.DeepEqual(r.ran, want) {
 		t.Errorf("%+v\nran %q", res, r.ran)
 	}

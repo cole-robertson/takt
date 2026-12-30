@@ -30,7 +30,7 @@ type Facts struct {
 type Action int
 
 const (
-	Stay    Action = iota // nothing to do: it runs the coordinator's build, or can't update at all (a development build)
+	Stay    Action = iota // nothing to do: it runs the coordinator's build or a newer release, or can't update at all (a development build)
 	Query                 // ask the package manager what it offers (Facts.Offered), then decide again
 	Install               // run Steps, the package manager's commands
 	Ask                   // ask the root helper to run the package manager (WriteRequest)
@@ -59,6 +59,11 @@ const BetaInstall = "curl -fsSL https://takt.now/install | sh -s -- --beta"
 // Decide is how a machine with f follows its coordinator's build.
 func Decide(f Facts) Plan {
 	if f.Want == "" || f.Want == f.Current || IsDevelopment(f.Current) {
+		return Plan{Action: Stay}
+	}
+	if Compare(f.Want, f.Current) < 0 {
+		// Only forwards: whoever updated this machine first meant to, and an
+		// older coordinator would undo it and each update after it.
 		return Plan{Action: Stay}
 	}
 	if f.Owner.Packaged() {
@@ -101,14 +106,11 @@ func decidePackaged(f Facts) Plan {
 	if IsPrerelease(f.Want) && o.Manager == Homebrew {
 		return Plan{Action: Blocked, Detail: fmt.Sprintf("the coordinator runs the pre-release %s, and pre-releases never go into the Homebrew tap: Homebrew owns %s, so this machine stays on %s", f.Want, o.Path, f.Current)}
 	}
-	if o.Manager == Homebrew && Compare(f.Want, f.Current) < 0 {
-		return Plan{Action: Blocked, Detail: fmt.Sprintf("the coordinator runs %s, older than this machine's %s, and Homebrew doesn't go back to an older version", f.Want, f.Current)}
-	}
 	if !f.CanRun {
 		if f.Helper {
 			return Plan{Action: Ask}
 		}
-		fix := manualFix(o.Manager, f.Current, f.Want)
+		fix := manualFix(o.Manager, f.Want)
 		if IsPrerelease(f.Want) {
 			fix = BetaInstall // the beta repository first: the stable one never has it
 		}
@@ -138,22 +140,17 @@ func decidePackaged(f Facts) Plan {
 		}
 		return p
 	}
-	return Plan{Action: Install, Steps: installSteps(o.Manager, f.Current, f.Want, match), Env: installEnv(o.Manager)}
+	return Plan{Action: Install, Steps: installSteps(o.Manager, match), Env: installEnv(o.Manager)}
 }
 
-func installSteps(m Manager, current, want, match string) [][]string {
+func installSteps(m Manager, match string) [][]string {
 	switch m {
 	case Apt:
-		return [][]string{{"apt-get", "install", "-y", "--allow-downgrades", "-o", "Dpkg::Options::=--force-confdef", "-o", "Dpkg::Options::=--force-confold", "takt=" + match}}
+		return [][]string{{"apt-get", "install", "-y", "-o", "Dpkg::Options::=--force-confdef", "-o", "Dpkg::Options::=--force-confold", "takt=" + match}}
 	case Dnf:
-		verb := "install"
-		if Compare(want, current) < 0 {
-			verb = "downgrade"
-		}
-		return [][]string{{"dnf", verb, "-y", "takt-" + match}}
+		return [][]string{{"dnf", "install", "-y", "takt-" + match}}
 	case Zypper:
-		// --oldpackage lets it go back with the coordinator too.
-		return [][]string{{"zypper", "--non-interactive", "install", "--oldpackage", "takt-" + match}}
+		return [][]string{{"zypper", "--non-interactive", "install", "takt-" + match}}
 	case Pacman:
 		return [][]string{{"pacman", "-S", "--noconfirm", "takt"}}
 	case Homebrew:
@@ -173,18 +170,15 @@ func installEnv(m Manager) []string {
 }
 
 // manualFix is the command someone runs to give this machine want.
-func manualFix(m Manager, current, want string) string {
+func manualFix(m Manager, want string) string {
 	v := PackageVersion(want)
 	switch m {
 	case Apt:
 		return "sudo apt-get update && sudo apt-get install takt=" + v
 	case Dnf:
-		if Compare(want, current) < 0 {
-			return "sudo dnf downgrade takt-" + v
-		}
 		return "sudo dnf install takt-" + v
 	case Zypper:
-		return "sudo zypper --non-interactive install --oldpackage takt-" + v
+		return "sudo zypper --non-interactive install takt-" + v
 	case Pacman:
 		return "sudo pacman -Syu"
 	case Homebrew:

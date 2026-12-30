@@ -12,8 +12,16 @@ import (
 )
 
 func dirBytes(dir string) uint64 {
-	var total uint64
-	_ = filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
+	total, _ := dirBytesWithin(context.Background(), dir)
+	return total
+}
+
+// dirBytesWithin is dirBytes, given up with ok false when ctx ends.
+func dirBytesWithin(ctx context.Context, dir string) (total uint64, ok bool) {
+	err := filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		if err == nil {
 			if info, err := d.Info(); err == nil {
 				total += entryBytes(info)
@@ -21,7 +29,7 @@ func dirBytes(dir string) uint64 {
 		}
 		return nil
 	})
-	return total
+	return total, err == nil
 }
 
 // Probe only reads the last completed hourly measurement. This is

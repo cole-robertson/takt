@@ -540,6 +540,15 @@ func (c *Client) Status(ctx context.Context) (model.StatusSummary, error) {
 	return out, err
 }
 
+// RecentStatus is Status for those who ask again and again while they wait:
+// the coordinator may answer with one up to maxAge old, which it then
+// doesn't work out for each of them.
+func (c *Client) RecentStatus(ctx context.Context, maxAge time.Duration) (model.StatusSummary, error) {
+	var out model.StatusSummary
+	err := c.doJSON(ctx, "GET", "/status?max_age="+maxAge.String(), nil, &out)
+	return out, err
+}
+
 func (c *Client) Machines(ctx context.Context) ([]model.Machine, error) {
 	var out []model.Machine
 	err := c.doJSON(ctx, "GET", "/machines", nil, &out)
@@ -670,6 +679,28 @@ func (c *Client) SetAutoSleepAfter(ctx context.Context, name string, after time.
 	return c.doJSON(ctx, "POST", "/machines/"+url.PathEscape(name)+"/settings", map[string]int{"auto_sleep_after_sec": int(after / time.Second)}, nil)
 }
 
+// SetMaxAwake sets how long an overflow worker may stay awake before Takt
+// drains and sleeps it; 0 disables the limit.
+func (c *Client) SetMaxAwake(ctx context.Context, name string, maxAwake time.Duration) error {
+	want := int(maxAwake / time.Second)
+	if err := c.doJSON(ctx, "POST", "/machines/"+url.PathEscape(name)+"/settings", map[string]int{"max_awake_sec": want}, nil); err != nil {
+		return err
+	}
+	ms, err := c.Machines(ctx)
+	if err != nil {
+		return fmt.Errorf("verifying max-awake on %s: %w", name, err)
+	}
+	for _, m := range ms {
+		if m.Name == name {
+			if m.MaxAwakeSec != want {
+				return fmt.Errorf("the coordinator did not store --max-awake for %s (upgrade the coordinator to use --max-awake)", name)
+			}
+			return nil
+		}
+	}
+	return fmt.Errorf("no machine named %q", name)
+}
+
 // SetInteractiveKeep sets the cores and the memory Interactive mode keeps
 // on a machine for the person at it. A nil one stays as it is; 0 is Takt's
 // own share again.
@@ -726,8 +757,20 @@ func (c *Client) DecidePair(ctx context.Context, code string, approve bool) (Pai
 	return out, err
 }
 
-// JoinCode mints a join code, the word the installer takes instead of
-// asking to join.
+// KeepSeparate stops the warning about another fleet on the network, by its
+// coordinator's name or key pin.
+func (c *Client) KeepSeparate(ctx context.Context, which string) error {
+	return c.doJSON(ctx, "POST", "/fleets/"+url.PathEscape(which)+"/separate", nil, nil)
+}
+
+// MoveWorkers sends joined workers to another coordinator, and says what
+// kept those that stayed.
+func (c *Client) MoveWorkers(ctx context.Context, to map[string]link.WorkerConfig) (map[string]string, error) {
+	var out map[string]string
+	err := c.doJSON(ctx, "POST", "/move-workers", to, &out)
+	return out, err
+}
+
 // TunnelKey is the public key the coordinator's SSH tunnels log in with.
 func (c *Client) TunnelKey(ctx context.Context) (string, error) {
 	var out struct{ Key string }
@@ -740,6 +783,16 @@ func (c *Client) AddTunnel(ctx context.Context, t Tunnel) error {
 	return c.doJSON(ctx, "POST", "/tunnels", t, nil)
 }
 
+// UpdateTunnel updates a joined worker's reverse SSH tunnel target and
+// restarts the tunnel.
+func (c *Client) UpdateTunnel(ctx context.Context, name, host, user string, port int) (Tunnel, error) {
+	var out Tunnel
+	err := c.doJSON(ctx, "POST", "/machines/"+url.PathEscape(name)+"/tunnel", tunnelUpdate{Host: host, User: user, Port: port}, &out)
+	return out, err
+}
+
+// JoinCode mints a join code, the word the installer takes instead of
+// asking to join.
 func (c *Client) JoinCode(ctx context.Context, opts JoinOptions) (string, error) {
 	var out struct {
 		Code string `json:"code"`

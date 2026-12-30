@@ -369,3 +369,34 @@ func TestASkewIsNotAMissingMachine(t *testing.T) {
 		t.Fatalf("machineErr replaced a skew with %v", err)
 	}
 }
+
+func TestParseTunnelEndpoint(t *testing.T) {
+	good := []struct {
+		in   string
+		host string
+		user string
+		port int
+	}{
+		{"203.0.113.5", "203.0.113.5", "", 0},
+		{"user@203.0.113.5", "203.0.113.5", "user", 0},
+		{"203.0.113.5:19041", "203.0.113.5", "", 19041},
+		{"user@203.0.113.5:19041", "203.0.113.5", "user", 19041},
+		{"user@[2001:db8::1]:2222", "2001:db8::1", "user", 2222},
+		{"[2001:db8::1]", "2001:db8::1", "", 0},
+	}
+	for _, tc := range good {
+		host, user, port, err := parseTunnelEndpoint(tc.in)
+		if err != nil {
+			t.Errorf("parseTunnelEndpoint(%q): %v", tc.in, err)
+			continue
+		}
+		if host != tc.host || user != tc.user || port != tc.port {
+			t.Errorf("parseTunnelEndpoint(%q) = (%q, %q, %d), want (%q, %q, %d)", tc.in, host, user, port, tc.host, tc.user, tc.port)
+		}
+	}
+	for _, bad := range []string{"", "@host", "user@", "-oProxyCommand=evil", "-u@host", "host:0", "host:99999", "host:abc", "user@host 22"} {
+		if _, _, _, err := parseTunnelEndpoint(bad); err == nil {
+			t.Errorf("parseTunnelEndpoint(%q) succeeded, want error", bad)
+		}
+	}
+}

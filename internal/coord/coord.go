@@ -89,8 +89,10 @@ type Coordinator struct {
 	upgrading         sync.Map   // worker name -> deadline for a package install across a restart
 	capabilitiesSends sync.Map   // machine name -> *sync.Mutex: one settings send at a time
 	interactiveSends  sync.Map   // machine name -> *sync.Mutex: one Interactive update at a time
-	shipTurns         sync.Map   // repo ID and machine name -> chan struct{}: one bundle to a machine at a time
-	win               *winLeases // the Windows image's build lease (windows.go)
+	shared            sharedStatus
+	others            otherFleets // other coordinators on this network (otherfleets.go)
+	shipTurns         sync.Map    // repo ID and machine name -> chan struct{}: one bundle to a machine at a time
+	win               *winLeases  // the Windows image's build lease (windows.go)
 	winOnce           sync.Once
 	stateDir          string
 	// alwaysKeepArtifacts: artifacts always wait for their client, as on a
@@ -108,6 +110,7 @@ type Coordinator struct {
 	wokeAt              map[string]time.Time // when Takt last sent a machine a wake packet
 	lidReportAt         map[string]time.Time // when a machine's worker last reported its lid (lid.go)
 	lastBusy            map[string]time.Time // when a machine last ran a job, for auto-sleep
+	sleepAttempt        map[string]time.Time // when Takt last tried to sleep a max-awake drained machine
 	powerBusy           map[string]bool
 	sleepFn             func(name string) error // tests replace Sleep and Wake in the power tick
 	wakeFn              func(ctx context.Context, name string) (time.Duration, error)
@@ -628,10 +631,11 @@ func (c *Coordinator) probeRemoteSince(m model.Machine, fresh bool, linkUp time.
 			return nil
 		}
 		updated.AutoSleep, updated.CommandPower = cur.AutoSleep, cur.CommandPower
+		updated.MaxAwakeSec, updated.AwakeSince = cur.MaxAwakeSec, cur.AwakeSince
 		if !cur.AsleepSince.Equal(m.AsleepSince) && !lidChanged {
 			updated.AsleepSince = cur.AsleepSince
 		}
-		updated.PausedSince, updated.DrainingSince, updated.RemoveWhenDrained = cur.PausedSince, cur.DrainingSince, cur.RemoveWhenDrained
+		updated.PausedSince, updated.DrainingSince, updated.RemoveWhenDrained, updated.SleepWhenDrained = cur.PausedSince, cur.DrainingSince, cur.RemoveWhenDrained, cur.SleepWhenDrained
 		if c.linkDroppedAt[m.Name].After(linkUp) {
 			updated.Online, updated.OfflineSince = false, c.linkDroppedAt[m.Name]
 			if !cur.Online && !cur.OfflineSince.IsZero() {
@@ -929,6 +933,7 @@ func (c *Coordinator) scheduleTick() {
 	realQueued = placeable
 
 	now := time.Now()
+	c.prepareMaxAwakeLocked(machines, now)
 	actions := sched.Plan(sched.Snapshot{
 		Now:        now,
 		Machines:   machines,
@@ -1498,12 +1503,13 @@ func (c *Coordinator) completeJobExecution(ctx context.Context, j model.Job, m m
 		c.handleInfraFailure(cur, m, res.InfraError, res.PeakMemMB)
 		return
 	}
-	if res.PrepareSec > 0 || res.CheckoutSec > 0 || res.RunSec > 0 || res.SidecarPeakMB > 0 || res.OOMKills != cur.OOMKills || res.RanContainers || res.ContainersCounted || res.PeakGPUMemMB != cur.PeakGPUMemMB {
+	if res.PrepareSec > 0 || res.CheckoutSec > 0 || res.RunSec > 0 || res.SidecarPeakMB > 0 || res.OOMKills != cur.OOMKills || res.RanContainers || res.ContainersCounted || res.DiskMB > 0 || res.PeakGPUMemMB != cur.PeakGPUMemMB {
 		if latest, ok, _ := c.store.GetJob(j.ID); ok {
 			latest.PeakGPUMemMB = res.PeakGPUMemMB
 			latest.RanContainers = res.RanContainers
 			latest.ContainersCounted = res.ContainersCounted
 			latest.SidecarPeakMB = res.SidecarPeakMB
+			latest.DiskMB = res.DiskMB
 			latest.PrepareSec = res.PrepareSec
 			latest.CheckoutSec = res.CheckoutSec
 			latest.RunSec = res.RunSec
@@ -1708,12 +1714,12 @@ func (c *Coordinator) finishJobSharing(jobID string, state model.JobState, exitC
 		sizedMem, sizedAvg, sizedPeak = 0, 0, 0
 	}
 	if state == model.StateDone {
-		_ = c.store.RecordRun(store.Run{Project: j.Project, Kind: j.Kind, Family: j.Family, Machine: m.Name, DurationSec: dur, PeakMemMB: sizedMem, PeakGPUMemMB: j.PeakGPUMemMB, SidecarPeakMB: j.SidecarPeakMB, AvgCores: sizedAvg, PeakCores: sizedPeak, Outcome: "done", At: now})
+		_ = c.store.RecordRun(store.Run{Project: j.Project, Kind: j.Kind, Family: j.Family, Machine: m.Name, DurationSec: dur, PeakMemMB: sizedMem, PeakGPUMemMB: j.PeakGPUMemMB, SidecarPeakMB: j.SidecarPeakMB, DiskMB: j.DiskMB, AvgCores: sizedAvg, PeakCores: sizedPeak, Outcome: "done", At: now})
 		if hist, err := c.store.LoadHistoryStats(); err == nil && !unmeasured {
 			j.SizingHint = sched.OverAskHint(j, hist)
 		}
 	} else if state == model.StateFailed {
-		_ = c.store.RecordRun(store.Run{Project: j.Project, Kind: j.Kind, Family: j.Family, Machine: m.Name, DurationSec: dur, PeakMemMB: sizedMem, PeakGPUMemMB: j.PeakGPUMemMB, SidecarPeakMB: j.SidecarPeakMB, AvgCores: sizedAvg, PeakCores: sizedPeak, Outcome: "failed", At: now})
+		_ = c.store.RecordRun(store.Run{Project: j.Project, Kind: j.Kind, Family: j.Family, Machine: m.Name, DurationSec: dur, PeakMemMB: sizedMem, PeakGPUMemMB: j.PeakGPUMemMB, SidecarPeakMB: j.SidecarPeakMB, DiskMB: j.DiskMB, AvgCores: sizedAvg, PeakCores: sizedPeak, Outcome: "failed", At: now})
 		active, _ := c.store.ListJobsByStates(model.StateQueued, model.StateRunning)
 		for _, act := range sched.GroupFailFast(j, active) {
 			c.cancelLocked(act.JobID, act.Reason, "fail_fast")
@@ -1865,8 +1871,19 @@ func (c *Coordinator) AddMachine(m model.Machine) error {
 	return nil
 }
 
-// Status builds a full coordinator status summary.
+// Status builds a full coordinator status summary, shared by those who ask
+// at once (sharedStatus).
 func (c *Coordinator) Status() (model.StatusSummary, error) {
+	return c.shared.get(0, c.status)
+}
+
+// RecentStatus is a status at most maxAge old, for those who ask again and
+// again.
+func (c *Coordinator) RecentStatus(maxAge time.Duration) (model.StatusSummary, error) {
+	return c.shared.get(maxAge, c.status)
+}
+
+func (c *Coordinator) status() (model.StatusSummary, error) {
 	machines, err := c.store.ListMachines()
 	if err != nil {
 		return model.StatusSummary{}, err
@@ -1990,6 +2007,7 @@ func (c *Coordinator) Status() (model.StatusSummary, error) {
 		Draining:           draining,
 		AgentsTaught:       agentsTaught(),
 		CoordinatorGitFix:  coordinatorGitFix(),
+		OtherFleets:        c.OtherFleets(),
 		Machines:           ms,
 		Order:              order,
 		Running:            running,
@@ -2092,7 +2110,7 @@ func (c *Coordinator) addRoutes(mux *http.ServeMux, remote bool) {
 	}
 
 	mux.HandleFunc("GET /status", withVersion(func(w http.ResponseWriter, r *http.Request) {
-		st, err := c.Status()
+		st, err := c.RecentStatus(statusAge(r))
 		st.Admin = !c.submitOff(clientMachine(r))
 		writeJSON(w, st, err)
 	}))
@@ -2188,6 +2206,19 @@ func (c *Coordinator) addRoutes(mux *http.ServeMux, remote bool) {
 		out, err := c.DecidePair(r.PathValue("code"), d == "approve")
 		writeJSON(w, out, err)
 	})))
+	// Other fleets on this network: keep one apart on purpose, or, when this
+	// one merges into another, send its workers there (takt fleet).
+	mux.HandleFunc("POST /fleets/{name}/separate", withVersion(admin(func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, map[string]bool{"ok": true}, c.KeepSeparate(r.PathValue("name")))
+	})))
+	mux.HandleFunc("POST /move-workers", withVersion(local(func(w http.ResponseWriter, r *http.Request) {
+		var to map[string]link.WorkerConfig
+		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&to); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		writeJSON(w, c.MoveWorkers(r.Context(), to), nil)
+	})))
 	// Reverse SSH tunnels (takt join --tunnel): the key they log in with,
 	// adding one, and whether one is connected.
 	mux.HandleFunc("GET /tunnel-key", withVersion(local(func(w http.ResponseWriter, r *http.Request) {
@@ -2219,6 +2250,7 @@ func (c *Coordinator) addRoutes(mux *http.ServeMux, remote bool) {
 		writeJSON(w, cfg, err)
 	})))
 	mux.HandleFunc("POST /machines/{name}/power-commands", withVersion(local(c.configurePower)))
+	mux.HandleFunc("POST /machines/{name}/tunnel", withVersion(local(c.configureTunnel)))
 	mux.HandleFunc("POST /machines/{name}/drain", withVersion(func(w http.ResponseWriter, r *http.Request) {
 		if !mayChange(w, r, r.PathValue("name")) {
 			return
@@ -2261,6 +2293,7 @@ func (c *Coordinator) addRoutes(mux *http.ServeMux, remote bool) {
 			LinuxVM     *bool `json:"linux_vm"`
 			// The values beside the switches; 0 is Takt's own again.
 			AutoSleepAfterSec    *int `json:"auto_sleep_after_sec"`
+			MaxAwakeSec          *int `json:"max_awake_sec"`
 			InteractiveKeepCores *int `json:"interactive_keep_cores"`
 			InteractiveKeepMemMB *int `json:"interactive_keep_mem_mb"`
 			// Submit: whether commands on it may send jobs to other
@@ -2300,6 +2333,14 @@ func (c *Coordinator) addRoutes(mux *http.ServeMux, remote bool) {
 		}
 		if in.AutoSleepAfterSec != nil && err == nil {
 			err = c.SetAutoSleepAfter(r.PathValue("name"), time.Duration(*in.AutoSleepAfterSec)*time.Second, from)
+		}
+		if in.MaxAwakeSec != nil && err == nil {
+			sec := *in.MaxAwakeSec
+			if sec < 0 || sec > int(model.MaxMaxAwake/time.Second) {
+				err = errors.New("max-awake must be between 10 minutes and 168 hours, or off")
+			} else {
+				err = c.SetMaxAwake(r.PathValue("name"), time.Duration(sec)*time.Second, from)
+			}
 		}
 		if (in.InteractiveKeepCores != nil || in.InteractiveKeepMemMB != nil) && err == nil {
 			err = c.SetInteractiveKeep(r.PathValue("name"), in.InteractiveKeepCores, in.InteractiveKeepMemMB, from)

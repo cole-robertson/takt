@@ -87,11 +87,11 @@ Everything Takt keeps can be rebuilt, and Takt removes it again:
 | Project images and canary builds | 7 days unused | |
 | Project caches and repository mirrors | 14 days unused | |
 | VM images a machine no longer needs | 30 days | |
-| A Rust project's cargo target dirs (one for each of its jobs running at once) | each removed whole once it takes over 30 GB, or a tenth of the disk if that is less; one beyond the first goes whole after a day unused | anything used in the last 10 minutes, and never while a job uses it |
+| A Rust project's cargo target dirs (one for each of its jobs running at once) | each removed whole once it takes over 30 GB, or a tenth of the disk if that is less; one beyond the first goes whole after a day unused | one a job is using, until that job ends |
 | Images in the coordinator's registry | beyond each project's newest three | images a queued or running job needs, and any pushed in the last 30 minutes. The last image of each Dockerfile, which the next build takes unchanged steps from, stays as long as it is one of these |
 | The coordinator's copy of a repository's snapshots | 14 days with no job | |
 
-Cargo never removes what it built, so a target dir keeps growing. Takt doesn't pick through it: once one is over its cap, the next cleanup that finds no job using it removes it whole, and that project's next build there starts cold, unless the project uses a shared compiler cache such as sccache.
+Cargo never removes what it built, so a target dir keeps growing. Takt doesn't pick through it: it measures the dir as each job ends, and one over its cap gets no new job. The next cleanup removes it whole (on a Linux machine within 5 minutes), even while the project's other jobs run. The next build that needs a new dir starts cold, unless the project uses a shared compiler cache such as sccache.
 
 A canceled job can leave a checkout without a final result. Takt checks for a live runner and container mounts before reclaiming it. A live retry protects the whole checkout. If the runner never recorded a process ID, Takt waits up to a week before treating the attempt as abandoned.
 

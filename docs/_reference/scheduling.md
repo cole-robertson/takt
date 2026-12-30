@@ -44,7 +44,7 @@ A machine is **feasible** for a job only if all of these hold:
 - **Size.** The job's size fits the machine at all: its memory, less what Interactive mode keeps, and its GPU memory.
 - **Room now.** The machine has memory, CPU and GPU memory for it at this moment ([admission control](#admission-control)).
 - **Limits per kind.** At most two macOS VMs per Mac and two Windows VMs per host.
-- **Disk.** At least 10% of the disk its jobs write to is free (5% of its own disk for a Mac's Linux VM).
+- **Disk.** At least 10% of the disk its jobs write to is free (5% of its own disk for a Mac's Linux VM), and what the job usually adds fits beside what the jobs there still build ([disk space](#disk-space)).
 
 A request no machine can ever satisfy is clamped to the most the biggest feasible machine could give, and the job says so when it asked for that size (`--mem`); a size Takt chose itself, such as a Windows job's 4 GB, is clamped without a word. A job whose needs no machine has, and no setting could give, is rejected at submit with the reason.
 
@@ -141,6 +141,14 @@ On other cards (AMD, Intel, a Windows machine's) Takt can't see what each job ho
 Jobs that grow after they start can still leave a Linux machine short of memory. When its `MemAvailable` falls below the headroom above, when memory pressure outside its jobs reaches 25%, or when its jobs fill their budget and stall there, Takt sends one job running there back to the queue: the lowest priority class first, and in it the newest, which loses the least work. The job keeps its id, reruns later or on another machine, and no failure is counted; its log says *build-box was short of memory (...), so Takt sent this job back to the queue to free it*. Takt waits 30 seconds before it sends another from the same machine, so each one's memory comes back first.
 
 Agent sessions are protected apart from jobs. On Linux they get a guaranteed floor (`MemoryLow` on `takt-agents.slice`), and systemd-oomd stops jobs first. When a session reaches its own memory cap and the kernel kills one of its processes, such as a build or a `takt wait` it started, the session keeps running (`OOMPolicy=continue` on its scope, from systemd 253). On macOS a watcher samples each agent's process tree. On Windows a Job Object enforces the memory limit. See [agent session limits](/safety/#agent-sessions).
+
+### Disk space
+
+What a Rust build writes stays in the project's cargo target dir after the job, so several big builds started together could fill a disk that had room for each of them. Takt measures how much each job adds to that dir, and learns what a run of it usually adds; for a job with no runs yet, what its project's similar jobs added.
+
+A job starts when that fits on the machine's disk, with 10% kept free, beside what the jobs running there are still expected to add. Target dirs no job uses count as free, since Takt removes them as the disk runs short. Otherwise the job goes to another machine, or waits: *12 GB of disk left beside what its jobs still build, needs 20 GB*.
+
+A job that adds under 256 MB doesn't wait for this, nor does one that would be the only build there. A running job counts for less as it nears its usual length, and for nothing after twice that. `--here` jobs and jobs in a VM, which has a disk of its own, aren't part of it.
 
 ## Placement and scoring
 

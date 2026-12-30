@@ -23,6 +23,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"takt.now/takt/internal/paths"
 )
 
 // Options say what to install.
@@ -134,9 +136,15 @@ func chownTree(p string, uid, gid int) error {
 			}
 			return err
 		}
-		return os.Lchown(q, uid, gid)
+		// A running job's log or lock may go between the listing and here.
+		if err := lchown(q, uid, gid); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		return nil
 	})
 }
+
+var lchown = os.Lchown // tests replace it
 
 // moveInto moves src to dst: a rename when both are on one disk, else a
 // copy and then src removed. dst must not exist.
@@ -204,7 +212,7 @@ func copyFile(src, dst string, mode fs.FileMode) error {
 // installProgram puts exe at dst (atomically: a new file renamed over the
 // old one, which a running program allows), owned by uid:gid.
 func installProgram(exe, dst string, uid, gid int) error {
-	src, err := filepath.EvalSymlinks(exe)
+	src, err := filepath.EvalSymlinks(paths.Standalone(exe))
 	if err != nil {
 		return err
 	}

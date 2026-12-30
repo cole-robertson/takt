@@ -30,7 +30,7 @@ One machine builds the image and pushes it to the coordinator. The others pull i
 
 When a lockfile or the Dockerfile changes, the machine that builds the new image takes the steps that didn't change from the last image of that Dockerfile and target in the coordinator's registry, so it runs only the steps from the first change on, even when its own build cache is empty. Docker reads the step cache from the image itself (`--cache-to type=inline`), so only the final stage's steps are reused in a multi-stage build. Build secrets aren't in the image or its cache.
 
-Package and build caches (cargo, Gradle, npm, Go and others) persist per project on each machine. A Rust project's jobs that run at once each get a cargo target dir of their own, so they neither wait for cargo's lock nor overwrite each other's crates.
+Package and build caches (cargo, Gradle, npm, Go and others) persist per project on each machine. A Rust project's jobs that run at once each get a cargo target dir of their own, so they neither wait for cargo's lock nor overwrite each other's crates. The next job reuses the dir's compiled dependencies and always builds your own crates from its own checkout, even when another worktree's job built there last. Twelve dirs stay for later jobs; a job beyond them gets one that is removed when it ends.
 
 ## Secrets in the build
 

@@ -20,11 +20,13 @@ Everything else it sends goes between your own machines, or fetches something a 
 | The dashboard | While the coordinator runs | `http://127.0.0.1:7742`, this machine only | `TAKT_WEB_ADDR`, or `--web` |
 | The CLI and MCP server | Each command | A local socket on the coordinator's machine, pinned TLS on port 7743 from other machines | |
 | Fleet discovery | The coordinator advertises; the installer listens for about 3 seconds | mDNS (`_takt._tcp.local`, UDP 5353) on your LAN | `TAKT_NO_ADVERTISE=1` on the coordinator |
+| Other fleets | The coordinator looks every 10 minutes | mDNS as above, then TCP 7743 on each coordinator that answers, for its name and key | `TAKT_NO_ADVERTISE=1` on the coordinator |
+| `takt fleet merge` | When you run it | TCP 7743 on the other coordinator: this fleet's machine names, systems and settings | |
 | Tailnet discovery | When the installer looks for a fleet | Runs `tailscale status` locally, then TCP 7743 on each online peer | `--fleet <name>` or `--join <code>` |
 | Wake-on-LAN | When work needs a sleeping machine, or you wake one | UDP port 9, broadcast on the sleeping machine's network | Auto-sleep off |
 | `takt join <host>` | When you run it | Your own `ssh`, with your config and keys. When the host refuses SSH, one TCP connection each to its ports 445 and 135, opened and closed, to tell whether it's a Windows PC | |
 | `takt join --tunnel` | While the machine is in the fleet | `ssh -R` from the coordinator to the host, with a key that may only listen on the host's `127.0.0.1:7743` | `takt remove <machine>` |
-| Worker updates | Each minute, the worker asks the coordinator's version | The coordinator, over the pinned connection. A worker never installs a build its coordinator didn't serve. | |
+| Worker updates | Each minute, the worker asks the coordinator's version. The worker on the coordinator's own machine also hears of a newer release a trusted worker runs | The coordinator, over the pinned connection. A worker never installs a version its coordinator didn't name. | |
 | Project images | When a machine needs an image another one built, or builds a new version and reads the last one's step cache | The coordinator's registry, over the pinned connection | |
 
 Workers open no ports. A worker's only listeners are local to its own machine.
