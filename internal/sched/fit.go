@@ -40,6 +40,7 @@ type Usage struct {
 	MemMB    int
 	VMMemMB  int // held by container jobs in the machine's Docker VM (macOS)
 	GPUMemMB int
+	DiskMB   int // what they are still to add to the machine's own disk (refuseDisk)
 	Jobs     int
 	MacJobs  int // jobs in macOS VMs (Apple allows two)
 	WinJobs  int // jobs in Windows VMs
@@ -79,6 +80,9 @@ func (u Usage) add(m model.Machine, j model.Job, n model.Needs, cores int) Usage
 		u.nativeCushionMB = max(u.nativeCushionMB, s)
 	}
 	u.GPUCushionMB += gpuMeasuredNeedMB(m, n)
+	if onWorkDisk(m, j) {
+		u.DiskMB += n.DiskMB
+	}
 	return u
 }
 
@@ -203,6 +207,9 @@ func UsageOf(machines []model.Machine, running []model.Job, history map[string]m
 		}
 		if age < GPUYoungFor {
 			u.GPUCushionMB += max(gpuMeasuredNeedMB(m, n)-m.JobsGPUMemMB[r.ID], 0)
+		}
+		if onWorkDisk(m, r) {
+			u.DiskMB += diskToComeMB(r, n.DiskMB, age, history)
 		}
 		if !r.StartedAt.IsZero() && age < CPUSettle {
 			u.settling++
@@ -461,6 +468,9 @@ func refuseNow(m model.Machine, u Usage, j model.Job, n model.Needs) Refusal {
 	}
 	if !j.Here && m.DiskFull(paths.MinFreePercent) {
 		return Refusal{State: DiskFullState, Busy: true}
+	}
+	if r := refuseDisk(m, u, j, n); r != (Refusal{}) {
+		return r
 	}
 	if takesOnlyMacJobs(m) && !MacHostJob(m, n) && isMacVMJob(j) && u.MacJobs >= MaxMacVMs {
 		return Refusal{State: "runs two macOS VMs already, the most Apple allows", Busy: true}

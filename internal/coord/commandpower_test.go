@@ -86,7 +86,7 @@ func TestCommandPowerWakesOnceAndSleepsJoinedWorker(t *testing.T) {
 		t.Fatal(err)
 	}
 	log := filepath.Join(t.TempDir(), "commands")
-	pair := powerCommands{fmt.Sprintf("echo start >> %q", log), fmt.Sprintf("echo stop >> %q", log)}
+	pair := powerCommands{fmt.Sprintf("echo start:$TAKT_MACHINE >> %q", log), fmt.Sprintf("echo stop:$TAKT_MACHINE >> %q", log)}
 	if err := c.setPowerCommands(m.Name, pair); err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +98,7 @@ func TestCommandPowerWakesOnceAndSleepsJoinedWorker(t *testing.T) {
 	}
 	c.scheduleTick()
 	c.scheduleTick()
-	waitFor(t, "overflow start", 5*time.Second, func() bool { b, _ := os.ReadFile(log); return string(b) == "start\n" })
+	waitFor(t, "overflow start", 5*time.Second, func() bool { b, _ := os.ReadFile(log); return string(b) == "start:burst\n" })
 	if _, err := c.Wake(context.Background(), m.Name); err == nil || !strings.Contains(err.Error(), "already running") {
 		t.Fatalf("concurrent wake: %v", err)
 	}
@@ -111,7 +111,7 @@ func TestCommandPowerWakesOnceAndSleepsJoinedWorker(t *testing.T) {
 	if err := c.Sleep(m.Name); err != nil {
 		t.Fatal(err)
 	}
-	if b, _ := os.ReadFile(log); string(b) != "start\nstop\n" {
+	if b, _ := os.ReadFile(log); string(b) != "start:burst\nstop:burst\n" {
 		t.Fatalf("power calls %q", b)
 	}
 }

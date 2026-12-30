@@ -133,7 +133,7 @@ func TestCargoTargetIsPerProject(t *testing.T) {
 	dir := dockerTest(t)
 	_ = os.WriteFile(filepath.Join(dir, "Cargo.toml"), []byte("[package]\nname=\"x\"\n"), 0o644)
 	env := map[string]string{}
-	mounts, release := cacheMounts(context.Background(), dir, "takt-test-cargo", "alpine:3.20", "", env)
+	mounts, _, release := cacheMounts(context.Background(), dir, "takt-test-cargo", "alpine:3.20", "", env)
 	defer release()
 	if env["CARGO_TARGET_DIR"] != "/takt-target" {
 		t.Fatalf("env %v", env)
@@ -146,6 +146,48 @@ func TestCargoTargetIsPerProject(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("no per-project target mount in %v", mounts)
+	}
+}
+
+// A job whose checkout was written before another job built into the target
+// dir it then gets must not see that build as newer than its own sources.
+func TestContainerSourcesAreNewerThanTheLastCargoBuild(t *testing.T) {
+	dir := dockerTest(t)
+	t.Setenv("TAKT_CACHE_DIR", t.TempDir())
+	src := filepath.Join(dir, "Cargo.toml")
+	_ = os.WriteFile(src, []byte("[package]\nname=\"x\"\n"), 0o644)
+	old := time.Now().Add(-time.Hour)
+	_ = os.Chtimes(src, old, old)
+	target := filepath.Join(buildCacheDir("takt-test-cargo"), cargoTarget)
+	_ = os.MkdirAll(target, 0o755)
+	_ = os.WriteFile(filepath.Join(target, "built"), nil, 0o644)
+	var out bytes.Buffer
+	res := runInContainer(context.Background(), ExecRequest{JobID: "renew-" + time.Now().Format("150405.000"), WorkDir: dir, RepoID: "takt-test-cargo",
+		Command: `test -e "$CARGO_TARGET_DIR/built" && test Cargo.toml -nt "$CARGO_TARGET_DIR/built"`, Container: &model.Container{Image: "alpine:3.20"}}, dir, &out)
+	if res.ExitCode != 0 {
+		t.Fatalf("exit %d infra=%q out=%s", res.ExitCode, res.InfraError, out.String())
+	}
+}
+
+func TestMountedNowSeesARunningContainer(t *testing.T) {
+	dir := filepath.Join(dockerTest(t), cargoTarget)
+	_ = os.MkdirAll(dir, 0o755)
+	if mountedNow(t.Context(), dir) {
+		t.Fatal("mounted before any container has it")
+	}
+	id, err := docker(t.Context(), "run", "-d", "--rm", "-v", "/etc:/etc-here:ro", "-v", bindVolume(dir, "/takt-target", false), "alpine:3.20", "sleep", "60")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := mountedNow(t.Context(), dir)
+	if _, err := docker(t.Context(), "rm", "-f", id); err != nil {
+		t.Fatal(err)
+	}
+	if !seen {
+		t.Fatal("a running container's mount wasn't seen")
+	}
+	if mountedNow(t.Context(), dir) {
+		t.Fatal("still mounted after the container went")
 	}
 }
 

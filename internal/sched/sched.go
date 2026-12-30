@@ -411,6 +411,7 @@ func EffectiveNeeds(j model.Job, history map[string]model.HistoryStats) model.Ne
 	}
 	n.TypicalMemMB = min(ordinaryMemMB(j, history, n), n.MemMB)
 	n.GPUForecastMB, n.GPUForecastGuess = gpuForecastMB(j, history)
+	n.DiskMB = diskNeedMB(j, history)
 	return n
 }
 

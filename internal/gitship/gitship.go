@@ -395,6 +395,16 @@ func WorkerCloneAt(cacheBase, repoID, remoteURL, refName, workDir string) (objec
 	return objectsDir, nil
 }
 
+// RefreshIndex reads the times of a checkout's files into its index again
+// after they changed, so git commands that trust the index alone (git
+// diff-index) still see unchanged files as unchanged. A file that did
+// change stays changed.
+func RefreshIndex(workDir string) {
+	_ = runGitEnv(workDir, OwnEnv(),
+		"-c", "filter.lfs.process=", "-c", "filter.lfs.smudge=", "-c", "filter.lfs.clean=", "-c", "filter.lfs.required=false",
+		"update-index", "-q", "--refresh")
+}
+
 // ownRepoArgs open the git command line for one of Takt's own repositories
 // (mirrors, bare stores, checkouts) in dir: safe whoever owns its files, as
 // after a move to the system install where a moved cache can keep the

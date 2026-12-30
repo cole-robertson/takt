@@ -25,10 +25,18 @@ class Takt < Formula
   end
 
   def install
-    bin.install "takt"
+    if OS.mac?
+      # macOS remembers privacy choices by the bundle's identifier, and by
+      # path for the bare program, whose path changes with each version.
+      # The bare one stays beside it for Takt to copy to other places.
+      libexec.install "takt.app", "takt"
+      bin.install_symlink libexec/"takt.app/Contents/MacOS/takt"
+    else
+      bin.install "takt"
+    end
   end
 
   test do
-    assert_match "takt:", shell_output("#{bin}/takt --help")
+    assert_match version.to_s, shell_output("#{bin}/takt version")
   end
 end

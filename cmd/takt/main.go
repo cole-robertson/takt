@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -17,7 +18,6 @@ import (
 	"time"
 
 	"golang.org/x/term"
-	"takt.now/takt/extensions/herdr/desktop"
 	"takt.now/takt/internal/config"
 	"takt.now/takt/internal/coord"
 	"takt.now/takt/internal/gitship"
@@ -137,6 +137,8 @@ func main() {
 		runStopUsing(stateDir, name, sub == "stop-using")
 	case "machine":
 		runMachineSet(stateDir, args)
+	case "fleet":
+		runFleet(stateDir, args)
 	case "remove":
 		name := oneArg("remove", args, "name the machine to remove")
 		client := coord.NewClient(stateDir)
@@ -302,10 +304,10 @@ func runServe(stateDir string, args []string) {
 		fmt.Printf("takt workers dial in on %s\n", *linkAddr)
 		// The installer's wizard finds this coordinator on the local network.
 		go c.AdvertiseOnLAN(ctx)
+		go c.WatchOtherFleets(ctx)
 		c.StartTunnels(ctx) // reverse SSH tunnels to machines that can't reach this one
 		if home, err := os.UserHomeDir(); err == nil {
-			install.RefreshSkills(home) // an update brings its own skill
-			if err := desktop.Ensure(home); err != nil {
+			if err := install.RefreshHome(home); err != nil {
 				fmt.Fprintln(os.Stderr, "takt: Herdr desktop:", err)
 			}
 		}
@@ -327,6 +329,7 @@ func runMachineSetup(args []string) {
 		setupDryRun(*perUser, *whole, *asCoordinator, *noAgents)
 		return
 	}
+	confirmSetup(*asCoordinator, *o.separate)
 	_, systemInstalled := paths.SystemInstall()
 	if *perUser && systemInstalled && runtime.GOOS == "darwin" {
 		moveToUser(*noAgents, args) // back from the system install, keeping the worker
@@ -638,7 +641,7 @@ func runApprove(stateDir, sub string, args []string) {
 			return
 		}
 		for _, p := range ps {
-			fmt.Printf("  %s  %s (%s/%s, from %s), asked %s ago\n", p.Code, p.Machine, p.OS, p.Arch, p.From, time.Since(p.At).Round(time.Second))
+			fmt.Printf("  %s  %s (%s/%s, from %s), asked %s ago%s\n", p.Code, p.Machine, p.OS, p.Arch, p.From, time.Since(p.At).Round(time.Second), bringsText(p))
 		}
 		fmt.Println("Approve one only if that machine shows the same code: takt approve <code>")
 		return
@@ -651,7 +654,7 @@ func runApprove(stateDir, sub string, args []string) {
 		fatal(pairErr(args[0], err))
 	}
 	if sub == "approve" {
-		fmt.Printf("takt: %s may join; its installer finishes by itself\n", p.Machine)
+		fmt.Printf("takt: %s may join%s; it finishes by itself\n", p.Machine, bringsText(p))
 	} else {
 		fmt.Printf("takt: %s may not join\n", p.Machine)
 	}
@@ -1097,7 +1100,7 @@ func sayWhyItWaits(stateDir, id string, handBack bool) (stop func()) {
 				return
 			case <-t.C:
 			}
-			st, err := coord.NewClient(stateDir).Status(ctx)
+			st, err := coord.NewClient(stateDir).RecentStatus(ctx, 10*time.Second)
 			if err != nil {
 				continue
 			}
@@ -1566,13 +1569,36 @@ func runMachineSet(stateDir string, args []string) {
 	if err != nil {
 		fatal(usageErr("machine set", err.Error()))
 	}
-	if !set && !values.any() && powerFlags == 0 {
+	if !set && !values.any() && powerFlags == 0 && *o.tunnel == "" {
 		fatal(usageErr("machine set", "say what to turn on or off"))
 	}
-	if name == "" && (values.any() || *auto != "" || *interactive != "" || *windows != "" || *macos != "" || *linuxVM != "" || *submit != "") {
+	if name == "" && (values.any() || *auto != "" || *interactive != "" || *windows != "" || *macos != "" || *linuxVM != "" || *submit != "" || *o.tunnel != "") {
 		fatal(usageErr("machine set", "name the machine: takt machine set MACHINE ..."))
 	}
+	var tunnelHost, tunnelUser string
+	var tunnelPort int
+	if *o.tunnel != "" {
+		var err error
+		tunnelHost, tunnelUser, tunnelPort, err = parseTunnelEndpoint(*o.tunnel)
+		if err != nil {
+			fatal(usageErr("machine set", err.Error()))
+		}
+	}
 	client := coord.NewClient(stateDir)
+	if *o.tunnel != "" {
+		t, err := client.UpdateTunnel(context.Background(), name, tunnelHost, tunnelUser, tunnelPort)
+		if err != nil {
+			fatal(machineErr(name, err))
+		}
+		dest := t.Host
+		if t.Port > 0 {
+			dest = net.JoinHostPort(t.Host, strconv.Itoa(t.Port))
+		}
+		if t.User != "" {
+			dest = t.User + "@" + dest
+		}
+		fmt.Printf("takt: updated SSH tunnel for %s to %s\n", name, dest)
+	}
 	if powerFlags == 2 {
 		if err := client.SetPowerCommands(context.Background(), name, *o.wakeCommand, *o.sleepCommand); err != nil {
 			fatal(machineErr(name, err))
@@ -1731,6 +1757,50 @@ func parseMachineValues(after, maxAwake, cores, mem string) (machineValues, erro
 		}
 	}
 	return v, nil
+}
+
+// parseTunnelEndpoint parses [user@]host[:port] for takt machine set --tunnel.
+func parseTunnelEndpoint(raw string) (host, user string, port int, err error) {
+	s := strings.TrimSpace(raw)
+	if s == "" || strings.ContainsAny(s, " \t\r\n") {
+		return "", "", 0, errors.New("--tunnel takes [user@]host[:port]")
+	}
+	if u, rest, ok := strings.Cut(s, "@"); ok {
+		if u == "" || strings.HasPrefix(u, "-") || rest == "" {
+			return "", "", 0, errors.New("--tunnel takes [user@]host[:port]")
+		}
+		user, s = u, rest
+	}
+	if strings.HasPrefix(s, "[") {
+		h, p, splitErr := net.SplitHostPort(s)
+		if splitErr == nil {
+			n, convErr := strconv.Atoi(p)
+			if convErr != nil || n < 1 || n > 65535 {
+				return "", "", 0, errors.New("--tunnel port must be between 1 and 65535")
+			}
+			host, port = h, n
+		} else if strings.HasSuffix(s, "]") {
+			host = strings.TrimSuffix(strings.TrimPrefix(s, "["), "]")
+		} else {
+			return "", "", 0, errors.New("--tunnel takes [user@]host[:port]")
+		}
+	} else if strings.Count(s, ":") == 1 {
+		h, p, splitErr := net.SplitHostPort(s)
+		if splitErr != nil {
+			return "", "", 0, errors.New("--tunnel takes [user@]host[:port]")
+		}
+		n, convErr := strconv.Atoi(p)
+		if convErr != nil || n < 1 || n > 65535 {
+			return "", "", 0, errors.New("--tunnel port must be between 1 and 65535")
+		}
+		host, port = h, n
+	} else {
+		host = s
+	}
+	if host == "" || strings.HasPrefix(host, "-") {
+		return "", "", 0, errors.New("--tunnel takes [user@]host[:port]")
+	}
+	return host, user, port, nil
 }
 
 // keepWords is what Interactive mode keeps on m: "2 cores and 4 GB".
