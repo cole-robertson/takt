@@ -525,10 +525,31 @@ func (c *Coordinator) AdvertiseOnLAN(ctx context.Context) {
 	var p int
 	fmt.Sscan(port, &p)
 	ad := discover.Advert{Name: name, Port: p, TXT: map[string]string{"pin": c.linkPin, "version": model.BuildVersion}}
-	if err := discover.Advertise(ctx, ad); err != nil && ctx.Err() == nil {
-		fmt.Fprintf(os.Stderr, "takt: not advertising on the local network (%v); machines join with takt join-command's line\n", err)
+	// At boot this can start before the network does, and a network can go
+	// and come back: it tries again until it works.
+	said := false
+	for {
+		err := advertise(ctx, ad)
+		if ctx.Err() != nil {
+			return
+		}
+		if err != nil && !said {
+			fmt.Fprintf(os.Stderr, "takt: not advertising on the local network yet (%v); trying again until it works. Machines join with takt join-command's line meanwhile\n", err)
+			said = true
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(advertiseRetry):
+		}
 	}
 }
+
+// Tests replace these.
+var (
+	advertise      = discover.Advertise
+	advertiseRetry = 30 * time.Second
+)
 
 // JoinCode is the code a machine's installer takes instead of asking to
 // join: the coordinator's addresses, its key pin and a fresh token, in one

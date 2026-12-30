@@ -617,8 +617,8 @@ var commands = []*command{
 		name: "sessions", group: "Agents",
 		summary: "List agent sessions and scratch folders on this machine",
 		about:   "List live agent sessions and retained scratch folders on this machine.",
-		details: "Reads local session markers without contacting a coordinator. Protection is checked against the live process. A retained folder may still contain unsaved work.",
-		usage:   []string{"takt sessions [--json]"},
+		details: "Reads local session markers without contacting a coordinator. Protection is checked against the live process. Beside a retained folder it says when Takt cleans it up. takt sessions keep keeps one whole, for good; takt sessions release undoes that. FOLDER is the folder's path or its name.",
+		usage:   []string{"takt sessions [--json]", "takt sessions keep|release FOLDER"},
 		flags:   func(fs *flag.FlagSet) { defineJSONFlag(fs) },
 		options: []optionGroup{{"Output", []string{"json"}}},
 	},
@@ -646,7 +646,7 @@ var commands = []*command{
 		summary: "Remove the scratch folders of agent sessions long over",
 		about:   "Remove the scratch folders of agent sessions that are long over.",
 		details: "takt agent and the Claude Code and Codex session hooks give each session a scratch folder ($TAKT_SCRATCH, in ~/.cache/takt/scratch, or in TAKT_SCRATCH_DIR when that is set) and the hooks turn away commands that would make a new folder under ~/.cache or /tmp instead. A folder goes three days after its session ended; each new session removes the ones past their time, and takt gc does it now." +
-			"\n\nA folder holding a checkout with uncommitted changes, or with commits that are on no remote, is never removed: takt gc names it. Set TAKT_SCRATCH=off for a session without one." +
+			"\n\nA folder holding a checkout with uncommitted changes, or with commits that are on no remote, stays: takt gc names it. Two weeks after its session ended, Takt clears the rest of such a folder: the checkouts with nothing unsaved, caches and other folders. The unsaved checkouts, the repositories they need, loose files and anything changed in those two weeks stay. takt gc --dry-run lists what would go, and takt sessions keep keeps a folder whole. Set TAKT_SCRATCH=off for a session without one." +
 			"\n\nWith --worktrees, also check this repository's Claude Code agent worktrees. A worktree must be clean, unlocked, untouched for at least three days, and merged into the default branch. Its local branch stays in Git. With --cache, run the worker's age and disk-space policy on this machine's Takt project caches.",
 		usage:   []string{"takt gc [--worktrees] [--cache] [--dry-run] [--json]"},
 		flags:   func(fs *flag.FlagSet) { defineGCFlags(fs) },

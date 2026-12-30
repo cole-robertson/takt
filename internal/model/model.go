@@ -1342,13 +1342,15 @@ type StatusSummary struct {
 type OtherFleet struct {
 	Name string `json:"name"` // its machine
 	Addr string `json:"addr"`
-	// MergeCommand, run on Name, merges its fleet into this one.
+	// MergeCommand, run on Name, merges its fleet into this one, which Here
+	// coordinates.
 	MergeCommand string `json:"merge_command"`
+	Here         string `json:"here"`
 }
 
 // Say is what a person reads of it.
 func (f OtherFleet) Say() string {
-	return fmt.Sprintf("%s runs a fleet of its own. To merge it into this one, run there: %s. To keep both: takt fleet separate %s", f.Name, f.MergeCommand, f.Name)
+	return fmt.Sprintf("%[1]s runs a fleet of its own. To merge them with %[2]s as coordinator, run on %[1]s: %[3]s. With %[1]s as coordinator, run on %[2]s: takt fleet merge %[1]s. To keep both: takt fleet separate %[1]s", f.Name, f.Here, f.MergeCommand)
 }
 
 // PairPending is a machine asking to join, as status shows it.

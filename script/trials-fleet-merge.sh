@@ -87,6 +87,14 @@ step second-fleet-nothing-changed chalk '! systemctl cat takt.service 2>/dev/nul
 step second-fleet chalk 'sudo mkdir -p /srv/takt-cache && takt setup --separate --cache /srv/takt-cache'
 check second-fleet-online 60 online chalk chalk
 
+# air joins chalk's, then goes for good (mini plays it first).
+(on mini 'takt install-wizard --fleet chalk --name air --yes' >"$W/air.log") &
+waitfor 60 grep -q 'takt approve' "$W/air.log"
+step approve-air chalk "takt approve $(sed -n 's/.*takt approve \([A-Z0-9-]*\).*/\1/p' "$W/air.log" | head -1)"
+check air-in-chalks-fleet 90 online chalk air
+wait
+on mini 'sudo systemctl disable --now takt-worker.service; sudo rm -rf /etc/takt /var/lib/takt /etc/systemd/system/takt-worker.service; sudo systemctl daemon-reload' >/dev/null 2>&1
+
 # mini joins chalk's.
 (on mini 'takt install-wizard --fleet chalk --yes' >"$W/mini.log") &
 waitfor 60 grep -q 'takt approve' "$W/mini.log"
@@ -120,6 +128,7 @@ wait; cat "$W/merge.log"
 step denied-goes-on chalk 'mkdir -p ~/proj && cd ~/proj && takt run --here --name "after the denial" -- echo still-a-fleet'
 expect denied-job-ran still-a-fleet
 
+step images-there chalk 'sudo test -d /srv/takt-cache/registry'
 merge
 step asks nuc 'takt approve'
 expect asks-with-mini "with mini"
@@ -128,6 +137,7 @@ wait; cat "$W/merge.log"
 OUT=$(cat "$W/merge.log")
 expect merged "chalk is a worker of nuc's fleet now"
 expect mini-moved "mini moved to nuc's fleet"
+expect air-not-moved "not in nuc's fleet: air"
 check chalk-online 60 online nuc chalk
 check mini-online 60 online nuc mini
 step merged-status nuc 'takt status'
@@ -135,6 +145,7 @@ step no-coordinator-left chalk '! systemctl cat takt.service 2>/dev/null; system
 expect worker-active active
 step cache-kept chalk 'grep cache /etc/takt/system.json'
 expect cache-kept-there /srv/takt-cache
+step old-images-gone chalk '! sudo test -e /srv/takt-cache/registry'
 step cli-uses-the-merged-fleet chalk 'mkdir -p ~/proj && cd ~/proj && takt status && takt run --here --name "after the merge" -- sh -c "echo as-\$(id -un)"'
 expect job-runs-there as-ann
 check mini-still-runs-no-jobs 10 machine nuc mini 'not m.get("paused_since", "0001").startswith("0001")'

@@ -63,7 +63,7 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-          cache: true
+          cache: false
       # The dashboard tests run the runner's Chromium, whose sandbox
       # aborts while Ubuntu's AppArmor forbids it user namespaces.
       - name: Let Chromium sandbox itself
@@ -113,10 +113,10 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-          cache: true
+          cache: false
       - uses: ruby/setup-ruby@v1
         with:
-          ruby-version: '4.0'
+          ruby-version: '4.1'
       - name: Install the packaging tools
         shell: pwsh
         run: |
@@ -191,10 +191,10 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-          cache: true
+          cache: false
       - uses: ruby/setup-ruby@v1
         with:
-          ruby-version: '4.0'
+          ruby-version: '4.1'
       - name: Install native-packages
         run: gem install native-packages --version 0.17.0 --no-document
       - name: Sign and notarize the helpers before embedding
@@ -253,7 +253,7 @@ jobs:
       # without the signature fails here rather than ship unsigned.
       - uses: ruby/setup-ruby@v1
         with:
-          ruby-version: '4.0'
+          ruby-version: '4.1'
       - name: Sign the checksums
         env:
           NATIVE_PACKAGES_SIGNING_KEY: ${{ secrets.TAKT_UPDATE_SIGNING_KEY }}

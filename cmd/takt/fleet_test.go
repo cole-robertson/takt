@@ -61,6 +61,20 @@ func TestWhatAMergeTakes(t *testing.T) {
 	}
 }
 
+// Machines that left the old fleet for the new one earlier need nothing.
+func TestAMergeSaysWhichMachinesAreMissing(t *testing.T) {
+	left := []string{"flow", "zenbook", "air"}
+	if got := notMoved(left, []string{"nuc", "flow", "zenbook"}, "nuc"); got != "takt: in nuc's fleet already: flow and zenbook\ntakt: not in nuc's fleet: air. To add one, run the installer there.\n" {
+		t.Fatalf("said %q", got)
+	}
+	if got := notMoved(left, left, "nuc"); strings.Contains(got, "installer") {
+		t.Fatalf("said %q", got)
+	}
+	if got := notMoved(left, nil, "nuc"); !strings.Contains(got, "couldn't check") {
+		t.Fatalf("said %q", got)
+	}
+}
+
 func TestPlanMerge(t *testing.T) {
 	p := planMerge(offer{name: "nuc", addr: "10.0.0.1:7743", pin: "sha256//k="}, "chalk", coord.PairAnswer{Token: "a", URLs: []string{"https://nuc.local:7743"}, With: map[string]string{"mini": "b"}})
 	if p.Self.Name != "chalk" || p.Self.Token != "a" || p.Self.URL != "https://10.0.0.1:7743" || len(p.Self.URLs) != 2 || p.Workers["mini"].Token != "b" || p.Workers["mini"].Name != "mini" || p.Workers["mini"].Pin != "sha256//k=" {

@@ -155,7 +155,7 @@ async function fetchData(action: any = null) {
       if (action.args[0] === 'gc') {
         const report = JSON.parse(result.stdout)
         if (report.dry_run !== !!action.preview || !Array.isArray(report.folders)) throw new Error()
-        const count = report.folders.filter((f: any) => f.removed === true).length
+        const count = report.folders.filter((f: any) => f.removed === true || f.cleared?.length > 0).length
         if (action.preview && count) {
           p.pending = {
             token, expires: Date.now() + 30000, args: ['gc', '--json'],
@@ -164,7 +164,7 @@ async function fetchData(action: any = null) {
           }
           watchConfirmation(p.pending)
         } else {
-          p.notice = action.preview ? 'No expired scratch' : 'Folders removed: ' + count
+          p.notice = action.preview ? 'No expired scratch' : 'Folders cleaned: ' + count
         }
         return
       }

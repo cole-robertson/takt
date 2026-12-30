@@ -98,7 +98,7 @@ takt fleet merge <the coordinator that stays>
 It shows a code. Approve it on the coordinator that stays, on its dashboard or with `takt approve <code>`. The machine you ran it on stops being a coordinator and becomes a worker, and its connected workers move with it. Each keeps whether it runs jobs, sleeps by itself and yields to you, and its caches stay where they are.
 
 - Takt refuses while the fleet that goes away has running or waiting jobs.
-- A machine that isn't connected doesn't move. Run the installer on it later to join it.
+- A machine that isn't connected doesn't move. After the merge, Takt says which of those the other fleet lacks: run the installer on them to join them.
 - Job history isn't merged: it stays on the machine that was the coordinator.
 - Trust doesn't carry over: set it again with `takt machine set` if you need it.
 - A coordinator on Windows or one set up by Nix can't be merged away yet. Merge the other fleet into it.

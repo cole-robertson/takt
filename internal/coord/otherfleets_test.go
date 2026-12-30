@@ -3,6 +3,7 @@ package coord
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"strings"
 	"testing"
@@ -177,5 +178,28 @@ func TestDashboardShowsOtherFleets(t *testing.T) {
 		if !strings.Contains(string(dashboardHTML), want) {
 			t.Errorf("dashboard lacks %q", want)
 		}
+	}
+}
+
+// Started at boot before the network, a coordinator announces itself once
+// that is up.
+func TestAdvertisingTriesAgain(t *testing.T) {
+	c := newFleet(t)
+	c.linkPort = "7743"
+	wasA, wasR := advertise, advertiseRetry
+	defer func() { advertise, advertiseRetry = wasA, wasR }()
+	advertiseRetry = time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	tries := 0
+	advertise = func(ctx context.Context, _ discover.Advert) error {
+		if tries++; tries < 3 {
+			return errors.New("no such device")
+		}
+		cancel()
+		return nil
+	}
+	c.AdvertiseOnLAN(ctx)
+	if tries != 3 {
+		t.Fatalf("%d tries", tries)
 	}
 }
