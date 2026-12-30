@@ -761,6 +761,14 @@ func (c *Client) AddTunnel(ctx context.Context, t Tunnel) error {
 	return c.doJSON(ctx, "POST", "/tunnels", t, nil)
 }
 
+// UpdateTunnel updates a joined worker's reverse SSH tunnel target and
+// restarts the tunnel.
+func (c *Client) UpdateTunnel(ctx context.Context, name, host, user string, port int) (Tunnel, error) {
+	var out Tunnel
+	err := c.doJSON(ctx, "POST", "/machines/"+url.PathEscape(name)+"/tunnel", tunnelUpdate{Host: host, User: user, Port: port}, &out)
+	return out, err
+}
+
 // JoinCode mints a join code, the word the installer takes instead of
 // asking to join.
 func (c *Client) JoinCode(ctx context.Context, opts JoinOptions) (string, error) {
